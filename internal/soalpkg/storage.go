@@ -85,14 +85,15 @@ func Store(r io.Reader, baseDir string, opts StoreOptions) (*StoreResult, error)
 	if opts.MaxFiles > 0 && len(zipReader.File) > opts.MaxFiles {
 		return nil, ErrTooManyFiles
 	}
-	if !hasRootIndex(zipReader) {
+	stripPrefix, ok := detectRootPrefix(zipReader)
+	if !ok {
 		return nil, ErrMissingIndex
 	}
 	if decompressedSize(zipReader) > opts.MaxBytes*decompressedBombFactor {
 		return nil, ErrTooLarge
 	}
 
-	version := detectVersion(zipReader)
+	version := detectVersion(zipReader, stripPrefix)
 
 	packageUUID := uuid.NewString()
 	destDir := filepath.Join(baseDir, opts.TenantSlug, packageUUID)
@@ -100,7 +101,7 @@ func Store(r io.Reader, baseDir string, opts StoreOptions) (*StoreResult, error)
 		return nil, fmt.Errorf("soalpkg: create package dir: %w", err)
 	}
 	// Any failure after the directory exists triggers cleanup (Property 3).
-	if err := extractZip(zipReader, destDir); err != nil {
+	if err := extractZip(zipReader, destDir, stripPrefix); err != nil {
 		_ = os.RemoveAll(destDir)
 		return nil, err
 	}
@@ -142,19 +143,86 @@ func entryName(f *zip.File) string {
 	return strings.ReplaceAll(f.Name, "\\", "/")
 }
 
-// isRootIndex reports whether the entry is the package's root index.html.
-func isRootIndex(f *zip.File) bool {
-	name := entryName(f)
-	return name == "index.html" || name == "./index.html"
+// isIgnoredArchiveMeta reports whether an entry is macOS/OS archive noise (__MACOSX,
+// .DS_Store, AppleDouble resource forks) that should be skipped during extraction.
+func isIgnoredArchiveMeta(name string) bool {
+	trimmed := strings.TrimPrefix(name, "./")
+	if trimmed == "" {
+		return true
+	}
+	if strings.HasPrefix(trimmed, "__MACOSX/") || trimmed == "__MACOSX" {
+		return true
+	}
+	base := trimmed
+	if idx := strings.LastIndex(trimmed, "/"); idx >= 0 {
+		base = trimmed[idx+1:]
+	}
+	return base == ".DS_Store" || strings.HasPrefix(base, "._")
 }
 
-func hasRootIndex(zr *zip.Reader) bool {
+// normalizedEntry strips an optional single-folder wrapper prefix (from macOS Finder /
+// Windows Explorer "Compress folder") and leading "./".
+func normalizedEntry(f *zip.File, stripPrefix string) string {
+	name := strings.TrimPrefix(entryName(f), "./")
+	if stripPrefix != "" {
+		name = strings.TrimPrefix(name, stripPrefix)
+	}
+	return name
+}
+
+// isRootIndex reports whether the entry is the package's root index.html (after optional
+// single-folder unwrapping).
+func isRootIndex(f *zip.File, stripPrefix string) bool {
+	name := normalizedEntry(f, stripPrefix)
+	return strings.EqualFold(name, "index.html")
+}
+
+// detectRootPrefix locates index.html either at archive root ("") or inside a single
+// top-level wrapper directory ("<Folder>/", common when zipped via macOS Finder or Windows
+// Explorer). Returns ("", false) if no valid root index.html exists.
+func detectRootPrefix(zr *zip.Reader) (string, bool) {
+	// 1. Direct root index.html takes precedence.
 	for _, f := range zr.File {
-		if isRootIndex(f) {
-			return true
+		name := strings.TrimPrefix(entryName(f), "./")
+		if isIgnoredArchiveMeta(name) {
+			continue
+		}
+		if strings.EqualFold(name, "index.html") {
+			return "", true
 		}
 	}
-	return false
+
+	// 2. Check if all non-metadata entries share a single safe top-level directory containing index.html.
+	var singleTop string
+	hasIndexInTop := false
+	for _, f := range zr.File {
+		name := strings.TrimPrefix(entryName(f), "./")
+		if isIgnoredArchiveMeta(name) {
+			continue
+		}
+		// Any traversal entry will be rejected later during extraction; never unwrap unsafe prefixes.
+		if strings.HasPrefix(name, "/") || strings.HasPrefix(name, "..") {
+			return "", false
+		}
+		slash := strings.IndexByte(name, '/')
+		if slash <= 0 {
+			// A top-level file other than index.html means there is no single wrapper folder.
+			return "", false
+		}
+		top := name[:slash+1]
+		if singleTop == "" {
+			singleTop = top
+		} else if singleTop != top {
+			return "", false
+		}
+		if strings.EqualFold(name[slash+1:], "index.html") {
+			hasIndexInTop = true
+		}
+	}
+	if singleTop != "" && hasIndexInTop {
+		return singleTop, true
+	}
+	return "", false
 }
 
 func decompressedSize(zr *zip.Reader) int64 {
@@ -169,9 +237,9 @@ func decompressedSize(zr *zip.Reader) int64 {
 
 // detectVersion reads the head of index.html and returns the iSpring version if the
 // marker comment is present, else nil. Never errors (best-effort, Req 3.6a).
-func detectVersion(zr *zip.Reader) *string {
+func detectVersion(zr *zip.Reader, stripPrefix string) *string {
 	for _, f := range zr.File {
-		if !isRootIndex(f) {
+		if !isRootIndex(f, stripPrefix) {
 			continue
 		}
 		rc, err := f.Open()
@@ -193,13 +261,24 @@ func detectVersion(zr *zip.Reader) *string {
 
 // extractZip writes every entry under destDir, rejecting any entry that resolves outside
 // it (anti zip-slip, Req 3.3).
-func extractZip(zr *zip.Reader, destDir string) error {
+func extractZip(zr *zip.Reader, destDir, stripPrefix string) error {
 	cleanDest := filepath.Clean(destDir)
 	for _, f := range zr.File {
 		// Windows Compress-Archive (PowerShell 5.1) writes "data\player.js"; on Linux that
 		// would become a flat file literally named "data\player.js" and break index.html
 		// (audit H2). Normalise to forward slashes before any path handling.
-		name := entryName(f)
+		rawName := entryName(f)
+		if isIgnoredArchiveMeta(rawName) {
+			continue
+		}
+		name := normalizedEntry(f, stripPrefix)
+		if name == "" {
+			continue
+		}
+		// Normalize root Index.html -> index.html so case-sensitive Linux servers always find it.
+		if strings.EqualFold(name, "index.html") {
+			name = "index.html"
+		}
 		mode := f.FileInfo().Mode()
 		// Reject symlinks so an archive cannot plant a link that escapes the package dir on
 		// extraction (review iSpring F6, Task 30).

@@ -1,614 +1,638 @@
 <script lang="ts">
-  import { onMount, onDestroy } from 'svelte';
-  import { api, qrCodeUrl, studentLoginQrUrl } from '#lib/api.js';
-  import { authStore } from '#lib/stores/auth.js';
-  import Button from '#lib/components/ui/Button.svelte';
-  import Card from '#lib/components/ui/Card.svelte';
-  import Table from '#lib/components/ui/Table.svelte';
-  import Badge from '#lib/components/ui/Badge.svelte';
-  import Modal from '#lib/components/ui/Modal.svelte';
-  import ConfirmModal from '#lib/components/ui/ConfirmModal.svelte';
-  import Input from '#lib/components/ui/Input.svelte';
-  import EmptyState from '#lib/components/ui/EmptyState.svelte';
-  import SubmissionFailures from '#lib/components/SubmissionFailures.svelte';
-  import PasswordGenerator from '#lib/components/PasswordGenerator.svelte';
-  import { goto } from '$app/navigation';
-  import { toast } from '#lib/stores/toast.js';
+	import { onDestroy, onMount } from 'svelte';
+	import { goto } from '$app/navigation';
+	import { apiRequest, studentLoginQrUrl } from '#lib/api/client.js';
+	import { authState } from '#lib/stores/auth.svelte.js';
+	import { toastState } from '#lib/stores/toast.svelte.js';
+	import type {
+		LiveStudentStatus,
+		RoomSessionSummary,
+		StudentLiveState,
+		SupervisorRoomStatusData
+	} from '#lib/types/api.js';
+	import { copyText } from '#lib/utils/clipboard.js';
+	import { getErrorMessage } from '#lib/utils/errors.js';
+	import { formatDateTime, formatTime } from '#lib/utils/format.js';
+	import SubmissionFailuresBanner from '#lib/components/domain/SubmissionFailuresBanner.svelte';
+	import BrandMark from '#lib/components/ui/BrandMark.svelte';
+	import Button from '#lib/components/ui/Button.svelte';
+	import ConfirmDialog from '#lib/components/ui/ConfirmDialog.svelte';
+	import EmptyState from '#lib/components/ui/EmptyState.svelte';
+	import Icon from '#lib/components/ui/Icon.svelte';
+	import Modal from '#lib/components/ui/Modal.svelte';
+	import PasswordField from '#lib/components/ui/PasswordField.svelte';
+	import SegmentedControl, { type SegmentOption } from '#lib/components/ui/SegmentedControl.svelte';
+	import Select, { type SelectOption } from '#lib/components/ui/Select.svelte';
+	import Spinner from '#lib/components/ui/Spinner.svelte';
+	import StatusBadge, { type StatusTone } from '#lib/components/ui/StatusBadge.svelte';
+	import ThemeToggle from '#lib/components/ui/ThemeToggle.svelte';
 
-  let roomName = '';
-  let supervisorName = '';
-  let students: any[] = [];
-  let searchQuery = '';
+	type FilterMode = 'all' | StudentLiveState;
 
-  $: filteredStudents = students.filter(s => {
-    if (!searchQuery.trim()) return true;
-    const q = searchQuery.toLowerCase().trim();
-    const idMatch = (s.no_id || '').toLowerCase().includes(q);
-    const nameMatch = (s.nama_peserta || '').toLowerCase().includes(q);
-    const classMatch = (s.nama_kelas || '').toLowerCase().includes(q);
-    const mapelMatch = (s.nama_mapel || '').toLowerCase().includes(q);
-    return idMatch || nameMatch || classMatch || mapelMatch;
-  });
+	let loading = $state(true);
+	let hasLinkedSession = $state(false);
+	let activeSessions = $state<RoomSessionSummary[]>([]);
+	let selectedSessionId = $state<number>(0);
+	let students = $state<LiveStudentStatus[]>([]);
+	let searchQuery = $state('');
+	let statusFilter = $state<FilterMode>('all');
+	let lastUpdated = $state<string>('-');
 
-  let loading = true;
-  let pollInterval: any;
-  let activeToken = '';
+	let showProjector = $state(false);
+	let showPasswordModal = $state(false);
+	let currentPassword = $state('');
+	let newPassword = $state('');
+	let passwordSaving = $state(false);
 
-  // Statistics counters
-  let totalCount = 0;
-  let activeCount = 0;
-  let finishedCount = 0;
-  let idleCount = 0;
+	let confirmAction = $state<{
+		type: 'unlock' | 'reset';
+		student: LiveStudentStatus;
+	} | null>(null);
+	let forceSubmitTarget = $state<LiveStudentStatus | null>(null);
+	let forceSubmitMode = $state<'trigger' | 'close'>('trigger');
+	let actionLoading = $state(false);
+	let failuresBanner = $state<SubmissionFailuresBanner | null>(null);
 
-  // Modals state
-  let showProjectorModal = false;
+	let pollTimer: ReturnType<typeof setInterval> | null = null;
+	let inFlight = false;
 
-  // Reset Student Confirmation Modal state
-  let showResetModal = false;
-  let resetTargetId: number | null = null;
-  let resetTargetName = '';
-  let resetLoading = false;
+	const filterOptions: ReadonlyArray<SegmentOption<FilterMode>> = [
+		{ value: 'all', label: 'Semua' },
+		{ value: 'in_progress', label: 'Mengerjakan' },
+		{ value: 'locked', label: 'Terkunci' },
+		{ value: 'submitted', label: 'Selesai' },
+		{ value: 'not_logged_in', label: 'Belum masuk' }
+	];
 
-  // Unlocking action state
-  let unlockingId: number | null = null;
+	const activeSession = $derived(
+		activeSessions.find((s) => s.id === selectedSessionId) ?? activeSessions[0] ?? null
+	);
 
-  onMount(async () => {
-    // Check authentication
-    if (!$authStore.isAuthenticated || $authStore.user?.role !== 'supervisor') {
-      const storedToken = localStorage.getItem('aether_token');
-      const storedUser = localStorage.getItem('aether_user');
-      
-      if (storedToken && storedUser) {
-        const u = JSON.parse(storedUser);
-        if (u.role === 'supervisor') {
-          authStore.login(storedToken, u);
-        } else {
-          window.location.href = '/supervisor/login';
-          return;
-        }
-      } else {
-        window.location.href = '/supervisor/login';
-        return;
-      }
-    }
+	const sessionOptions = $derived<SelectOption<number>[]>(
+		activeSessions.map((s) => ({
+			value: s.id,
+			label:
+				s.exam_nama && s.nama && s.exam_nama.toLowerCase() !== s.nama.toLowerCase()
+					? `${s.exam_nama} (${s.nama})`
+					: s.exam_nama || s.nama || `Gelombang #${s.id}`
+		}))
+	);
 
-    roomName = $authStore.user?.full_name || 'Ruang Ujian';
-    supervisorName = $authStore.user?.username || 'Pengawas';
+	const counts = $derived.by(() => {
+		let inProgress = 0;
+		let locked = 0;
+		let submitted = 0;
+		for (const s of students) {
+			if (s.status === 'in_progress') inProgress++;
+			else if (s.status === 'locked') locked++;
+			else if (s.status === 'submitted') submitted++;
+		}
+		return {
+			total: students.length,
+			inProgress,
+			locked,
+			submitted
+		};
+	});
 
-    try {
-      // Get exam token from settings
-      const settingsRes = await api('/supervisor/settings');
-      if (settingsRes.success) {
-        activeToken = settingsRes.data?.token || activeToken;
-      }
-    } catch {}
+	const filteredStudents = $derived.by(() => {
+		const q = searchQuery.trim().toLowerCase();
+		return students.filter((s) => {
+			if (statusFilter !== 'all' && s.status !== statusFilter) return false;
+			if (!q) return true;
+			return (
+				s.nama_peserta.toLowerCase().includes(q) ||
+				s.no_id.toLowerCase().includes(q) ||
+				s.nama_kelas.toLowerCase().includes(q)
+			);
+		});
+	});
 
-    // Load data initially
-    await refreshRoomStatus();
-    loading = false;
+	function statusLabel(state: StudentLiveState): string {
+		switch (state) {
+			case 'in_progress':
+				return 'Mengerjakan';
+			case 'locked':
+				return 'Terkunci';
+			case 'submitted':
+				return 'Selesai';
+			default:
+				return 'Belum masuk';
+		}
+	}
 
-    // Polling every 3 seconds to keep monitoring active
-    pollInterval = setInterval(refreshRoomStatus, 3000);
-  });
+	function statusTone(state: StudentLiveState): StatusTone {
+		switch (state) {
+			case 'in_progress':
+				return 'accent';
+			case 'locked':
+				return 'danger';
+			case 'submitted':
+				return 'success';
+			default:
+				return 'neutral';
+		}
+	}
 
-  onDestroy(() => {
-    if (pollInterval) clearInterval(pollInterval);
-  });
+	async function fetchLiveRoom(initial = false): Promise<void> {
+		if (inFlight) return;
+		inFlight = true;
+		try {
+			const query = selectedSessionId > 0 ? `?session_id=${selectedSessionId}` : '';
+			const res = await apiRequest<SupervisorRoomStatusData>(`/supervisor/cockpit${query}`);
+			const payload = res.data;
+			hasLinkedSession = Boolean(payload?.has_linked_session);
+			activeSessions = Array.isArray(payload?.active_sessions) ? payload.active_sessions : [];
+			selectedSessionId = payload?.selected_session_id ?? 0;
+			students = Array.isArray(payload?.students) ? payload.students : [];
+			if (!initial) {
+				void failuresBanner?.refresh();
+			}
+			lastUpdated = formatTime(new Date().toISOString());
+		} catch (err: unknown) {
+			if (initial) {
+				toastState.error(getErrorMessage(err, 'Gagal memuat status ruang ujian.', 'supervisor'));
+			}
+		} finally {
+			inFlight = false;
+			loading = false;
+		}
+	}
 
-  async function refreshRoomStatus() {
-    try {
-      const res = await api('/supervisor/room-status');
-      if (res.success) {
-        students = res.data || [];
-        calculateStats();
-      }
-    } catch (e: any) {
-      console.error('Failed to poll supervisor status:', e);
-    }
-  }
+	function handleSessionChange(nextId: number): void {
+		selectedSessionId = nextId;
+		void fetchLiveRoom(false);
+	}
 
-  function calculateStats() {
-    totalCount = students.length;
-    activeCount = students.filter(s => s.is_logged_in).length;
-    finishedCount = students.filter(s => s.status === 'submitted' || s.hasil_status === 'submitted').length;
-    idleCount = totalCount - activeCount - finishedCount;
-    if (idleCount < 0) idleCount = 0;
-  }
+	async function executeConfirmAction(): Promise<void> {
+		if (!confirmAction) return;
+		const { type, student } = confirmAction;
+		actionLoading = true;
+		try {
+			const endpoint = type === 'unlock' ? '/supervisor/unlock' : '/supervisor/reset';
+			await apiRequest(endpoint, {
+				method: 'POST',
+				body: {
+					peserta_id: student.id,
+					session_id: student.session_id ?? selectedSessionId,
+					mapel_id: student.mapel_id ?? 0
+				}
+			});
+			toastState.success(
+				type === 'unlock'
+					? `Kunci sesi ${student.nama_peserta} telah dibuka.`
+					: `Sesi perangkat lain milik ${student.nama_peserta} telah dihapus.`
+			);
+			confirmAction = null;
+			await fetchLiveRoom(false);
+		} catch (err: unknown) {
+			toastState.error(getErrorMessage(err, 'Gagal menjalankan aksi pengawas.', 'supervisor'));
+		} finally {
+			actionLoading = false;
+		}
+	}
 
-  async function unlockStudent(pesertaId: number, sessionId: number | undefined, studentName: string) {
-    unlockingId = pesertaId;
-    try {
-      const res = await api('/supervisor/unlock', {
-        method: 'POST',
-        body: JSON.stringify({ peserta_id: pesertaId, session_id: sessionId || 0 })
-      });
+	function openForceSubmit(student: LiveStudentStatus): void {
+		forceSubmitTarget = student;
+		forceSubmitMode = 'trigger';
+	}
 
-      if (res.success) {
-        toast.success(`Kunci ujian siswa "${studentName}" berhasil dibuka!`);
-        await refreshRoomStatus();
-      } else {
-        toast.error('Gagal membuka kunci: ' + (res.error || 'Terjadi kesalahan'));
-      }
-    } catch (e: any) {
-      toast.error('Gagal membuka kunci: ' + e.message);
-    } finally {
-      unlockingId = null;
-    }
-  }
+	async function executeForceSubmit(): Promise<void> {
+		if (!forceSubmitTarget) return;
+		actionLoading = true;
+		try {
+			await apiRequest('/supervisor/force-submit', {
+				method: 'POST',
+				body: {
+					peserta_id: forceSubmitTarget.id,
+					session_id: forceSubmitTarget.session_id ?? selectedSessionId,
+					mode: forceSubmitMode
+				}
+			});
+			toastState.success(
+				forceSubmitMode === 'trigger'
+					? `Perintah kirim paksa dikirim ke layar ujian ${forceSubmitTarget.nama_peserta}.`
+					: `Sesi aktif ${forceSubmitTarget.nama_peserta} telah ditutup.`
+			);
+			forceSubmitTarget = null;
+			await fetchLiveRoom(false);
+		} catch (err: unknown) {
+			toastState.error(getErrorMessage(err, 'Gagal memproses kirim paksa.', 'supervisor'));
+		} finally {
+			actionLoading = false;
+		}
+	}
 
-  function promptResetStudent(pesertaId: number, studentName: string) {
-    resetTargetId = pesertaId;
-    resetTargetName = studentName;
-    showResetModal = true;
-  }
+	async function handleCopyToken(): Promise<void> {
+		const token = activeSession?.token;
+		if (!token) return;
+		const ok = await copyText(token);
+		if (ok) toastState.success('Token ujian disalin ke papan klip.');
+	}
 
-  async function handleConfirmReset() {
-    if (!resetTargetId) return;
-    resetLoading = true;
-    try {
-      const res = await api('/supervisor/reset', {
-        method: 'POST',
-        body: JSON.stringify({ peserta_id: resetTargetId })
-      });
+	async function handleChangePassword(e: SubmitEvent): Promise<void> {
+		e.preventDefault();
+		if (!currentPassword || newPassword.length < 8) {
+			toastState.error('Kata sandi baru minimal 8 karakter.');
+			return;
+		}
+		passwordSaving = true;
+		try {
+			await apiRequest('/me', {
+				method: 'PUT',
+				body: {
+					current_password: currentPassword,
+					new_password: newPassword
+				}
+			});
+			toastState.success('Kata sandi ruang diperbarui. Silakan masuk kembali.');
+			showPasswordModal = false;
+			authState.logout();
+			await goto('/supervisor/login', { replaceState: true });
+		} catch (err: unknown) {
+			toastState.error(getErrorMessage(err, 'Gagal mengganti kata sandi ruang.', 'password'));
+		} finally {
+			passwordSaving = false;
+		}
+	}
 
-      if (res.success) {
-        toast.success(`Sesi siswa "${resetTargetName}" berhasil direset!`);
-        showResetModal = false;
-        await refreshRoomStatus();
-      } else {
-        toast.error('Gagal mereset sesi: ' + (res.error || 'Terjadi kesalahan'));
-      }
-    } catch (e: any) {
-      toast.error('Gagal mereset sesi: ' + e.message);
-    } finally {
-      resetLoading = false;
-    }
-  }
+	async function handleLogout(): Promise<void> {
+		authState.logout();
+		await goto('/supervisor/login', { replaceState: true });
+	}
 
-  function logout() {
-    authStore.logout();
-    toast.info('Logout berhasil.');
-    window.location.href = '/supervisor/login';
-  }
+	onMount(() => {
+		if (!authState.isAuthenticated || authState.role !== 'supervisor') {
+			void goto('/supervisor/login', { replaceState: true });
+			return;
+		}
+		void fetchLiveRoom(true);
 
-  // Pengawas changes the room password (audit M4). The server bumps token_version, so the
-  // current session is revoked and the user must log in again.
-  let showPasswordModal = false;
-  let pwCurrent = '';
-  let pwNew = '';
-  let pwLoading = false;
+		pollTimer = setInterval(() => {
+			if (!document.hidden) {
+				void fetchLiveRoom(false);
+			}
+		}, 4000);
+	});
 
-  async function changePassword() {
-    if (!pwCurrent || pwNew.length < 8) {
-      toast.warning('Isi password lama dan password baru minimal 8 karakter.');
-      return;
-    }
-    pwLoading = true;
-    try {
-      await api('/me', {
-        method: 'PUT',
-        body: JSON.stringify({ current_password: pwCurrent, new_password: pwNew })
-      });
-      toast.success('Password berhasil diubah. Silakan login kembali.');
-      showPasswordModal = false;
-      setTimeout(() => {
-        authStore.logout();
-        goto('/supervisor/login');
-      }, 1200);
-    } catch (e: any) {
-      toast.error('Gagal mengganti password: ' + e.message);
-    } finally {
-      pwLoading = false;
-    }
-  }
-
-  function formatTime(timeStr: string | undefined): string {
-    if (!timeStr) return '—';
-    try {
-      const d = new Date(timeStr);
-      return d.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-    } catch {
-      return '—';
-    }
-  }
+	onDestroy(() => {
+		if (pollTimer) clearInterval(pollTimer);
+	});
 </script>
 
 <svelte:head>
-  <title>Dashboard Pengawas: {roomName} - Aether CBT</title>
-  <meta name="description" content="Dashboard pemantauan ruangan ujian pengawas Aether CBT" />
+	<title>Pengawas Ruang | Aether CBT</title>
 </svelte:head>
 
-<div class="min-h-dvh bg-slate-50 flex flex-col justify-between select-none">
-  <!-- Nav header -->
-  <header class="bg-white border-b border-slate-200 sticky top-0 z-20 px-4 sm:px-6 py-3.5 shadow-xs">
-    <div class="max-w-7xl mx-auto flex justify-between items-center">
-      <div class="flex items-center gap-3">
-        <span class="text-lg font-bold tracking-tight text-cobalt-600 font-display">AETHER CBT</span>
-        <span class="text-[10px] px-2.5 py-0.5 bg-cobalt-50 text-cobalt-700 border border-cobalt-200 rounded-full font-bold uppercase tracking-wider font-mono">Pengawas Ruang</span>
-      </div>
+<div class="flex min-h-dvh flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+	<!-- Single-line compact top bar -->
+	<header class="sticky top-0 z-30 border-b border-[var(--border-default)] bg-[var(--bg-surface)]">
+		<div class="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-5 sm:px-8">
+			<div class="flex min-w-0 items-center gap-3">
+				<BrandMark size="sm" />
+				<span class="t-sm truncate border-l border-[var(--border-default)] pl-3 text-[var(--text-muted)]">
+					{authState.user?.room_name ?? 'Ruang ujian'}
+				</span>
+			</div>
 
-      <div class="flex items-center gap-4 sm:gap-6 text-sm">
-        <div class="text-right">
-          <div class="font-bold text-slate-800">{roomName}</div>
-          <div class="text-xs text-slate-500 font-medium">@{supervisorName}</div>
-        </div>
-        <Button variant="ghost" size="sm" theme="light" on:click={() => (showPasswordModal = true)}>
-          Ganti Password
-        </Button>
-        <Button variant="ghost" size="sm" theme="light" class="text-ruby-600 hover:text-ruby-700 hover:bg-ruby-50" on:click={logout}>
-          Keluar
-        </Button>
-      </div>
-    </div>
-  </header>
+			<div class="flex items-center gap-2 sm:gap-3">
+				<ThemeToggle iconOnly />
+				<Button variant="secondary" size="sm" onclick={() => (showPasswordModal = true)}>
+					<Icon name="key" size={15} />
+					<span class="hidden sm:inline">Ganti sandi</span>
+				</Button>
+				<Button variant="ghost" size="sm" onclick={handleLogout}>
+					<Icon name="logout" size={15} />
+					<span class="hidden sm:inline">Keluar</span>
+				</Button>
+			</div>
+		</div>
+	</header>
 
-  <!-- Main Workspace -->
-  <main class="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 lg:p-8 flex flex-col gap-6 z-10">
-    <!-- Dead-lettered submissions (audit H1) -->
-    <SubmissionFailures />
+	<main class="mx-auto w-full max-w-7xl flex-1 px-5 py-6 sm:px-8">
+		<div class="mb-5">
+			<SubmissionFailuresBanner bind:this={failuresBanner} />
+		</div>
 
-    <!-- Header Summary -->
-    <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-      <div>
-        <h1 class="text-2xl font-bold text-slate-900 font-display">Pemantauan Ruangan Ujian</h1>
-        <p class="text-slate-500 text-sm mt-0.5">Status pengerjaan peserta ruang real-time. Data diperbarui otomatis setiap 3 detik.</p>
-      </div>
-      
-      <Button variant="secondary" size="sm" theme="light" class="flex items-center gap-2 font-medium" on:click={refreshRoomStatus}>
-        <svg class="h-4 w-4 text-slate-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-          <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 1121.21 8H18.2" />
-        </svg>
-        Segarkan Data
-      </Button>
-    </div>
+		{#if loading}
+			<Spinner label="Memuat status ruang ujian..." />
+		{:else if !hasLinkedSession}
+			<div class="rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-8 shadow-[var(--shadow-card)]">
+				<EmptyState
+					icon="calendar"
+					title="Ruang ini belum dimasukkan ke ujian hari ini"
+					description="Minta admin menautkan kelas atau ruang Anda pada gelombang ujian yang aktif, lalu muat ulang halaman ini."
+				>
+					{#snippet action()}
+						<Button variant="primary" onclick={() => void fetchLiveRoom(false)}>
+							<Icon name="refresh" size={16} />
+							<span>Muat ulang</span>
+						</Button>
+					{/snippet}
+				</EmptyState>
+			</div>
+		{:else}
+			<!-- Horizontal 1px-divided metric rail -->
+			<section
+				aria-label="Ringkasan peserta ruangan"
+				class="grid grid-cols-2 divide-y divide-[var(--border-default)] overflow-hidden rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)] shadow-[var(--shadow-card)] sm:grid-cols-4 sm:divide-x sm:divide-y-0"
+			>
+				<div class="px-5 py-4">
+					<p class="t-sm text-[var(--text-muted)]">Total peserta</p>
+					<p class="t-section tabular mt-1 text-[var(--text-primary)]">{counts.total}</p>
+				</div>
+				<div class="px-5 py-4">
+					<p class="t-sm text-[var(--text-muted)]">Sedang mengerjakan</p>
+					<p class="t-section tabular mt-1 text-[var(--accent)]">{counts.inProgress}</p>
+				</div>
+				<div class="px-5 py-4">
+					<p class="t-sm text-[var(--text-muted)]">Terkunci</p>
+					<p class="t-section tabular mt-1 text-[var(--status-danger)]">{counts.locked}</p>
+				</div>
+				<div class="px-5 py-4">
+					<p class="t-sm text-[var(--text-muted)]">Selesai mengumpulkan</p>
+					<p class="t-section tabular mt-1 text-[var(--status-success)]">{counts.submitted}</p>
+				</div>
+			</section>
 
-    <!-- Statistics Panel Grid (Compact metric cards with tabular-nums font-mono) -->
-    <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
-      <Card padding="sm" class="border-slate-200 bg-white flex items-center justify-between shadow-xs">
-        <div>
-          <span class="text-xs text-slate-500 font-bold uppercase tracking-wider font-mono">Total Siswa</span>
-          <div class="text-3xl font-extrabold text-slate-900 mt-1 font-mono tabular-nums tracking-tight">{totalCount}</div>
-        </div>
-        <div class="h-10 w-10 bg-slate-100 text-slate-600 rounded-xl flex items-center justify-center font-bold text-sm">∑</div>
-      </Card>
+			<div class="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-12">
+				<!-- Live monitoring table -->
+				<section class="overflow-hidden rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)] shadow-[var(--shadow-card)] lg:col-span-9">
+					<div class="flex flex-col gap-3 border-b border-[var(--border-default)] px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+						<div>
+							<h1 class="t-body font-semibold text-[var(--text-primary)]">Daftar peserta ruangan</h1>
+							<p class="t-sm tabular text-[var(--text-muted)]">Pembaruan terakhir pukul {lastUpdated}</p>
+						</div>
 
-      <Card padding="sm" class="border-slate-200 bg-white flex items-center justify-between shadow-xs">
-        <div>
-          <span class="text-xs text-cobalt-600 font-bold uppercase tracking-wider font-mono">Sedang Ujian</span>
-          <div class="text-3xl font-extrabold text-cobalt-600 mt-1 font-mono tabular-nums tracking-tight">{activeCount}</div>
-        </div>
-        <div class="h-10 w-10 bg-cobalt-50 text-cobalt-600 rounded-xl flex items-center justify-center font-bold text-sm">✎</div>
-      </Card>
+						<div class="flex flex-wrap items-center gap-2">
+							{#if activeSessions.length > 1}
+								<div class="w-56">
+									<Select
+										options={sessionOptions}
+										value={selectedSessionId}
+										onchange={handleSessionChange}
+										placeholder="Pilih gelombang"
+									/>
+								</div>
+							{/if}
+							<div class="relative min-w-[200px] flex-1 sm:w-56 sm:flex-initial">
+								<Icon name="search" size={15} class="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-[var(--text-muted)]" />
+								<input
+									type="search"
+									bind:value={searchQuery}
+									placeholder="Cari nama atau nomor..."
+									class="ui-transition t-sm h-9 w-full rounded-lg border border-[var(--border-default)] bg-[var(--bg-canvas)] pr-3 pl-9 text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)]"
+								/>
+							</div>
+							<Button variant="secondary" size="sm" onclick={() => void fetchLiveRoom(false)}>
+								<Icon name="refresh" size={15} />
+								<span>Segarkan</span>
+							</Button>
+						</div>
+					</div>
 
-      <Card padding="sm" class="border-slate-200 bg-white flex items-center justify-between shadow-xs">
-        <div>
-          <span class="text-xs text-emerald-600 font-bold uppercase tracking-wider font-mono">Selesai Ujian</span>
-          <div class="text-3xl font-extrabold text-emerald-600 mt-1 font-mono tabular-nums tracking-tight">{finishedCount}</div>
-        </div>
-        <div class="h-10 w-10 bg-emerald-50 text-emerald-600 rounded-xl flex items-center justify-center font-bold text-sm">✓</div>
-      </Card>
+					<div class="overflow-x-auto border-b border-[var(--border-default)] bg-[var(--bg-subtle)]/40 px-5 py-2.5">
+						<SegmentedControl
+							options={filterOptions}
+							bind:value={statusFilter}
+							ariaLabel="Filter status peserta"
+							compact
+						/>
+					</div>
 
-      <Card padding="sm" class="border-slate-200 bg-white flex items-center justify-between shadow-xs">
-        <div>
-          <span class="text-xs text-amber-600 font-bold uppercase tracking-wider font-mono">Belum Mulai</span>
-          <div class="text-3xl font-extrabold text-amber-600 mt-1 font-mono tabular-nums tracking-tight">{idleCount}</div>
-        </div>
-        <div class="h-10 w-10 bg-amber-50 text-amber-600 rounded-xl flex items-center justify-center font-bold text-sm">⏰</div>
-      </Card>
-    </div>
+					{#if students.length === 0}
+						<EmptyState
+							icon="users"
+							title="Belum ada peserta pada gelombang ini"
+							description="Pastikan peserta sudah dimasukkan ke kelas dan ruang yang tertaut dengan gelombang ujian."
+						/>
+					{:else if filteredStudents.length === 0}
+						<EmptyState
+							icon="search"
+							title="Tidak ada peserta yang cocok"
+							description="Ubah kata kunci pencarian atau pilih filter status lainnya."
+						/>
+					{:else}
+						<div class="overflow-x-auto">
+							<table class="w-full border-collapse text-left">
+								<thead>
+									<tr class="border-b border-[var(--border-default)] bg-[var(--bg-subtle)]/50 text-[var(--text-muted)]">
+										<th class="t-sm px-4 py-2.5 font-medium">Peserta</th>
+										<th class="t-sm px-3 py-2.5 font-medium">Kelas</th>
+										<th class="t-sm px-3 py-2.5 font-medium">Status</th>
+										<th class="t-sm px-3 py-2.5 font-medium">Progres</th>
+										<th class="t-sm px-3 py-2.5 font-medium">Pindah tab</th>
+										<th class="t-sm px-3 py-2.5 font-medium">Skor</th>
+										<th class="t-sm px-4 py-2.5 text-right font-medium">Tindakan</th>
+									</tr>
+								</thead>
+								<tbody class="divide-y divide-[var(--border-default)]">
+									{#each filteredStudents as s (s.id)}
+										<tr class="ui-transition hover:bg-[var(--bg-subtle)]/45">
+											<td class="px-4 py-2.5">
+												<div class="t-dense font-medium text-[var(--text-primary)]">{s.nama_peserta}</div>
+												<div class="t-dense tabular text-[var(--text-muted)]">{s.no_id}</div>
+											</td>
+											<td class="t-dense px-3 py-2.5 text-[var(--text-secondary)]">{s.nama_kelas}</td>
+											<td class="px-3 py-2.5">
+												<StatusBadge tone={statusTone(s.status)}>{statusLabel(s.status)}</StatusBadge>
+											</td>
+											<td class="t-dense tabular px-3 py-2.5 text-[var(--text-secondary)]">
+												{#if s.total_questions > 0}
+													{s.answered_count}/{s.total_questions}
+												{:else}
+													-
+												{/if}
+											</td>
+											<td class="t-dense tabular px-3 py-2.5 {s.tab_switches > 0 ? 'font-semibold text-[var(--status-danger)]' : 'text-[var(--text-muted)]'}">
+												{s.tab_switches}
+											</td>
+											<td class="t-dense tabular px-3 py-2.5 text-[var(--text-primary)]">
+												{#if s.skor !== null && s.skor !== undefined}
+													{s.skor.toFixed(1)}{#if s.skor_maks} / {s.skor_maks.toFixed(0)}{/if}
+												{:else}
+													-
+												{/if}
+											</td>
+											<td class="px-4 py-2.5 text-right">
+												<div class="inline-flex flex-wrap items-center justify-end gap-1.5">
+													{#if s.locked}
+														<Button
+															variant="warning"
+															size="sm"
+															onclick={() => (confirmAction = { type: 'unlock', student: s })}
+														>
+															<Icon name="unlock" size={14} />
+															<span>Buka kunci</span>
+														</Button>
+													{/if}
+													{#if s.is_logged_in && s.status !== 'submitted'}
+														<Button
+															variant="secondary"
+															size="sm"
+															onclick={() => openForceSubmit(s)}
+														>
+															Kirim paksa
+														</Button>
+														<Button
+															variant="ghost"
+															size="sm"
+															onclick={() => (confirmAction = { type: 'reset', student: s })}
+														>
+															Reset
+														</Button>
+													{/if}
+												</div>
+											</td>
+										</tr>
+									{/each}
+								</tbody>
+							</table>
+						</div>
+					{/if}
+				</section>
 
-    <!-- Core Layout Grid: High-Density Monitoring Table vs Token Card -->
-    <div class="grid grid-cols-1 lg:grid-cols-4 gap-6 items-start">
-      <!-- High-Density Monitoring Cockpit Table (3/4 Grid) -->
-      <div class="lg:col-span-3 flex flex-col gap-3">
-        <div class="flex items-center justify-between">
-          <h2 class="text-xs font-bold uppercase tracking-widest text-slate-500 font-mono">Daftar Peserta Ruangan ({students.length})</h2>
-          <span class="text-[11px] text-slate-500 font-mono">Kerapatan: Tinggi (Cockpit Mode)</span>
-        </div>
-        
-        {#if loading}
-          <div class="bg-white border border-slate-200 rounded-2xl p-16 flex flex-col items-center justify-center gap-3">
-            <svg class="animate-spin h-8 w-8 text-cobalt-600" fill="none" viewBox="0 0 24 24">
-              <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-              <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
-            </svg>
-            <p class="text-sm font-semibold text-slate-500">Menghubungkan ke monitor proktor...</p>
-          </div>
-        {:else}
-          <!-- Instant Search Toolbar for Cockpit Monitor -->
-          <div class="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-white p-3 rounded-2xl border border-slate-200/80 shadow-xs">
-            <div class="relative flex-1 max-w-sm">
-              <Input 
-                type="search"
-                placeholder="Cari peserta, NIS/ID, kelas, mapel..." 
-                bind:value={searchQuery}
-                theme="light"
-              >
-                <svg slot="iconLeft" class="h-4 w-4 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                  <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-                </svg>
-                <svelte:fragment slot="iconRight">
-                  {#if searchQuery}
-                    <button 
-                      type="button" 
-                      class="text-slate-400 hover:text-slate-600 p-1 rounded-full hover:bg-slate-100 transition-colors"
-                      on:click={() => searchQuery = ''}
-                      title="Bersihkan filter"
-                      aria-label="Bersihkan filter"
-                    >
-                      <svg class="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                        <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
-                      </svg>
-                    </button>
-                  {/if}
-                </svelte:fragment>
-              </Input>
-            </div>
+				<!-- Room Token & QR sidebar -->
+				<aside class="rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-5 shadow-[var(--shadow-card)] lg:col-span-3">
+					<h2 class="t-body font-semibold text-[var(--text-primary)]">Token ujian</h2>
+					{#if activeSession}
+						<p class="t-sm mt-1 font-medium text-[var(--text-secondary)]">
+							{activeSession.exam_nama || activeSession.nama}
+						</p>
+						<p class="t-sm tabular mt-0.5 text-[var(--text-muted)]">
+							{formatDateTime(activeSession.waktu_mulai)} – {formatTime(activeSession.waktu_selesai)}
+						</p>
+					{/if}
 
-            <div class="flex items-center gap-3 text-xs font-mono text-slate-500 px-2">
-              {#if searchQuery}
-                <span>Ditemukan: <strong class="text-slate-900 tabular-nums">{filteredStudents.length}</strong> dari <span class="tabular-nums">{students.length}</span> peserta</span>
-              {:else}
-                <span>Total: <strong class="text-slate-900 tabular-nums">{students.length}</strong> peserta ruangan</span>
-              {/if}
-              <span class="text-slate-300">|</span>
-              <span class="text-[11px] text-slate-400">Auto-refresh 3s</span>
-            </div>
-          </div>
+					<div class="mt-4 border-t border-[var(--border-default)] pt-4">
+						<p class="t-sm text-[var(--text-muted)]">Token ujian berlaku</p>
+						<p class="tabular mt-1.5 font-display text-3xl font-extrabold tracking-[0.22em] text-[var(--accent)]">
+							{activeSession?.token || '-'}
+						</p>
+					</div>
 
-          <Table theme="light" compact={true}>
-            <thead>
-              <tr class="font-display">
-                <th class="py-2 px-3">No. ID</th>
-                <th class="py-2 px-3">Nama Peserta</th>
-                <th class="py-2 px-3">Kelas</th>
-                <th class="py-2 px-3">Status / Progres</th>
-                <th class="py-2 px-3">Mapel Aktif</th>
-                <th class="py-2 px-3">Mulai</th>
-                <th class="py-2 px-3">Skor</th>
-                <th class="py-2 px-3 text-center">Aksi</th>
-              </tr>
-            </thead>
-            <tbody>
-              {#each filteredStudents as s}
-                {@const isSubmitted = s.hasil_status === 'submitted' || s.status === 'submitted'}
-                {@const isLocked = !!(s.locked || s.status === 'locked')}
-                {@const isWorking = s.is_logged_in}
-                
-                <tr class="hover:bg-slate-50/70 transition-colors">
-                  <td class="py-2 px-3 font-mono font-bold text-slate-700 tabular-nums text-xs whitespace-nowrap">{s.no_id}</td>
-                  <td class="py-2 px-3 font-semibold text-slate-900 text-sm">
-                    <div class="flex items-center gap-2">
-                      <span class="truncate max-w-[180px]">{s.nama_peserta}</span>
-                      {#if s.tab_switches > 0}
-                        <Badge variant="ruby" theme="light" class="font-bold tabular-nums text-[10px] px-1.5 py-0" title="Siswa keluar dari layar ujian">
-                          ⚠️ {s.tab_switches}x Tab
-                        </Badge>
-                      {/if}
-                    </div>
-                  </td>
-                  <td class="py-2 px-3 text-slate-600 font-medium text-xs whitespace-nowrap">{s.nama_kelas}</td>
-                  <td class="py-2 px-3">
-                    <div class="flex flex-col gap-1">
-                      <div class="flex items-center gap-1.5">
-                        {#if isLocked}
-                          <Badge variant="ruby" theme="light" class="font-extrabold text-[11px]">
-                            TERKUNCI
-                          </Badge>
-                        {:else if isSubmitted}
-                          <Badge variant="emerald" theme="light" class="font-semibold text-[11px]">Selesai</Badge>
-                        {:else if isWorking}
-                          <Badge variant="cobalt" theme="light" class="font-semibold text-[11px]">Mengerjakan</Badge>
-                        {:else}
-                          <Badge variant="slate" theme="light" class="font-semibold text-[11px]">Idle</Badge>
-                        {/if}
-                      </div>
+					{#if activeSession?.token}
+						<div class="mt-4 flex justify-center rounded-lg border border-[var(--border-default)] bg-white p-3">
+							<img
+								src={studentLoginQrUrl(activeSession.token)}
+								alt="Kode QR token ujian"
+								class="h-44 w-44 object-contain"
+							/>
+						</div>
 
-                      {#if isWorking && s.total_questions > 0}
-                        {@const percent = Math.round((s.answered_count / s.total_questions) * 100)}
-                        <div class="w-28 flex items-center gap-1.5 mt-0.5">
-                          <div class="flex-1 bg-slate-100 h-1.5 rounded-full overflow-hidden border border-slate-200/50">
-                            <div class="bg-cobalt-600 h-full rounded-full transition-all duration-150" style="width: {percent}%"></div>
-                          </div>
-                          <span class="text-[10px] font-bold font-mono text-slate-500 tabular-nums whitespace-nowrap">{s.answered_count}/{s.total_questions}</span>
-                        </div>
-                      {/if}
-                    </div>
-                  </td>
-                  <td class="py-2 px-3 font-medium text-slate-700 text-xs whitespace-nowrap">{s.nama_mapel || '—'}</td>
-                  <td class="py-2 px-3 font-mono text-slate-600 text-xs tabular-nums whitespace-nowrap">{formatTime(s.login_time)}</td>
-                  <td class="py-2 px-3 whitespace-nowrap">
-                    {#if isSubmitted && s.skor !== undefined}
-                      <span class="font-bold font-mono text-slate-900 tabular-nums text-sm">{s.skor}</span>
-                      <span class="text-xs font-mono text-slate-500 tabular-nums"> / {s.skor_maks}</span>
-                      {#if s.score_source === 'client'}
-                        <span class="ml-1 inline-block rounded-sm bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800" title="Skor berasal dari laporan peserta, tidak dinilai ulang server">Skor dilaporkan klien</span>
-                      {:else if s.score_source === 'unmatched'}
-                        <span class="ml-1 inline-block rounded-sm bg-red-100 px-1.5 py-0.5 text-[10px] font-semibold text-red-700" title="Kunci jawaban paket tidak cocok dengan laporan iSpring; periksa/unggah ulang paket">Kunci tidak cocok</span>
-                      {:else if s.score_source === 'mixed'}
-                        <span class="ml-1 inline-block rounded-sm bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700" title="Sebagian soal tidak dapat dinilai server">Sebagian dilaporkan klien</span>
-                      {/if}
-                    {:else}
-                      <span class="text-slate-400 font-mono text-xs tabular-nums">—</span>
-                    {/if}
-                  </td>
-                  <td class="py-2 px-3 text-center whitespace-nowrap">
-                    {#if isWorking}
-                      <div class="flex items-center justify-center gap-1.5">
-                        {#if isLocked}
-                          <Button 
-                            variant="warning" 
-                            size="sm" 
-                            theme="light" 
-                            class="px-2.5 py-1 text-xs font-semibold" 
-                            disabled={unlockingId === s.id}
-                            loading={unlockingId === s.id}
-                            on:click={() => unlockStudent(s.id, s.session_id, s.nama_peserta)}
-                          >
-                            Buka Kunci
-                          </Button>
-                        {/if}
-                        <Button 
-                          variant="danger" 
-                          size="sm" 
-                          theme="light" 
-                          class="px-2.5 py-1 text-xs font-semibold" 
-                          on:click={() => promptResetStudent(s.id, s.nama_peserta)}
-                        >
-                          Reset Sesi
-                        </Button>
-                      </div>
-                    {:else}
-                      <span class="text-slate-400 font-mono text-xs tabular-nums">—</span>
-                    {/if}
-                  </td>
-                </tr>
-              {:else}
-                <tr>
-                  <td colspan="8" class="py-8">
-                    {#if searchQuery}
-                      <EmptyState
-                        title="Peserta Tidak Ditemukan"
-                        description={`Tidak ditemukan peserta ujian di ruangan ini yang cocok dengan pencarian "${searchQuery}".`}
-                        icon="search"
-                        actionText="Bersihkan Filter"
-                        actionVariant="secondary"
-                        on:action={() => searchQuery = ''}
-                      />
-                    {:else}
-                      <EmptyState
-                        title="Belum Ada Siswa di Ruangan Ini"
-                        description={`Belum ada data peserta yang dialokasikan ke "${roomName}". Pastikan siswa telah terdaftar dengan ID Ruang ini di panel admin.`}
-                        icon="users"
-                        actionText=""
-                      />
-                    {/if}
-                  </td>
-                </tr>
-              {/each}
-            </tbody>
-          </Table>
-        {/if}
-      </div>
-
-      <!-- Token and QR Code sidebar card (1/4 Grid) -->
-      <div class="lg:col-span-1 flex flex-col gap-3 sticky top-24">
-        <h2 class="text-xs font-bold uppercase tracking-widest text-slate-500 font-mono">Token Ruangan</h2>
-
-        <Card padding="md" class="border-slate-200 bg-white text-center shadow-xs relative overflow-hidden">
-          <div class="text-[10px] text-slate-500 font-bold uppercase tracking-wider mb-2 font-mono">Token Ujian Aktif</div>
-          <div class="text-3xl font-extrabold text-cobalt-600 font-mono tracking-widest mb-4 bg-cobalt-50/70 py-3 rounded-xl border border-cobalt-200/80 tabular-nums select-all">
-            {activeToken || '—'}
-          </div>
-
-          <div class="text-[10px] text-slate-500 font-bold uppercase tracking-wider mb-2 font-mono">QR Code Verifikasi</div>
-          
-          {#if activeToken}
-            <div class="bg-white p-3 border border-slate-200 rounded-2xl inline-block mx-auto mb-4 shadow-xs">
-              <img src={studentLoginQrUrl(activeToken)} alt="QR Token" class="h-44 w-44 mx-auto object-contain" />
-            </div>
-          {/if}
-
-          <p class="text-xs text-slate-500 leading-relaxed px-2 mb-4">
-            Siswa dapat memindai QR Code di atas dengan perangkat mereka untuk melakukan verifikasi login secara instan.
-          </p>
-
-          <!-- Projector Presentation Button -->
-          <Button 
-            variant="primary" 
-            size="md" 
-            theme="light" 
-            class="w-full flex items-center justify-center gap-2 font-semibold shadow-xs" 
-            on:click={() => showProjectorModal = true}
-          >
-            <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M7 4v16M17 4v16M3 8h4m10 0h4M3 12h18M3 16h4m10 0h4M4 20h16a1 1 0 001-1V5a1 1 0 00-1-1H4a1 1 0 00-1 1v14a1 1 0 001 1z" />
-            </svg>
-            Tampilkan di Proyektor
-          </Button>
-        </Card>
-      </div>
-    </div>
-  </main>
-
-  <!-- Footer -->
-  <footer class="bg-white border-t border-slate-200 py-4 px-6 text-center text-xs text-slate-500 font-mono">
-    Aether CBT • Sistem Monitoring Ruangan Ujian Cerdas & Terintegrasi
-  </footer>
+						<div class="mt-4 flex flex-col gap-2">
+							<Button variant="primary" fullWidth onclick={() => (showProjector = true)}>
+								<Icon name="maximize" size={16} />
+								<span>Mode proyektor</span>
+							</Button>
+							<Button variant="secondary" fullWidth onclick={handleCopyToken}>
+								<Icon name="copy" size={16} />
+								<span>Salin token ujian</span>
+							</Button>
+						</div>
+					{/if}
+				</aside>
+			</div>
+		{/if}
+	</main>
 </div>
 
-<!-- Two-Step Confirmation Modal for Student Reset -->
-<ConfirmModal
-  bind:isOpen={showResetModal}
-  title="Konfirmasi Reset Sesi Ujian"
-  message={`Apakah Anda yakin ingin mereset sesi siswa "${resetTargetName}"? Tindakan ini akan mengeluarkan siswa dari ujian yang sedang berlangsung dan mengharuskan siswa login kembali.`}
-  confirmLabel="Reset Sesi Siswa"
-  cancelLabel="Batal"
-  variant="danger"
-  loading={resetLoading}
-  theme="light"
-  on:confirm={handleConfirmReset}
-  on:cancel={() => { showResetModal = false; }}
-/>
-
 <!-- Projector Presentation Modal -->
-<Modal 
-  bind:show={showProjectorModal} 
-  size="xl" 
-  theme="dark" 
-  title="Tampilan Proyektor Ruang Ujian"
->
-  <div class="py-6 px-4 text-center flex flex-col items-center justify-center bg-slate-950 text-white rounded-xl">
-    <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-cobalt-950/80 border border-cobalt-800/60 text-cobalt-300 text-xs font-mono font-bold uppercase tracking-widest mb-4">
-      <span class="h-2 w-2 rounded-full bg-cobalt-400"></span>
-      Token Masuk Ujian Aktif
-    </div>
-
-    <div class="text-6xl sm:text-7xl font-black font-mono tracking-widest text-white my-4 tabular-nums select-all px-8 py-4 bg-slate-900 border-2 border-slate-700 rounded-2xl shadow-inner">
-      {activeToken || '—'}
-    </div>
-
-    {#if activeToken}
-      <div class="bg-white p-6 rounded-2xl inline-block shadow-2xl mx-auto my-6 border-4 border-slate-800">
-        <img 
-          src={studentLoginQrUrl(activeToken)} 
-          alt="QR Token Proyektor" 
-          class="h-80 w-80 object-contain mx-auto" 
-        />
-      </div>
-    {/if}
-
-    <div class="max-w-md mx-auto space-y-2">
-      <p class="text-base font-medium text-slate-200">
-        Arahkan kamera perangkat siswa ke QR Code di atas untuk login langsung, atau masukkan token secara manual.
-      </p>
-      <p class="text-xs text-slate-400 font-mono">
-        Ruangan: <span class="text-slate-200 font-bold">{roomName}</span> • Diperbarui otomatis
-      </p>
-    </div>
-  </div>
-
-  <div slot="footer" class="w-full flex items-center justify-between">
-    <span class="text-xs text-slate-400 font-mono">Tekan tombol Esc untuk menutup tampilan proyektor</span>
-    <Button 
-      variant="secondary" 
-      size="sm" 
-      theme="dark" 
-      on:click={() => showProjectorModal = false}
-    >
-      Tutup
-    </Button>
-  </div>
+<Modal bind:open={showProjector} title={activeSession?.exam_nama || 'Token ujian'} size="lg">
+	<div class="flex flex-col items-center py-6 text-center">
+		<p class="t-body text-[var(--text-secondary)]">
+			Pindai kode QR di bawah atau masukkan token ujian berikut pada halaman masuk peserta
+		</p>
+		<p class="tabular mt-4 font-display text-5xl font-extrabold tracking-[0.12em] text-[var(--accent)] sm:text-6xl">
+			{activeSession?.token ?? '-'}
+		</p>
+		{#if activeSession?.token}
+			<div class="mt-8 rounded-2xl border border-[var(--border-default)] bg-white p-5">
+				<img
+					src={studentLoginQrUrl(activeSession.token)}
+					alt="Kode QR proyektor"
+					class="h-64 w-64 object-contain"
+				/>
+			</div>
+		{/if}
+	</div>
 </Modal>
 
-<!-- Ganti password ruang (audit M4) -->
-<Modal bind:show={showPasswordModal} size="md" theme="light" title="Ganti Password Pengawas">
-  <form class="space-y-4" on:submit|preventDefault={changePassword}>
-    <Input id="pw-current" label="Password Lama" type="password" bind:value={pwCurrent} autocomplete="current-password" theme="light" required />
-    <PasswordGenerator id="pw-new" label="Password Baru (min. 8 karakter)" length={12} bind:value={pwNew} />
-  </form>
-  <div slot="footer" class="w-full flex justify-end gap-2">
-    <Button variant="secondary" size="sm" theme="light" on:click={() => (showPasswordModal = false)}>Batal</Button>
-    <Button variant="primary" size="sm" theme="light" loading={pwLoading} disabled={pwLoading} on:click={changePassword}>Simpan</Button>
-  </div>
+<!-- Change Room Password Modal -->
+<Modal bind:open={showPasswordModal} title="Ganti kata sandi ruang" size="sm">
+	<form id="sup-pw-form" onsubmit={handleChangePassword} class="flex flex-col gap-4">
+		<PasswordField
+			label="Kata sandi saat ini"
+			bind:value={currentPassword}
+			placeholder="Masukkan kata sandi saat ini"
+			allowGenerate={false}
+			required
+		/>
+		<PasswordField
+			label="Kata sandi baru"
+			bind:value={newPassword}
+			placeholder="Minimal 8 karakter"
+			minlength={8}
+			required
+		/>
+	</form>
+	{#snippet footer()}
+		<Button variant="secondary" onclick={() => (showPasswordModal = false)}>Batal</Button>
+		<Button type="submit" form="sup-pw-form" variant="primary" loading={passwordSaving}>Simpan kata sandi</Button>
+	{/snippet}
 </Modal>
+
+<!-- Force Submit Modal -->
+<Modal open={forceSubmitTarget !== null} onclose={() => (forceSubmitTarget = null)} title="Kirim paksa sesi peserta" size="sm">
+	{#if forceSubmitTarget}
+		<div class="flex flex-col gap-4">
+			<p class="t-body text-[var(--text-secondary)]">
+				Pilih tindakan untuk <strong class="text-[var(--text-primary)]">{forceSubmitTarget.nama_peserta}</strong> ({forceSubmitTarget.no_id}):
+			</p>
+			<div class="flex flex-col gap-2.5">
+				<label class="flex cursor-pointer items-start gap-3 rounded-xl border p-3.5 {forceSubmitMode === 'trigger' ? 'border-[var(--accent)] bg-[var(--accent-soft)]/40' : 'border-[var(--border-default)]'}">
+					<input type="radio" name="force_mode" value="trigger" bind:group={forceSubmitMode} class="mt-1" />
+					<div>
+						<div class="t-sm font-semibold text-[var(--text-primary)]">Kirim dari perangkat peserta yang masih terbuka</div>
+						<p class="t-sm mt-0.5 text-[var(--text-secondary)]">
+							Perangkat peserta akan otomatis mengumpulkan jawaban iSpring dalam beberapa detik selama layar ujian masih terbuka.
+						</p>
+					</div>
+				</label>
+				<label class="flex cursor-pointer items-start gap-3 rounded-xl border p-3.5 {forceSubmitMode === 'close' ? 'border-[var(--status-danger)] bg-[var(--status-danger-soft)]/50' : 'border-[var(--border-default)]'}">
+					<input type="radio" name="force_mode" value="close" bind:group={forceSubmitMode} class="mt-1" />
+					<div>
+						<div class="t-sm font-semibold text-[var(--text-primary)]">Tutup sesi (perangkat mati atau hang)</div>
+						<p class="t-sm mt-0.5 text-[var(--text-secondary)]">
+							Menutup sesi aktif di server. Jawaban yang belum sempat dikirim dari komputer yang mati tidak dapat diambil server.
+						</p>
+					</div>
+				</label>
+			</div>
+		</div>
+	{/if}
+	{#snippet footer()}
+		<Button variant="secondary" onclick={() => (forceSubmitTarget = null)} disabled={actionLoading}>Batal</Button>
+		<Button
+			variant={forceSubmitMode === 'close' ? 'danger' : 'warning'}
+			loading={actionLoading}
+			onclick={executeForceSubmit}
+		>
+			{forceSubmitMode === 'trigger' ? 'Kirim perintah' : 'Tutup sesi sekarang'}
+		</Button>
+	{/snippet}
+</Modal>
+
+<!-- Unlock / Reset Confirmation -->
+<ConfirmDialog
+	open={confirmAction !== null}
+	title={confirmAction?.type === 'unlock' ? 'Buka kunci sesi peserta?' : 'Pindahkan ke perangkat lain?'}
+	message={confirmAction?.type === 'unlock'
+		? `Peserta ${confirmAction.student.nama_peserta} akan diizinkan melanjutkan ujian kembali.`
+		: `Sesi perangkat lain milik ${confirmAction?.student.nama_peserta ?? ''} akan dihapus agar peserta dapat masuk ulang dari perangkat baru.`}
+	confirmLabel={confirmAction?.type === 'unlock' ? 'Buka kunci' : 'Hapus sesi perangkat'}
+	variant={confirmAction?.type === 'unlock' ? 'warning' : 'danger'}
+	loading={actionLoading}
+	onconfirm={executeConfirmAction}
+	oncancel={() => (confirmAction = null)}
+/>

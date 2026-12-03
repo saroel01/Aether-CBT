@@ -1,10 +1,52 @@
 package submission
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
 )
+
+// renameDurable renames src to dst, retrying briefly on transient Windows sharing/access
+// violations caused by antivirus (Windows Defender) or search indexers briefly holding a
+// handle on newly written queue files. On POSIX, os.Rename succeeds atomically on the first
+// attempt and non-transient errors (such as fs.ErrNotExist) return immediately.
+func renameDurable(src, dst string) error {
+	var err error
+	backoff := 10 * time.Millisecond
+	const maxAttempts = 5
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		err = os.Rename(src, dst)
+		if err == nil {
+			return nil
+		}
+		if errors.Is(err, fs.ErrNotExist) || !isTransientRenameError(err) {
+			return err
+		}
+		if attempt < maxAttempts-1 {
+			time.Sleep(backoff)
+			backoff *= 2
+		}
+	}
+	return err
+}
+
+func isTransientRenameError(err error) bool {
+	if runtime.GOOS != "windows" {
+		return false
+	}
+	if errors.Is(err, fs.ErrPermission) {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "access is denied") ||
+		strings.Contains(msg, "being used by another process") ||
+		strings.Contains(msg, "sharing violation")
+}
 
 // writeDurable writes data to path, calls Sync to flush the file's bytes to stable
 // storage (so it survives a power loss), then closes. It opens with O_CREATE|O_TRUNC

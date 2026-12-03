@@ -40,10 +40,20 @@ func main() {
 
 	tenantID := 1
 
-	// Sample Classes
-	classes := []string{"XII IPA 1", "XII IPA 2", "XII IPS 1"}
+	// Sample Classes (with tingkat populated so curriculum & UI never show "Belum diatur")
+	classes := []struct {
+		nama    string
+		tingkat string
+	}{
+		{"XII IPA 1", "XII"},
+		{"XII IPA 2", "XII"},
+		{"XII IPS 1", "XII"},
+	}
 	for _, c := range classes {
-		_, _ = db.DB.Exec(`INSERT OR IGNORE INTO kelas (tenant_id, nama_kelas) VALUES (?, ?)`, tenantID, c)
+		_, _ = db.DB.Exec(
+			`INSERT OR IGNORE INTO kelas (tenant_id, nama_kelas, tingkat) VALUES (?, ?, ?)`,
+			tenantID, c.nama, c.tingkat,
+		)
 	}
 
 	// Sample Subjects
@@ -116,9 +126,8 @@ func main() {
 		}
 	}
 
-	// Ensure settings token exists. A random per-tenant token is generated so the seed is
-	// not a known constant (review H22, Task 18). The generated token is printed below.
-	token, _ := utils.GenerateSecureToken(16)
+	// Ensure settings token exists using a crisp 6-char human-readable exam token (no O/0/I/1).
+	token, _ := utils.GenerateExamToken(6, "mixed")
 	_, _ = db.DB.Exec(`
 		INSERT OR IGNORE INTO settings (tenant_id, exam_title, token, is_exam_active)
 		VALUES (1, 'Ujian Akhir Semester 2025/2026', ?, TRUE)

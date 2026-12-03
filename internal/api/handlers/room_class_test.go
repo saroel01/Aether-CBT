@@ -160,3 +160,40 @@ func TestDeleteClass_ValidationAndNotFound(t *testing.T) {
 		t.Errorf("repeat delete 20: got %d, want 404", resp.StatusCode)
 	}
 }
+
+func TestMasterDataUpdateEndpointsAndGetUsers(t *testing.T) {
+	app, _, database, cleanup := newAdminTestApp(t, "admin")
+	defer cleanup()
+	app.Put("/api/students/:id", UpdateStudent)
+	app.Put("/api/classes/:id", UpdateClass)
+	app.Put("/api/rooms/:id", UpdateRoom)
+	app.Put("/api/mapel/:id", UpdateMapel)
+	app.Get("/api/users", GetUsers)
+
+	testutil.SeedTenant(t, database, 1, "default", "Default School")
+	testutil.SeedKelas(t, database, 1, 1, "XII IPA 1")
+	testutil.SeedRuang(t, database, 1, 1, "Ruang A", "ruang_a")
+	testutil.SeedPeserta(t, database, 1, 1, 1, 1, "2026001", "Ahmad")
+	testutil.SeedMapel(t, database, 1, 1, "Matematika", "MTK")
+	hash, _ := utils.HashPassword("adminpass123")
+	_, _ = database.Exec(`INSERT INTO users (tenant_id, username, password_hash, role, full_name, is_active) VALUES (1, 'admin1', ?, 'admin', 'Admin Satu', TRUE)`, hash)
+
+	if resp := doJSON(t, app, "PUT", "/api/classes/1", bytes.NewBufferString(`{"nama_kelas":"XII IPA 1A","tingkat":"XII"}`)); resp.StatusCode != http.StatusOK {
+		t.Fatalf("UpdateClass status = %d, want 200", resp.StatusCode)
+	}
+	if resp := doJSON(t, app, "PUT", "/api/mapel/1", bytes.NewBufferString(`{"nama_mapel":"Matematika Wajib","kode_mapel":"MTKW"}`)); resp.StatusCode != http.StatusOK {
+		t.Fatalf("UpdateMapel status = %d, want 200", resp.StatusCode)
+	}
+	if resp := doJSON(t, app, "PUT", "/api/rooms/1", bytes.NewBufferString(`{"nama_ruang":"Lab A","username":"lab_a","password":"short"}`)); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("UpdateRoom short password status = %d, want 400", resp.StatusCode)
+	}
+	if resp := doJSON(t, app, "PUT", "/api/rooms/1", bytes.NewBufferString(`{"nama_ruang":"Lab A","username":"lab_a","password":"newroompass"}`)); resp.StatusCode != http.StatusOK {
+		t.Fatalf("UpdateRoom valid status = %d, want 200", resp.StatusCode)
+	}
+	if resp := doJSON(t, app, "PUT", "/api/students/1", bytes.NewBufferString(`{"no_id":"2026001","nama_peserta":"Ahmad Fauzi","kelas_id":1,"ruang_id":1,"jenis_kelamin":"L"}`)); resp.StatusCode != http.StatusOK {
+		t.Fatalf("UpdateStudent status = %d, want 200", resp.StatusCode)
+	}
+	if resp := doJSON(t, app, "GET", "/api/users", nil); resp.StatusCode != http.StatusOK {
+		t.Fatalf("GetUsers status = %d, want 200 (7-col scan bug fix)", resp.StatusCode)
+	}
+}

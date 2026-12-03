@@ -30,6 +30,49 @@ func GenerateSecureToken(byteLength int) (string, error) {
 	return hex.EncodeToString(bytes), nil
 }
 
+// ExamTokenMode controls the character set for human-typed exam entry tokens.
+// Ambiguous characters (O, 0, I, 1) are intentionally excluded so teachers and students
+// never misread tokens written on whiteboards or classroom projectors.
+const (
+	ExamTokenLetters = "ABCDEFGHJKLMNPQRSTUVWXYZ"
+	ExamTokenDigits  = "23456789"
+	ExamTokenMixed   = ExamTokenLetters + ExamTokenDigits
+)
+
+// GenerateExamToken returns a cryptographically random, human-readable exam token
+// of 6 or 7 characters (default 6). Mode may be "mixed", "letters", or "digits".
+func GenerateExamToken(length int, mode string) (string, error) {
+	if length < 6 || length > 7 {
+		length = 6
+	}
+	charset := ExamTokenMixed
+	switch mode {
+	case "letters":
+		charset = ExamTokenLetters
+	case "digits":
+		charset = ExamTokenDigits
+	}
+	max := len(charset)
+	limit := 256 - (256 % max)
+
+	out := make([]byte, 0, length)
+	buf := make([]byte, 16)
+	for len(out) < length {
+		if _, err := rand.Read(buf); err != nil {
+			return "", err
+		}
+		for _, b := range buf {
+			if int(b) < limit {
+				out = append(out, charset[int(b)%max])
+				if len(out) == length {
+					break
+				}
+			}
+		}
+	}
+	return string(out), nil
+}
+
 // GetJWTSecret returns the current JWT secret (for middleware that can't import config)
 func GetJWTSecret() string {
 	if len(jwtSecret) == 0 {

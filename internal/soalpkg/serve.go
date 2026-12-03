@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 )
 
 // ErrPathTraversal is returned when a requested content path resolves outside the package
@@ -22,6 +23,42 @@ func ResolvePath(packageDir, relPath string) (string, error) {
 	return target, nil
 }
 
+// resolveCaseInsensitive walks relPath segment-by-segment inside packageDir using
+// case-insensitive matching so Windows-authored iSpring packages with inconsistent asset
+// casing continue to serve cleanly on case-sensitive Linux filesystems.
+func resolveCaseInsensitive(packageDir, relPath string) (string, bool) {
+	cleanRel := filepath.Clean(relPath)
+	if cleanRel == "." || cleanRel == "" {
+		return "", false
+	}
+	parts := strings.Split(filepath.ToSlash(cleanRel), "/")
+	cur := filepath.Clean(packageDir)
+	for _, seg := range parts {
+		if seg == "" || seg == "." || seg == ".." {
+			return "", false
+		}
+		entries, err := os.ReadDir(cur)
+		if err != nil {
+			return "", false
+		}
+		matched := ""
+		for _, e := range entries {
+			if strings.EqualFold(e.Name(), seg) {
+				matched = e.Name()
+				break
+			}
+		}
+		if matched == "" {
+			return "", false
+		}
+		cur = filepath.Join(cur, matched)
+		if !isWithin(packageDir, cur) {
+			return "", false
+		}
+	}
+	return cur, true
+}
+
 // ServeContent streams the resolved file to w without loading it fully into memory
 // (Requirement 8.6, 13.3). A missing file surfaces as an os.PathError for the caller to
 // map to HTTP 404.
@@ -32,6 +69,15 @@ func ServeContent(w io.Writer, packageDir, relPath string) error {
 	}
 	f, err := os.Open(target)
 	if err != nil {
+		if os.IsNotExist(err) {
+			if alt, ok := resolveCaseInsensitive(packageDir, relPath); ok {
+				if altFile, altErr := os.Open(alt); altErr == nil {
+					defer altFile.Close()
+					_, copyErr := io.Copy(w, altFile)
+					return copyErr
+				}
+			}
+		}
 		return err
 	}
 	defer f.Close()

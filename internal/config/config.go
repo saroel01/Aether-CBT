@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -55,8 +56,12 @@ func ValidateJWTSecret(secret, env string) error {
 }
 
 type Config struct {
+	Host               string
 	Port               string
+	DataDir            string
 	DatabaseURL        string
+	QueueDir           string
+	SoalDir            string
 	Environment        string
 	JWTSecret          string
 	CORSAllowedOrigins string
@@ -79,6 +84,11 @@ type Config struct {
 	// Content session cookie security (Requirement 8 / AD-2).
 	// When empty (auto), the server enables Secure based on request scheme/environment.
 	ContentCookieSecure string
+
+	// Optional Safe Exam Browser (SEB) enforcement on student exam routes.
+	// When non-empty, student exam endpoints require X-SafeExamBrowser-ConfigKeyHash
+	// (or X-SafeExamBrowser-RequestHash) matching this SHA-256 hex digest.
+	SEBRequiredConfigKeyHash string
 }
 
 // Validate checks the configuration for security requirements.
@@ -93,9 +103,23 @@ func LoadWithError() (*Config, error) {
 	// when one side changes (Requirement 13.7). Environment values override them.
 	poolDefaults := db.DefaultPoolConfig()
 
+	dataDir := strings.TrimSpace(os.Getenv("DATA_DIR"))
+	defaultDB := "data/cbt_aether.db"
+	defaultQueue := "data/queue"
+	defaultSoal := "data/soal"
+	if dataDir != "" {
+		defaultDB = filepath.Join(dataDir, "cbt_aether.db")
+		defaultQueue = filepath.Join(dataDir, "queue")
+		defaultSoal = filepath.Join(dataDir, "soal")
+	}
+
 	cfg := &Config{
+		Host:               strings.TrimSpace(os.Getenv("HOST")),
 		Port:               getEnv("PORT", "3000"),
-		DatabaseURL:        getEnv("DATABASE_URL", "data/cbt_aether.db"),
+		DataDir:            dataDir,
+		DatabaseURL:        getEnv("DATABASE_URL", defaultDB),
+		QueueDir:           getEnv("QUEUE_DIR", defaultQueue),
+		SoalDir:            getEnv("SOAL_DIR", defaultSoal),
 		Environment:        getEnv("ENV", "development"),
 		JWTSecret:          getEnv("JWT_SECRET", ""),
 		CORSAllowedOrigins: getEnv("CORS_ALLOWED_ORIGINS", ""),
@@ -109,7 +133,8 @@ func LoadWithError() (*Config, error) {
 
 		AntiCheatLockThreshold: getEnvInt("ANTICHEAT_LOCK_THRESHOLD", 3),
 
-		ContentCookieSecure: getEnv("CONTENT_COOKIE_SECURE", "auto"),
+		ContentCookieSecure:      getEnv("CONTENT_COOKIE_SECURE", "auto"),
+		SEBRequiredConfigKeyHash: strings.TrimSpace(os.Getenv("SEB_REQUIRED_CONFIG_KEY_HASH")),
 	}
 
 	if err := cfg.Validate(); err != nil {

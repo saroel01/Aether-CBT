@@ -1,166 +1,155 @@
 <script lang="ts">
-  import { api, studentLoginQrUrl } from '#lib/api.js';
-  import { onMount } from 'svelte';
-  import Button from '#lib/components/ui/Button.svelte';
+	import { onMount, tick } from 'svelte';
+	import { apiRequest, studentCardQrUrl } from '#lib/api/client.js';
+	import type { ClassRoom, ExamRoom, ExamSettings, Student } from '#lib/types/api.js';
+	import { getErrorMessage } from '#lib/utils/errors.js';
+	import { printShortcutLabel } from '#lib/utils/platform.js';
+	import Button from '#lib/components/ui/Button.svelte';
+	import Icon from '#lib/components/ui/Icon.svelte';
+	import LinkButton from '#lib/components/ui/LinkButton.svelte';
+	import Spinner from '#lib/components/ui/Spinner.svelte';
 
-  let students: any[] = [];
-  let classesList: any[] = [];
-  let roomsList: any[] = [];
-  let activeToken = '';
-  let examTitle = 'Ujian Akhir Semester 2025/2026';
-  let loading = true;
+	let loading = $state(true);
+	let errorMsg = $state('');
+	let students = $state<Student[]>([]);
+	let classes = $state<ClassRoom[]>([]);
+	let rooms = $state<ExamRoom[]>([]);
+	let settings = $state<ExamSettings | null>(null);
+	let qrReady = $state(false);
 
-  onMount(async () => {
-    try {
-      const [studentsRes, classesRes, roomsRes, settingsRes] = await Promise.all([
-        api('/students'),
-        api('/classes'),
-        api('/rooms'),
-        api('/admin/settings')
-      ]);
+	const classMap = $derived(new Map(classes.map((c) => [c.id, c.nama_kelas])));
+	const roomMap = $derived(new Map(rooms.map((r) => [r.id, r.nama_ruang])));
+	const shortcut = $derived(printShortcutLabel());
 
-      students = studentsRes.data || [];
-      classesList = classesRes.data || [];
-      roomsList = roomsRes.data || [];
-      if (settingsRes.success && settingsRes.data) {
-        examTitle = settingsRes.data.exam_title;
-        activeToken = settingsRes.data.token || activeToken;
-      }
-    } catch (e) {
-      console.error('Failed to load data for printing cards:', e);
-    }
-    loading = false;
-    // Auto trigger print after rendering completes
-    setTimeout(() => {
-      window.print();
-    }, 1000);
-  });
+	async function waitForAllImages(): Promise<void> {
+		await tick();
+		const imgs = Array.from(document.querySelectorAll<HTMLImageElement>('img.qr-img'));
+		await Promise.all(
+			imgs.map((img) => {
+				if (img.complete && img.naturalWidth > 0) return Promise.resolve();
+				return new Promise<void>((resolve) => {
+					const done = () => resolve();
+					img.addEventListener('load', done, { once: true });
+					img.addEventListener('error', done, { once: true });
+					setTimeout(done, 5000);
+				});
+			})
+		);
+		qrReady = true;
+	}
 
-  function getClassName(id: number): string {
-    const found = classesList.find(c => c.id === id);
-    return found ? found.nama_kelas : `ID: ${id}`;
-  }
-
-  function getRoomName(id: number): string {
-    const found = roomsList.find(r => r.id === id);
-    return found ? found.nama_ruang : `ID: ${id}`;
-  }
-
+	onMount(async () => {
+		try {
+			const [stRes, clRes, rmRes, setRes] = await Promise.all([
+				apiRequest<Student[]>('/students'),
+				apiRequest<ClassRoom[]>('/classes'),
+				apiRequest<ExamRoom[]>('/rooms'),
+				apiRequest<ExamSettings>('/admin/settings')
+			]);
+			students = Array.isArray(stRes.data) ? stRes.data : [];
+			classes = Array.isArray(clRes.data) ? clRes.data : [];
+			rooms = Array.isArray(rmRes.data) ? rmRes.data : [];
+			settings = setRes.data;
+			loading = false;
+			await waitForAllImages();
+		} catch (err: unknown) {
+			errorMsg = getErrorMessage(err, 'Gagal memuat data kartu peserta.');
+			loading = false;
+		}
+	});
 </script>
 
 <svelte:head>
-  <title>Cetak Kartu Peserta - Aether CBT</title>
+	<title>Cetak Kartu Peserta | Aether CBT</title>
 </svelte:head>
 
-<div class="min-h-screen bg-white text-black p-4 font-sans antialiased">
-  <!-- floating print controller (hidden on print) -->
-  <div class="no-print mb-6 p-4 bg-slate-100 border rounded-2xl flex justify-between items-center max-w-5xl mx-auto shadow-xs">
-    <div>
-      <h3 class="text-sm font-bold text-slate-800">Pratinjau Kartu Peserta Ujian</h3>
-      <p class="text-xs text-slate-500">Gunakan pintasan browser Ctrl+P jika printer dialog tidak terbuka secara otomatis.</p>
-    </div>
-    <Button 
-      variant="primary" 
-      size="sm"
-      theme="light"
-      class="font-semibold shadow-xs"
-      on:click={() => window.print()}
-    >
-      Cetak Halaman
-    </Button>
-  </div>
+<div class="min-h-dvh bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+	<div class="no-print sticky top-0 z-20 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-default)] bg-[var(--bg-surface)] px-6 py-3">
+		<div class="flex items-center gap-3">
+			<LinkButton href="/admin/students" variant="secondary" size="sm">
+				<Icon name="arrow-left" size={15} />
+				<span>Kembali</span>
+			</LinkButton>
+			<div>
+				<h1 class="t-body font-semibold text-[var(--text-primary)]">Pratinjau cetak kartu peserta</h1>
+				<p class="t-sm text-[var(--text-muted)]">
+					QR kartu mengisi nomor peserta otomatis; token ujian diambil dari papan pengawas ({shortcut}, A4 potret).
+				</p>
+			</div>
+		</div>
+		<Button variant="primary" size="sm" disabled={loading || !qrReady || students.length === 0} onclick={() => window.print()}>
+			<Icon name="printer" size={15} />
+			<span>Cetak kartu ({students.length})</span>
+		</Button>
+	</div>
 
-  {#if loading}
-    <div class="text-center py-20 text-slate-400 no-print">
-      <p class="text-sm font-semibold">Menyusun layout kartu peserta...</p>
-    </div>
-  {:else}
-    <!-- Exam Cards Grid -->
-    <div class="grid grid-cols-1 md:grid-cols-2 gap-6 max-w-5xl mx-auto">
-      {#each students as s}
-        <div class="border-2 border-dashed border-slate-400 p-5 rounded-2xl relative bg-white flex flex-col justify-between h-[230px] shadow-xs select-none break-inside-avoid">
-          <!-- Card Header -->
-          <div class="flex items-center justify-between border-b pb-2 mb-3">
-            <div class="text-left">
-              <div class="text-[10px] font-extrabold text-cobalt-600 uppercase tracking-widest leading-none">KARTU PESERTA</div>
-              <div class="text-xs font-bold text-slate-900 leading-tight mt-0.5 line-clamp-1">{examTitle}</div>
-            </div>
-            <div class="text-right font-extrabold text-xs text-slate-400 font-mono tracking-wider scale-90">AETHER-CBT</div>
-          </div>
+	<div class="mx-auto max-w-[210mm] p-6 print:max-w-none print:p-0">
+		{#if loading}
+			<Spinner label="Menyiapkan kartu peserta dan kode QR..." />
+		{:else if errorMsg}
+			<p class="t-body text-[var(--status-danger)]">{errorMsg}</p>
+		{:else if students.length === 0}
+			<p class="t-body text-[var(--text-secondary)]">Belum ada peserta untuk dicetak.</p>
+		{:else}
+			<div class="grid grid-cols-1 gap-4 sm:grid-cols-2 print:grid-cols-2 print:gap-3">
+				{#each students as s (s.id)}
+					<article class="card-print rounded-lg border border-[var(--border-strong)] bg-white p-4 text-black">
+						<div class="border-b border-gray-300 pb-2">
+							<p class="text-[12px] font-bold tracking-tight text-black">
+								{settings?.exam_title || 'KARTU PESERTA UJIAN'}
+							</p>
+							<p class="text-[11px] text-gray-600">{settings?.footer_text || 'Aether CBT'}</p>
+						</div>
 
-          <!-- Card Content Body -->
-          <div class="flex gap-4 items-start">
-            <!-- Left Info fields -->
-            <div class="flex-1 space-y-1.5 text-xs text-left">
-              <div class="grid grid-cols-3">
-                <span class="text-slate-500 font-medium">Nomor ID</span>
-                <span class="col-span-2 font-extrabold font-mono text-slate-800 text-sm tabular-nums">: {s.no_id}</span>
-              </div>
-              <div class="grid grid-cols-3">
-                <span class="text-slate-500 font-medium">Nama</span>
-                <span class="col-span-2 font-bold text-slate-800 line-clamp-1">: {s.nama_peserta}</span>
-              </div>
-              <div class="grid grid-cols-3">
-                <span class="text-slate-500 font-medium">Kelas</span>
-                <span class="col-span-2 font-semibold text-slate-700">: {getClassName(s.kelas_id)}</span>
-              </div>
-              <div class="grid grid-cols-3">
-                <span class="text-slate-500 font-medium">Ruangan</span>
-                <span class="col-span-2 font-semibold text-slate-700">: {getRoomName(s.ruang_id)}</span>
-              </div>
-              <div class="grid grid-cols-3 pt-1 border-t border-slate-100 mt-2">
-                <span class="text-slate-500 font-medium">Sandi</span>
-                <span class="col-span-2 font-mono font-bold text-cobalt-600">: ____________________</span>
-              </div>
-            </div>
+						<div class="mt-3 flex items-start justify-between gap-3">
+							<div class="min-w-0 flex-1 space-y-1 text-[12px]">
+								<div>
+									<span class="text-gray-600">Nama:</span>
+									<div class="truncate font-semibold text-black">{s.nama_peserta}</div>
+								</div>
+								<div class="tabular">
+									<span class="text-gray-600">No. peserta:</span>
+									<span class="ml-1 font-semibold text-black">{s.no_id}</span>
+								</div>
+								<div>
+									<span class="text-gray-600">Kelas:</span>
+									<span class="ml-1 text-black">{classMap.get(s.kelas_id) ?? '-'}</span>
+								</div>
+								<div>
+									<span class="text-gray-600">Ruang:</span>
+									<span class="ml-1 text-black">{roomMap.get(s.ruang_id) ?? '-'}</span>
+								</div>
+								<div class="pt-1">
+									<span class="text-gray-600">Kata sandi:</span>
+									<span class="ml-1 inline-block w-24 border-b border-dashed border-gray-500"></span>
+									<p class="text-[10px] text-gray-500">Tulis tangan, jangan dicetak</p>
+								</div>
+							</div>
 
-            <!-- Right QR code box for login -->
-            <div class="w-[85px] text-center border-l pl-3.5 shrink-0">
-              <img 
-                src={studentLoginQrUrl(activeToken, s.no_id)}
-                alt="Login QR" 
-                class="h-[75px] w-[75px] mx-auto border p-1 rounded-lg"
-              />
-              <span class="text-[8px] font-extrabold text-slate-400 uppercase tracking-widest mt-1 block font-mono scale-90">SCAN LOGIN</span>
-            </div>
-          </div>
-
-          <!-- Dotted cut guide line -->
-          <div class="absolute -bottom-px left-4 right-4 h-0 border-t border-dashed border-slate-200 no-print"></div>
-        </div>
-      {/each}
-    </div>
-  {/if}
+							<div class="shrink-0 text-center">
+								<img
+									src={studentCardQrUrl(s.no_id)}
+									alt={`QR ${s.no_id}`}
+									class="qr-img h-24 w-24 border border-gray-200 bg-white p-1"
+								/>
+								<p class="mt-0.5 text-[10px] text-gray-600">Token dari pengawas</p>
+							</div>
+						</div>
+					</article>
+				{/each}
+			</div>
+		{/if}
+	</div>
 </div>
 
 <style>
-  /* Print Specific Optimization Styles */
-  @media print {
-    .no-print {
-      display: none !important;
-    }
-    :global(body) {
-      background-color: white !important;
-      color: black !important;
-    }
-    /* Hide admin sidebar and header during print */
-    :global(aside), :global(header) {
-      display: none !important;
-    }
-    :global(.flex-1.overflow-y-auto) {
-      overflow: visible !important;
-    }
-    :global(main), :global(.min-h-screen) {
-      background-color: white !important;
-      padding: 0 !important;
-    }
-    .grid {
-      display: grid !important;
-      grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
-      gap: 1.5rem !important;
-    }
-    .break-inside-avoid {
-      break-inside: avoid !important;
-    }
-  }
+	@page {
+		size: A4 portrait;
+		margin: 10mm;
+	}
+
+	.card-print {
+		break-inside: avoid;
+		page-break-inside: avoid;
+	}
 </style>

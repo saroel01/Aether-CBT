@@ -132,8 +132,11 @@ func TestGetSettings_SeedsRandomToken(t *testing.T) {
 	if s.Token == "ujian2026" {
 		t.Fatal("seeded token must not be the known constant ujian2026")
 	}
-	if len(s.Token) < 16 {
-		t.Fatalf("seeded token too short: %q (want >= 16 chars)", s.Token)
+	if len(s.Token) < 6 || len(s.Token) > 7 {
+		t.Fatalf("seeded token length out of range: %q (want 6-7 chars)", s.Token)
+	}
+	if strings.ContainsAny(s.Token, "O0I1") {
+		t.Fatalf("seeded token %q must not contain ambiguous characters O/0/I/1", s.Token)
 	}
 
 	// A second fetch must return the SAME persisted token (not a new random one).

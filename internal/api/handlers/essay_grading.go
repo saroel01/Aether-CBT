@@ -3,6 +3,7 @@ package handlers
 import (
 	"database/sql"
 	"fmt"
+	"strings"
 
 	"github.com/gofiber/fiber/v2"
 
@@ -37,6 +38,7 @@ func GetEssayAnswers(c *fiber.Ctx) error {
 
 	kelasID := c.QueryInt("kelas_id", 0)
 	mapelID := c.QueryInt("mapel_id", 0)
+	noID := strings.TrimSpace(c.Query("no_id"))
 
 	query := `
 		SELECT htd.id, htd.hasil_tes_id, htd.question_id, htd.question_text, htd.awarded_points, htd.max_points, htd.user_answer, htd.correct_answer,
@@ -59,6 +61,10 @@ func GetEssayAnswers(c *fiber.Ctx) error {
 	if mapelID > 0 {
 		query += " AND ht.mapel_id = ?"
 		args = append(args, mapelID)
+	}
+	if noID != "" {
+		query += " AND p.no_id = ?"
+		args = append(args, noID)
 	}
 
 	query += " ORDER BY p.nama_peserta ASC, htd.id ASC LIMIT ?"

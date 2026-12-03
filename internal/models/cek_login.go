@@ -17,6 +17,7 @@ type CekLogin struct {
 	AttemptToken   *string    `json:"attempt_token,omitempty"`
 	ContentToken   *string    `json:"content_token,omitempty"`
 	Locked         bool       `json:"locked"` // server-enforced lock (Req 10.2)
+	ForceSubmit    bool       `json:"force_submit"`
 	TabSwitchCount int        `json:"tab_switch_count"`
 	AnsweredCount  int        `json:"answered_count"`
 	TotalQuestions int        `json:"total_questions"`

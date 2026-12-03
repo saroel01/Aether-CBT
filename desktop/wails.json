@@ -1,0 +1,22 @@
+{
+  "$schema": "https://wails.io/schemas/config.v2.json",
+  "name": "Aether CBT Proctor",
+  "outputfilename": "aether-cbt-proctor",
+  "frontend:install": "npm install",
+  "frontend:build": "npm run build",
+  "frontend:dev:watcher": "npm run dev",
+  "frontend:dev:serverUrl": "auto",
+  "wailsjsdir": "./frontend/src/lib",
+  "author": {
+    "name": "Aether CBT",
+    "email": "support@aethercbt.local"
+  },
+  "info": {
+    "companyName": "Aether CBT",
+    "productName": "Aether CBT Proctor",
+    "productVersion": "2.0.0",
+    "copyright": "Copyright © 2026 Aether CBT",
+    "comments": "Panel Desktop Universal untuk Proktor Aether CBT"
+  },
+  "nsisType": "single"
+}

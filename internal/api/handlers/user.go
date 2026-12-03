@@ -14,7 +14,7 @@ func GetUsers(c *fiber.Ctx) error {
 	tenantID := c.Locals("tenant_id").(int)
 
 	rows, err := db.DB.Query(`
-		SELECT id, tenant_id, username, role, full_name, is_active, created_at 
+		SELECT id, username, role, COALESCE(full_name, ''), is_active, created_at 
 		FROM users 
 		WHERE tenant_id = ? AND deleted_at IS NULL
 	`, tenantID)
@@ -32,7 +32,7 @@ func GetUsers(c *fiber.Ctx) error {
 		CreatedAt string `json:"created_at"`
 	}
 
-	var users []UserResponse
+	users := []UserResponse{}
 	for rows.Next() {
 		var u UserResponse
 		if err := rows.Scan(&u.ID, &u.Username, &u.Role, &u.FullName, &u.IsActive, &u.CreatedAt); err != nil {
@@ -69,6 +69,9 @@ func CreateUser(c *fiber.Ctx) error {
 	}
 	if strings.TrimSpace(req.Username) == "" || req.Password == "" {
 		return utils.ErrorResponse(c, fiber.StatusBadRequest, "username and password are required")
+	}
+	if len(req.Password) < 8 {
+		return utils.ErrorResponse(c, fiber.StatusBadRequest, "password must be at least 8 characters")
 	}
 
 	hash, err := utils.HashPassword(req.Password)

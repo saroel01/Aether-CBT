@@ -2,11 +2,13 @@ package handlers
 
 import (
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
 
 	"github.com/saroel01/aether-cbt/internal/db"
+	"github.com/saroel01/aether-cbt/internal/models"
 	"github.com/saroel01/aether-cbt/internal/repository"
 	"github.com/saroel01/aether-cbt/internal/service"
 	"github.com/saroel01/aether-cbt/internal/utils"
@@ -21,56 +23,172 @@ func newSchedulingService() *service.SchedulingService {
 	)
 }
 
-// ListExamSessions returns the tenant's sessions (Requirement 4.6).
+type examSessionDetail struct {
+	models.ExamSession
+	ExamNama       string   `json:"exam_nama"`
+	HasPackage     bool     `json:"has_package"`
+	KelasIDs       []int    `json:"kelas_ids"`
+	RuangIDs       []int    `json:"ruang_ids"`
+	KelasNames     []string `json:"kelas_names"`
+	RuangNames     []string `json:"ruang_names"`
+	BlockingReason string   `json:"blocking_reason"`
+}
+
+func buildSessionDetails(tenantID int, sessions []models.ExamSession) []examSessionDetail {
+	examRepo := repository.NewExamRepository(db.DB)
+	sessRepo := repository.NewExamSessionRepository(db.DB)
+
+	classNameByID := map[int]string{}
+	if rows, err := db.DB.Query(`SELECT id, nama_kelas FROM kelas WHERE tenant_id = ? AND deleted_at IS NULL`, tenantID); err == nil {
+		defer rows.Close()
+		for rows.Next() {
+			var id int
+			var name string
+			if err := rows.Scan(&id, &name); err == nil {
+				classNameByID[id] = name
+			}
+		}
+	}
+
+	roomNameByID := map[int]string{}
+	if rows, err := db.DB.Query(`SELECT id, nama_ruang FROM ruang WHERE tenant_id = ? AND deleted_at IS NULL`, tenantID); err == nil {
+		defer rows.Close()
+		for rows.Next() {
+			var id int
+			var name string
+			if err := rows.Scan(&id, &name); err == nil {
+				roomNameByID[id] = name
+			}
+		}
+	}
+
+	out := make([]examSessionDetail, 0, len(sessions))
+	for _, s := range sessions {
+		examNama := ""
+		hasPackage := false
+		if ex, err := examRepo.GetByID(tenantID, s.ExamID); err == nil && ex != nil {
+			hasPackage = ex.SoalPackageID != nil
+			if ex.Nama != nil && strings.TrimSpace(*ex.Nama) != "" {
+				examNama = strings.TrimSpace(*ex.Nama)
+			} else {
+				var mapelNama string
+				if err := db.DB.QueryRow(
+					`SELECT nama_mapel FROM mapel WHERE id = ? AND tenant_id = ? AND deleted_at IS NULL`,
+					ex.MapelID, tenantID,
+				).Scan(&mapelNama); err == nil {
+					examNama = mapelNama
+				}
+			}
+		}
+
+		kelasIDs, err := sessRepo.GetLinkedClassIDs(tenantID, s.ID)
+		if err != nil {
+			kelasIDs = []int{}
+		}
+		ruangIDs, err := sessRepo.GetLinkedRoomIDs(tenantID, s.ID)
+		if err != nil {
+			ruangIDs = []int{}
+		}
+		kelasNames := make([]string, 0, len(kelasIDs))
+		for _, cid := range kelasIDs {
+			if name, ok := classNameByID[cid]; ok {
+				kelasNames = append(kelasNames, name)
+			}
+		}
+		ruangNames := make([]string, 0, len(ruangIDs))
+		for _, rid := range ruangIDs {
+			if name, ok := roomNameByID[rid]; ok {
+				ruangNames = append(ruangNames, name)
+			}
+		}
+
+		blocking := ""
+		switch {
+		case !hasPackage && len(kelasIDs) == 0:
+			blocking = "Paket soal belum menempel dan belum ada kelas tertaut"
+		case !hasPackage:
+			blocking = "Paket soal belum menempel pada definisi ujian"
+		case len(kelasIDs) == 0:
+			blocking = "Belum ada kelas yang ditautkan ke gelombang ini"
+		}
+
+		out = append(out, examSessionDetail{
+			ExamSession:    s,
+			ExamNama:       examNama,
+			HasPackage:     hasPackage,
+			KelasIDs:       kelasIDs,
+			RuangIDs:       ruangIDs,
+			KelasNames:     kelasNames,
+			RuangNames:     ruangNames,
+			BlockingReason: blocking,
+		})
+	}
+	return out
+}
+
+// ListExamSessions returns the tenant's sessions enriched with package and participant link info.
 func ListExamSessions(c *fiber.Ctx) error {
 	tenantID := c.Locals("tenant_id").(int)
 	sessions, err := repository.NewExamSessionRepository(db.DB).List(tenantID)
 	if err != nil {
 		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to list exam sessions")
 	}
-	return utils.SuccessResponse(c, sessions, "Exam sessions retrieved")
+	return utils.SuccessResponse(c, buildSessionDetails(tenantID, sessions), "Exam sessions retrieved")
 }
 
-// CreateExamSession creates a session after the scheduling service validates the window and
-// token overlap (Requirement 4.1, 4.2, 4.4).
+// CreateExamSession creates a session (optionally with class/room links atomically) after
+// validating window, token overlap, package attachment, and class linkage.
 func CreateExamSession(c *fiber.Ctx) error {
 	tenantID := c.Locals("tenant_id").(int)
-	in, ok := readSessionInput(c)
+	payload, ok := readSessionPayload(c)
 	if !ok {
 		return utils.ErrorResponse(c, fiber.StatusBadRequest, "Invalid request body (waktu_mulai/waktu_selesai must be RFC3339)")
 	}
-	if err := newSchedulingService().ValidateCreate(tenantID, in); err != nil {
+	if err := newSchedulingService().ValidateCreateWithLinks(tenantID, payload.Input, payload.KelasIDs); err != nil {
 		return mapScheduleError(c, err)
 	}
-	sess, err := repository.NewExamSessionRepository(db.DB).Create(tenantID, in)
+	repo := repository.NewExamSessionRepository(db.DB)
+	var sess *models.ExamSession
+	var err error
+	if payload.HasKelasIDs || payload.HasRuangIDs {
+		sess, err = repo.CreateWithLinks(tenantID, payload.Input, payload.KelasIDs, payload.RuangIDs)
+	} else {
+		sess, err = repo.Create(tenantID, payload.Input)
+	}
 	if err != nil {
 		if errors.Is(err, repository.ErrConflict) {
 			return utils.ErrorResponse(c, fiber.StatusConflict, "Session token overlaps another session's window")
 		}
 		if errors.Is(err, repository.ErrInvalidReference) {
-			return utils.ErrorResponse(c, fiber.StatusBadRequest, "Referenced exam not found in tenant")
+			return utils.ErrorResponse(c, fiber.StatusBadRequest, "Referenced exam, class, or room not found in tenant")
 		}
 		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to create exam session")
 	}
 	return utils.SuccessResponse(c, sess, "Exam session created")
 }
 
-// UpdateExamSession updates a session after re-validating window/token overlap and the
-// package-required rule for status transitions (Requirement 4.2, 4.3, 4.4).
+// UpdateExamSession updates a session (and optionally replaces its class/room links) after
+// re-validating window/token overlap, package attachment, and class linkage.
 func UpdateExamSession(c *fiber.Ctx) error {
 	tenantID := c.Locals("tenant_id").(int)
 	id, err := c.ParamsInt("id")
 	if err != nil || id <= 0 {
 		return utils.ErrorResponse(c, fiber.StatusBadRequest, "Invalid session id")
 	}
-	in, ok := readSessionInput(c)
+	payload, ok := readSessionPayload(c)
 	if !ok {
 		return utils.ErrorResponse(c, fiber.StatusBadRequest, "Invalid request body (waktu_mulai/waktu_selesai must be RFC3339)")
 	}
-	if err := newSchedulingService().ValidateUpdate(tenantID, id, in); err != nil {
+	var kelasOverride *[]int
+	if payload.HasKelasIDs {
+		ids := payload.KelasIDs
+		kelasOverride = &ids
+	}
+	if err := newSchedulingService().ValidateUpdateWithLinks(tenantID, id, payload.Input, kelasOverride); err != nil {
 		return mapScheduleError(c, err)
 	}
-	sess, err := repository.NewExamSessionRepository(db.DB).Update(tenantID, id, in)
+	repo := repository.NewExamSessionRepository(db.DB)
+	sess, err := repo.Update(tenantID, id, payload.Input)
 	if err != nil {
 		switch {
 		case errors.Is(err, repository.ErrNotFound):
@@ -79,6 +197,16 @@ func UpdateExamSession(c *fiber.Ctx) error {
 			return utils.ErrorResponse(c, fiber.StatusBadRequest, "Referenced exam not found in tenant")
 		}
 		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to update exam session")
+	}
+	if payload.HasKelasIDs {
+		if err := repo.ReplaceClasses(tenantID, id, payload.KelasIDs); err != nil {
+			return mapLinkError(c, err, "classes")
+		}
+	}
+	if payload.HasRuangIDs {
+		if err := repo.ReplaceRooms(tenantID, id, payload.RuangIDs); err != nil {
+			return mapLinkError(c, err, "rooms")
+		}
 	}
 	return utils.SuccessResponse(c, sess, "Exam session updated")
 }
@@ -99,53 +227,148 @@ func DeleteExamSession(c *fiber.Ctx) error {
 	return utils.SuccessResponse(c, nil, "Exam session deleted")
 }
 
-// LinkSessionClasses attaches classes to a session; cross-tenant ids are rejected
-// (Requirement 4.7, 5.1).
+// LinkSessionClasses attaches classes to a session (append-only for backward compatibility).
 func LinkSessionClasses(c *fiber.Ctx) error {
-	return attachSession(c, "classes")
+	return attachSession(c, "classes", false)
 }
 
-// LinkSessionRooms attaches rooms to a session (Requirement 4.7, 5.2).
+// LinkSessionRooms attaches rooms to a session (append-only for backward compatibility).
 func LinkSessionRooms(c *fiber.Ctx) error {
-	return attachSession(c, "rooms")
+	return attachSession(c, "rooms", false)
 }
 
-func attachSession(c *fiber.Ctx, kind string) error {
+// ReplaceSessionClasses replaces all classes linked to a session atomically.
+func ReplaceSessionClasses(c *fiber.Ctx) error {
+	return attachSession(c, "classes", true)
+}
+
+// ReplaceSessionRooms replaces all rooms linked to a session atomically.
+func ReplaceSessionRooms(c *fiber.Ctx) error {
+	return attachSession(c, "rooms", true)
+}
+
+// RotateSessionToken generates a new 6-7 character exam token (excluding O/0/I/1) for the session.
+// Accepts optional JSON body { "length": 6|7, "mode": "mixed"|"letters"|"digits" }.
+func RotateSessionToken(c *fiber.Ctx) error {
+	tenantID := c.Locals("tenant_id").(int)
+	id, err := c.ParamsInt("id")
+	if err != nil || id <= 0 {
+		return utils.ErrorResponse(c, fiber.StatusBadRequest, "Invalid session id")
+	}
+
+	length := 6
+	mode := "mixed"
+	if len(c.Body()) > 0 {
+		var req struct {
+			Length int    `json:"length"`
+			Mode   string `json:"mode"`
+		}
+		if err := c.BodyParser(&req); err == nil {
+			if req.Length == 6 || req.Length == 7 {
+				length = req.Length
+			}
+			switch strings.ToLower(strings.TrimSpace(req.Mode)) {
+			case "mixed", "letters", "digits":
+				mode = strings.ToLower(strings.TrimSpace(req.Mode))
+			}
+		}
+	}
+
+	repo := repository.NewExamSessionRepository(db.DB)
+	for attempt := 0; attempt < 5; attempt++ {
+		tok, err := utils.GenerateExamToken(length, mode)
+		if err != nil {
+			return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to generate exam token")
+		}
+		sess, err := repo.RotateToken(tenantID, id, tok)
+		if err == nil {
+			return utils.SuccessResponse(c, sess, "Exam token rotated")
+		}
+		if errors.Is(err, repository.ErrNotFound) {
+			return utils.ErrorResponse(c, fiber.StatusNotFound, "Exam session not found")
+		}
+		if !errors.Is(err, repository.ErrConflict) {
+			return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to rotate exam token")
+		}
+	}
+	return utils.ErrorResponse(c, fiber.StatusConflict, "Unable to generate a non-overlapping exam token")
+}
+
+func attachSession(c *fiber.Ctx, kind string, replace bool) error {
 	tenantID := c.Locals("tenant_id").(int)
 	id, err := c.ParamsInt("id")
 	if err != nil || id <= 0 {
 		return utils.ErrorResponse(c, fiber.StatusBadRequest, "Invalid session id")
 	}
 	var req struct {
-		IDs []int `json:"ids"`
+		IDs      []int `json:"ids"`
+		KelasIDs []int `json:"kelas_ids"`
+		RuangIDs []int `json:"ruang_ids"`
 	}
 	if err := c.BodyParser(&req); err != nil {
 		return utils.ErrorResponse(c, fiber.StatusBadRequest, "Invalid request body")
 	}
+	targetIDs := req.IDs
+	if targetIDs == nil {
+		if kind == "classes" && req.KelasIDs != nil {
+			targetIDs = req.KelasIDs
+		} else if kind == "rooms" && req.RuangIDs != nil {
+			targetIDs = req.RuangIDs
+		}
+	}
 	repo := repository.NewExamSessionRepository(db.DB)
+
+	// Prevent detaching all classes while the session is active.
+	if replace && kind == "classes" && len(targetIDs) == 0 {
+		sess, err := repo.GetByID(tenantID, id)
+		if err != nil {
+			if errors.Is(err, repository.ErrNotFound) {
+				return utils.ErrorResponse(c, fiber.StatusNotFound, "Exam session not found")
+			}
+			return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to load exam session")
+		}
+		if sess.Status == models.SessionStatusAktif {
+			return utils.ErrorResponse(c, fiber.StatusBadRequest, "Active session must have at least one linked class")
+		}
+	}
+
 	var aErr error
-	if kind == "classes" {
-		aErr = repo.AttachClasses(tenantID, id, req.IDs)
-	} else {
-		aErr = repo.AttachRooms(tenantID, id, req.IDs)
+	switch {
+	case kind == "classes" && replace:
+		aErr = repo.ReplaceClasses(tenantID, id, targetIDs)
+	case kind == "classes":
+		aErr = repo.AttachClasses(tenantID, id, targetIDs)
+	case replace:
+		aErr = repo.ReplaceRooms(tenantID, id, targetIDs)
+	default:
+		aErr = repo.AttachRooms(tenantID, id, targetIDs)
 	}
 	if aErr != nil {
-		switch {
-		case errors.Is(aErr, repository.ErrNotFound):
-			// The session does not belong to this tenant (or does not exist). 404 rather than
-			// 403 is deliberate: confirming that another tenant's session exists is itself a
-			// cross-tenant information leak (codebase-bug-sweep clause 2.5).
-			return utils.ErrorResponse(c, fiber.StatusNotFound, "Exam session not found")
-		case errors.Is(aErr, repository.ErrInvalidReference):
-			return utils.ErrorResponse(c, fiber.StatusBadRequest, "One or more "+kind+" do not belong to the tenant")
-		}
-		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to link "+kind)
+		return mapLinkError(c, aErr, kind)
 	}
 	return utils.SuccessResponse(c, nil, kind+" linked")
 }
 
-// readSessionInput parses the session body. Timestamps must be RFC3339.
-func readSessionInput(c *fiber.Ctx) (repository.SessionInput, bool) {
+func mapLinkError(c *fiber.Ctx, err error, kind string) error {
+	switch {
+	case errors.Is(err, repository.ErrNotFound):
+		return utils.ErrorResponse(c, fiber.StatusNotFound, "Exam session not found")
+	case errors.Is(err, repository.ErrInvalidReference):
+		return utils.ErrorResponse(c, fiber.StatusBadRequest, "One or more "+kind+" do not belong to the tenant")
+	}
+	return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to link "+kind)
+}
+
+type sessionRequestPayload struct {
+	Input       repository.SessionInput
+	KelasIDs    []int
+	RuangIDs    []int
+	HasKelasIDs bool
+	HasRuangIDs bool
+}
+
+// readSessionPayload parses the session body including optional kelas_ids/ruang_ids.
+func readSessionPayload(c *fiber.Ctx) (sessionRequestPayload, bool) {
 	var req struct {
 		ExamID       int     `json:"exam_id"`
 		Nama         *string `json:"nama"`
@@ -153,26 +376,39 @@ func readSessionInput(c *fiber.Ctx) (repository.SessionInput, bool) {
 		WaktuSelesai string  `json:"waktu_selesai"`
 		Token        string  `json:"token"`
 		Status       string  `json:"status"`
+		KelasIDs     *[]int  `json:"kelas_ids"`
+		RuangIDs     *[]int  `json:"ruang_ids"`
 	}
 	if err := c.BodyParser(&req); err != nil {
-		return repository.SessionInput{}, false
+		return sessionRequestPayload{}, false
 	}
 	mulai, err := time.Parse(time.RFC3339, req.WaktuMulai)
 	if err != nil {
-		return repository.SessionInput{}, false
+		return sessionRequestPayload{}, false
 	}
 	selesai, err := time.Parse(time.RFC3339, req.WaktuSelesai)
 	if err != nil {
-		return repository.SessionInput{}, false
+		return sessionRequestPayload{}, false
 	}
-	return repository.SessionInput{
-		ExamID:       req.ExamID,
-		Nama:         req.Nama,
-		WaktuMulai:   mulai,
-		WaktuSelesai: selesai,
-		Token:        req.Token,
-		Status:       req.Status,
-	}, true
+	out := sessionRequestPayload{
+		Input: repository.SessionInput{
+			ExamID:       req.ExamID,
+			Nama:         req.Nama,
+			WaktuMulai:   mulai,
+			WaktuSelesai: selesai,
+			Token:        strings.ToUpper(strings.TrimSpace(req.Token)),
+			Status:       req.Status,
+		},
+	}
+	if req.KelasIDs != nil {
+		out.HasKelasIDs = true
+		out.KelasIDs = *req.KelasIDs
+	}
+	if req.RuangIDs != nil {
+		out.HasRuangIDs = true
+		out.RuangIDs = *req.RuangIDs
+	}
+	return out, true
 }
 
 // mapScheduleError maps scheduling-service errors to HTTP responses.
@@ -184,6 +420,10 @@ func mapScheduleError(c *fiber.Ctx, err error) error {
 		return utils.ErrorResponse(c, fiber.StatusConflict, "Session token overlaps another session's time window")
 	case errors.Is(err, service.ErrPackageRequired):
 		return utils.ErrorResponse(c, fiber.StatusBadRequest, "Link a soal package to the exam before scheduling or activating")
+	case errors.Is(err, service.ErrClassesRequired):
+		return utils.ErrorResponse(c, fiber.StatusBadRequest, "Link at least one class before activating the session")
+	case errors.Is(err, repository.ErrNotFound):
+		return utils.ErrorResponse(c, fiber.StatusNotFound, "Exam session not found")
 	}
 	return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Session validation failed")
 }

@@ -145,6 +145,129 @@ func CreateStudent(c *fiber.Ctx) error {
 	return utils.SuccessResponse(c, nil, "Student created successfully")
 }
 
+// UpdateStudent updates an existing participant's identity, class/room assignment, and
+// optionally resets their password (minimum 6 characters).
+func UpdateStudent(c *fiber.Ctx) error {
+	tenantID := c.Locals("tenant_id").(int)
+	id, err := c.ParamsInt("id")
+	if err != nil || id <= 0 {
+		return utils.ErrorResponse(c, fiber.StatusBadRequest, "invalid id")
+	}
+
+	var req struct {
+		NoID         string `json:"no_id"`
+		Password     string `json:"password"`
+		NamaPeserta  string `json:"nama_peserta"`
+		KelasID      *int64 `json:"kelas_id"`
+		RuangID      *int64 `json:"ruang_id"`
+		JenisKelamin string `json:"jenis_kelamin"`
+	}
+	if err := c.BodyParser(&req); err != nil {
+		return utils.ErrorResponse(c, fiber.StatusBadRequest, "Invalid request")
+	}
+	if strings.TrimSpace(req.NoID) == "" || strings.TrimSpace(req.NamaPeserta) == "" {
+		return utils.ErrorResponse(c, fiber.StatusBadRequest, "Nomor peserta dan nama wajib diisi")
+	}
+
+	req.NoID = SanitizeFormulaField(strings.TrimSpace(req.NoID))
+	req.NamaPeserta = SanitizeFormulaField(strings.TrimSpace(req.NamaPeserta))
+	kelasRef := db.NullableFKPtr(req.KelasID)
+	ruangRef := db.NullableFKPtr(req.RuangID)
+
+	var exists int
+	if err := db.DB.QueryRowContext(c.Context(),
+		`SELECT COUNT(*) FROM peserta WHERE id = ? AND tenant_id = ? AND deleted_at IS NULL`,
+		id, tenantID,
+	).Scan(&exists); err != nil {
+		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to verify student")
+	}
+	if exists == 0 {
+		return utils.ErrorResponse(c, fiber.StatusNotFound, "student not found")
+	}
+
+	var dup int
+	if err := db.DB.QueryRowContext(c.Context(),
+		`SELECT COUNT(*) FROM peserta WHERE tenant_id = ? AND no_id = ? AND id <> ? AND deleted_at IS NULL`,
+		tenantID, req.NoID, id,
+	).Scan(&dup); err != nil {
+		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to validate student")
+	}
+	if dup > 0 {
+		return utils.ErrorResponse(c, fiber.StatusConflict, "no_id already exists in this tenant")
+	}
+
+	if kelasRef.Valid {
+		var k int
+		if err := db.DB.QueryRowContext(c.Context(),
+			`SELECT COUNT(*) FROM kelas WHERE id = ? AND tenant_id = ? AND deleted_at IS NULL`,
+			kelasRef.Int64, tenantID,
+		).Scan(&k); err != nil {
+			return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to validate class")
+		}
+		if k == 0 {
+			return utils.ErrorResponse(c, fiber.StatusBadRequest, "class not found in tenant")
+		}
+	}
+	if ruangRef.Valid {
+		var r int
+		if err := db.DB.QueryRowContext(c.Context(),
+			`SELECT COUNT(*) FROM ruang WHERE id = ? AND tenant_id = ? AND deleted_at IS NULL`,
+			ruangRef.Int64, tenantID,
+		).Scan(&r); err != nil {
+			return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to validate room")
+		}
+		if r == 0 {
+			return utils.ErrorResponse(c, fiber.StatusBadRequest, "room not found in tenant")
+		}
+	}
+
+	jk := strings.ToUpper(strings.TrimSpace(req.JenisKelamin))
+	if jk != "" && jk != "L" && jk != "P" {
+		return utils.ErrorResponse(c, fiber.StatusBadRequest, "Jenis kelamin harus L atau P")
+	}
+
+	if req.Password != "" {
+		if len(req.Password) < 6 {
+			return utils.ErrorResponse(c, fiber.StatusBadRequest, "password must be at least 6 characters")
+		}
+		hash, err := utils.HashPassword(req.Password)
+		if err != nil {
+			return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to secure student password")
+		}
+		_, err = db.DB.ExecContext(c.Context(), `
+			UPDATE peserta
+			SET no_id = ?,
+			    nama_peserta = ?,
+			    kelas_id = ?,
+			    ruang_id = ?,
+			    jenis_kelamin = CASE WHEN ? <> '' THEN ? ELSE jenis_kelamin END,
+			    password = ?,
+			    token_version = token_version + 1,
+			    updated_at = CURRENT_TIMESTAMP
+			WHERE id = ? AND tenant_id = ? AND deleted_at IS NULL
+		`, req.NoID, req.NamaPeserta, kelasRef, ruangRef, jk, jk, hash, id, tenantID)
+		if err != nil {
+			return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to update student")
+		}
+		return utils.SuccessResponse(c, nil, "Student updated successfully")
+	}
+
+	_, err = db.DB.ExecContext(c.Context(), `
+		UPDATE peserta
+		SET no_id = ?,
+		    nama_peserta = ?,
+		    kelas_id = ?,
+		    ruang_id = ?,
+		    jenis_kelamin = CASE WHEN ? <> '' THEN ? ELSE jenis_kelamin END,
+		    updated_at = CURRENT_TIMESTAMP
+		WHERE id = ? AND tenant_id = ? AND deleted_at IS NULL
+	`, req.NoID, req.NamaPeserta, kelasRef, ruangRef, jk, jk, id, tenantID)
+	if err != nil {
+		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to update student")
+	}
+	return utils.SuccessResponse(c, nil, "Student updated successfully")
+}
+
 // DeleteStudent soft-deletes a student record
 func DeleteStudent(c *fiber.Ctx) error {
 	tenantID := c.Locals("tenant_id").(int)

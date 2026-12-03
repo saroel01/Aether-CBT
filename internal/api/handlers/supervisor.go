@@ -286,6 +286,143 @@ func GetRoomStatus(c *fiber.Ctx) error {
 	return utils.SuccessResponse(c, list, "Room status retrieved")
 }
 
+// GetSupervisorCockpit returns room-scoped active sessions (token + schedule) and only
+// the eligible students in that room for the selected session. When no active/scheduled
+// session covers the room, has_linked_session is false and students is empty so supervisors
+// never see a misleading "Belum masuk" list.
+func GetSupervisorCockpit(c *fiber.Ctx) error {
+	tenantID := c.Locals("tenant_id").(int)
+	role := c.Locals("role").(string)
+	ruangID := c.Locals("user_id").(int)
+
+	if role != "supervisor" && role != "admin" {
+		return utils.ErrorResponse(c, fiber.StatusForbidden, "Unauthorized access")
+	}
+	if role == "admin" {
+		queryRoomID := c.QueryInt("room_id", 0)
+		if queryRoomID <= 0 {
+			return utils.ErrorResponse(c, fiber.StatusBadRequest, "Room ID required for admin")
+		}
+		ruangID = queryRoomID
+	}
+
+	var roomName string
+	_ = db.DB.QueryRow(
+		`SELECT nama_ruang FROM ruang WHERE id = ? AND tenant_id = ? AND deleted_at IS NULL`,
+		ruangID, tenantID,
+	).Scan(&roomName)
+
+	sessRepo := repository.NewExamSessionRepository(db.DB)
+	activeSessions, err := sessRepo.ListActiveForRoom(tenantID, ruangID)
+	if err != nil {
+		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to load active sessions for room")
+	}
+	if len(activeSessions) == 0 {
+		return utils.SuccessResponse(c, fiber.Map{
+			"room_name":           roomName,
+			"has_linked_session":  false,
+			"active_sessions":     []repository.RoomSessionSummary{},
+			"selected_session_id": 0,
+			"students":            []LiveStudentStatus{},
+		}, "Room has no linked active exam session")
+	}
+
+	requestedSessionID := c.QueryInt("session_id", 0)
+	selectedSessionID := activeSessions[0].ID
+	for _, s := range activeSessions {
+		if s.ID == requestedSessionID {
+			selectedSessionID = s.ID
+			break
+		}
+	}
+
+	allStudents, err := fetchRoomStatus(tenantID, ruangID, selectedSessionID)
+	if err != nil {
+		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to fetch room status")
+	}
+	linkedClassIDs, err := sessRepo.GetLinkedClassIDs(tenantID, selectedSessionID)
+	if err != nil {
+		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to verify linked classes")
+	}
+	allowedClass := make(map[int]bool, len(linkedClassIDs))
+	for _, cid := range linkedClassIDs {
+		allowedClass[cid] = true
+	}
+
+	eligibleStudents := make([]LiveStudentStatus, 0, len(allStudents))
+	for _, st := range allStudents {
+		if allowedClass[st.KelasID] {
+			eligibleStudents = append(eligibleStudents, st)
+		}
+	}
+
+	return utils.SuccessResponse(c, fiber.Map{
+		"room_name":           roomName,
+		"has_linked_session":  true,
+		"active_sessions":     activeSessions,
+		"selected_session_id": selectedSessionID,
+		"students":            eligibleStudents,
+	}, "Supervisor cockpit retrieved")
+}
+
+// ForceSubmitStudentSession triggers iSpring auto-submit on an active student's browser
+// (mode="trigger") or forcibly closes a stale attempt when the student's machine is dead
+// (mode="close").
+func ForceSubmitStudentSession(c *fiber.Ctx) error {
+	tenantID := c.Locals("tenant_id").(int)
+	role := c.Locals("role").(string)
+
+	if role != "supervisor" && role != "admin" {
+		return utils.ErrorResponse(c, fiber.StatusForbidden, "Unauthorized access")
+	}
+
+	var req struct {
+		PesertaID int    `json:"peserta_id"`
+		SessionID int    `json:"session_id"`
+		Mode      string `json:"mode"`
+	}
+	if err := c.BodyParser(&req); err != nil {
+		return utils.ErrorResponse(c, fiber.StatusBadRequest, "Invalid request body")
+	}
+	if req.PesertaID <= 0 {
+		return utils.ErrorResponse(c, fiber.StatusBadRequest, "Invalid student ID")
+	}
+	if err := AssertSupervisorOwnsPeserta(c, req.PesertaID, req.SessionID); err != nil {
+		return utils.ErrorResponse(c, fiber.StatusForbidden, err.Error())
+	}
+
+	mode := req.Mode
+	if mode == "" {
+		mode = "trigger"
+	}
+	if mode == "close" {
+		var execErr error
+		if req.SessionID > 0 {
+			_, execErr = db.DB.Exec(
+				`DELETE FROM cek_login WHERE peserta_id = ? AND tenant_id = ? AND session_id = ?`,
+				req.PesertaID, tenantID, req.SessionID,
+			)
+		} else {
+			_, execErr = db.DB.Exec(
+				`DELETE FROM cek_login WHERE peserta_id = ? AND tenant_id = ?`,
+				req.PesertaID, tenantID,
+			)
+		}
+		if execErr != nil {
+			return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to close student session")
+		}
+		return utils.SuccessResponse(c, fiber.Map{"mode": "close"}, "Student session closed")
+	}
+
+	if err := repository.NewCekLoginRepository(db.DB).SetForceSubmit(tenantID, req.PesertaID, req.SessionID); err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			return utils.ErrorResponse(c, fiber.StatusNotFound, "No active session found")
+		}
+		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to trigger force submit")
+	}
+	return utils.SuccessResponse(c, fiber.Map{"mode": "trigger"}, "Force submit triggered")
+}
+
 // AssertSupervisorOwnsPeserta verifies that the caller has authority over the given student.
 // Admins and superadmins have unrestricted access across all rooms.
 // Supervisors are strictly restricted to students in their own room (ruang_id)
@@ -441,7 +578,7 @@ func UnlockStudentSession(c *fiber.Ctx) error {
 		err = cekRepo.Unlock(tenantID, req.PesertaID, req.SessionID)
 	} else {
 		res, execErr := db.DB.ExecContext(c.Context(),
-			`UPDATE cek_login SET locked = 0 WHERE tenant_id = ? AND peserta_id = ?`,
+			`UPDATE cek_login SET locked = 0, tab_switch_count = 0 WHERE tenant_id = ? AND peserta_id = ?`,
 			tenantID, req.PesertaID,
 		)
 		if execErr != nil {

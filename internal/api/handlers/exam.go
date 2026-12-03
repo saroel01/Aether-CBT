@@ -1,6 +1,8 @@
 package handlers
 
 import (
+	"database/sql"
+	"errors"
 	"strings"
 
 	"github.com/gofiber/fiber/v2"
@@ -9,9 +11,9 @@ import (
 	"github.com/saroel01/aether-cbt/internal/utils"
 )
 
-// StudentLogin authenticates a participant against an effective exam session when the token
-// resolves to one (distinguishing "not started yet" from "ended"), and falls back to the
-// legacy global settings.token during the transition (Requirements 6.1-6.6).
+// StudentLogin authenticates a participant strictly against an enterable exam_session token
+// (no settings.token fallback), enforces settings.is_exam_active for new logins, and
+// returns full participant identity including nama_peserta.
 func StudentLogin(c *fiber.Ctx) error {
 	tenantID := c.Locals("tenant_id").(int)
 
@@ -24,38 +26,62 @@ func StudentLogin(c *fiber.Ctx) error {
 		return utils.ErrorResponse(c, fiber.StatusBadRequest, "Invalid request")
 	}
 
-	// Clause 2.12: reject empty or whitespace-only token before session resolution
-	if strings.TrimSpace(req.Token) == "" {
+	// Enforce portal open/close toggle for new student logins.
+	var portalActive bool
+	err := db.DB.QueryRow(
+		`SELECT COALESCE(is_exam_active, 1) FROM settings WHERE tenant_id = ?`,
+		tenantID,
+	).Scan(&portalActive)
+	if err == nil && !portalActive {
+		return utils.ErrorResponse(c, fiber.StatusForbidden, "Exam portal is currently closed")
+	}
+
+	// Clause 2.12: reject empty or whitespace-only token before session resolution.
+	cleanToken := strings.TrimSpace(req.Token)
+	if cleanToken == "" {
 		return utils.ErrorResponse(c, fiber.StatusUnauthorized, "Invalid exam token")
 	}
 
-	resolved := resolveSessionForToken(tenantID, req.Token)
+	resolved := resolveSessionForToken(tenantID, cleanToken)
 	if resolved.session == nil {
-		if !resolved.legacy {
-			// A session matched but is not enterable right now (Requirement 6.3).
+		if resolved.notEnterable != "" {
 			return utils.ErrorResponse(c, fiber.StatusUnauthorized, resolved.notEnterable)
 		}
-		// Legacy fallback: validate against the global settings token (Requirement 6.6).
-		var globalToken string
-		db.DB.QueryRow("SELECT token FROM settings WHERE tenant_id = ?", tenantID).Scan(&globalToken)
-		if req.Token == "" || req.Token != globalToken {
-			return utils.ErrorResponse(c, fiber.StatusUnauthorized, "Invalid exam token")
-		}
+		return utils.ErrorResponse(c, fiber.StatusUnauthorized, "Invalid exam token")
 	}
 
 	var pesertaID int
+	var storedNoID string
 	var storedPassword string
+	var namaPeserta string
+	var kelasID int
+	var ruangID int
 	var tokenVersion int
 	rawNoID := strings.TrimSpace(req.NoID)
 	sanitizedNoID := SanitizeFormulaField(rawNoID)
-	err := db.DB.QueryRow(`
-		SELECT id, password, token_version FROM peserta
+	err = db.DB.QueryRow(`
+		SELECT id, no_id, password, COALESCE(nama_peserta, no_id), COALESCE(kelas_id, 0), COALESCE(ruang_id, 0), token_version
+		FROM peserta
 		WHERE (no_id = ? OR no_id = ?) AND tenant_id = ? AND deleted_at IS NULL
 		LIMIT 1
-	`, rawNoID, sanitizedNoID, tenantID).Scan(&pesertaID, &storedPassword, &tokenVersion)
+	`, rawNoID, sanitizedNoID, tenantID).Scan(
+		&pesertaID,
+		&storedNoID,
+		&storedPassword,
+		&namaPeserta,
+		&kelasID,
+		&ruangID,
+		&tokenVersion,
+	)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return utils.ErrorResponse(c, fiber.StatusUnauthorized, "Student ID not found")
+		}
+		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to verify student credentials")
+	}
 
-	if err != nil || !utils.CheckPasswordHash(req.Password, storedPassword) {
-		return utils.ErrorResponse(c, fiber.StatusUnauthorized, "Invalid credentials")
+	if !utils.CheckPasswordHash(req.Password, storedPassword) {
+		return utils.ErrorResponse(c, fiber.StatusUnauthorized, "Incorrect student password")
 	}
 
 	jwtToken, err := utils.GenerateTokenWithVersion(pesertaID, tenantID, "student", tokenVersion)
@@ -64,18 +90,25 @@ func StudentLogin(c *fiber.Ctx) error {
 	}
 
 	resp := fiber.Map{
-		"peserta_id": pesertaID,
-		"token":      jwtToken,
+		"peserta_id":   pesertaID,
+		"no_id":        storedNoID,
+		"nama_peserta": namaPeserta,
+		"kelas_id":     kelasID,
+		"ruang_id":     ruangID,
+		"tenant_id":    tenantID,
+		"token":        jwtToken,
+		"session_id":   resolved.session.ID,
+		"exam_id":      resolved.session.ExamID,
 		"user": fiber.Map{
-			"id":        pesertaID,
-			"username":  req.NoID,
-			"role":      "student",
-			"tenant_id": tenantID,
+			"id":           pesertaID,
+			"username":     storedNoID,
+			"no_id":        storedNoID,
+			"nama_peserta": namaPeserta,
+			"kelas_id":     kelasID,
+			"ruang_id":     ruangID,
+			"role":         "student",
+			"tenant_id":    tenantID,
 		},
-	}
-	if resolved.session != nil {
-		resp["session_id"] = resolved.session.ID
-		resp["exam_id"] = resolved.session.ExamID
 	}
 	return utils.SuccessResponse(c, resp, "Login successful")
 }

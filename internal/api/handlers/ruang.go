@@ -58,9 +58,12 @@ func CreateRoom(c *fiber.Ctx) error {
 		return utils.ErrorResponse(c, fiber.StatusBadRequest, "Invalid request")
 	}
 
-	// Clause 2.21: validate required fields
+	// Clause 2.21: validate required fields + minimum 8-character supervisor password
 	if strings.TrimSpace(req.NamaRuang) == "" || strings.TrimSpace(req.Username) == "" || strings.TrimSpace(req.Password) == "" {
 		return utils.ErrorResponse(c, fiber.StatusBadRequest, "nama_ruang, username, and password are required")
+	}
+	if len(req.Password) < 8 {
+		return utils.ErrorResponse(c, fiber.StatusBadRequest, "password must be at least 8 characters")
 	}
 
 	hash, err := utils.HashPassword(req.Password)
@@ -71,7 +74,7 @@ func CreateRoom(c *fiber.Ctx) error {
 	_, err = db.DB.Exec(`
 		INSERT INTO ruang (tenant_id, nama_ruang, username, password_hash) 
 		VALUES (?, ?, ?, ?)
-	`, tenantID, req.NamaRuang, req.Username, hash)
+	`, tenantID, strings.TrimSpace(req.NamaRuang), strings.TrimSpace(req.Username), hash)
 
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
@@ -81,6 +84,72 @@ func CreateRoom(c *fiber.Ctx) error {
 	}
 
 	return utils.SuccessResponse(c, nil, "Room created successfully")
+}
+
+// UpdateRoom updates a room's name, supervisor username, and optionally resets the
+// supervisor password (minimum 8 characters, revoking older sessions).
+func UpdateRoom(c *fiber.Ctx) error {
+	tenantID := c.Locals("tenant_id").(int)
+	id, err := c.ParamsInt("id")
+	if err != nil || id <= 0 {
+		return utils.ErrorResponse(c, fiber.StatusBadRequest, "Invalid room ID")
+	}
+
+	var req struct {
+		NamaRuang string `json:"nama_ruang"`
+		Username  string `json:"username"`
+		Password  string `json:"password"`
+	}
+	if err := c.BodyParser(&req); err != nil {
+		return utils.ErrorResponse(c, fiber.StatusBadRequest, "Invalid request")
+	}
+
+	nama := strings.TrimSpace(req.NamaRuang)
+	username := strings.TrimSpace(req.Username)
+	if nama == "" || username == "" {
+		return utils.ErrorResponse(c, fiber.StatusBadRequest, "Nama ruang dan username pengawas wajib diisi")
+	}
+
+	if req.Password != "" {
+		if len(req.Password) < 8 {
+			return utils.ErrorResponse(c, fiber.StatusBadRequest, "password must be at least 8 characters")
+		}
+		hash, err := utils.HashPassword(req.Password)
+		if err != nil {
+			return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to secure room password")
+		}
+		res, err := db.DB.Exec(`
+			UPDATE ruang
+			SET nama_ruang = ?, username = ?, password_hash = ?, token_version = token_version + 1, updated_at = CURRENT_TIMESTAMP
+			WHERE id = ? AND tenant_id = ? AND deleted_at IS NULL
+		`, nama, username, hash, id, tenantID)
+		if err != nil {
+			if strings.Contains(err.Error(), "UNIQUE constraint failed") {
+				return utils.ErrorResponse(c, fiber.StatusConflict, "Username already exists in this tenant")
+			}
+			return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to update room")
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return utils.ErrorResponse(c, fiber.StatusNotFound, "Room not found")
+		}
+		return utils.SuccessResponse(c, nil, "Room updated successfully")
+	}
+
+	res, err := db.DB.Exec(`
+		UPDATE ruang
+		SET nama_ruang = ?, username = ?, updated_at = CURRENT_TIMESTAMP
+		WHERE id = ? AND tenant_id = ? AND deleted_at IS NULL
+	`, nama, username, id, tenantID)
+	if err != nil {
+		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
+			return utils.ErrorResponse(c, fiber.StatusConflict, "Username already exists in this tenant")
+		}
+		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to update room")
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return utils.ErrorResponse(c, fiber.StatusNotFound, "Room not found")
+	}
+	return utils.SuccessResponse(c, nil, "Room updated successfully")
 }
 
 // DeleteRoom soft-deletes an exam room

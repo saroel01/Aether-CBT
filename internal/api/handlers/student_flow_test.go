@@ -71,7 +71,7 @@ func TestStudentLogin_SessionNotStartedYet(t *testing.T) {
 	}
 }
 
-func TestStudentLogin_LegacyTokenFallback(t *testing.T) {
+func TestStudentLogin_RejectsSettingsTokenFallback(t *testing.T) {
 	app, _, database, cleanup := newAdminTestApp(t, "student")
 	defer cleanup()
 	app.Post("/api/auth/student-login", StudentLogin)
@@ -79,14 +79,98 @@ func TestStudentLogin_LegacyTokenFallback(t *testing.T) {
 	testutil.SeedTenant(t, database, 1, "default", "Default School")
 	testutil.SeedKelas(t, database, 1, 1, "XII IPA 1")
 	testutil.SeedRuang(t, database, 1, 1, "Ruang A", "ruang_a")
-	testutil.SeedPeserta(t, database, 1, 1, 1, 1, "2026001", "Siswa")
+	testutil.SeedPeserta(t, database, 1, 1, 1, 1, "2026001", "Ahmad Fauzi")
 	if _, err := database.Exec(`INSERT INTO settings (tenant_id, exam_title, token, is_exam_active) VALUES (1, 'T', 'LEGACY', 1) ON CONFLICT(tenant_id) DO UPDATE SET token = 'LEGACY'`); err != nil {
 		t.Fatal(err)
 	}
 
 	resp := doJSON(t, app, "POST", "/api/auth/student-login", strings.NewReader(`{"no_id":"2026001","password":"siswa123","token":"LEGACY"}`))
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("legacy login status = %d, want 200", resp.StatusCode)
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("settings.token fallback status = %d, want 401", resp.StatusCode)
+	}
+}
+
+func TestStudentLogin_PortalClosedAndCredentialErrors(t *testing.T) {
+	app, _, database, cleanup := newAdminTestApp(t, "student")
+	defer cleanup()
+	app.Post("/api/auth/student-login", StudentLogin)
+
+	now := time.Now()
+	testutil.SeedTenant(t, database, 1, "default", "Default School")
+	testutil.SeedKelas(t, database, 1, 1, "XII IPA 1")
+	testutil.SeedRuang(t, database, 1, 1, "Ruang A", "ruang_a")
+	testutil.SeedPeserta(t, database, 1, 1, 1, 1, "2026001", "Ahmad Fauzi")
+	testutil.SeedMapel(t, database, 1, 1, "Kimia", "KIM")
+	testutil.SeedExam(t, database, 1, 1, 1, nil)
+	testutil.SeedExamSession(t, database, 1, 1, 1, fmtTime(now.Add(-time.Hour)), fmtTime(now.Add(time.Hour)), "AKTIF1", "aktif")
+
+	// Portal closed -> 403
+	if _, err := database.Exec(
+		`INSERT INTO settings (tenant_id, exam_title, token, is_exam_active) VALUES (1, 'T', 'OLD', 0)
+		 ON CONFLICT(tenant_id) DO UPDATE SET is_exam_active = 0`,
+	); err != nil {
+		t.Fatal(err)
+	}
+	respClosed := doJSON(t, app, "POST", "/api/auth/student-login", strings.NewReader(`{"no_id":"2026001","password":"siswa123","token":"AKTIF1"}`))
+	if respClosed.StatusCode != http.StatusForbidden {
+		t.Fatalf("portal closed status = %d, want 403", respClosed.StatusCode)
+	}
+
+	// Reopen portal and verify distinct error messages & nama_peserta
+	if _, err := database.Exec(`UPDATE settings SET is_exam_active = 1 WHERE tenant_id = 1`); err != nil {
+		t.Fatal(err)
+	}
+
+	respBadID := doJSON(t, app, "POST", "/api/auth/student-login", strings.NewReader(`{"no_id":"9999999","password":"siswa123","token":"AKTIF1"}`))
+	if respBadID.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("bad id status = %d, want 401", respBadID.StatusCode)
+	}
+	if errMsg, _ := decodeJSON(t, respBadID)["error"].(string); errMsg != "Student ID not found" {
+		t.Errorf("bad id error = %q, want Student ID not found", errMsg)
+	}
+
+	respBadPW := doJSON(t, app, "POST", "/api/auth/student-login", strings.NewReader(`{"no_id":"2026001","password":"wrong","token":"AKTIF1"}`))
+	if respBadPW.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("bad password status = %d, want 401", respBadPW.StatusCode)
+	}
+	if errMsg, _ := decodeJSON(t, respBadPW)["error"].(string); errMsg != "Incorrect student password" {
+		t.Errorf("bad password error = %q, want Incorrect student password", errMsg)
+	}
+
+	respOK := doJSON(t, app, "POST", "/api/auth/student-login", strings.NewReader(`{"no_id":"2026001","password":"siswa123","token":"AKTIF1"}`))
+	if respOK.StatusCode != http.StatusOK {
+		t.Fatalf("valid login status = %d, want 200", respOK.StatusCode)
+	}
+	body := decodeJSON(t, respOK)
+	data, _ := body["data"].(map[string]interface{})
+	if data["nama_peserta"] != "Ahmad Fauzi" {
+		t.Errorf("nama_peserta = %v, want Ahmad Fauzi", data["nama_peserta"])
+	}
+}
+
+func TestStartExamSession_RejectsMissingPackage(t *testing.T) {
+	app, _, database, cleanup := newAdminTestApp(t, "student")
+	defer cleanup()
+	app.Post("/api/student/start", StartExamSession)
+
+	now := time.Now()
+	testutil.SeedTenant(t, database, 1, "default", "Default School")
+	testutil.SeedKelas(t, database, 1, 1, "XII IPA 1")
+	testutil.SeedRuang(t, database, 1, 1, "Ruang A", "ruang_a")
+	testutil.SeedPeserta(t, database, 1, 1, 1, 1, "2026001", "Siswa")
+	testutil.SeedMapel(t, database, 1, 1, "Kimia", "KIM")
+	testutil.SeedExam(t, database, 1, 1, 1, nil) // no soal package
+	testutil.SeedExamSession(t, database, 1, 1, 1, fmtTime(now.Add(-time.Hour)), fmtTime(now.Add(time.Hour)), "TOK", "aktif")
+	_, _ = database.Exec(`INSERT INTO exam_session_kelas (session_id, kelas_id) VALUES (1, 1)`)
+
+	resp := doJSON(t, app, "POST", "/api/student/start", strings.NewReader(`{"peserta_id":1,"session_id":1,"token":"TOK"}`))
+	if resp.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("missing package status = %d, want 422", resp.StatusCode)
+	}
+	var started int
+	_ = database.QueryRow(`SELECT COUNT(*) FROM cek_login`).Scan(&started)
+	if started != 0 {
+		t.Fatalf("cek_login count = %d, want 0 when package is missing", started)
 	}
 }
 

@@ -11,11 +11,10 @@ testdata_dir = "testdata"
 tmp_dir = "tmp"
 
 [build]
-  # Kompilasi ke binary (lebih cepat & andal untuk restart daripada `go run`).
-  cmd = "go build -o ./tmp/main.exe ./cmd/server"
+  # Kompilasi ke binary lintas-OS (tanpa ekstensi .exe hardcoded).
+  cmd = "go build -o ./tmp/aether-cbt ./cmd/server"
   # entrypoint = list; elemen pertama = path binary, sisanya = args runtime.
-  # (Menggantikan `bin` + `args_bin` yang deprecated di air v1.65.)
-  entrypoint = ["./tmp/main.exe"]
+  entrypoint = ["./tmp/aether-cbt"]
   args_bin = []
 
   # Hanya ekstensi Go yang memicu rebuild.

@@ -1,300 +1,286 @@
 <script lang="ts">
-  import { api } from '#lib/api.js';
-  import { onMount } from 'svelte';
-  import Button from '#lib/components/ui/Button.svelte';
-  import Card from '#lib/components/ui/Card.svelte';
-  import Input from '#lib/components/ui/Input.svelte';
-  import Modal from '#lib/components/ui/Modal.svelte';
-  import Table from '#lib/components/ui/Table.svelte';
-  import Badge from '#lib/components/ui/Badge.svelte';
-  import ConfirmModal from '#lib/components/ui/ConfirmModal.svelte';
-  import { toast } from '#lib/stores/toast.js';
+	import { onMount } from 'svelte';
+	import { apiRequest } from '#lib/api/client.js';
+	import { toastState } from '#lib/stores/toast.svelte.js';
+	import type { Exam, SoalPackage, Subject } from '#lib/types/api.js';
+	import { getErrorMessage } from '#lib/utils/errors.js';
+	import Button from '#lib/components/ui/Button.svelte';
+	import ConfirmDialog from '#lib/components/ui/ConfirmDialog.svelte';
+	import EmptyState from '#lib/components/ui/EmptyState.svelte';
+	import Icon from '#lib/components/ui/Icon.svelte';
+	import Input from '#lib/components/ui/Input.svelte';
+	import LinkButton from '#lib/components/ui/LinkButton.svelte';
+	import Modal from '#lib/components/ui/Modal.svelte';
+	import Select, { type SelectOption } from '#lib/components/ui/Select.svelte';
+	import Spinner from '#lib/components/ui/Spinner.svelte';
+	import StatusBadge from '#lib/components/ui/StatusBadge.svelte';
+	import Switch from '#lib/components/ui/Switch.svelte';
 
-  // Requirement 2.1-2.6: exam definition CRUD + link soal package.
-  let items: any[] = [];
-  let mapelList: any[] = [];
-  let packageList: any[] = [];
+	let loading = $state(true);
+	let exams = $state<Exam[]>([]);
+	let subjects = $state<Subject[]>([]);
+	let packages = $state<SoalPackage[]>([]);
 
-  let loading = true;
-  let modalOpen = false;
-  let editingId: number | null = null;
-  let saving = false;
+	let showModal = $state(false);
+	let editingId = $state<number | null>(null);
+	let formNama = $state('');
+	let formMapelId = $state<number>(0);
+	let formPackageId = $state<number>(0);
+	let formTingkat = $state('XII');
+	let formDurasi = $state('90');
+	let formKkm = $state('75');
+	let formShuffleQ = $state(true);
+	let formShuffleA = $state(true);
+	let saving = $state(false);
+	let justSavedReadyExam = $state('');
 
-  // Delete confirmation state
-  let showDeleteModal = false;
-  let examToDelete: { id: number; name: string } | null = null;
-  let deleteLoading = false;
+	let toDelete = $state<Exam | null>(null);
+	let deleting = $state(false);
 
-  // Form state.
-  let fMapelID = 0;
-  let fTingkat = '';
-  let fPackageID = 0; // 0 = none
-  let fDurasi = 90;
-  let fKKM = 0;
-  let fShuffleQ = false;
-  let fShuffleA = false;
-  let fNama = '';
+	const mapelMap = $derived(new Map(subjects.map((m) => [m.id, m.nama_mapel])));
+	const pkgMap = $derived(new Map(packages.map((p) => [p.id, p.nama])));
 
-  function resetForm() {
-    editingId = null;
-    fMapelID = 0;
-    fTingkat = '';
-    fPackageID = 0;
-    fDurasi = 90;
-    fKKM = 0;
-    fShuffleQ = false;
-    fShuffleA = false;
-    fNama = '';
-  }
+	const tingkatOptions: ReadonlyArray<SelectOption<string>> = [
+		{ value: '', label: 'Tidak ditentukan' },
+		{ value: 'X', label: 'Tingkat X' },
+		{ value: 'XI', label: 'Tingkat XI' },
+		{ value: 'XII', label: 'Tingkat XII' }
+	];
 
-  onMount(async () => {
-    await loadAll();
-  });
+	const subjectOptions = $derived<ReadonlyArray<SelectOption<number>>>([
+		{ value: 0, label: 'Pilih mata pelajaran' },
+		...subjects.map((s) => ({ value: s.id, label: s.nama_mapel }))
+	]);
 
-  async function loadAll() {
-    loading = true;
-    try {
-      const [examRes, mapelRes, pkgRes] = await Promise.all([
-        api('/admin/exams').catch(() => ({ data: [] })),
-        api('/mapel').catch(() => ({ data: [] })),
-        api('/admin/soal-packages').catch(() => ({ data: [] }))
-      ]);
-      items = examRes.data || [];
-      mapelList = mapelRes.data || [];
-      packageList = pkgRes.data || [];
-    } catch {
-      toast.error('Gagal memuat data ujian.');
-    }
-    loading = false;
-  }
+	const packageOptions = $derived<ReadonlyArray<SelectOption<number>>>([
+		{ value: 0, label: 'Belum ditautkan (draf)' },
+		...packages.map((p) => ({ value: p.id, label: p.nama }))
+	]);
 
-  function openCreate() {
-    resetForm();
-    modalOpen = true;
-  }
+	async function loadAll(): Promise<void> {
+		loading = true;
+		try {
+			const [exRes, mpRes, pkRes] = await Promise.all([
+				apiRequest<Exam[]>('/admin/exams'),
+				apiRequest<Subject[]>('/mapel'),
+				apiRequest<SoalPackage[]>('/admin/soal-packages')
+			]);
+			exams = Array.isArray(exRes.data) ? exRes.data : [];
+			subjects = Array.isArray(mpRes.data) ? mpRes.data : [];
+			packages = Array.isArray(pkRes.data) ? pkRes.data : [];
+		} catch (err: unknown) {
+			toastState.error(getErrorMessage(err, 'Gagal memuat definisi ujian.'));
+		} finally {
+			loading = false;
+		}
+	}
 
-  function openEdit(e: any) {
-    editingId = e.id;
-    fMapelID = e.mapel_id;
-    fTingkat = e.tingkat ?? '';
-    fPackageID = e.soal_package_id ?? 0;
-    fDurasi = e.durasi_menit ?? 90;
-    fKKM = e.kkm ?? 0;
-    fShuffleQ = !!e.shuffle_questions;
-    fShuffleA = !!e.shuffle_answers;
-    fNama = e.nama ?? '';
-    modalOpen = true;
-  }
+	function openCreate(): void {
+		editingId = null;
+		formNama = '';
+		formMapelId = subjects[0]?.id ?? 0;
+		formPackageId = packages[0]?.id ?? 0;
+		formTingkat = 'XII';
+		formDurasi = '90';
+		formKkm = '75';
+		formShuffleQ = true;
+		formShuffleA = true;
+		showModal = true;
+	}
 
-  async function saveExam() {
-    if (!fMapelID) {
-      toast.warning('Pilih mata pelajaran terlebih dahulu.');
-      return;
-    }
-    const payload = {
-      mapel_id: fMapelID,
-      tingkat: fTingkat || null,
-      soal_package_id: fPackageID > 0 ? fPackageID : null,
-      durasi_menit: Number(fDurasi) || 90,
-      kkm: Number(fKKM) || 0,
-      shuffle_questions: fShuffleQ,
-      shuffle_answers: fShuffleA,
-      nama: fNama || null
-    };
-    saving = true;
-    try {
-      if (editingId) {
-        await api(`/admin/exams/${editingId}`, { method: 'PUT', body: JSON.stringify(payload) });
-        toast.success('Definisi ujian diperbarui.');
-      } else {
-        await api('/admin/exams', { method: 'POST', body: JSON.stringify(payload) });
-        toast.success('Definisi ujian dibuat.');
-      }
-      modalOpen = false;
-      resetForm();
-      await loadAll();
-    } catch (e: any) {
-      // 400 = invalid mapel/package reference (Requirement 2.2, 2.3); backend explains.
-      toast.error('Gagal menyimpan ujian: ' + e.message);
-    }
-    saving = false;
-  }
+	function openEdit(ex: Exam): void {
+		editingId = ex.id;
+		formNama = ex.nama;
+		formMapelId = ex.mapel_id;
+		formPackageId = ex.soal_package_id ?? 0;
+		formTingkat = ex.tingkat || '';
+		formDurasi = String(ex.durasi_menit);
+		formKkm = ex.kkm > 0 ? String(ex.kkm) : '';
+		formShuffleQ = ex.shuffle_questions;
+		formShuffleA = ex.shuffle_answers;
+		showModal = true;
+	}
 
-  function promptDeleteExam(id: number, nama: string) {
-    examToDelete = { id, name: nama };
-    showDeleteModal = true;
-  }
+	async function handleSave(e: SubmitEvent): Promise<void> {
+		e.preventDefault();
+		if (!formNama.trim() || formMapelId <= 0) {
+			toastState.error('Nama ujian dan mata pelajaran wajib dipilih.');
+			return;
+		}
+		saving = true;
+		try {
+			const parsedKkm = formKkm.trim() === '' ? 0 : Math.max(0, Math.min(100, Number(formKkm) || 0));
+			const hasPkg = Number(formPackageId) > 0;
+			const payload = {
+				nama: formNama.trim(),
+				mapel_id: Number(formMapelId),
+				soal_package_id: hasPkg ? Number(formPackageId) : null,
+				tingkat: formTingkat || null,
+				durasi_menit: Math.max(1, Number(formDurasi) || 90),
+				kkm: parsedKkm,
+				shuffle_questions: formShuffleQ,
+				shuffle_answers: formShuffleA
+			};
+			if (editingId) {
+				await apiRequest(`/admin/exams/${editingId}`, { method: 'PUT', body: payload });
+				toastState.success('Definisi ujian diperbarui.');
+			} else {
+				await apiRequest('/admin/exams', { method: 'POST', body: payload });
+				toastState.success('Definisi ujian berhasil dibuat.');
+			}
+			justSavedReadyExam = hasPkg ? formNama.trim() : '';
+			showModal = false;
+			await loadAll();
+		} catch (err: unknown) {
+			toastState.error(getErrorMessage(err, 'Gagal menyimpan definisi ujian.'));
+		} finally {
+			saving = false;
+		}
+	}
 
-  async function confirmDeleteExam() {
-    if (!examToDelete) return;
-    deleteLoading = true;
-    try {
-      await api(`/admin/exams/${examToDelete.id}`, { method: 'DELETE' });
-      toast.success(`Ujian "${examToDelete.name}" dihapus.`);
-      showDeleteModal = false;
-      examToDelete = null;
-      await loadAll();
-    } catch (e: any) {
-      // 409 = has scheduled/active session (Requirement 2.5).
-      toast.error('Gagal menghapus ujian: ' + e.message);
-    }
-    deleteLoading = false;
-  }
+	async function confirmDelete(): Promise<void> {
+		if (!toDelete) return;
+		deleting = true;
+		try {
+			await apiRequest(`/admin/exams/${toDelete.id}`, { method: 'DELETE' });
+			toastState.success(`Definisi ujian ${toDelete.nama} dinonaktifkan.`);
+			toDelete = null;
+			await loadAll();
+		} catch (err: unknown) {
+			toastState.error(getErrorMessage(err, 'Gagal menonaktifkan ujian.'));
+		} finally {
+			deleting = false;
+		}
+	}
 
-  function mapelName(id: number): string {
-    return mapelList.find((m) => m.id === id)?.nama_mapel ?? '—';
-  }
-  function packageName(id: number | null | undefined): string {
-    if (!id) return '— belum ditaut —';
-    return packageList.find((p) => p.id === id)?.nama ?? '—';
-  }
+	onMount(() => {
+		void loadAll();
+	});
 </script>
 
 <svelte:head>
-  <title>Definisi Ujian - Admin</title>
+	<title>Definisi Ujian | Aether CBT</title>
 </svelte:head>
 
-<div class="p-8 flex flex-col gap-6 max-w-7xl mx-auto">
-  <div class="border-b border-slate-200/60 pb-6 flex items-end justify-between gap-4">
-    <div>
-      <h1 class="text-3xl font-extrabold text-slate-900 tracking-tight font-display">Definisi Ujian</h1>
-      <p class="text-slate-500 text-sm">Kombinasi mapel + tingkat + paket soal + durasi + KKM yang dapat dijadwalkan ulang lewat sesi.</p>
-    </div>
-    <Button variant="primary" theme="light" on:click={openCreate}>+ Buat Ujian</Button>
-  </div>
+<div class="flex flex-col gap-6">
+	<div class="flex flex-wrap items-end justify-between gap-4">
+		<div>
+			<h1 class="t-section text-[var(--text-primary)]">Definisi ujian</h1>
+			<p class="t-sm mt-1 text-[var(--text-muted)]">
+				Hubungkan mata pelajaran dengan paket soal, durasi pengerjaan, dan batas nilai ketuntasan.
+			</p>
+		</div>
+		<Button variant="primary" size="sm" onclick={openCreate}>
+			<Icon name="plus" size={15} />
+			<span>Buat ujian</span>
+		</Button>
+	</div>
 
-  {#if loading}
-    <div class="bg-white border rounded-2xl p-16 flex flex-col items-center justify-center gap-3">
-      <svg class="animate-spin h-6 w-6 text-indigo-600" fill="none" viewBox="0 0 24 24">
-        <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-        <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
-      </svg>
-      <span class="text-xs font-semibold text-slate-500">Memuat data ujian...</span>
-    </div>
-  {:else}
-    <Table>
-      <thead>
-        <tr>
-          <th class="w-16">ID</th>
-          <th>Nama</th>
-          <th>Mapel</th>
-          <th class="w-20">Tingkat</th>
-          <th>Paket Soal</th>
-          <th class="w-20">Durasi</th>
-          <th class="w-20">KKM</th>
-          <th class="text-center w-28">Aksi</th>
-        </tr>
-      </thead>
-      <tbody>
-        {#each items as e}
-          <tr>
-            <td class="font-mono text-slate-400 font-bold">{e.id}</td>
-            <td class="font-semibold text-slate-800">{e.nama || '—'}</td>
-            <td class="text-slate-600">{mapelName(e.mapel_id)}</td>
-            <td>
-              {#if e.tingkat}
-                <Badge>{e.tingkat}</Badge>
-              {:else}
-                <span class="text-xs text-slate-400">—</span>
-              {/if}
-            </td>
-            <td>
-              {#if e.soal_package_id}
-                <span class="text-slate-600">{packageName(e.soal_package_id)}</span>
-              {:else}
-                <span class="text-xs text-amber-600 font-semibold">belum ditaut</span>
-              {/if}
-            </td>
-            <td class="font-mono text-xs text-slate-500">{e.durasi_menit}m</td>
-            <td class="font-mono text-xs text-slate-500">{e.kkm}</td>
-            <td class="text-center">
-              <div class="flex items-center justify-center gap-2">
-                <Button variant="secondary" size="sm" theme="light" on:click={() => openEdit(e)}>Sunting</Button>
-                <Button variant="danger" size="sm" theme="light" on:click={() => promptDeleteExam(e.id, e.nama || `#${e.id}`)}>Hapus</Button>
-              </div>
-            </td>
-          </tr>
-        {:else}
-          <tr>
-            <td colspan="8" class="text-center py-12 text-slate-400 font-medium">
-              Belum ada definisi ujian. Klik "+ Buat Ujian" untuk membuat.
-            </td>
-          </tr>
-        {/each}
-      </tbody>
-    </Table>
-  {/if}
+	{#if justSavedReadyExam}
+		<div class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--status-success)]/35 bg-[var(--status-success-soft)] px-4 py-3 text-[var(--status-success)]">
+			<p class="t-sm">
+				Ujian <strong>{justSavedReadyExam}</strong> siap dijadwalkan. Lanjutkan dengan membuat gelombang ujian.
+			</p>
+			<LinkButton href="/admin/exam-sessions" variant="primary" size="sm">
+				<span>Buat gelombang</span>
+				<Icon name="arrow-right" size={14} />
+			</LinkButton>
+		</div>
+	{/if}
+
+	<section class="overflow-hidden rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)] shadow-[var(--shadow-card)]">
+		{#if loading}
+			<Spinner label="Memuat definisi ujian..." />
+		{:else if exams.length === 0}
+			<EmptyState icon="file-text" title="Belum ada definisi ujian" description="Buat definisi ujian untuk mulai menjadwalkan gelombang." />
+		{:else}
+			<div class="overflow-x-auto">
+				<table class="w-full border-collapse text-left">
+					<thead>
+						<tr class="border-b border-[var(--border-default)] bg-[var(--bg-subtle)]/50 text-[var(--text-muted)]">
+							<th class="t-sm px-5 py-2.5 font-medium">Nama ujian</th>
+							<th class="t-sm px-4 py-2.5 font-medium">Mata pelajaran</th>
+							<th class="t-sm px-4 py-2.5 font-medium">Tingkat soal</th>
+							<th class="t-sm px-4 py-2.5 font-medium">Paket soal</th>
+							<th class="t-sm px-4 py-2.5 font-medium">Durasi</th>
+							<th class="t-sm px-4 py-2.5 font-medium">KKM</th>
+							<th class="t-sm px-5 py-2.5 text-right font-medium">Tindakan</th>
+						</tr>
+					</thead>
+					<tbody class="divide-y divide-[var(--border-default)]">
+						{#each exams as ex (ex.id)}
+							{@const canSchedule = Boolean(ex.soal_package_id && ex.mapel_id)}
+							<tr class="ui-transition hover:bg-[var(--bg-subtle)]/45">
+								<td class="px-5 py-2.5">
+									<div class="t-dense font-medium text-[var(--text-primary)]">{ex.nama}</div>
+									{#if !canSchedule}
+										<div class="mt-1">
+											<StatusBadge tone="warning">Belum bisa dijadwalkan</StatusBadge>
+										</div>
+									{/if}
+								</td>
+								<td class="t-dense px-4 py-2.5 text-[var(--text-secondary)]">{mapelMap.get(ex.mapel_id) ?? 'Belum dipilih'}</td>
+								<td class="t-dense px-4 py-2.5 text-[var(--text-secondary)]">{ex.tingkat || '-'}</td>
+								<td class="t-dense px-4 py-2.5 text-[var(--text-secondary)]">
+									{ex.soal_package_id ? (pkgMap.get(ex.soal_package_id) ?? '-') : 'Belum ditautkan'}
+								</td>
+								<td class="t-dense tabular px-4 py-2.5 text-[var(--text-secondary)]">{ex.durasi_menit} mnt</td>
+								<td class="t-dense tabular px-4 py-2.5 text-[var(--text-secondary)]">
+									{ex.kkm > 0 ? ex.kkm : 'Belum diisi'}
+								</td>
+								<td class="px-5 py-2.5 text-right">
+									<div class="inline-flex items-center gap-1.5">
+										<Button variant="ghost" size="sm" onclick={() => openEdit(ex)}>Ubah</Button>
+										<Button variant="ghost" size="sm" onclick={() => (toDelete = ex)}>
+											<span class="text-[var(--status-danger)]">Nonaktifkan</span>
+										</Button>
+									</div>
+								</td>
+							</tr>
+						{/each}
+					</tbody>
+				</table>
+			</div>
+		{/if}
+	</section>
 </div>
 
-<Modal bind:show={modalOpen} title={editingId ? 'Sunting Ujian' : 'Buat Ujian'} size="lg" theme="light">
-  <div class="space-y-4">
-    <Input id="exam_nama" label="Nama Ujian (opsional)" placeholder="Contoh: UAS Kimia XII" bind:value={fNama} disabled={saving} theme="light" />
+<Modal bind:open={showModal} title={editingId ? 'Ubah definisi ujian' : 'Buat definisi ujian'} size="md">
+	<form id="exam-form" onsubmit={handleSave} class="flex flex-col gap-4">
+		<Input label="Nama ujian" bind:value={formNama} placeholder="Contoh: Penilaian Akhir Semester Matematika" required />
 
-    <div class="flex flex-col gap-2">
-      <label for="exam_mapel" class="text-xs font-semibold text-slate-500 uppercase tracking-wider">Mata Pelajaran *</label>
-      <select id="exam_mapel" bind:value={fMapelID} disabled={saving}
-        class="w-full h-12 px-4 border border-slate-200 rounded-2xl outline-hidden hover:border-slate-300 focus:ring-4 focus:ring-blue-600/10 focus:border-blue-600 bg-white transition-all duration-300 text-slate-800 text-sm font-semibold">
-        <option value={0}>Pilih Mapel...</option>
-        {#each mapelList as m}
-          <option value={m.id}>{m.nama_mapel} ({m.kode_mapel || '—'})</option>
-        {/each}
-      </select>
-    </div>
+		<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+			<Select label="Mata pelajaran" options={subjectOptions} bind:value={formMapelId} required />
+			<Select label="Tingkat soal (label)" options={tingkatOptions} bind:value={formTingkat} />
+		</div>
+		<p class="t-sm -mt-2 text-[var(--text-muted)]">
+			Tingkat soal hanya untuk pengelompokan naskah. Kelas peserta yang ikut ujian ditentukan saat membuat gelombang.
+		</p>
 
-    <div class="grid grid-cols-2 gap-4">
-      <div class="flex flex-col gap-2">
-        <label for="exam_tingkat" class="text-xs font-semibold text-slate-500 uppercase tracking-wider">Tingkat</label>
-        <select id="exam_tingkat" bind:value={fTingkat} disabled={saving}
-          class="w-full h-12 px-4 border border-slate-200 rounded-2xl outline-hidden hover:border-slate-300 focus:ring-4 focus:ring-blue-600/10 focus:border-blue-600 bg-white transition-all duration-300 text-slate-800 text-sm font-semibold">
-          <option value="">—</option>
-          <option value="X">X</option>
-          <option value="XI">XI</option>
-          <option value="XII">XII</option>
-        </select>
-      </div>
-      <div class="flex flex-col gap-2">
-        <label for="exam_pkg" class="text-xs font-semibold text-slate-500 uppercase tracking-wider">Paket Soal</label>
-        <select id="exam_pkg" bind:value={fPackageID} disabled={saving}
-          class="w-full h-12 px-4 border border-slate-200 rounded-2xl outline-hidden hover:border-slate-300 focus:ring-4 focus:ring-blue-600/10 focus:border-blue-600 bg-white transition-all duration-300 text-slate-800 text-sm font-semibold">
-          <option value={0}>— belum ditaut (draft) —</option>
-          {#each packageList as p}
-            <option value={p.id}>{p.nama}</option>
-          {/each}
-        </select>
-      </div>
-    </div>
+		<Select label="Paket soal" options={packageOptions} bind:value={formPackageId} />
 
-    <div class="grid grid-cols-2 gap-4">
-      <Input id="exam_durasi" type="number" label="Durasi (menit)" bind:value={fDurasi} disabled={saving} theme="light" />
-      <Input id="exam_kkm" type="number" label="KKM" bind:value={fKKM} disabled={saving} theme="light" />
-    </div>
+		<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+			<Input label="Durasi (menit)" type="number" min="1" bind:value={formDurasi} required />
+			<Input label="Nilai ketuntasan / KKM (opsional)" type="number" min="0" max="100" placeholder="Kosongkan jika belum diatur" bind:value={formKkm} />
+		</div>
 
-    <div class="flex items-center gap-6 pt-2">
-      <label class="flex items-center gap-2 cursor-pointer">
-        <input type="checkbox" bind:checked={fShuffleQ} disabled={saving} class="h-4 w-4 rounded-sm border-slate-300 text-blue-600 focus:ring-blue-600/20" />
-        <span class="text-sm font-semibold text-slate-600">Acak Soal</span>
-      </label>
-      <label class="flex items-center gap-2 cursor-pointer">
-        <input type="checkbox" bind:checked={fShuffleA} disabled={saving} class="h-4 w-4 rounded-sm border-slate-300 text-blue-600 focus:ring-blue-600/20" />
-        <span class="text-sm font-semibold text-slate-600">Acak Jawaban</span>
-      </label>
-    </div>
-  </div>
-
-  <div slot="footer" class="flex items-center justify-end gap-3 w-full">
-    <Button variant="ghost" size="sm" theme="light" on:click={() => { modalOpen = false; resetForm(); }} disabled={saving}>Batal</Button>
-    <Button variant="primary" size="sm" theme="light" on:click={saveExam} loading={saving}>{editingId ? 'Simpan Perubahan' : 'Buat Ujian'}</Button>
-  </div>
+		<div class="flex flex-col gap-3 border-t border-[var(--border-default)] pt-4">
+			<Switch bind:checked={formShuffleQ} label="Acak urutan soal" />
+			<Switch bind:checked={formShuffleA} label="Acak pilihan jawaban" />
+		</div>
+	</form>
+	{#snippet footer()}
+		<Button variant="secondary" onclick={() => (showModal = false)}>Batal</Button>
+		<Button type="submit" form="exam-form" variant="primary" loading={saving}>Simpan ujian</Button>
+	{/snippet}
 </Modal>
 
-<ConfirmModal
-  show={showDeleteModal}
-  title="Hapus Definisi Ujian"
-  message={`Hapus definisi ujian "${examToDelete?.name || ''}"? Tindakan ini tidak dapat dibatalkan.`}
-  confirmLabel="Hapus Ujian"
-  cancelLabel="Batal"
-  variant="danger"
-  loading={deleteLoading}
-  on:confirm={confirmDeleteExam}
-  on:cancel={() => (showDeleteModal = false)}
+<ConfirmDialog
+	open={toDelete !== null}
+	title="Nonaktifkan definisi ujian?"
+	message={`Ujian ${toDelete?.nama ?? ''} akan dinonaktifkan dari daftar aktif.`}
+	confirmLabel="Nonaktifkan"
+	loading={deleting}
+	onconfirm={confirmDelete}
+	oncancel={() => (toDelete = null)}
 />

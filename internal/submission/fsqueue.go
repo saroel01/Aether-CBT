@@ -294,7 +294,7 @@ func (q *FilesystemQueue) enqueueDirect(ctx context.Context, job *SubmissionJob)
 
 	// Step 10-12: atomic rename tmp/ → pending/
 	pendingPath := filepath.Join(q.pendingDir, fileName)
-	if err := os.Rename(tmpPath, pendingPath); err != nil {
+	if err := renameDurable(tmpPath, pendingPath); err != nil {
 		_ = os.Remove(tmpPath)
 		return fmt.Errorf("enqueue: rename to pending: %w", err)
 	}
@@ -335,7 +335,7 @@ func (q *FilesystemQueue) Dequeue(ctx context.Context) (*SubmissionJob, error) {
 		dst := filepath.Join(q.processingDir, entry.Name())
 
 		// Atomic claim: rename pending -> processing.
-		if err := os.Rename(src, dst); err != nil {
+		if err := renameDurable(src, dst); err != nil {
 			if errors.Is(err, fs.ErrNotExist) {
 				// Another worker (or concurrent call) already took this file.
 				continue
@@ -365,13 +365,13 @@ func (q *FilesystemQueue) Dequeue(ctx context.Context) (*SubmissionJob, error) {
 			if attempts >= q.maxRetries {
 				// Exhausted: dead-letter to failed/ with a companion .error.txt.
 				failedPath := filepath.Join(q.failedDir, entry.Name())
-				_ = os.Rename(dst, failedPath)
+				_ = renameDurable(dst, failedPath)
 				errTxtPath := filepath.Join(q.failedDir, strings.TrimSuffix(entry.Name(), ".json")+".error.txt")
 				_ = os.WriteFile(errTxtPath, []byte(err.Error()), 0644)
 				_ = os.Remove(attemptPath)
 			} else {
 				// Move back to pending/ for the next dequeue cycle.
-				_ = os.Rename(dst, src)
+				_ = renameDurable(dst, src)
 			}
 			continue
 		}
@@ -426,7 +426,7 @@ func (q *FilesystemQueue) MarkCompleted(ctx context.Context, jobID int64) error 
 
 	src := filepath.Join(q.processingDir, fileName)
 	dst := filepath.Join(q.doneDir, fileName)
-	if err := os.Rename(src, dst); err != nil {
+	if err := renameDurable(src, dst); err != nil {
 		return fmt.Errorf("markCompleted: rename to done: %w", err)
 	}
 
@@ -513,7 +513,7 @@ func (q *FilesystemQueue) MarkFailed(ctx context.Context, jobID int64, processEr
 	}
 
 	dstPath := filepath.Join(dstDir, dstName)
-	if err := os.Rename(tmpPath, dstPath); err != nil {
+	if err := renameDurable(tmpPath, dstPath); err != nil {
 		_ = os.Remove(tmpPath)
 		return fmt.Errorf("markFailed: rename to %s: %w", dstDir, err)
 	}
@@ -674,7 +674,7 @@ func (q *FilesystemQueue) RecoverStartup(ctx context.Context, forceAll bool) err
 			continue
 		}
 		dst := filepath.Join(q.pendingDir, entry.Name())
-		if err := os.Rename(src, dst); err != nil {
+		if err := renameDurable(src, dst); err != nil {
 			if errors.Is(err, os.ErrNotExist) {
 				continue
 			}

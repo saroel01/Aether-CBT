@@ -12,7 +12,8 @@
     "dev:backend:noreload": "go run ./cmd/server",
     "seed": "go run cmd/seed/main.go",
     "build": "cd web && npm run build",
-    "clean": "rm -rf web/.svelte-kit web/node_modules bin"
+    "release": "go run scripts/release.go",
+    "clean": "node -e \"const fs=require('fs'); for (const p of ['web/.svelte-kit','web/build','bin','release','internal/webui/dist']) fs.rmSync(p,{recursive:true,force:true});\""
   },
   "devDependencies": {
     "concurrently": "^9.2.1",

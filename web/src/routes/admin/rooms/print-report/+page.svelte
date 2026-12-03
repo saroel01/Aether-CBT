@@ -1,235 +1,193 @@
 <script lang="ts">
-  import { api } from '#lib/api.js';
-  import { onMount } from 'svelte';
-  import Button from '#lib/components/ui/Button.svelte';
+	import { onMount } from 'svelte';
+	import { apiRequest } from '#lib/api/client.js';
+	import type { ExamRoom, ExamSession, ExamSettings, Student } from '#lib/types/api.js';
+	import { getErrorMessage } from '#lib/utils/errors.js';
+	import { formatTime } from '#lib/utils/format.js';
+	import { printShortcutLabel } from '#lib/utils/platform.js';
+	import Button from '#lib/components/ui/Button.svelte';
+	import Icon from '#lib/components/ui/Icon.svelte';
+	import LinkButton from '#lib/components/ui/LinkButton.svelte';
+	import Spinner from '#lib/components/ui/Spinner.svelte';
 
-  let roomId = 0;
-  let roomName = '';
-  let examTitle = 'Penilaian Akhir Semester 2025/2026';
-  let totalStudents = 0;
-  let loading = true;
+	let loading = $state(true);
+	let errorMsg = $state('');
+	let roomName = $state('Semua Ruang');
+	let participantCount = $state(0);
+	let settings = $state<ExamSettings | null>(null);
+	let autoSubjectSession = $state('');
+	let autoTimeRange = $state('');
 
-  onMount(async () => {
-    if (typeof window !== 'undefined') {
-      const params = new URLSearchParams(window.location.search);
-      roomId = parseInt(params.get('room_id') || '0');
-    }
+	const shortcut = $derived(printShortcutLabel());
+	const todayFormatted = new Intl.DateTimeFormat('id-ID', {
+		weekday: 'long',
+		day: 'numeric',
+		month: 'long',
+		year: 'numeric'
+	}).format(new Date());
 
-    if (roomId <= 0) {
-      loading = false;
-      return;
-    }
+	onMount(async () => {
+		try {
+			const params = new URLSearchParams(window.location.search);
+			const rawRoomId = params.get('room_id');
+			const roomId = rawRoomId ? Number(rawRoomId) : 0;
+			const [stRes, rmRes, setRes, sessRes] = await Promise.all([
+				apiRequest<Student[]>('/students'),
+				apiRequest<ExamRoom[]>('/rooms'),
+				apiRequest<ExamSettings>('/admin/settings'),
+				apiRequest<ExamSession[]>('/admin/exam-sessions')
+			]);
+			const allStudents = Array.isArray(stRes.data) ? stRes.data : [];
+			const allRooms = Array.isArray(rmRes.data) ? rmRes.data : [];
+			const allSessions = Array.isArray(sessRes.data) ? sessRes.data : [];
+			settings = setRes.data;
 
-    try {
-      const [studentsRes, roomsRes, settingsRes] = await Promise.all([
-        api('/students'),
-        api('/rooms'),
-        api('/student/active-info')
-      ]);
+			if (rawRoomId !== null) {
+				const found = Number.isInteger(roomId) && roomId > 0 ? allRooms.find((r) => r.id === roomId) : undefined;
+				if (!found) {
+					roomName = 'Ruang tidak ditemukan';
+					errorMsg = 'Ruang ujian yang diminta tidak ditemukan. Kembali ke halaman Ruang dan pilih ruang yang valid.';
+					return;
+				}
+				roomName = found.nama_ruang;
+				const roomStudents = allStudents.filter((s) => s.ruang_id === roomId);
+				participantCount = roomStudents.length;
 
-      const foundRoom = (roomsRes.data || []).find((r: any) => r.id === roomId);
-      roomName = foundRoom ? foundRoom.nama_ruang : `ID: ${roomId}`;
-
-      if (settingsRes.success && settingsRes.data) {
-        examTitle = settingsRes.data.exam_title;
-      }
-
-      // Calculate total students assigned to this room
-      const roomStudents = (studentsRes.data || []).filter((s: any) => s.ruang_id === roomId);
-      totalStudents = roomStudents.length;
-    } catch (e) {
-      console.error('Failed to load data for printing proctor report:', e);
-    }
-    loading = false;
-    // Auto trigger print after rendering completes
-    setTimeout(() => {
-      window.print();
-    }, 1000);
-  });
-
-  function getLocalDateString(): string {
-    const d = new Date();
-    return d.toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
-  }
-
-  function getDayName(): string {
-    const d = new Date();
-    return d.toLocaleDateString('id-ID', { weekday: 'long' });
-  }
-
-  function getFormattedDate(): string {
-    const d = new Date();
-    return d.toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' });
-  }
+				const roomClassSet = new Set(roomStudents.map((s) => s.kelas_id).filter((id) => id > 0));
+				const matchingSessions = allSessions.filter((s) => {
+					if (s.status !== 'aktif' && s.status !== 'terjadwal') return false;
+					const explicitRooms = s.ruang_ids ?? [];
+					if (explicitRooms.length > 0) {
+						return explicitRooms.includes(roomId);
+					}
+					return (s.kelas_ids ?? []).some((cid) => roomClassSet.has(cid));
+				});
+				if (matchingSessions.length === 1 && matchingSessions[0]) {
+					const single = matchingSessions[0];
+					const examLabel = (single.exam_nama ?? '').trim();
+					const waveLabel = (single.nama ?? '').trim();
+					autoSubjectSession =
+						examLabel && waveLabel && examLabel.toLowerCase() !== waveLabel.toLowerCase()
+							? `${examLabel} (${waveLabel})`
+							: examLabel || waveLabel;
+					autoTimeRange = `Pukul ${formatTime(single.waktu_mulai)} s.d. ${formatTime(single.waktu_selesai)}`;
+				}
+			} else {
+				participantCount = allStudents.length;
+			}
+		} catch (err: unknown) {
+			errorMsg = getErrorMessage(err, 'Gagal memuat berita acara.');
+		} finally {
+			loading = false;
+		}
+	});
 </script>
 
 <svelte:head>
-  <title>Cetak Berita Acara - Aether CBT</title>
+	<title>Berita Acara {roomName} | Aether CBT</title>
 </svelte:head>
 
-<div class="min-h-screen bg-white text-black p-6 font-sans antialiased">
-  <!-- floating print controller (hidden on print) -->
-  <div class="no-print mb-6 p-4 bg-slate-100 border rounded-2xl flex justify-between items-center max-w-3xl mx-auto shadow-xs">
-    <div>
-      <h3 class="text-sm font-bold text-slate-800">Berita Acara Ujian - {roomName || 'Semua Ruangan'}</h3>
-      <p class="text-xs text-slate-500">Gunakan pintasan browser Ctrl+P jika printer dialog tidak terbuka secara otomatis.</p>
-    </div>
-    <Button 
-      variant="primary" 
-      size="sm"
-      theme="light"
-      class="font-semibold shadow-xs"
-      on:click={() => window.print()}
-    >
-      Cetak Halaman
-    </Button>
-  </div>
+<div class="min-h-dvh bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+	<div class="no-print sticky top-0 z-20 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-default)] bg-[var(--bg-surface)] px-6 py-3">
+		<div class="flex items-center gap-3">
+			<LinkButton href="/admin/rooms" variant="secondary" size="sm">
+				<Icon name="arrow-left" size={15} />
+				<span>Kembali</span>
+			</LinkButton>
+			<div>
+				<h1 class="t-body font-semibold text-[var(--text-primary)]">Berita acara pelaksanaan: {roomName}</h1>
+				<p class="t-sm text-[var(--text-muted)]">Cetak pada kertas A4 potret ({shortcut}).</p>
+			</div>
+		</div>
+		<Button variant="primary" size="sm" disabled={loading || Boolean(errorMsg)} onclick={() => window.print()}>
+			<Icon name="printer" size={15} />
+			<span>Cetak berita acara</span>
+		</Button>
+	</div>
 
-  {#if loading}
-    <div class="text-center py-20 text-slate-400 no-print">
-      <p class="text-sm font-semibold">Menyusun berita acara ruangan...</p>
-    </div>
-  {:else if roomId <= 0}
-    <div class="text-center py-20 text-red-600 no-print">
-      <p class="text-sm font-bold">Galat: Room ID tidak ditemukan.</p>
-    </div>
-  {:else}
-    <!-- Printable Sheet -->
-    <div class="max-w-3xl mx-auto p-8 border border-slate-300 rounded-sm shadow-xs bg-white printable-container leading-relaxed text-sm">
-      
-      <!-- Document Header -->
-      <div class="text-center border-b-2 border-double pb-4 mb-6">
-        <h2 class="text-lg font-extrabold tracking-wide uppercase">BERITA ACARA PELAKSANAAN UJIAN</h2>
-        <h3 class="text-xs font-bold uppercase tracking-tight text-slate-700 mt-1">{examTitle}</h3>
-      </div>
+	<div class="mx-auto my-6 max-w-[210mm] bg-white p-10 text-black shadow-[var(--shadow-surface)] print:my-0 print:max-w-none print:p-0 print:shadow-none">
+		{#if loading}
+			<Spinner label="Menyiapkan berita acara..." />
+		{:else if errorMsg}
+			<p class="t-body text-[var(--status-danger)]">{errorMsg}</p>
+		{:else}
+			<header class="border-b-2 border-black pb-4 text-center">
+				<h2 class="text-base font-bold text-black">BERITA ACARA PELAKSANAAN UJIAN BERBASIS KOMPUTER</h2>
+				<p class="mt-1 text-sm font-medium text-gray-800">{settings?.exam_title || 'Ujian Sekolah'}</p>
+			</header>
 
-      <!-- Minutes Paragraph Context -->
-      <div class="space-y-4 text-left">
-        <p>
-          Pada hari ini, <strong class="underline">{getDayName()}</strong> tanggal <strong class="underline">{getFormattedDate()}</strong>, 
-          telah diselenggarakan pelaksanaan ujian <strong class="underline">{examTitle}</strong> untuk mata pelajaran:
-        </p>
+			<div class="mt-6 space-y-4 text-sm leading-relaxed text-black">
+				<p>
+					Pada hari ini, <strong>{todayFormatted}</strong>, telah diselenggarakan ujian berbasis komputer dengan rincian pelaksanaan sebagai berikut:
+				</p>
 
-        <div class="pl-8 space-y-1.5 font-semibold">
-          <div class="grid grid-cols-4">
-            <span class="text-slate-500">Mata Pelajaran</span>
-            <span class="col-span-3 text-slate-900">: ——————————————————————————</span>
-          </div>
-          <div class="grid grid-cols-4">
-            <span class="text-slate-500">Ruangan</span>
-            <span class="col-span-3 text-slate-900">: {roomName}</span>
-          </div>
-          <div class="grid grid-cols-4">
-            <span class="text-slate-500">Pukul / Waktu</span>
-            <span class="col-span-3 text-slate-900">: ——————————— s/d ———————————</span>
-          </div>
-        </div>
+				<table class="w-full border-collapse text-sm">
+					<tbody>
+						<tr>
+							<td class="w-56 py-1.5">Ruang ujian</td>
+							<td class="py-1.5">: <strong>{roomName}</strong></td>
+						</tr>
+						<tr>
+							<td class="py-1.5">Mata pelajaran / Gelombang</td>
+							<td class="py-1.5">
+								: {#if autoSubjectSession}<strong>{autoSubjectSession}</strong>{:else}......................................................................{/if}
+							</td>
+						</tr>
+						<tr>
+							<td class="py-1.5">Waktu pelaksanaan</td>
+							<td class="py-1.5">
+								: {#if autoTimeRange}<strong>{autoTimeRange}</strong>{:else}Pukul ............ s.d. ............ WIB/WITA/WIT{/if}
+							</td>
+						</tr>
+						<tr>
+							<td class="py-1.5">Jumlah peserta seharusnya</td>
+							<td class="tabular py-1.5">: <strong>{participantCount}</strong> orang</td>
+						</tr>
+						<tr>
+							<td class="py-1.5">Jumlah peserta hadir</td>
+							<td class="py-1.5">: ............ orang</td>
+						</tr>
+						<tr>
+							<td class="py-1.5">Jumlah peserta tidak hadir</td>
+							<td class="py-1.5">: ............ orang</td>
+						</tr>
+					</tbody>
+				</table>
 
-        <p class="pt-3">
-          Telah dilaksanakan pencatatan kehadiran dan ketertiban ruangan dengan rincian data sebagai berikut:
-        </p>
+				<div class="pt-2">
+					<p class="font-semibold">Nomor peserta tidak hadir:</p>
+					<div class="mt-2 h-14 border border-black p-2"></div>
+				</div>
 
-        <!-- Summary Table (Hand fillable blanks) -->
-        <table class="w-full text-xs text-left border-collapse border border-slate-400 my-6 font-semibold">
-          <thead>
-            <tr class="bg-slate-50">
-              <th class="border border-slate-400 p-2.5 w-12 text-center">No.</th>
-              <th class="border border-slate-400 p-2.5">Kategori Rekapitulasi Peserta</th>
-              <th class="border border-slate-400 p-2.5 w-44 text-center">Jumlah Siswa</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr class="h-10">
-              <td class="border border-slate-400 p-2 text-center">1.</td>
-              <td class="border border-slate-400 p-2">Jumlah Peserta Terdaftar (Daftar Utama)</td>
-              <td class="border border-slate-400 p-2 text-center font-bold text-sm text-slate-800">{totalStudents} orang</td>
-            </tr>
-            <tr class="h-10">
-              <td class="border border-slate-400 p-2 text-center">2.</td>
-              <td class="border border-slate-400 p-2">Jumlah Peserta Hadir (Mengikuti Ujian)</td>
-              <td class="border border-slate-400 p-2 text-center text-slate-400 font-normal">. . . . . . . . . . . . . . . . . . . . . . orang</td>
-            </tr>
-            <tr class="h-10">
-              <td class="border border-slate-400 p-2 text-center">3.</td>
-              <td class="border border-slate-400 p-2">Jumlah Peserta Tidak Hadir (Absen / Sakit)</td>
-              <td class="border border-slate-400 p-2 text-center text-slate-400 font-normal">. . . . . . . . . . . . . . . . . . . . . . orang</td>
-            </tr>
-          </tbody>
-        </table>
+				<div class="pt-2">
+					<p class="font-semibold">Catatan kejadian selama ujian berlangsung:</p>
+					<div class="mt-2 h-24 border border-black p-2"></div>
+				</div>
 
-        <!-- Un-attendance detailed note -->
-        <div class="border border-slate-300 p-4 rounded-xl space-y-2 mt-4">
-          <div class="text-xs font-bold text-slate-500 uppercase tracking-wider">Identitas Peserta Tidak Hadir / Keterangan Ujian:</div>
-          <div class="h-5 border-b border-dotted border-slate-300"></div>
-          <div class="h-5 border-b border-dotted border-slate-300"></div>
-        </div>
+				<p class="pt-2">
+					Demikian berita acara ini dibuat dengan sesungguhnya untuk dipergunakan sebagaimana mestinya.
+				</p>
+			</div>
 
-        <!-- Special Incidents -->
-        <div class="border border-slate-300 p-4 rounded-xl space-y-2 mt-4">
-          <div class="text-xs font-bold text-slate-500 uppercase tracking-wider">Catatan Kejadian Khusus / Pelanggaran Tata Tertib Selama Ujian:</div>
-          <p class="text-[10px] text-slate-400 leading-none mb-2">* E.g. Terjadi masalah perangkat komputer, peringatan kecurangan tab-switch berulang, dll.</p>
-          <div class="h-5 border-b border-dotted border-slate-300"></div>
-          <div class="h-5 border-b border-dotted border-slate-300"></div>
-        </div>
-
-        <p class="pt-4 text-xs font-medium leading-relaxed">
-          Demikian berita acara ini dibuat dengan sebenar-benarnya untuk dipergunakan sebagaimana mestinya dan menjadi laporan resmi pelaksanaan ujian.
-        </p>
-      </div>
-
-      <!-- Signatures Footer -->
-      <div class="grid grid-cols-2 gap-4 text-xs font-semibold mt-16 text-left pt-6">
-        <div>
-          <div>Proktor Ruangan / IT Staff,</div>
-          <div class="h-20"></div>
-          <div class="font-extrabold text-slate-800">_________________________________</div>
-          <div class="text-[10px] text-slate-400 font-medium mt-0.5">NIP/NUPTK. ————————————————</div>
-        </div>
-        <div class="text-right pr-6">
-          <div>Pengawas Ruang Ujian,</div>
-          <div class="h-20"></div>
-          <div class="font-extrabold text-slate-800">_________________________________</div>
-          <div class="text-[10px] text-slate-400 font-medium mt-0.5">NIP/NUPTK. ————————————————</div>
-        </div>
-      </div>
-
-    </div>
-  {/if}
+			<div class="mt-12 grid grid-cols-2 gap-8 text-center text-sm">
+				<div>
+					<p>Proktor Utama,</p>
+					<div class="h-20"></div>
+					<p class="font-semibold">({settings?.proctor_name || '......................................'})</p>
+				</div>
+				<div>
+					<p>Pengawas Ruang {roomName},</p>
+					<div class="h-20"></div>
+					<p class="font-semibold">( ...................................... )</p>
+				</div>
+			</div>
+		{/if}
+	</div>
 </div>
 
 <style>
-  /* Print Optimization Styles */
-  @media print {
-    .no-print {
-      display: none !important;
-    }
-    :global(body) {
-      background-color: white !important;
-      color: black !important;
-    }
-    :global(aside), :global(header) {
-      display: none !important;
-    }
-    :global(.flex-1.overflow-y-auto) {
-      overflow: visible !important;
-    }
-    :global(main), :global(.min-h-screen) {
-      background-color: white !important;
-      padding: 0 !important;
-    }
-    .printable-container {
-      border: none !important;
-      box-shadow: none !important;
-      padding: 0 !important;
-      width: 100% !important;
-      max-width: none !important;
-    }
-    table {
-      width: 100% !important;
-      border-color: black !important;
-    }
-    th, td {
-      border-color: black !important;
-    }
-  }
+	@page {
+		size: A4 portrait;
+		margin: 15mm;
+	}
 </style>

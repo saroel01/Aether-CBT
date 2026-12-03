@@ -41,15 +41,53 @@ func countExams(t *testing.T, db *sql.DB, tenantID int) int {
 	return n
 }
 
-// TestMigrateLegacySessions_CreatesForTenantWithoutSession verifies the core Requirement
-// 14.3 behavior: a tenant that still relies on the global settings.token (and has no
-// exam_session) gets one legacy exam + one legacy exam_session, whose token equals the
-// old settings.token so existing logins resolve to the new session path.
+// seedLegacyResult inserts a historical hasil_tes row without exam_session_id so the
+// tenant qualifies for legacy migration.
+func seedLegacyResult(t *testing.T, db *sql.DB, tenantID, pesertaID int, validasi string) {
+	t.Helper()
+	if _, err := db.Exec(
+		`INSERT INTO hasil_tes (tenant_id, peserta_id, skor, validasi, status)
+		 VALUES (?, ?, 80, ?, 'submitted')`,
+		tenantID, pesertaID, validasi,
+	); err != nil {
+		t.Fatalf("seed legacy hasil_tes tenant %d: %v", tenantID, err)
+	}
+}
+
+// TestMigrateLegacySessions_SkipsFreshTenantWithoutLegacyResults verifies that a freshly
+// seeded tenant with settings.token and zero hasil_tes does NOT get a phantom Ujian Warisan.
+func TestMigrateLegacySessions_SkipsFreshTenantWithoutLegacyResults(t *testing.T) {
+	database, cleanup := testutil.NewMigratedDB(t)
+	defer cleanup()
+
+	testutil.SeedTenant(t, database, 1, "default", "Default School")
+	seedSettings(t, database, 1, "FRESH-TOKEN", true, nil)
+
+	m := NewLegacyMigrator(repository.NewExamRepository(database), repository.NewExamSessionRepository(database))
+	if err := m.Migrate(database); err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
+
+	if got := countExams(t, database, 1); got != 0 {
+		t.Errorf("exams for fresh tenant = %d, want 0", got)
+	}
+	if got := countExamSessions(t, database, 1); got != 0 {
+		t.Errorf("exam_sessions for fresh tenant = %d, want 0", got)
+	}
+}
+
+// TestMigrateLegacySessions_CreatesDraftForTenantWithLegacyResults verifies that a tenant
+// with historical legacy hasil_tes (exam_session_id IS NULL) gets one draft legacy exam +
+// exam_session so it is never exposed as an active unlinked session without a soal package.
 func TestMigrateLegacySessions_CreatesForTenantWithoutSession(t *testing.T) {
 	database, cleanup := testutil.NewMigratedDB(t)
 	defer cleanup()
 
 	testutil.SeedTenant(t, database, 1, "default", "Default School")
+	testutil.SeedKelas(t, database, 1, 1, "XII IPA 1")
+	testutil.SeedRuang(t, database, 1, 1, "Ruang A", "ruang_a")
+	testutil.SeedPeserta(t, database, 1, 1, 1, 1, "2024001", "Ahmad")
+	seedLegacyResult(t, database, 1, 1, "2024001-MTK")
 	seedSettings(t, database, 1, "LEGACY-TOKEN", true, nil)
 
 	m := NewLegacyMigrator(repository.NewExamRepository(database), repository.NewExamSessionRepository(database))
@@ -64,13 +102,15 @@ func TestMigrateLegacySessions_CreatesForTenantWithoutSession(t *testing.T) {
 		t.Errorf("exam_sessions for tenant 1 = %d, want 1", got)
 	}
 
-	// The legacy session must carry the old token so logins keep resolving.
 	sess, err := repository.NewExamSessionRepository(database).FindByToken(1, "LEGACY-TOKEN")
 	if err != nil || len(sess) == 0 {
 		t.Fatalf("legacy session with token LEGACY-TOKEN not found: %v (count=%d)", err, len(sess))
 	}
-	if sess[0].Status != "aktif" {
-		t.Errorf("legacy session status = %q, want aktif", sess[0].Status)
+	if sess[0].Status != "draft" {
+		t.Errorf("legacy session status = %q, want draft", sess[0].Status)
+	}
+	if sess[0].Nama == nil || *sess[0].Nama == "" {
+		t.Errorf("legacy session nama should be populated")
 	}
 }
 
@@ -81,6 +121,10 @@ func TestMigrateLegacySessions_RerunIsIdempotent(t *testing.T) {
 	defer cleanup()
 
 	testutil.SeedTenant(t, database, 1, "default", "Default School")
+	testutil.SeedKelas(t, database, 1, 1, "XII IPA 1")
+	testutil.SeedRuang(t, database, 1, 1, "Ruang A", "ruang_a")
+	testutil.SeedPeserta(t, database, 1, 1, 1, 1, "2024001", "Ahmad")
+	seedLegacyResult(t, database, 1, 1, "2024001-MTK")
 	seedSettings(t, database, 1, "LEGACY", true, nil)
 
 	m := NewLegacyMigrator(repository.NewExamRepository(database), repository.NewExamSessionRepository(database))
@@ -156,6 +200,14 @@ func TestMigrateLegacySessions_MultipleTenants(t *testing.T) {
 
 	testutil.SeedTenant(t, database, 1, "sekolah-a", "Sekolah A")
 	testutil.SeedTenant(t, database, 2, "sekolah-b", "Sekolah B")
+	testutil.SeedKelas(t, database, 1, 1, "XII IPA 1")
+	testutil.SeedRuang(t, database, 1, 1, "Ruang A", "ruang_a")
+	testutil.SeedPeserta(t, database, 1, 1, 1, 1, "2024001", "Ahmad")
+	seedLegacyResult(t, database, 1, 1, "2024001-MTK")
+	testutil.SeedKelas(t, database, 2, 2, "XII IPA 1")
+	testutil.SeedRuang(t, database, 2, 2, "Ruang A", "ruang_b")
+	testutil.SeedPeserta(t, database, 2, 2, 2, 2, "2024002", "Budi")
+	seedLegacyResult(t, database, 2, 2, "2024002-MTK")
 	seedSettings(t, database, 1, "TOKEN-A", true, nil)
 	seedSettings(t, database, 2, "TOKEN-B", true, nil)
 
@@ -184,14 +236,16 @@ func TestMigrateLegacySessions_MultipleTenants(t *testing.T) {
 	}
 }
 
-// TestMigrateLegacySessions_WindowIsWide verifies the legacy session window is wide open
-// around "now" so that an old install can log in immediately after migration (Requirement
-// 14.4) without admin intervention.
+// TestMigrateLegacySessions_WindowIsWide verifies the legacy session window brackets now.
 func TestMigrateLegacySessions_WindowIsWide(t *testing.T) {
 	database, cleanup := testutil.NewMigratedDB(t)
 	defer cleanup()
 
 	testutil.SeedTenant(t, database, 1, "default", "Default School")
+	testutil.SeedKelas(t, database, 1, 1, "XII IPA 1")
+	testutil.SeedRuang(t, database, 1, 1, "Ruang A", "ruang_a")
+	testutil.SeedPeserta(t, database, 1, 1, 1, 1, "2024001", "Ahmad")
+	seedLegacyResult(t, database, 1, 1, "2024001-MTK")
 	seedSettings(t, database, 1, "LEGACY", true, nil)
 
 	now := time.Date(2026, 6, 15, 9, 0, 0, 0, time.UTC)

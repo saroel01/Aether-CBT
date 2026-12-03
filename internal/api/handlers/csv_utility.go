@@ -31,7 +31,39 @@ func SanitizeFormulaField(s string) string {
 	return utils.SanitizeFormulaField(s)
 }
 
-// ImportStudentsCSV parses a multipart CSV upload and imports students into the database
+// CSVImportRowError describes a single row failure during CSV student import.
+type CSVImportRowError struct {
+	Row    int    `json:"row"`
+	NoID   string `json:"no_id,omitempty"`
+	Reason string `json:"reason"`
+}
+
+// DownloadStudentsCSVTemplate returns a ready-to-use CSV template populated with sample
+// class and room names from the tenant (or sensible defaults when empty).
+func DownloadStudentsCSVTemplate(c *fiber.Ctx) error {
+	tenantID := c.Locals("tenant_id").(int)
+	sampleKelas := "XII IPA 1"
+	sampleRuang := "Ruang A"
+	_ = db.DB.QueryRow(`SELECT nama_kelas FROM kelas WHERE tenant_id = ? AND deleted_at IS NULL ORDER BY id ASC LIMIT 1`, tenantID).Scan(&sampleKelas)
+	_ = db.DB.QueryRow(`SELECT nama_ruang FROM ruang WHERE tenant_id = ? AND deleted_at IS NULL ORDER BY id ASC LIMIT 1`, tenantID).Scan(&sampleRuang)
+
+	var buf bytes.Buffer
+	// Write UTF-8 BOM so Microsoft Excel on Windows opens Indonesian text cleanly.
+	buf.Write([]byte{0xEF, 0xBB, 0xBF})
+	w := csv.NewWriter(&buf)
+	_ = w.Write([]string{"no_id", "nama_peserta", "kelas", "ruang", "jenis_kelamin", "password"})
+	_ = w.Write([]string{"2026001", "Ahmad Fauzi", sampleKelas, sampleRuang, "L", "ujian2026"})
+	_ = w.Write([]string{"2026002", "Siti Nurhaliza", sampleKelas, sampleRuang, "P", "ujian2026"})
+	w.Flush()
+
+	c.Set("Content-Type", "text/csv; charset=utf-8")
+	c.Set("Content-Disposition", `attachment; filename="contoh_impor_peserta.csv"`)
+	return c.Send(buf.Bytes())
+}
+
+// ImportStudentsCSV parses a multipart CSV upload and imports students into the database.
+// Supports both class/room names (case-insensitive) and numeric IDs, auto-detects ',' or ';'
+// delimiters, and collects all row validation errors so admins see every problematic row.
 func ImportStudentsCSV(c *fiber.Ctx) error {
 	tenantID := c.Locals("tenant_id").(int)
 
@@ -55,8 +87,8 @@ func ImportStudentsCSV(c *fiber.Ctx) error {
 		raw = raw[3:] // strip UTF-8 BOM so the header parses correctly (review H16, Task 25)
 	}
 
-	// Phase 1 (no transaction): parse, validate and bcrypt-hash every password up front so
-	// the write lock is never held during hashing (M10).
+	// Phase 1 (no transaction): load existing students, class/room lookups, validate all rows,
+	// and bcrypt-hash every password up front so the write lock is never held during hashing (M10).
 	existing := map[string]bool{}
 	exRows, err := db.DB.QueryContext(c.Context(), `SELECT no_id FROM peserta WHERE tenant_id = ?`, tenantID)
 	if err != nil {
@@ -75,13 +107,60 @@ func ImportStudentsCSV(c *fiber.Ctx) error {
 		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to load existing students")
 	}
 
-	students, ierr := prepareCSVImport(raw, existing)
+	kelasByName := map[string]int64{}
+	kelasByID := map[int64]bool{}
+	kRows, err := db.DB.QueryContext(c.Context(), `SELECT id, nama_kelas FROM kelas WHERE tenant_id = ? AND deleted_at IS NULL`, tenantID)
+	if err != nil {
+		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to load classes")
+	}
+	for kRows.Next() {
+		var id int64
+		var name string
+		if err := kRows.Scan(&id, &name); err == nil {
+			kelasByID[id] = true
+			kelasByName[strings.ToLower(strings.TrimSpace(name))] = id
+		}
+	}
+	kRows.Close()
+
+	ruangByName := map[string]int64{}
+	ruangByID := map[int64]bool{}
+	rRows, err := db.DB.QueryContext(c.Context(), `SELECT id, nama_ruang FROM ruang WHERE tenant_id = ? AND deleted_at IS NULL`, tenantID)
+	if err != nil {
+		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to load rooms")
+	}
+	for rRows.Next() {
+		var id int64
+		var name string
+		if err := rRows.Scan(&id, &name); err == nil {
+			ruangByID[id] = true
+			ruangByName[strings.ToLower(strings.TrimSpace(name))] = id
+		}
+	}
+	rRows.Close()
+
+	students, rowErrors, ierr := prepareCSVImportWithLookups(raw, existing, kelasByName, kelasByID, ruangByName, ruangByID)
 	if ierr != nil {
 		return utils.ErrorResponse(c, ierr.status, ierr.msg)
 	}
+	if len(rowErrors) > 0 {
+		first := rowErrors[0]
+		summary := fmt.Sprintf("Baris %d: %s", first.Row, first.Reason)
+		if len(rowErrors) > 1 {
+			summary = fmt.Sprintf("Ditemukan %d baris bermasalah (pertama di baris %d: %s)", len(rowErrors), first.Row, first.Reason)
+		}
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"success": false,
+			"error":   summary,
+			"data": fiber.Map{
+				"imported":     0,
+				"failed_count": len(rowErrors),
+				"errors":       rowErrors,
+			},
+		})
+	}
 
-	// Phase 2: all-or-nothing write. Every row is validated and upserted inside a single
-	// transaction, so a bad row rolls back the whole batch (review H16, Task 25).
+	// Phase 2: all-or-nothing write inside a single transaction.
 	tx, err := db.DB.BeginTx(c.Context(), nil)
 	if err != nil {
 		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to begin import transaction")
@@ -90,39 +169,10 @@ func ImportStudentsCSV(c *fiber.Ctx) error {
 
 	for _, s := range students {
 		rowIdx, kelasRef, ruangRef := s.row, s.kelas, s.ruang
-
-		// Tenant-ref validation (mirrors CreateStudent, Task 23). Only a supplied reference is
-		// validated; a normalized NULL has no parent row to check.
-		var refOK int
-		if kelasRef.Valid {
-			if err := tx.QueryRowContext(c.Context(),
-				`SELECT COUNT(*) FROM kelas WHERE id = ? AND tenant_id = ? AND deleted_at IS NULL`,
-				kelasRef.Int64, tenantID,
-			).Scan(&refOK); err != nil {
-				return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to validate kelas")
-			}
-			if refOK == 0 {
-				return utils.ErrorResponse(c, fiber.StatusBadRequest, fmt.Sprintf("Row %d: kelas_id %d not found in tenant", rowIdx, kelasRef.Int64))
-			}
-		}
-		if ruangRef.Valid {
-			if err := tx.QueryRowContext(c.Context(),
-				`SELECT COUNT(*) FROM ruang WHERE id = ? AND tenant_id = ? AND deleted_at IS NULL`,
-				ruangRef.Int64, tenantID,
-			).Scan(&refOK); err != nil {
-				return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to validate ruang")
-			}
-			if refOK == 0 {
-				return utils.ErrorResponse(c, fiber.StatusBadRequest, fmt.Sprintf("Row %d: ruang_id %d not found in tenant", rowIdx, ruangRef.Int64))
-			}
-		}
-
 		hasExplicitPassword := 0
 		if s.passwordHash != "" {
 			hasExplicitPassword = 1
 		}
-		// For an existing student without a password cell the CASE keeps peserta.password;
-		// the inserted value is never used because the row already exists.
 		_, err = tx.ExecContext(c.Context(), `
 			INSERT INTO peserta (tenant_id, no_id, password, nama_peserta, kelas_id, ruang_id, jenis_kelamin)
 			VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -150,7 +200,9 @@ func ImportStudentsCSV(c *fiber.Ctx) error {
 	}
 
 	return utils.SuccessResponse(c, fiber.Map{
-		"imported": len(students),
+		"imported":     len(students),
+		"failed_count": 0,
+		"errors":       []CSVImportRowError{},
 	}, "Import succeeded")
 }
 
@@ -171,88 +223,168 @@ func badCSV(format string, args ...any) *csvImportError {
 	return &csvImportError{status: fiber.StatusBadRequest, msg: fmt.Sprintf(format, args...)}
 }
 
-// prepareCSVImport parses and validates the whole CSV and hashes every distinct password,
-// without touching the database. existing holds the tenant's current no_id values: a new
-// student must have a password (L5); an existing one without a password keeps theirs.
+func detectCSVDelimiter(raw []byte) rune {
+	firstLine := raw
+	if idx := bytes.IndexByte(raw, '\n'); idx >= 0 {
+		firstLine = raw[:idx]
+	}
+	if bytes.Count(firstLine, []byte(";")) > bytes.Count(firstLine, []byte(",")) {
+		return ';'
+	}
+	return ','
+}
+
+func normalizeGenderCell(cell string) (string, bool) {
+	v := strings.ToUpper(strings.TrimSpace(cell))
+	switch v {
+	case "L", "LAKI-LAKI", "LAKI LAKI", "PRIA", "M":
+		return "L", true
+	case "P", "PEREMPUAN", "WANITA", "F":
+		return "P", true
+	default:
+		return "", false
+	}
+}
+
+func resolveCSVEntityRef(cell string, byName map[string]int64, byID map[int64]bool, label string) (sql.NullInt64, error) {
+	trimmed := strings.TrimSpace(cell)
+	if trimmed == "" || trimmed == "0" {
+		return sql.NullInt64{}, nil
+	}
+	if id, ok := byName[strings.ToLower(trimmed)]; ok {
+		return db.NullableFK(id), nil
+	}
+	if id, err := strconv.ParseInt(trimmed, 10, 64); err == nil {
+		if id < 0 {
+			return sql.NullInt64{}, fmt.Errorf("%s %q tidak valid", label, trimmed)
+		}
+		if id == 0 {
+			return sql.NullInt64{}, nil
+		}
+		if byID != nil && !byID[id] {
+			return sql.NullInt64{}, fmt.Errorf("%s %q tidak ditemukan", label, trimmed)
+		}
+		return db.NullableFK(id), nil
+	}
+	return sql.NullInt64{}, fmt.Errorf("%s %q tidak ditemukan", label, trimmed)
+}
+
+// prepareCSVImport retains compatibility for unit tests without DB lookups.
 func prepareCSVImport(raw []byte, existing map[string]bool) ([]csvStudentRow, *csvImportError) {
+	rows, rowErrs, ierr := prepareCSVImportWithLookups(raw, existing, nil, nil, nil, nil)
+	if ierr != nil {
+		return nil, ierr
+	}
+	if len(rowErrs) > 0 {
+		return nil, badCSV("Row %d: %s", rowErrs[0].Row, rowErrs[0].Reason)
+	}
+	return rows, nil
+}
+
+func prepareCSVImportWithLookups(
+	raw []byte,
+	existing map[string]bool,
+	kelasByName map[string]int64,
+	kelasByID map[int64]bool,
+	ruangByName map[string]int64,
+	ruangByID map[int64]bool,
+) ([]csvStudentRow, []CSVImportRowError, *csvImportError) {
 	reader := csv.NewReader(bytes.NewReader(raw))
-	// Skip header line
+	reader.Comma = detectCSVDelimiter(raw)
+	reader.FieldsPerRecord = -1
+
 	header, err := reader.Read()
 	if err != nil {
-		return nil, badCSV("Failed to read CSV header")
+		return nil, nil, badCSV("Gagal membaca baris judul CSV")
 	}
-
-	// Validate minimal header fields
 	if len(header) < 5 {
-		return nil, badCSV("Invalid CSV format. Required fields: no_id, nama_peserta, kelas_id, ruang_id, jenis_kelamin")
+		return nil, nil, badCSV("Format CSV tidak valid. Kolom wajib: no_id, nama_peserta, kelas, ruang, jenis_kelamin")
 	}
 
-	var out []csvStudentRow
+	out := []csvStudentRow{}
+	rowErrors := []CSVImportRowError{}
 	passwordCache := make(map[string]string)
-	seenNoIDs := make(map[string]int) // tracks no_id to row number for uniqueness validation
-	rowIdx := 1                       // header is row 0
+	seenNoIDs := make(map[string]int)
+	rowIdx := 1 // header is row 1 in spreadsheet tools, data starts at row 2
 	for {
 		record, err := reader.Read()
 		if err == io.EOF {
 			break
 		}
-		if err != nil {
-			return nil, badCSV("CSV parse error on row %d", rowIdx+1)
-		}
-		if (rowIdx - 1) >= MaxCSVImportRows {
-			return nil, badCSV("Jumlah baris CSV melebihi batas maksimum (%d baris)", MaxCSVImportRows)
-		}
 		rowIdx++
+		if err != nil {
+			rowErrors = append(rowErrors, CSVImportRowError{Row: rowIdx, Reason: "Format kolom CSV rusak"})
+			continue
+		}
+		if (rowIdx - 2) >= MaxCSVImportRows {
+			return nil, nil, badCSV("Jumlah baris CSV melebihi batas maksimum (%d baris)", MaxCSVImportRows)
+		}
+		if len(record) < 5 {
+			rowErrors = append(rowErrors, CSVImportRowError{Row: rowIdx, Reason: "Jumlah kolom kurang dari 5"})
+			continue
+		}
 
-		rawNoID := strings.Trim(record[0], " ")
-		rawNamaPeserta := strings.Trim(record[1], " ")
+		rawNoID := strings.TrimSpace(record[0])
+		rawNamaPeserta := strings.TrimSpace(record[1])
 		kelasCell := strings.TrimSpace(record[2])
 		ruangCell := strings.TrimSpace(record[3])
-		jenisKelamin := strings.TrimSpace(record[4])
+		genderCell := strings.TrimSpace(record[4])
 
-		if strings.TrimSpace(rawNoID) == "" || strings.TrimSpace(rawNamaPeserta) == "" {
-			return nil, badCSV("Row %d: missing/invalid no_id, nama, kelas_id, or ruang_id", rowIdx)
+		if rawNoID == "" && rawNamaPeserta == "" && kelasCell == "" && ruangCell == "" && genderCell == "" {
+			continue
+		}
+		if rawNoID == "" || rawNamaPeserta == "" {
+			rowErrors = append(rowErrors, CSVImportRowError{Row: rowIdx, NoID: rawNoID, Reason: "Nomor peserta dan nama wajib diisi"})
+			continue
 		}
 
-		// Prevent formula injection (P2-29)
 		noID := SanitizeFormulaField(rawNoID)
 		namaPeserta := SanitizeFormulaField(rawNamaPeserta)
 
-		// Validate uniqueness of no_id within CSV (P2-23)
 		if prevRow, exists := seenNoIDs[noID]; exists {
-			return nil, badCSV("Row %d: duplikat nomor peserta '%s' dalam berkas CSV (sebelumnya di baris %d)", rowIdx, rawNoID, prevRow)
+			rowErrors = append(rowErrors, CSVImportRowError{
+				Row:    rowIdx,
+				NoID:   rawNoID,
+				Reason: fmt.Sprintf("duplikat nomor peserta '%s' dalam berkas CSV (sebelumnya di baris %d)", rawNoID, prevRow),
+			})
+			continue
 		}
 		seenNoIDs[noID] = rowIdx
 
-		// Password handling (P2-22, L5): a non-empty 6th column sets the password. Without it
-		// (or with the legacy default "siswa123", which old templates still carry), an
-		// existing student keeps theirs and a new student is rejected (no default password).
+		jenisKelamin, okGender := normalizeGenderCell(genderCell)
+		if !okGender {
+			rowErrors = append(rowErrors, CSVImportRowError{
+				Row:    rowIdx,
+				NoID:   rawNoID,
+				Reason: fmt.Sprintf("Jenis kelamin %q tidak valid (isi L atau P)", genderCell),
+			})
+			continue
+		}
+
+		kelasRef, kErr := resolveCSVEntityRef(kelasCell, kelasByName, kelasByID, "kelas")
+		if kErr != nil {
+			rowErrors = append(rowErrors, CSVImportRowError{Row: rowIdx, NoID: rawNoID, Reason: kErr.Error()})
+			continue
+		}
+		ruangRef, rErr := resolveCSVEntityRef(ruangCell, ruangByName, ruangByID, "ruang")
+		if rErr != nil {
+			rowErrors = append(rowErrors, CSVImportRowError{Row: rowIdx, NoID: rawNoID, Reason: rErr.Error()})
+			continue
+		}
+
 		password := ""
 		if len(record) > 5 {
 			if p := strings.TrimSpace(record[5]); p != "siswa123" {
 				password = p
 			}
 		}
-
-		// A blank cell, or the legacy sentinel 0, means "not assigned" and is normalized to
-		// SQL NULL — the same rule CreateStudent applies (clause 2.2). Anything else must be a
-		// parseable, positive id, so a typo is still rejected instead of silently dropping the
-		// student's class or room assignment.
-		kelasRef, err := parseOptionalCSVRef(kelasCell)
-		if err != nil {
-			return nil, badCSV("Row %d: missing/invalid no_id, nama, kelas_id, or ruang_id", rowIdx)
-		}
-		ruangRef, err := parseOptionalCSVRef(ruangCell)
-		if err != nil {
-			return nil, badCSV("Row %d: missing/invalid no_id, nama, kelas_id, or ruang_id", rowIdx)
-		}
-
 		if password == "" && !existing[noID] {
-			return nil, badCSV("Row %d: password wajib untuk siswa baru", rowIdx)
+			rowErrors = append(rowErrors, CSVImportRowError{Row: rowIdx, NoID: rawNoID, Reason: "password wajib untuk siswa baru"})
+			continue
 		}
-		// Same minimum as CreateStudent (L5).
 		if password != "" && len(password) < 6 {
-			return nil, badCSV("Row %d: password minimal 6 karakter", rowIdx)
+			rowErrors = append(rowErrors, CSVImportRowError{Row: rowIdx, NoID: rawNoID, Reason: "Kata sandi minimal 6 karakter"})
+			continue
 		}
 
 		var passwordHash string
@@ -261,12 +393,12 @@ func prepareCSVImport(raw []byte, existing map[string]bool) ([]csvStudentRow, *c
 			passwordHash, cached = passwordCache[password]
 			if !cached {
 				if len(passwordCache) >= MaxUniquePasswordsPerImport {
-					return nil, badCSV("Jumlah password unik dalam satu berkas CSV melebihi batas maksimum (%d)", MaxUniquePasswordsPerImport)
+					return nil, nil, badCSV("Jumlah password unik dalam satu berkas CSV melebihi batas maksimum (%d)", MaxUniquePasswordsPerImport)
 				}
 				var hashErr error
 				passwordHash, hashErr = utils.HashPassword(password)
 				if hashErr != nil {
-					return nil, &csvImportError{status: fiber.StatusInternalServerError, msg: fmt.Sprintf("Row %d: failed to hash password", rowIdx)}
+					return nil, nil, &csvImportError{status: fiber.StatusInternalServerError, msg: fmt.Sprintf("Row %d: failed to hash password", rowIdx)}
 				}
 				passwordCache[password] = passwordHash
 			}
@@ -277,7 +409,7 @@ func prepareCSVImport(raw []byte, existing map[string]bool) ([]csvStudentRow, *c
 			kelas: kelasRef, ruang: ruangRef, passwordHash: passwordHash,
 		})
 	}
-	return out, nil
+	return out, rowErrors, nil
 }
 
 // parseOptionalCSVRef converts a kelas_id / ruang_id cell into a value safe to write into a
@@ -322,6 +454,423 @@ func exportFilename(base, ext string, truncated bool) string {
 		base += "_TERPOTONG"
 	}
 	return base + "." + ext
+}
+
+// ExamResultRow represents one submitted exam result row for the unified admin results table.
+type ExamResultRow struct {
+	ID            int     `json:"id"`
+	PesertaID     int     `json:"peserta_id"`
+	NoID          string  `json:"no_id"`
+	NamaPeserta   string  `json:"nama_peserta"`
+	KelasID       int     `json:"kelas_id"`
+	NamaKelas     string  `json:"nama_kelas"`
+	RuangID       int     `json:"ruang_id"`
+	NamaRuang     string  `json:"nama_ruang"`
+	ExamSessionID *int    `json:"exam_session_id,omitempty"`
+	SessionNama   string  `json:"session_nama"`
+	ExamNama      string  `json:"exam_nama"`
+	NamaMapel     string  `json:"nama_mapel"`
+	Skor          float64 `json:"skor"`
+	SkorMaks      float64 `json:"skor_maks"`
+	Status        string  `json:"status"`
+	ScoreSource   string  `json:"score_source"`
+	HasEssays     bool    `json:"has_essays"`
+	WaktuSelesai  string  `json:"waktu_selesai"`
+}
+
+func resultsFilterClauses(c *fiber.Ctx) (string, []any) {
+	var b strings.Builder
+	var args []any
+
+	if sessionID := c.QueryInt("session_id", 0); sessionID > 0 {
+		b.WriteString(" AND ht.exam_session_id = ?")
+		args = append(args, sessionID)
+	}
+	if kelasID := c.QueryInt("kelas_id", 0); kelasID > 0 {
+		b.WriteString(" AND p.kelas_id = ?")
+		args = append(args, kelasID)
+	}
+	if ruangID := c.QueryInt("ruang_id", 0); ruangID > 0 {
+		b.WriteString(" AND p.ruang_id = ?")
+		args = append(args, ruangID)
+	}
+	if mapelID := c.QueryInt("mapel_id", 0); mapelID > 0 {
+		b.WriteString(" AND ht.mapel_id = ?")
+		args = append(args, mapelID)
+	}
+	if q := strings.TrimSpace(c.Query("q")); q != "" {
+		like := "%" + strings.ToLower(q) + "%"
+		b.WriteString(" AND (LOWER(p.no_id) LIKE ? OR LOWER(p.nama_peserta) LIKE ?)")
+		args = append(args, like, like)
+	}
+	return b.String(), args
+}
+
+// ListExamResults returns exam results for the unified /admin/results table with optional filters.
+func ListExamResults(c *fiber.Ctx) error {
+	tenantID := c.Locals("tenant_id").(int)
+
+	scope, scopeArgs, err := resultScope(c)
+	if err != nil {
+		return utils.ErrorResponse(c, fiber.StatusForbidden, "Unauthorized access")
+	}
+	filterSQL, filterArgs := resultsFilterClauses(c)
+
+	args := make([]any, 0, 1+len(scopeArgs)+len(filterArgs)+1)
+	args = append(args, tenantID)
+	args = append(args, scopeArgs...)
+	args = append(args, filterArgs...)
+	args = append(args, maxEssayListRows+1)
+
+	rows, err := db.DB.Query(`
+		SELECT ht.id, ht.peserta_id, p.no_id, p.nama_peserta,
+		       COALESCE(p.kelas_id, 0), COALESCE(k.nama_kelas, '—'),
+		       COALESCE(p.ruang_id, 0), COALESCE(r.nama_ruang, '—'),
+		       ht.exam_session_id,
+		       COALESCE(es.nama, ''), COALESCE(e.nama, ''), COALESCE(m.nama_mapel, '—'),
+		       COALESCE(ht.skor, 0), COALESCE(ht.skor_maks, 0),
+		       COALESCE(ht.status, ''), COALESCE(ht.score_source, 'client'),
+		       EXISTS (
+		           SELECT 1 FROM hasil_tes_detail htd
+		           WHERE htd.hasil_tes_id = ht.id AND htd.question_type = 'essayQuestion'
+		       ) AS has_essays,
+		       COALESCE(ht.created_at, '')
+		FROM hasil_tes ht
+		JOIN peserta p ON ht.peserta_id = p.id
+		LEFT JOIN kelas k ON p.kelas_id = k.id
+		LEFT JOIN ruang r ON p.ruang_id = r.id
+		LEFT JOIN exam_session es ON ht.exam_session_id = es.id
+		LEFT JOIN exam e ON es.exam_id = e.id
+		LEFT JOIN mapel m ON ht.mapel_id = m.id
+		WHERE ht.tenant_id = ?`+scope+filterSQL+`
+		ORDER BY ht.created_at DESC, k.nama_kelas ASC, p.no_id ASC
+		LIMIT ?
+	`, args...)
+	if err != nil {
+		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to load exam results")
+	}
+	defer rows.Close()
+
+	list := make([]ExamResultRow, 0)
+	truncated := false
+	for rows.Next() {
+		if len(list) >= maxEssayListRows {
+			truncated = true
+			break
+		}
+		var r ExamResultRow
+		var sessionID sql.NullInt64
+		var hasEssaysInt int
+		if err := rows.Scan(
+			&r.ID, &r.PesertaID, &r.NoID, &r.NamaPeserta,
+			&r.KelasID, &r.NamaKelas,
+			&r.RuangID, &r.NamaRuang,
+			&sessionID,
+			&r.SessionNama, &r.ExamNama, &r.NamaMapel,
+			&r.Skor, &r.SkorMaks,
+			&r.Status, &r.ScoreSource,
+			&hasEssaysInt,
+			&r.WaktuSelesai,
+		); err != nil {
+			return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to read exam result")
+		}
+		if sessionID.Valid {
+			sid := int(sessionID.Int64)
+			r.ExamSessionID = &sid
+		}
+		r.HasEssays = hasEssaysInt != 0
+		list = append(list, r)
+	}
+	if err := rows.Err(); err != nil {
+		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to iterate exam results")
+	}
+
+	if truncated {
+		c.Set("X-Result-Truncated", "true")
+	}
+	return utils.SuccessResponse(c, list, "Exam results retrieved successfully")
+}
+
+// ExportResultsByFormat exports exam score recaps in CSV, XLSX, or PDF format with optional filters.
+func ExportResultsByFormat(c *fiber.Ctx) error {
+	tenantID := c.Locals("tenant_id").(int)
+	format := strings.ToLower(strings.TrimSpace(c.Params("format")))
+
+	scope, scopeArgs, err := resultScope(c)
+	if err != nil {
+		return utils.ErrorResponse(c, fiber.StatusForbidden, "Unauthorized access")
+	}
+	filterSQL, filterArgs := resultsFilterClauses(c)
+
+	args := make([]any, 0, 1+len(scopeArgs)+len(filterArgs)+1)
+	args = append(args, tenantID)
+	args = append(args, scopeArgs...)
+	args = append(args, filterArgs...)
+	args = append(args, maxExportRows+1)
+
+	rows, err := db.DB.Query(`
+		SELECT p.no_id, p.nama_peserta, COALESCE(k.nama_kelas, '—'), COALESCE(r.nama_ruang, '—'),
+		       COALESCE(es.nama, '—'), COALESCE(m.nama_mapel, '—'),
+		       ht.skor, ht.skor_maks, COALESCE(ht.status, ''), COALESCE(ht.created_at, ''), COALESCE(ht.score_source, 'client')
+		FROM hasil_tes ht
+		JOIN peserta p ON ht.peserta_id = p.id
+		LEFT JOIN kelas k ON p.kelas_id = k.id
+		LEFT JOIN ruang r ON p.ruang_id = r.id
+		LEFT JOIN exam_session es ON ht.exam_session_id = es.id
+		LEFT JOIN mapel m ON ht.mapel_id = m.id
+		WHERE ht.tenant_id = ?`+scope+filterSQL+`
+		ORDER BY k.nama_kelas ASC, p.no_id ASC
+		LIMIT ?
+	`, args...)
+	if err != nil {
+		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to load exam results")
+	}
+	defer rows.Close()
+
+	type exportRow struct {
+		noID, nama, kelas, ruang, session, mapel, status, createdAt, scoreSource string
+		skor, skorMaks                                                           sql.NullFloat64
+	}
+	records := make([]exportRow, 0)
+	truncated := false
+	for rows.Next() {
+		if len(records) >= maxExportRows {
+			truncated = true
+			break
+		}
+		var rec exportRow
+		if err := rows.Scan(
+			&rec.noID, &rec.nama, &rec.kelas, &rec.ruang,
+			&rec.session, &rec.mapel,
+			&rec.skor, &rec.skorMaks, &rec.status, &rec.createdAt, &rec.scoreSource,
+		); err != nil {
+			log.Printf("[export-results] scan error: %v", err)
+			continue
+		}
+		records = append(records, rec)
+	}
+	if err := rows.Err(); err != nil {
+		log.Printf("[export-results] row iteration error: %v", err)
+	}
+
+	markTruncated := func() {
+		if truncated {
+			c.Set("X-Export-Truncated", "true")
+			log.Printf("[export-results] tenant=%d format=%s: export truncated at %d rows", tenantID, format, maxExportRows)
+		}
+	}
+
+	var tenantName string
+	_ = db.DB.QueryRow("SELECT name FROM tenants WHERE id = ?", tenantID).Scan(&tenantName)
+	if tenantName == "" {
+		tenantName = "Aether CBT"
+	}
+
+	switch format {
+	case "csv":
+		var buf bytes.Buffer
+		buf.WriteString("\xEF\xBB\xBF")
+		writer := csv.NewWriter(&buf)
+		_ = writer.Write([]string{"NO_ID", "NAMA_PESERTA", "KELAS", "RUANG", "GELOMBANG", "MATA_PELAJARAN", "SKOR", "SKOR_MAKSIMAL", "STATUS", "WAKTU_SUBMIT", "SUMBER_SKOR"})
+		for _, rec := range records {
+			skorStr := "—"
+			if rec.skor.Valid {
+				skorStr = strconv.FormatFloat(rec.skor.Float64, 'f', 2, 64)
+			}
+			skorMaksStr := "—"
+			if rec.skorMaks.Valid {
+				skorMaksStr = strconv.FormatFloat(rec.skorMaks.Float64, 'f', 2, 64)
+			}
+			_ = writer.Write([]string{
+				SanitizeFormulaField(rec.noID),
+				SanitizeFormulaField(rec.nama),
+				SanitizeFormulaField(rec.kelas),
+				SanitizeFormulaField(rec.ruang),
+				SanitizeFormulaField(rec.session),
+				SanitizeFormulaField(rec.mapel),
+				skorStr,
+				skorMaksStr,
+				rec.status,
+				rec.createdAt,
+				scoreSourceLabel(rec.scoreSource),
+			})
+		}
+		writer.Flush()
+		c.Set("Content-Type", "text/csv; charset=utf-8")
+		markTruncated()
+		c.Set("Content-Disposition", "attachment; filename="+exportFilename("rekap_hasil_ujian", "csv", truncated))
+		return c.Send(buf.Bytes())
+
+	case "xlsx":
+		f := excelize.NewFile()
+		defer f.Close()
+
+		sheetName := "Rekap Nilai Ujian"
+		f.SetSheetName("Sheet1", sheetName)
+
+		headers := []string{"NO_ID", "NAMA PESERTA", "KELAS", "RUANG", "GELOMBANG", "MATA PELAJARAN", "SKOR", "SKOR MAKS", "STATUS", "WAKTU SUBMIT", "SUMBER SKOR"}
+		for colIdx, val := range headers {
+			cell, _ := excelize.CoordinatesToCellName(colIdx+1, 1)
+			_ = f.SetCellValue(sheetName, cell, val)
+		}
+		headerStyle, _ := f.NewStyle(&excelize.Style{
+			Fill:      excelize.Fill{Type: "pattern", Color: []string{"0B5D6B"}, Pattern: 1},
+			Font:      &excelize.Font{Bold: true, Color: "FFFFFF"},
+			Alignment: &excelize.Alignment{Horizontal: "center", Vertical: "center"},
+		})
+		_ = f.SetRowStyle(sheetName, 1, 1, headerStyle)
+
+		for idx, rec := range records {
+			rowIdx := idx + 2
+			_ = f.SetCellValue(sheetName, fmt.Sprintf("A%d", rowIdx), SanitizeFormulaField(rec.noID))
+			_ = f.SetCellValue(sheetName, fmt.Sprintf("B%d", rowIdx), SanitizeFormulaField(rec.nama))
+			_ = f.SetCellValue(sheetName, fmt.Sprintf("C%d", rowIdx), SanitizeFormulaField(rec.kelas))
+			_ = f.SetCellValue(sheetName, fmt.Sprintf("D%d", rowIdx), SanitizeFormulaField(rec.ruang))
+			_ = f.SetCellValue(sheetName, fmt.Sprintf("E%d", rowIdx), SanitizeFormulaField(rec.session))
+			_ = f.SetCellValue(sheetName, fmt.Sprintf("F%d", rowIdx), SanitizeFormulaField(rec.mapel))
+			if rec.skor.Valid {
+				_ = f.SetCellValue(sheetName, fmt.Sprintf("G%d", rowIdx), rec.skor.Float64)
+			} else {
+				_ = f.SetCellValue(sheetName, fmt.Sprintf("G%d", rowIdx), "—")
+			}
+			if rec.skorMaks.Valid {
+				_ = f.SetCellValue(sheetName, fmt.Sprintf("H%d", rowIdx), rec.skorMaks.Float64)
+			} else {
+				_ = f.SetCellValue(sheetName, fmt.Sprintf("H%d", rowIdx), "—")
+			}
+			_ = f.SetCellValue(sheetName, fmt.Sprintf("I%d", rowIdx), rec.status)
+			_ = f.SetCellValue(sheetName, fmt.Sprintf("J%d", rowIdx), rec.createdAt)
+			_ = f.SetCellValue(sheetName, fmt.Sprintf("K%d", rowIdx), scoreSourceLabel(rec.scoreSource))
+		}
+
+		dataStyle, _ := f.NewStyle(&excelize.Style{
+			Border: []excelize.Border{
+				{Type: "top", Color: "D3D3D3", Style: 1},
+				{Type: "bottom", Color: "D3D3D3", Style: 1},
+				{Type: "left", Color: "D3D3D3", Style: 1},
+				{Type: "right", Color: "D3D3D3", Style: 1},
+			},
+		})
+		if len(records) > 0 {
+			_ = f.SetCellStyle(sheetName, "A2", fmt.Sprintf("K%d", len(records)+1), dataStyle)
+		}
+		_ = f.SetColWidth(sheetName, "A", "A", 16)
+		_ = f.SetColWidth(sheetName, "B", "B", 26)
+		_ = f.SetColWidth(sheetName, "C", "D", 14)
+		_ = f.SetColWidth(sheetName, "E", "F", 22)
+		_ = f.SetColWidth(sheetName, "G", "H", 12)
+		_ = f.SetColWidth(sheetName, "I", "K", 18)
+
+		var buf bytes.Buffer
+		if err := f.Write(&buf); err != nil {
+			return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to build Excel sheet")
+		}
+		c.Set("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+		markTruncated()
+		c.Set("Content-Disposition", "attachment; filename="+exportFilename("rekap_hasil_ujian", "xlsx", truncated))
+		return c.Send(buf.Bytes())
+
+	case "pdf":
+		pdf := gofpdf.New("L", "mm", "A4", "")
+		tr := pdf.UnicodeTranslatorFromDescriptor("")
+		pdfText := func(s string) string {
+			replacer := strings.NewReplacer(
+				"—", "-", "–", "-", "‘", "'", "’", "'", "“", `"`, "”", `"`, "…", "...",
+				"≤", "<=", "≥", ">=", "≠", "!=", "×", "x", "÷", "/", "•", "*",
+			)
+			return tr(replacer.Replace(s))
+		}
+		pdf.SetMargins(12, 12, 12)
+		pdf.AliasNbPages("")
+		pdf.AddPage()
+
+		pdf.SetFont("Arial", "B", 15)
+		pdf.SetTextColor(11, 93, 107)
+		pdf.CellFormat(273, 7, pdfText(strings.ToUpper(tenantName)), "", 1, "C", false, 0, "")
+		pdf.SetTextColor(50, 50, 50)
+		pdf.SetFont("Arial", "B", 11)
+		pdf.CellFormat(273, 6, pdfText("REKAPITULASI NILAI UJIAN PESERTA"), "", 1, "C", false, 0, "")
+		pdf.SetFont("Arial", "I", 8.5)
+		pdf.SetTextColor(120, 120, 120)
+		pdf.CellFormat(273, 5, pdfText(fmt.Sprintf("Dicetak otomatis pada: %s", time.Now().Format("02 January 2006, 15:04 MST"))), "", 1, "C", false, 0, "")
+		pdf.Ln(4)
+
+		colWidths := []float64{26, 48, 24, 24, 38, 38, 22, 23, 30}
+		colLabels := []string{"No. Peserta", "Nama Peserta", "Kelas", "Ruang", "Gelombang", "Mata Pelajaran", "Skor", "Status", "Waktu Kirim"}
+
+		renderHeader := func() {
+			pdf.SetFont("Arial", "B", 8.5)
+			pdf.SetTextColor(255, 255, 255)
+			pdf.SetFillColor(11, 93, 107)
+			pdf.SetDrawColor(180, 190, 195)
+			for i, w := range colWidths {
+				pdf.CellFormat(w, 7, pdfText(colLabels[i]), "1", 0, "C", true, 0, "")
+			}
+			pdf.Ln(-1)
+		}
+		renderHeader()
+
+		pdf.SetFont("Arial", "", 8)
+		pdf.SetTextColor(30, 30, 30)
+		if len(records) == 0 {
+			pdf.SetFont("Arial", "I", 9.5)
+			pdf.SetTextColor(120, 120, 120)
+			pdf.CellFormat(273, 14, pdfText("Belum ada data hasil ujian yang sesuai dengan filter."), "1", 1, "C", false, 0, "")
+		} else {
+			for idx, rec := range records {
+				if pdf.GetY() > 182 {
+					pdf.AddPage()
+					renderHeader()
+					pdf.SetFont("Arial", "", 8)
+					pdf.SetTextColor(30, 30, 30)
+				}
+				fill := idx%2 == 1
+				if fill {
+					pdf.SetFillColor(246, 248, 250)
+				}
+				skorLabel := "-"
+				if rec.skor.Valid {
+					if rec.skorMaks.Valid && rec.skorMaks.Float64 > 0 {
+						skorLabel = fmt.Sprintf("%.1f / %.1f", rec.skor.Float64, rec.skorMaks.Float64)
+					} else {
+						skorLabel = fmt.Sprintf("%.1f", rec.skor.Float64)
+					}
+				}
+				vals := []string{
+					rec.noID, rec.nama, rec.kelas, rec.ruang, rec.session, rec.mapel, skorLabel, rec.status, rec.createdAt,
+				}
+				aligns := []string{"L", "L", "L", "L", "L", "L", "R", "C", "L"}
+				for i, v := range vals {
+					if len(v) > 28 && i != 1 {
+						v = v[:25] + "..."
+					} else if len(v) > 34 {
+						v = v[:31] + "..."
+					}
+					pdf.CellFormat(colWidths[i], 6.5, pdfText(v), "1", 0, aligns[i], fill, 0, "")
+				}
+				pdf.Ln(-1)
+			}
+		}
+
+		pdf.SetFooterFunc(func() {
+			pdf.SetY(-12)
+			pdf.SetFont("Arial", "I", 8)
+			pdf.SetTextColor(120, 120, 120)
+			pdf.CellFormat(273, 8, pdfText(fmt.Sprintf("Halaman %d/{nb}  |  Aether CBT", pdf.PageNo())), "", 0, "C", false, 0, "")
+		})
+
+		var buf bytes.Buffer
+		if err := pdf.Output(&buf); err != nil {
+			return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to render PDF document")
+		}
+		c.Set("Content-Type", "application/pdf")
+		markTruncated()
+		c.Set("Content-Disposition", "attachment; filename="+exportFilename("rekap_hasil_ujian", "pdf", truncated))
+		return c.Send(buf.Bytes())
+
+	default:
+		return utils.ErrorResponse(c, fiber.StatusBadRequest, "Invalid export format. Supported formats: csv, xlsx, pdf")
+	}
 }
 
 // ExportResultsCSV queries results and streams them back as a downloadable CSV sheet
@@ -418,6 +967,13 @@ func ExportEssayResults(c *fiber.Ctx) error {
 		return utils.ErrorResponse(c, fiber.StatusForbidden, "Unauthorized access")
 	}
 
+	filterSQL, filterArgs := resultsFilterClauses(c)
+	args := make([]any, 0, 1+len(scopeArgs)+len(filterArgs)+1)
+	args = append(args, tenantID)
+	args = append(args, scopeArgs...)
+	args = append(args, filterArgs...)
+	args = append(args, maxExportRows+1)
+
 	// Fetch student essay answers (capped at maxExportRows; L4 flags truncation).
 	rows, err := db.DB.Query(`
 		SELECT p.no_id, p.nama_peserta, COALESCE(k.nama_kelas, '—'), COALESCE(m.nama_mapel, '—'),
@@ -427,10 +983,10 @@ func ExportEssayResults(c *fiber.Ctx) error {
 		JOIN peserta p ON ht.peserta_id = p.id
 		LEFT JOIN kelas k ON p.kelas_id = k.id
 		LEFT JOIN mapel m ON ht.mapel_id = m.id
-		WHERE ht.tenant_id = ? AND hd.question_type = 'essayQuestion'`+scope+`
+		WHERE ht.tenant_id = ? AND hd.question_type = 'essayQuestion'`+scope+filterSQL+`
 		ORDER BY k.nama_kelas ASC, p.no_id ASC
 		LIMIT ?
-	`, append(append([]any{tenantID}, scopeArgs...), maxExportRows+1)...)
+	`, args...)
 
 	if err != nil {
 		log.Printf("Failed to query essay answers: %v", err)
@@ -593,25 +1149,45 @@ func ExportEssayResults(c *fiber.Ctx) error {
 
 	case "pdf":
 		pdf := gofpdf.New("P", "mm", "A4", "")
+		tr := pdf.UnicodeTranslatorFromDescriptor("")
+		pdfText := func(s string) string {
+			// Replace common non-CP1252 Unicode typography/math symbols cleanly before CP1252 translation.
+			replacer := strings.NewReplacer(
+				"—", "-",
+				"–", "-",
+				"‘", "'",
+				"’", "'",
+				"“", `"`,
+				"”", `"`,
+				"…", "...",
+				"≤", "<=",
+				"≥", ">=",
+				"≠", "!=",
+				"×", "x",
+				"÷", "/",
+				"•", "*",
+			)
+			return tr(replacer.Replace(s))
+		}
 		pdf.SetMargins(15, 15, 15)
 		pdf.AliasNbPages("")
 		pdf.AddPage()
 
 		// Kop Surat / Header Dokumen Formal
 		pdf.SetFont("Arial", "B", 16)
-		pdf.SetTextColor(70, 130, 180) // Steel Blue
-		pdf.CellFormat(180, 8, strings.ToUpper(tenantName), "", 1, "C", false, 0, "")
+		pdf.SetTextColor(11, 93, 107) // Aegean Petrol
+		pdf.CellFormat(180, 8, pdfText(strings.ToUpper(tenantName)), "", 1, "C", false, 0, "")
 
 		pdf.SetTextColor(50, 50, 50)
 		pdf.SetFont("Arial", "B", 12)
-		pdf.CellFormat(180, 6, "REKAPITULASI JAWABAN ESAI SISWA", "", 1, "C", false, 0, "")
+		pdf.CellFormat(180, 6, pdfText("REKAPITULASI JAWABAN ESAI SISWA"), "", 1, "C", false, 0, "")
 
 		pdf.SetFont("Arial", "I", 9)
 		pdf.SetTextColor(120, 120, 120)
-		pdf.CellFormat(180, 5, fmt.Sprintf("Dicetak otomatis pada: %s", time.Now().Format("02 January 2006, 15:04 MST")), "", 1, "C", false, 0, "")
+		pdf.CellFormat(180, 5, pdfText(fmt.Sprintf("Dicetak otomatis pada: %s", time.Now().Format("02 January 2006, 15:04 MST"))), "", 1, "C", false, 0, "")
 
 		// Double Line Divider
-		pdf.SetDrawColor(70, 130, 180)
+		pdf.SetDrawColor(11, 93, 107)
 		pdf.SetLineWidth(0.8)
 		pdf.Line(15, 36, 195, 36)
 		pdf.SetLineWidth(0.2)
@@ -629,45 +1205,45 @@ func ExportEssayResults(c *fiber.Ctx) error {
 			}
 			hasData = true
 
-			// 1. Bar Identitas Siswa (Steel Blue fill, Bold text)
+			// 1. Bar Identitas Siswa (Aegean Petrol fill, Bold text)
 			pdf.SetFont("Arial", "B", 9)
 			pdf.SetTextColor(255, 255, 255)
-			pdf.SetFillColor(70, 130, 180) // Steel Blue
-			pdf.CellFormat(180, 7, fmt.Sprintf("  %s (%s) — Kelas: %s", name, noID, className), "1", 1, "L", true, 0, "")
+			pdf.SetFillColor(11, 93, 107)
+			pdf.CellFormat(180, 7, pdfText(fmt.Sprintf("  %s (%s) - Kelas: %s", name, noID, className)), "1", 1, "L", true, 0, "")
 
 			// 2. Bar Info Kuis (White background, light gray text)
 			pdf.SetFont("Arial", "B", 8)
 			pdf.SetTextColor(100, 100, 100)
 			pdf.SetDrawColor(200, 200, 200)
-			pdf.CellFormat(180, 5, fmt.Sprintf("  MATA PELAJARAN: %s   |   KODE SOAL: %s", strings.ToUpper(mapelName), qID), "LR", 1, "L", false, 0, "")
+			pdf.CellFormat(180, 5, pdfText(fmt.Sprintf("  MATA PELAJARAN: %s   |   KODE SOAL: %s", strings.ToUpper(mapelName), qID)), "LR", 1, "L", false, 0, "")
 
 			// 3. Panel Pertanyaan (Soft Gray background)
 			pdf.SetFont("Arial", "B", 8.5)
 			pdf.SetTextColor(60, 60, 60)
 			pdf.SetFillColor(245, 245, 245)
-			pdf.CellFormat(180, 5, "  Pertanyaan Soal:", "LR", 1, "L", true, 0, "")
+			pdf.CellFormat(180, 5, pdfText("  Pertanyaan Soal:"), "LR", 1, "L", true, 0, "")
 
 			pdf.SetFont("Arial", "", 9)
-			pdf.MultiCell(180, 5.5, "  "+qText, "LR", "L", true)
+			pdf.MultiCell(180, 5.5, pdfText("  "+qText), "LR", "L", true)
 
-			// 4. Panel Jawaban Siswa (White background, Blue text)
+			// 4. Panel Jawaban Siswa (White background, Dark Ink text)
 			pdf.SetFont("Arial", "B", 8.5)
 			pdf.SetTextColor(60, 60, 60)
-			pdf.CellFormat(180, 5, "  Lembar Jawaban Siswa:", "LR", 1, "L", false, 0, "")
+			pdf.CellFormat(180, 5, pdfText("  Lembar Jawaban Siswa:"), "LR", 1, "L", false, 0, "")
 
 			pdf.SetFont("Arial", "I", 9.5)
-			pdf.SetTextColor(30, 30, 90) // dark blue text
+			pdf.SetTextColor(20, 22, 25)
 			if userAns == "" {
 				userAns = "[Siswa tidak mengisi jawaban esai]"
 			}
-			pdf.MultiCell(180, 5.5, "  "+userAns, "LR", "L", false)
+			pdf.MultiCell(180, 5.5, pdfText("  "+userAns), "LR", "L", false)
 
-			// 5. Panel Penilaian Korektor (Yellowish background, clean boxes)
+			// 5. Panel Penilaian Korektor (Soft neutral tint, clean boxes)
 			pdf.SetFont("Arial", "B", 8.5)
 			pdf.SetTextColor(60, 60, 60)
-			pdf.SetFillColor(253, 253, 240) // soft yellow tint
-			pdf.CellFormat(110, 8, fmt.Sprintf("  Skor Sementara Kuis:  %.1f / %.1f", score, maxScore), "1", 0, "L", true, 0, "")
-			pdf.CellFormat(70, 8, "Nilai Akhir Guru:  ________  (Paraf: ____)  ", "1", 1, "R", true, 0, "")
+			pdf.SetFillColor(244, 246, 248)
+			pdf.CellFormat(110, 8, pdfText(fmt.Sprintf("  Skor Sementara Kuis:  %.1f / %.1f", score, maxScore)), "1", 0, "L", true, 0, "")
+			pdf.CellFormat(70, 8, pdfText("Nilai Akhir Guru:  ________  (Paraf: ____)  "), "1", 1, "R", true, 0, "")
 
 			// Spacing between cards
 			pdf.Ln(6)
@@ -679,7 +1255,7 @@ func ExportEssayResults(c *fiber.Ctx) error {
 		if !hasData {
 			pdf.SetFont("Arial", "I", 10)
 			pdf.SetTextColor(120, 120, 120)
-			pdf.CellFormat(180, 20, "Tidak ada data jawaban esai siswa yang terekam pada tenant ini.", "", 1, "C", false, 0, "")
+			pdf.CellFormat(180, 20, pdfText("Tidak ada data jawaban esai siswa yang terekam pada tenant ini."), "", 1, "C", false, 0, "")
 		}
 
 		// Footer - Page Number (Halaman X dari Y)
@@ -687,7 +1263,7 @@ func ExportEssayResults(c *fiber.Ctx) error {
 			pdf.SetY(-15)
 			pdf.SetFont("Arial", "I", 8)
 			pdf.SetTextColor(120, 120, 120)
-			pdf.CellFormat(180, 10, fmt.Sprintf("Halaman %d/{nb}  |  Aether CBT Multi-Tenant", pdf.PageNo()), "", 0, "C", false, 0, "")
+			pdf.CellFormat(180, 10, pdfText(fmt.Sprintf("Halaman %d/{nb}  |  Aether CBT Multi-Tenant", pdf.PageNo())), "", 0, "C", false, 0, "")
 		})
 
 		var buf bytes.Buffer

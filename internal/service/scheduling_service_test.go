@@ -169,11 +169,19 @@ func TestSchedulingService_ValidateUpdatePackageAndSelfExclusion(t *testing.T) {
 	if err := svc.ValidateUpdate(1, existing.ID, repository.SessionInput{ExamID: 1, WaktuMulai: atTime(1, 8), WaktuSelesai: atTime(1, 10), Token: "TOK", Status: models.SessionStatusTerjadwal}); err != ErrPackageRequired {
 		t.Errorf("activate without package: got %v, want ErrPackageRequired", err)
 	}
-	// Same token/window on the session itself (self-excluded) + package present -> ok.
-	if err := svc.ValidateUpdate(1, existing.ID, repository.SessionInput{ExamID: 2, WaktuMulai: atTime(1, 8), WaktuSelesai: atTime(1, 10), Token: "TOK", Status: models.SessionStatusAktif}); err != nil {
-		t.Errorf("update with package, self-excluded token: got %v, want nil", err)
+	// Transition to aktif with package present, but WITHOUT any linked class -> rejected.
+	if err := svc.ValidateUpdate(1, existing.ID, repository.SessionInput{ExamID: 2, WaktuMulai: atTime(1, 8), WaktuSelesai: atTime(1, 10), Token: "TOK", Status: models.SessionStatusAktif}); err != ErrClassesRequired {
+		t.Errorf("activate without classes: got %v, want ErrClassesRequired", err)
 	}
-	// Draft status never requires a package.
+	// Link a class, then same token/window (self-excluded) + package + class -> ok.
+	testutil.SeedKelas(t, database, 1, 1, "XII IPA 1")
+	if err := sessions.AttachClasses(1, existing.ID, []int{1}); err != nil {
+		t.Fatalf("AttachClasses: %v", err)
+	}
+	if err := svc.ValidateUpdate(1, existing.ID, repository.SessionInput{ExamID: 2, WaktuMulai: atTime(1, 8), WaktuSelesai: atTime(1, 10), Token: "TOK", Status: models.SessionStatusAktif}); err != nil {
+		t.Errorf("update with package + class, self-excluded token: got %v, want nil", err)
+	}
+	// Draft status never requires a package or class.
 	if err := svc.ValidateUpdate(1, existing.ID, repository.SessionInput{ExamID: 1, WaktuMulai: atTime(1, 8), WaktuSelesai: atTime(1, 10), Token: "TOK", Status: models.SessionStatusDraft}); err != nil {
 		t.Errorf("draft update: got %v, want nil", err)
 	}

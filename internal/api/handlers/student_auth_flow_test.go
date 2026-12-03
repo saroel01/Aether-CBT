@@ -74,6 +74,34 @@ func setupStudentAuthFlowDB(t *testing.T) {
 			locked INTEGER NOT NULL DEFAULT 0,
 			UNIQUE(tenant_id, peserta_id, mapel_id)
 		);`,
+		`CREATE TABLE exam (
+			id INTEGER PRIMARY KEY,
+			tenant_id INTEGER NOT NULL,
+			mapel_id INTEGER NOT NULL,
+			tingkat TEXT,
+			soal_package_id INTEGER,
+			durasi_menit INTEGER DEFAULT 90,
+			kkm REAL DEFAULT 0,
+			shuffle_questions BOOLEAN DEFAULT FALSE,
+			shuffle_answers BOOLEAN DEFAULT FALSE,
+			nama TEXT,
+			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+			updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+			deleted_at DATETIME
+		);`,
+		`CREATE TABLE exam_session (
+			id INTEGER PRIMARY KEY,
+			tenant_id INTEGER NOT NULL,
+			exam_id INTEGER NOT NULL,
+			nama TEXT,
+			waktu_mulai DATETIME NOT NULL,
+			waktu_selesai DATETIME NOT NULL,
+			token TEXT NOT NULL,
+			status TEXT NOT NULL DEFAULT 'draft',
+			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+			updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+			deleted_at DATETIME
+		);`,
 	}
 	for _, schema := range schemas {
 		if _, err := db.DB.Exec(schema); err != nil {
@@ -92,6 +120,8 @@ func setupStudentAuthFlowDB(t *testing.T) {
 	}
 	_, _ = db.DB.Exec(`INSERT INTO peserta (id, tenant_id, no_id, password, nama_peserta, kelas_id, ruang_id) VALUES (42, 1, '2026001', ?, 'Siswa Tes', 1, 1)`, hashedPW)
 	_, _ = db.DB.Exec(`INSERT INTO mapel (id, tenant_id, nama_mapel) VALUES (5, 1, 'Matematika')`)
+	_, _ = db.DB.Exec(`INSERT INTO exam (id, tenant_id, mapel_id, nama) VALUES (1, 1, 5, 'Matematika')`)
+	_, _ = db.DB.Exec(`INSERT INTO exam_session (id, tenant_id, exam_id, nama, waktu_mulai, waktu_selesai, token, status) VALUES (1, 1, 1, 'Gelombang 1', datetime('now', '-1 hour'), datetime('now', '+2 hours'), 'ujian2026', 'aktif')`)
 }
 
 func TestStudentLoginReturnsJWTUsableForProtectedExamStart(t *testing.T) {

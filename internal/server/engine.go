@@ -1,0 +1,901 @@
+package server
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/gofiber/fiber/v2"
+	"github.com/gofiber/fiber/v2/middleware/compress"
+	"github.com/gofiber/fiber/v2/middleware/cors"
+	"github.com/gofiber/fiber/v2/middleware/filesystem"
+	"github.com/gofiber/fiber/v2/middleware/limiter"
+	"github.com/gofiber/fiber/v2/middleware/recover"
+
+	"github.com/saroel01/aether-cbt/internal/api/handlers"
+	"github.com/saroel01/aether-cbt/internal/api/middleware"
+	"github.com/saroel01/aether-cbt/internal/config"
+	"github.com/saroel01/aether-cbt/internal/db"
+	"github.com/saroel01/aether-cbt/internal/ops"
+	"github.com/saroel01/aether-cbt/internal/repository"
+	"github.com/saroel01/aether-cbt/internal/service"
+	"github.com/saroel01/aether-cbt/internal/submission"
+	"github.com/saroel01/aether-cbt/internal/utils"
+	"github.com/saroel01/aether-cbt/internal/webui"
+)
+
+// State describes the current lifecycle state of the in-process server engine.
+type State string
+
+const (
+	StateStopped  State = "stopped"
+	StateStarting State = "starting"
+	StateRunning  State = "running"
+	StateStopping State = "stopping"
+	StateError    State = "error"
+)
+
+// ErrAlreadyRunning is returned when Start is invoked on a running engine.
+var ErrAlreadyRunning = errors.New("server is already running")
+
+// ErrPortInUse is returned when the configured listen address is already occupied.
+var ErrPortInUse = errors.New("port is already in use")
+
+// LogEvent is emitted by the engine for structured log consumers (e.g. Desktop Log Viewer).
+type LogEvent struct {
+	Timestamp string `json:"timestamp"`
+	Level     string `json:"level"`
+	Source    string `json:"source"`
+	Message   string `json:"message"`
+}
+
+// StatusSnapshot is a safe, JSON-serializable view of the engine's runtime status.
+type StatusSnapshot struct {
+	State          State  `json:"state"`
+	Host           string `json:"host"`
+	Port           int    `json:"port"`
+	ListenAddr     string `json:"listenAddr"`
+	StartedAt      string `json:"startedAt"`
+	UptimeSeconds  int64  `json:"uptimeSeconds"`
+	DatabasePath   string `json:"databasePath"`
+	DatabaseOK     bool   `json:"databaseOk"`
+	DatabaseBytes  int64  `json:"databaseBytes"`
+	ActiveStudents int    `json:"activeStudents"`
+	LANDevices     int    `json:"lanDevices"`
+	LastError      string `json:"lastError"`
+	AppVersion     string `json:"appVersion"`
+}
+
+// Options configures an Engine instance.
+type Options struct {
+	Config         *config.Config
+	AppVersion     string
+	WebBuildDir    string
+	MigrationsDir  string
+	DesktopMode    bool
+	OnLog          func(LogEvent)
+	OnStatusChange func(StatusSnapshot)
+}
+
+// Engine manages an in-process Aether CBT server lifecycle (Fiber + SQLite + Submission Worker).
+type Engine struct {
+	mu             sync.Mutex
+	state          State
+	startedAt      time.Time
+	lastError      string
+	opts           Options
+	listenAddr     string
+	boundPort      int
+	app            *fiber.App
+	subQueue       *submission.FilesystemQueue
+	worker         *submission.Worker
+	workerCancel   context.CancelFunc
+	wg             sync.WaitGroup
+	tracker        *ClientTracker
+	onLog          func(LogEvent)
+	onStatusChange func(StatusSnapshot)
+}
+
+// NewEngine constructs a stopped server Engine ready to be started.
+func NewEngine() *Engine {
+	return &Engine{
+		state:   StateStopped,
+		tracker: NewClientTracker(),
+	}
+}
+
+// CheckPortAvailable tests whether the given TCP host:port can be bound right now.
+func CheckPortAvailable(host string, port int) error {
+	if port < 1 || port > 65535 {
+		return fmt.Errorf("invalid port %d", port)
+	}
+	addr := net.JoinHostPort(strings.TrimSpace(host), strconv.Itoa(port))
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return fmt.Errorf("%w (%s): %v", ErrPortInUse, addr, err)
+	}
+	_ = ln.Close()
+	return nil
+}
+
+// SuggestAvailablePort returns the first free TCP port starting from preferred+1.
+func SuggestAvailablePort(host string, preferred int) int {
+	candidates := []int{preferred + 1, preferred + 2, 3001, 3002, 8080, 8081, 8888}
+	seen := make(map[int]struct{}, len(candidates))
+	for _, p := range candidates {
+		if p < 1024 || p > 65535 || p == preferred {
+			continue
+		}
+		if _, dup := seen[p]; dup {
+			continue
+		}
+		seen[p] = struct{}{}
+		if CheckPortAvailable(host, p) == nil {
+			return p
+		}
+	}
+	return 0
+}
+
+// Start boots SQLite, runs migrations, launches the submission worker, binds the TCP port,
+// and starts serving HTTP traffic in-process.
+func (e *Engine) Start(ctx context.Context, opts Options) error {
+	if opts.Config == nil {
+		return errors.New("server config is required")
+	}
+
+	e.mu.Lock()
+	if e.state == StateRunning || e.state == StateStarting {
+		e.mu.Unlock()
+		return ErrAlreadyRunning
+	}
+	e.state = StateStarting
+	e.lastError = ""
+	e.opts = opts
+	e.onLog = opts.OnLog
+	e.onStatusChange = opts.OnStatusChange
+	e.mu.Unlock()
+	e.notifyStatus()
+
+	failStart := func(err error) error {
+		e.mu.Lock()
+		e.state = StateError
+		e.lastError = err.Error()
+		e.mu.Unlock()
+		e.emitLog("error", "server", err.Error())
+		e.notifyStatus()
+		return err
+	}
+
+	cfg := opts.Config
+	if err := cfg.Validate(); err != nil {
+		return failStart(fmt.Errorf("validate config: %w", err))
+	}
+
+	portNum, err := strconv.Atoi(strings.TrimSpace(cfg.Port))
+	if err != nil || portNum < 0 || portNum > 65535 {
+		return failStart(fmt.Errorf("invalid port %q", cfg.Port))
+	}
+
+	// Pre-bind listener to detect port conflicts before mutating DB/worker state.
+	bindAddr := net.JoinHostPort(strings.TrimSpace(cfg.Host), strconv.Itoa(portNum))
+	ln, err := net.Listen("tcp", bindAddr)
+	if err != nil {
+		return failStart(fmt.Errorf("%w: port %d tidak tersedia (%v)", ErrPortInUse, portNum, err))
+	}
+	actualPort := portNum
+	if tcpAddr, ok := ln.Addr().(*net.TCPAddr); ok {
+		actualPort = tcpAddr.Port
+	}
+
+	// Ensure resources are rolled back if any initialization step below fails.
+	cleanupListener := true
+	defer func() {
+		if cleanupListener {
+			_ = ln.Close()
+		}
+	}()
+
+	utils.SetJWTSecret(cfg.JWTSecret)
+	handlers.SetSoalStorageDir(cfg.SoalDir)
+	handlers.SetSoalUploadLimits(cfg.SoalUploadMaxBytes, cfg.SoalPackageMaxFiles)
+	handlers.SetContentCookieSecureMode(cfg.ContentCookieSecure)
+	handlers.SetAntiCheatLockThreshold(cfg.AntiCheatLockThreshold)
+
+	if err := db.Connect(cfg.DatabaseURL, db.PoolConfig{
+		MaxOpenConns:    cfg.DBMaxOpenConns,
+		MaxIdleConns:    cfg.DBMaxIdleConns,
+		ConnMaxLifetime: cfg.DBConnMaxLifetime,
+	}); err != nil {
+		return failStart(fmt.Errorf("connect database: %w", err))
+	}
+	cleanupDB := true
+	defer func() {
+		if cleanupDB {
+			_ = db.Close()
+		}
+	}()
+
+	if err := db.RunMigrations(db.DB, opts.MigrationsDir); err != nil {
+		return failStart(fmt.Errorf("run migrations: %w", err))
+	}
+
+	if err := bootstrapInitialAdmin(db.DB, cfg, e.emitLog); err != nil {
+		return failStart(err)
+	}
+
+	legacyMigrator := service.NewLegacyMigrator(
+		repository.NewExamRepository(db.DB),
+		repository.NewExamSessionRepository(db.DB),
+	)
+	if err := legacyMigrator.Migrate(db.DB); err != nil {
+		return failStart(fmt.Errorf("run legacy data migration: %w", err))
+	}
+
+	queueCfg := submission.FilesystemQueueConfig{
+		MaxRetries:     getEnvInt("QUEUE_MAX_RETRIES", 5),
+		StuckThreshold: time.Duration(getEnvInt("QUEUE_STUCK_THRESHOLD_MIN", 5)) * time.Minute,
+		DoneRetention:  time.Duration(getEnvInt("QUEUE_DONE_RETENTION_DAYS", 7)) * 24 * time.Hour,
+		OnDeadLetter:   submission.DeadLetterRecorder(db.DB),
+	}
+	subQueue, err := submission.NewFilesystemQueueWithConfig(cfg.QueueDir, queueCfg)
+	if err != nil {
+		return failStart(fmt.Errorf("initialize submission queue: %w", err))
+	}
+	cleanupQueue := true
+	defer func() {
+		if cleanupQueue {
+			_ = subQueue.Close()
+		}
+	}()
+
+	workerCtx, workerCancel := context.WithCancel(context.Background())
+	forceAll := strings.EqualFold(strings.TrimSpace(getEnvString("QUEUE_RECOVER_FORCE_ALL", "false")), "true")
+	if err := subQueue.RecoverStartup(workerCtx, forceAll); err != nil {
+		workerCancel()
+		return failStart(fmt.Errorf("recover filesystem queue: %w", err))
+	}
+	if err := subQueue.MigrateLegacyTable(workerCtx, db.DB); err != nil {
+		workerCancel()
+		return failStart(fmt.Errorf("migrate legacy submission queue: %w", err))
+	}
+
+	processor := submission.NewProcessor(db.DB)
+	worker := submission.NewWorkerWithConfig(
+		subQueue,
+		processor.ProcessBatch,
+		getEnvInt("QUEUE_BATCH_SIZE", 5),
+		time.Duration(getEnvInt("QUEUE_BATCH_TIMEOUT_MS", 100))*time.Millisecond,
+	)
+	handlers.SetSubmissionQueue(subQueue)
+
+	e.tracker.Reset()
+	app, err := buildFiberApp(cfg, actualPort, subQueue, opts, e.tracker, e.emitLog)
+	if err != nil {
+		workerCancel()
+		return failStart(err)
+	}
+
+	// Commit ownership before starting goroutines.
+	cleanupListener = false
+	cleanupDB = false
+	cleanupQueue = false
+
+	e.mu.Lock()
+	e.app = app
+	e.subQueue = subQueue
+	e.worker = worker
+	e.workerCancel = workerCancel
+	e.boundPort = actualPort
+	e.listenAddr = ln.Addr().String()
+	e.startedAt = time.Now()
+	e.state = StateRunning
+	e.lastError = ""
+	e.mu.Unlock()
+
+	e.wg.Add(1)
+	go func() {
+		defer e.wg.Done()
+		worker.Run(workerCtx)
+	}()
+
+	listenReady := make(chan struct{})
+	var readyOnce sync.Once
+	app.Hooks().OnListen(func(_ fiber.ListenData) error {
+		readyOnce.Do(func() { close(listenReady) })
+		return nil
+	})
+	listenDone := make(chan error, 1)
+
+	e.wg.Add(1)
+	go func() {
+		defer e.wg.Done()
+		serveErr := app.Listener(ln)
+		readyOnce.Do(func() { close(listenReady) })
+		listenDone <- serveErr
+		if serveErr != nil {
+			e.mu.Lock()
+			wasStopping := e.state == StateStopping || e.state == StateStopped
+			if !wasStopping {
+				e.state = StateError
+				e.lastError = serveErr.Error()
+			}
+			e.mu.Unlock()
+			if !wasStopping {
+				e.emitLog("error", "server", fmt.Sprintf("HTTP server stopped unexpectedly: %v", serveErr))
+				e.notifyStatus()
+			}
+		}
+	}()
+
+	select {
+	case <-listenReady:
+	case <-time.After(2 * time.Second):
+	}
+	select {
+	case err := <-listenDone:
+		if err != nil {
+			workerCancel()
+			e.wg.Wait()
+			_ = subQueue.Close()
+			_ = db.Close()
+			return failStart(fmt.Errorf("serve HTTP listener: %w", err))
+		}
+	default:
+	}
+
+	version := opts.AppVersion
+	if version == "" {
+		version = "2.0.0"
+	}
+	e.emitLog("info", "server", fmt.Sprintf("Aether CBT %s (%s/%s) berjalan di http://localhost:%d", version, runtime.GOOS, runtime.GOARCH, actualPort))
+	if cfg.Host == "" || cfg.Host == "0.0.0.0" || cfg.Host == "::" {
+		for _, ip := range ops.LANIPv4Addresses() {
+			e.emitLog("info", "network", fmt.Sprintf("Akses LAN siap: http://%s:%d", ip, actualPort))
+		}
+	} else {
+		e.emitLog("info", "network", fmt.Sprintf("Bind khusus: http://%s:%d", cfg.Host, actualPort))
+	}
+
+	e.notifyStatus()
+	return nil
+}
+
+// Stop gracefully shuts down HTTP serving (releasing the TCP port immediately), drains
+// the submission worker, closes the filesystem queue and SQLite database, and waits for
+// all engine goroutines to exit.
+func (e *Engine) Stop(ctx context.Context) error {
+	e.mu.Lock()
+	if e.state == StateStopped {
+		e.mu.Unlock()
+		return nil
+	}
+	e.state = StateStopping
+	app := e.app
+	worker := e.worker
+	workerCancel := e.workerCancel
+	subQueue := e.subQueue
+	e.app = nil
+	e.worker = nil
+	e.workerCancel = nil
+	e.subQueue = nil
+	e.mu.Unlock()
+
+	e.notifyStatus()
+	e.emitLog("info", "server", "Menghentikan server Aether CBT secara aman...")
+
+	var errs []error
+	if app != nil {
+		if err := app.ShutdownWithContext(ctx); err != nil {
+			errs = append(errs, fmt.Errorf("shutdown fiber: %w", err))
+		}
+	}
+	if workerCancel != nil {
+		workerCancel()
+	}
+	// Wait for both HTTP listener and worker goroutines to exit before closing queue & DB.
+	// This avoids racing worker.Stop()'s internal WaitGroup against worker.Run()'s Add(1).
+	e.wg.Wait()
+	if worker != nil {
+		worker.Stop()
+	}
+	if subQueue != nil {
+		if err := subQueue.Close(); err != nil {
+			errs = append(errs, fmt.Errorf("close submission queue: %w", err))
+		}
+	}
+
+	if err := db.Close(); err != nil {
+		errs = append(errs, fmt.Errorf("close database: %w", err))
+	}
+
+	e.mu.Lock()
+	e.state = StateStopped
+	e.startedAt = time.Time{}
+	e.listenAddr = ""
+	e.boundPort = 0
+	e.mu.Unlock()
+
+	e.emitLog("info", "server", "Server Aether CBT berhenti dan port telah dilepas.")
+	e.notifyStatus()
+	return errors.Join(errs...)
+}
+
+// Restart cleanly stops the server (if running) and starts it again with new options.
+func (e *Engine) Restart(ctx context.Context, opts Options) error {
+	stopCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if err := e.Stop(stopCtx); err != nil {
+		return fmt.Errorf("stop during restart: %w", err)
+	}
+	return e.Start(ctx, opts)
+}
+
+// Status returns a snapshot of the engine state, uptime, database health, and client counts.
+func (e *Engine) Status() StatusSnapshot {
+	e.mu.Lock()
+	snap := StatusSnapshot{
+		State:      e.state,
+		Host:       "",
+		Port:       e.boundPort,
+		ListenAddr: e.listenAddr,
+		LastError:  e.lastError,
+		AppVersion: e.opts.AppVersion,
+	}
+	if e.opts.Config != nil {
+		snap.Host = e.opts.Config.Host
+		snap.DatabasePath = e.opts.Config.DatabaseURL
+		if snap.Port == 0 {
+			if p, err := strconv.Atoi(strings.TrimSpace(e.opts.Config.Port)); err == nil {
+				snap.Port = p
+			}
+		}
+	}
+	if e.state == StateRunning && !e.startedAt.IsZero() {
+		snap.StartedAt = e.startedAt.Format(time.RFC3339)
+		snap.UptimeSeconds = int64(time.Since(e.startedAt).Seconds())
+	}
+	e.mu.Unlock()
+
+	if snap.DatabasePath != "" {
+		if info, err := os.Stat(snap.DatabasePath); err == nil {
+			snap.DatabaseBytes = info.Size()
+		}
+	}
+
+	if snap.State == StateRunning && db.DB != nil {
+		if err := db.DB.Ping(); err == nil {
+			snap.DatabaseOK = true
+		}
+		if sessions, err := QueryActiveExamSessions(db.DB); err == nil {
+			snap.ActiveStudents = len(sessions)
+		}
+	}
+
+	snap.LANDevices = len(e.tracker.Snapshot(time.Now()))
+	return snap
+}
+
+// ConnectedClients returns active exam sessions and recent LAN devices.
+func (e *Engine) ConnectedClients() ConnectedClientsSnapshot {
+	sessions := []ActiveParticipant{}
+	e.mu.Lock()
+	running := e.state == StateRunning
+	e.mu.Unlock()
+
+	if running && db.DB != nil {
+		if queried, err := QueryActiveExamSessions(db.DB); err == nil {
+			sessions = queried
+		}
+	}
+
+	return ConnectedClientsSnapshot{
+		ActiveSessions: sessions,
+		LANDevices:     e.tracker.Snapshot(time.Now()),
+	}
+}
+
+// IsRunning reports whether the engine is currently serving requests.
+func (e *Engine) IsRunning() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.state == StateRunning
+}
+
+// Wait blocks until all engine goroutines terminate.
+func (e *Engine) Wait() {
+	e.wg.Wait()
+}
+
+func (e *Engine) emitLog(level, source, msg string) {
+	e.mu.Lock()
+	cb := e.onLog
+	e.mu.Unlock()
+
+	if cb != nil {
+		cb(LogEvent{
+			Timestamp: time.Now().Format("15:04:05"),
+			Level:     level,
+			Source:    source,
+			Message:   msg,
+		})
+		return
+	}
+	log.Printf("[%s] %s", strings.ToUpper(source), msg)
+}
+
+func (e *Engine) notifyStatus() {
+	e.mu.Lock()
+	cb := e.onStatusChange
+	e.mu.Unlock()
+	if cb != nil {
+		cb(e.Status())
+	}
+}
+
+func bootstrapInitialAdmin(database *sql.DB, cfg *config.Config, emit func(level, source, msg string)) error {
+	var adminCount int
+	if err := database.QueryRow(`SELECT COUNT(*) FROM users WHERE role IN ('admin', 'superadmin') AND deleted_at IS NULL`).Scan(&adminCount); err != nil || adminCount > 0 {
+		return nil
+	}
+
+	setupPW := strings.TrimSpace(os.Getenv("SETUP_ADMIN_PASSWORD"))
+	if setupPW == "" {
+		emit("warn", "security", "Belum ada akun admin di database. Buat akun admin pertama melalui menu Pemeliharaan atau perintah create-admin.")
+		return nil
+	}
+
+	isProd := cfg.Environment == "production" || cfg.Environment == "prod"
+	if isProd && (setupPW == "admin123" || setupPW == "admin" || setupPW == "password" || len(setupPW) < 8) {
+		return errors.New("SETUP_ADMIN_PASSWORD terlalu lemah untuk environment production (minimal 8 karakter dan bukan password default)")
+	}
+	hash, err := utils.HashPassword(setupPW)
+	if err != nil {
+		return fmt.Errorf("hash SETUP_ADMIN_PASSWORD: %w", err)
+	}
+	_, err = database.Exec(`
+		INSERT INTO users (tenant_id, username, password_hash, role, full_name, is_active)
+		VALUES (1, 'admin', ?, 'admin', 'System Administrator', TRUE)
+	`, hash)
+	if err != nil {
+		return fmt.Errorf("bootstrap initial admin user: %w", err)
+	}
+	emit("info", "security", "Akun admin awal berhasil dibuat dari SETUP_ADMIN_PASSWORD (username: admin)")
+	return nil
+}
+
+func buildLocalCORSOrigins(port int) string {
+	origins := []string{
+		fmt.Sprintf("http://localhost:%d", port),
+		fmt.Sprintf("http://127.0.0.1:%d", port),
+		"http://localhost:5173",
+		"http://127.0.0.1:5173",
+	}
+	for _, ip := range ops.LANIPv4Addresses() {
+		origins = append(origins, fmt.Sprintf("http://%s:%d", ip, port))
+	}
+	return strings.Join(origins, ",")
+}
+
+func buildFiberApp(
+	cfg *config.Config,
+	port int,
+	subQueue *submission.FilesystemQueue,
+	opts Options,
+	tracker *ClientTracker,
+	emit func(level, source, msg string),
+) (*fiber.App, error) {
+	app := fiber.New(NewFiberConfig())
+
+	app.Use(recover.New())
+
+	// Lightweight request tracker + optional HTTP log emitter.
+	app.Use(func(c *fiber.Ctx) error {
+		start := time.Now()
+		err := c.Next()
+		path := c.Path()
+		tracker.Record(c.IP(), c.Get("User-Agent"), path, time.Now())
+
+		if strings.HasPrefix(path, "/api/") && path != "/api/health" {
+			status := c.Response().StatusCode()
+			level := "http"
+			if status >= 500 {
+				level = "error"
+			} else if status >= 400 {
+				level = "warn"
+			}
+			emit(level, "http", fmt.Sprintf("%s %s -> %d (%s, %s)", c.Method(), path, status, c.IP(), time.Since(start).Round(time.Millisecond)))
+		}
+		return err
+	})
+
+	app.Use(compress.New(compress.Config{Next: func(c *fiber.Ctx) bool {
+		return strings.HasPrefix(c.Path(), "/api/exam/content/")
+	}}))
+
+	app.Use(BodyLimitGuard(cfg.SoalUploadMaxBytes))
+
+	corsOrigins := cfg.CORSAllowedOrigins
+	if corsOrigins == "" {
+		if opts.DesktopMode || cfg.Environment == "development" || cfg.Environment == "dev" {
+			corsOrigins = buildLocalCORSOrigins(port)
+		} else {
+			return nil, errors.New("CORS_ALLOWED_ORIGINS wajib diisi di production")
+		}
+	}
+
+	app.Use(cors.New(cors.Config{
+		AllowOrigins: corsOrigins,
+		AllowHeaders: "Origin, Content-Type, Accept, Authorization, X-Tenant-ID, X-Tenant-Slug",
+		AllowMethods: "GET,POST,PUT,DELETE,OPTIONS",
+	}))
+
+	app.Use(middleware.SecurityHeaders())
+
+	api := app.Group("/api")
+	api.Use(middleware.TenantMiddleware())
+
+	api.Get("/health", func(c *fiber.Ctx) error {
+		return c.JSON(fiber.Map{"status": "ok"})
+	})
+
+	auth := api.Group("/auth")
+
+	loginMax := getEnvInt("AUTH_RATE_LIMIT_PER_MIN", 10)
+	loginLimiter := limiter.New(limiter.Config{
+		Max:          loginMax,
+		Expiration:   1 * time.Minute,
+		KeyGenerator: middleware.LoginRateLimitKey,
+		LimitReached: func(c *fiber.Ctx) error {
+			return c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{
+				"status":  "error",
+				"message": "Terlalu banyak percobaan login. Silakan coba beberapa saat lagi.",
+			})
+		},
+	})
+
+	loginIPMax := getEnvInt("AUTH_IP_RATE_LIMIT_PER_MIN", loginMax*10)
+	loginIPLimiter := limiter.New(limiter.Config{
+		Max:          loginIPMax,
+		Expiration:   1 * time.Minute,
+		KeyGenerator: middleware.LoginIPRateLimitKey,
+		LimitReached: func(c *fiber.Ctx) error {
+			return c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{
+				"status":  "error",
+				"message": "Terlalu banyak percobaan login. Silakan coba beberapa saat lagi.",
+			})
+		},
+	})
+
+	sebGuard := middleware.SEBGuard(cfg.SEBRequiredConfigKeyHash)
+
+	auth.Post("/login", loginIPLimiter, loginLimiter, handlers.Login)
+	auth.Post("/student-login", sebGuard, loginIPLimiter, loginLimiter, handlers.StudentLogin)
+	auth.Post("/supervisor-login", loginIPLimiter, loginLimiter, handlers.SupervisorLogin)
+
+	api.Get("/qrcode", handlers.GetTokenQRCode)
+
+	webhookMax := getEnvInt("WEBHOOK_RATE_LIMIT_PER_MIN", 1000)
+	webhookLimiter := limiter.New(limiter.Config{
+		Max:        webhookMax,
+		Expiration: 1 * time.Minute,
+		KeyGenerator: func(c *fiber.Ctx) string {
+			token := c.FormValue("attempt_token")
+			if token == "" {
+				token = c.FormValue("AETHER_ATTEMPT_TOKEN")
+			}
+			if token == "" {
+				token = c.Query("attempt_token")
+			}
+			if token != "" {
+				return "tok:" + token
+			}
+			tenant := fmt.Sprint(c.Locals("tenant_id"))
+			return "ip:" + c.IP() + ":" + tenant
+		},
+		LimitReached: func(c *fiber.Ctx) error {
+			return c.Status(fiber.StatusTooManyRequests).SendString("Too many submissions. Please try again later.")
+		},
+	})
+	api.Post("/ispring/webhook", webhookLimiter, handlers.ISpringWebhook)
+
+	api.Get("/exam/content/*", sebGuard, handlers.ServeExamContent)
+
+	protected := api.Group("", middleware.AuthMiddleware())
+
+	supervisorOnly := middleware.RequireRoles("supervisor", "admin")
+	adminOnly := middleware.RequireRoles("admin", "superadmin")
+	superadminOnly := middleware.RequireRoles("superadmin")
+
+	protected.Get("/supervisor/room-status", supervisorOnly, handlers.GetRoomStatus)
+	protected.Get("/supervisor/cockpit", supervisorOnly, handlers.GetSupervisorCockpit)
+	protected.Get("/supervisor/settings", supervisorOnly, handlers.GetSupervisorSettings)
+	protected.Post("/supervisor/reset", supervisorOnly, handlers.ResetStudentSession)
+	protected.Post("/supervisor/unlock", supervisorOnly, handlers.UnlockStudentSession)
+	protected.Post("/supervisor/force-submit", supervisorOnly, handlers.ForceSubmitStudentSession)
+	protected.Get("/supervisor/submission-failures", supervisorOnly, handlers.GetSubmissionFailures)
+
+	protected.Get("/debug/queue", adminOnly, handlers.GetQueueStatus(subQueue))
+
+	authenticatedExamUsers := middleware.RequireRoles("student", "admin", "supervisor")
+	studentOnly := middleware.RequireRoles("student")
+	protected.Get("/student/active-info", authenticatedExamUsers, handlers.GetActiveExamInfo)
+	protected.Get("/student/mapels", authenticatedExamUsers, handlers.GetAvailableMapels)
+	protected.Post("/student/start", sebGuard, studentOnly, handlers.StartExamSession)
+	protected.Get("/student/my-sessions", sebGuard, studentOnly, handlers.MySessions)
+	protected.Post("/student/infraction", authenticatedExamUsers, handlers.RecordInfraction)
+	protected.Post("/student/progress", sebGuard, studentOnly, handlers.UpdateStudentProgress)
+	protected.Get("/student/remaining-time", authenticatedExamUsers, handlers.GetRemainingTime)
+
+	protected.Get("/admin/settings", adminOnly, handlers.GetSettings)
+	protected.Post("/admin/settings", adminOnly, handlers.UpdateSettings)
+	protected.Post("/admin/curriculum/link", adminOnly, handlers.LinkClassSubject)
+	protected.Post("/admin/curriculum/unlink", adminOnly, handlers.UnlinkClassSubject)
+	protected.Get("/admin/curriculum/class/:kelas_id", adminOnly, handlers.GetClassSubjects)
+
+	supervisorOrSuperadmin := middleware.RequireRoles("supervisor", "admin", "superadmin")
+	protected.Post("/admin/students/import-csv", adminOnly, handlers.ImportStudentsCSV)
+	protected.Get("/admin/students/import-template", adminOnly, handlers.DownloadStudentsCSVTemplate)
+	protected.Get("/admin/results", supervisorOrSuperadmin, handlers.ListExamResults)
+	protected.Get("/admin/results/export/:format", supervisorOrSuperadmin, handlers.ExportResultsByFormat)
+	protected.Get("/admin/results/export-csv", supervisorOrSuperadmin, handlers.ExportResultsCSV)
+	protected.Get("/admin/results/export-essay/:format", supervisorOrSuperadmin, handlers.ExportEssayResults)
+	protected.Get("/admin/results/analysis", supervisorOrSuperadmin, handlers.GetEducationalAnalysis)
+	protected.Get("/admin/results/essays", supervisorOrSuperadmin, handlers.GetEssayAnswers)
+	protected.Post("/admin/results/essays/grade", adminOnly, handlers.GradeEssayAnswer)
+	protected.Get("/admin/results/item-analysis", supervisorOrSuperadmin, handlers.GetItemAnalysis)
+
+	protected.Put("/students/:id", adminOnly, handlers.UpdateStudent)
+	protected.Delete("/students/:id", adminOnly, handlers.DeleteStudent)
+	protected.Put("/classes/:id", adminOnly, handlers.UpdateClass)
+	protected.Delete("/classes/:id", adminOnly, handlers.DeleteClass)
+	protected.Put("/mapel/:id", adminOnly, handlers.UpdateMapel)
+	protected.Delete("/mapel/:id", adminOnly, handlers.DeleteMapel)
+	protected.Put("/rooms/:id", adminOnly, handlers.UpdateRoom)
+	protected.Delete("/rooms/:id", adminOnly, handlers.DeleteRoom)
+
+	protected.Get("/tenants", superadminOnly, handlers.GetAllTenants)
+	protected.Post("/tenants", superadminOnly, handlers.CreateTenant)
+	protected.Post("/tenants/:id/admin", superadminOnly, handlers.CreateTenantAdmin)
+
+	protected.Get("/users", adminOnly, handlers.GetUsers)
+	protected.Post("/users", adminOnly, handlers.CreateUser)
+
+	protected.Get("/me", handlers.Me)
+	protected.Put("/me", middleware.RequireRoles("admin", "superadmin", "supervisor"), handlers.UpdateMyProfile)
+
+	protected.Get("/students", adminOnly, handlers.GetStudents)
+	protected.Post("/students", adminOnly, handlers.CreateStudent)
+
+	protected.Get("/classes", adminOnly, handlers.GetClasses)
+	protected.Post("/classes", adminOnly, handlers.CreateClass)
+	protected.Get("/mapel", adminOnly, handlers.GetMapel)
+	protected.Post("/mapel", adminOnly, handlers.CreateMapel)
+
+	protected.Get("/rooms", adminOnly, handlers.GetRooms)
+	protected.Post("/rooms", adminOnly, handlers.CreateRoom)
+
+	protected.Put("/classes/:id/tingkat", adminOnly, handlers.SetClassTingkat)
+	protected.Get("/admin/soal-packages", adminOnly, handlers.ListSoalPackages)
+	protected.Post("/admin/soal-packages/upload", adminOnly, handlers.UploadSoalPackage)
+	protected.Delete("/admin/soal-packages/:id", adminOnly, handlers.DeleteSoalPackage)
+	protected.Get("/admin/exams", adminOnly, handlers.ListExams)
+	protected.Post("/admin/exams", adminOnly, handlers.CreateExam)
+	protected.Put("/admin/exams/:id", adminOnly, handlers.UpdateExam)
+	protected.Delete("/admin/exams/:id", adminOnly, handlers.DeleteExam)
+	protected.Get("/admin/exam-sessions", adminOnly, handlers.ListExamSessions)
+	protected.Post("/admin/exam-sessions", adminOnly, handlers.CreateExamSession)
+	protected.Put("/admin/exam-sessions/:id", adminOnly, handlers.UpdateExamSession)
+	protected.Delete("/admin/exam-sessions/:id", adminOnly, handlers.DeleteExamSession)
+	protected.Post("/admin/exam-sessions/:id/classes", adminOnly, handlers.LinkSessionClasses)
+	protected.Put("/admin/exam-sessions/:id/classes", adminOnly, handlers.ReplaceSessionClasses)
+	protected.Post("/admin/exam-sessions/:id/rooms", adminOnly, handlers.LinkSessionRooms)
+	protected.Put("/admin/exam-sessions/:id/rooms", adminOnly, handlers.ReplaceSessionRooms)
+	protected.Post("/admin/exam-sessions/:id/rotate-token", adminOnly, handlers.RotateSessionToken)
+
+	mountWebFrontend(app, opts.WebBuildDir)
+	return app, nil
+}
+
+func mountWebFrontend(app *fiber.App, customBuildDir string) {
+	app.Use(StaticCacheControl())
+	if embeddedFS := webui.DistFS(); embeddedFS != nil {
+		indexHTML, _ := fs.ReadFile(embeddedFS, "index.html")
+		app.Use("/", filesystem.New(filesystem.Config{
+			Root:         http.FS(embeddedFS),
+			Browse:       false,
+			Index:        "index.html",
+			NotFoundFile: "",
+		}))
+		app.Get("/*", func(c *fiber.Ctx) error {
+			path := strings.ToLower(c.Path())
+			if path == "/api" || strings.HasPrefix(path, "/api/") {
+				return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+					"error": "API route not found",
+				})
+			}
+			if len(indexHTML) == 0 {
+				return c.Status(fiber.StatusNotFound).SendString("Embedded frontend build not found")
+			}
+			c.Set("Content-Type", "text/html; charset=utf-8")
+			return c.Send(indexHTML)
+		})
+		return
+	}
+
+	webBuildDir := resolveWebBuildDir(customBuildDir)
+	app.Static("/", webBuildDir)
+	app.Get("/*", func(c *fiber.Ctx) error {
+		path := strings.ToLower(c.Path())
+		if path == "/api" || strings.HasPrefix(path, "/api/") {
+			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+				"error": "API route not found",
+			})
+		}
+		indexPath := filepath.Join(webBuildDir, "index.html")
+		if _, err := os.Stat(indexPath); os.IsNotExist(err) {
+			return c.Status(fiber.StatusNotFound).SendString("Frontend build not found")
+		}
+		return c.SendFile(indexPath)
+	})
+}
+
+func resolveWebBuildDir(custom string) string {
+	candidates := []string{}
+	if strings.TrimSpace(custom) != "" {
+		candidates = append(candidates, strings.TrimSpace(custom))
+	}
+	candidates = append(candidates, "./web/build", "../web/build")
+	if exePath, err := os.Executable(); err == nil {
+		exeDir := filepath.Dir(exePath)
+		candidates = append(
+			candidates,
+			filepath.Join(exeDir, "web", "build"),
+			filepath.Join(exeDir, "..", "..", "..", "web", "build"),
+		)
+	}
+	for _, dir := range candidates {
+		if _, err := os.Stat(filepath.Join(dir, "index.html")); err == nil {
+			if abs, absErr := filepath.Abs(dir); absErr == nil {
+				return abs
+			}
+			return dir
+		}
+	}
+	if abs, err := filepath.Abs("./web/build"); err == nil {
+		return abs
+	}
+	return "./web/build"
+}
+
+func getEnvString(key, fallback string) string {
+	value := strings.TrimSpace(os.Getenv(key))
+	if value == "" {
+		return fallback
+	}
+	return value
+}
+
+func getEnvInt(key string, fallback int) int {
+	value := strings.TrimSpace(os.Getenv(key))
+	if value == "" {
+		return fallback
+	}
+	parsed, err := strconv.Atoi(value)
+	if err != nil || parsed <= 0 {
+		return fallback
+	}
+	return parsed
+}

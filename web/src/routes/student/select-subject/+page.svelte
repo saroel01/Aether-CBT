@@ -1,180 +1,198 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
-  import { api } from '#lib/api.js';
-  import Button from '#lib/components/ui/Button.svelte';
-  import Card from '#lib/components/ui/Card.svelte';
-  import Badge from '#lib/components/ui/Badge.svelte';
-  import { toast } from '#lib/stores/toast.js';
+	import { onMount } from 'svelte';
+	import { goto } from '$app/navigation';
+	import { apiRequest } from '#lib/api/client.js';
+	import { authState } from '#lib/stores/auth.svelte.js';
+	import { toastState } from '#lib/stores/toast.svelte.js';
+	import type { ActiveExamInfo, ExamSession, StartSessionData } from '#lib/types/api.js';
+	import { getErrorMessage } from '#lib/utils/errors.js';
+	import { formatDateTime } from '#lib/utils/format.js';
+	import BrandMark from '#lib/components/ui/BrandMark.svelte';
+	import Button from '#lib/components/ui/Button.svelte';
+	import EmptyState from '#lib/components/ui/EmptyState.svelte';
+	import Icon from '#lib/components/ui/Icon.svelte';
+	import Spinner from '#lib/components/ui/Spinner.svelte';
+	import StatusBadge from '#lib/components/ui/StatusBadge.svelte';
+	import ThemeToggle from '#lib/components/ui/ThemeToggle.svelte';
 
-  // The selection screen lists the sessions the student is eligible for via
-  // /student/my-sessions (Requirement 5.3, 6.4). The legacy mapel fallback was removed
-  // together with the server's mapel_id start path (audit M6).
+	function sessionTitle(sess: ExamSession): string {
+		const examName = (sess.exam_nama ?? '').trim();
+		const waveName = (sess.nama ?? '').trim();
+		if (examName && waveName && examName.toLowerCase() !== waveName.toLowerCase()) {
+			return `${examName} (${waveName})`;
+		}
+		return examName || waveName || 'Ujian terjadwal';
+	}
 
-  let pesertaId = '';
-  let pesertaNoId = '';
+	let loading = $state(true);
+	let startingId = $state<number | null>(null);
+	let examInfo = $state<ActiveExamInfo | null>(null);
+	let sessions = $state<ExamSession[]>([]);
+	let errorMsg = $state('');
 
-  let examInfo = {
-    exam_title: 'Memuat data...',
-    is_exam_active: false,
-    proctor_name: '',
-    footer_text: ''
-  };
+	async function loadSessions(): Promise<void> {
+		loading = true;
+		errorMsg = '';
+		try {
+			const [infoRes, sessRes] = await Promise.all([
+				apiRequest<ActiveExamInfo>('/student/active-info'),
+				apiRequest<ExamSession[]>('/student/my-sessions')
+			]);
+			examInfo = infoRes.data;
+			sessions = Array.isArray(sessRes.data) ? sessRes.data : [];
+		} catch (err: unknown) {
+			errorMsg = getErrorMessage(err, 'Gagal memuat daftar sesi ujian.');
+		} finally {
+			loading = false;
+		}
+	}
 
-  let sessions: any[] = [];
-  let loading = true;
+	async function startSession(sess: ExamSession): Promise<void> {
+		const user = authState.user;
+		if (!user) {
+			await goto('/student/login', { replaceState: true });
+			return;
+		}
+		startingId = sess.id;
+		try {
+			const res = await apiRequest<StartSessionData>('/student/start', {
+				method: 'POST',
+				body: {
+					peserta_id: user.id,
+					session_id: sess.id,
+					token: authState.examToken
+				}
+			});
+			authState.setAttempt({
+				sessionId: res.data.session_id,
+				attemptToken: res.data.attempt_token,
+				examLabel: sessionTitle(sess),
+				pesertaId: user.id,
+				pesertaNoId: user.no_id ?? ''
+			});
+			await goto('/student/exam');
+		} catch (err: unknown) {
+			toastState.error(getErrorMessage(err, 'Tidak dapat memulai sesi ujian.', 'exam'));
+		} finally {
+			startingId = null;
+		}
+	}
 
-  function sessionLabel(s: any): string {
-    return s.nama || `Sesi #${s.id}`;
-  }
+	async function handleLogout(): Promise<void> {
+		authState.logout();
+		await goto('/student/login', { replaceState: true });
+	}
 
-  onMount(async () => {
-    pesertaId = localStorage.getItem('peserta_id') || '';
-    pesertaNoId = localStorage.getItem('peserta_no_id') || '';
-
-    if (!pesertaId) {
-      toast.error('Sesi Anda habis. Silakan login kembali.');
-      window.location.href = '/student/login';
-      return;
-    }
-
-    try {
-      const infoRes = await api('/student/active-info');
-      if (infoRes.success) examInfo = infoRes.data;
-
-      const sessRes = await api('/student/my-sessions').catch(() => ({ data: [] }));
-      sessions = sessRes.data || [];
-    } catch {
-      toast.error('Gagal mengambil data sesi ujian. Pastikan koneksi server aktif.');
-    }
-    loading = false;
-  });
-
-  // Start via the session path (Requirement 7.3): sends session_id, server issues the
-  // attempt_token + sets the content-session cookie.
-  async function startSession(s: any) {
-    try {
-      loading = true;
-      const res = await api('/student/start', {
-        method: 'POST',
-        body: JSON.stringify({
-          peserta_id: parseInt(pesertaId),
-          session_id: s.id,
-          // M1: the server requires the token of this exact session (entered at login).
-          token: localStorage.getItem('exam_token') || ''
-        })
-      });
-
-      if (res.success) {
-        localStorage.setItem('session_id', String(s.id));
-        localStorage.setItem('selected_mapel_name', sessionLabel(s));
-        localStorage.setItem('attempt_token', res.data?.attempt_token || '');
-        toast.success(`Membuka: ${sessionLabel(s)}`);
-        setTimeout(() => { window.location.href = '/student/exam'; }, 600);
-      }
-    } catch (e: any) {
-      toast.error('Gagal memulai sesi ujian: ' + e.message);
-      loading = false;
-    }
-  }
-
-  function logout() {
-    ['peserta_id', 'peserta_no_id', 'exam_token', 'aether_token', 'aether_user', 'session_id', 'attempt_token', 'selected_mapel_name'].forEach(k => {
-      try { localStorage.removeItem(k); } catch {}
-    });
-    toast.info('Keluar dari sesi ujian.');
-    window.location.href = '/student/login';
-  }
+	onMount(() => {
+		if (!authState.isAuthenticated || authState.role !== 'student') {
+			void goto('/student/login', { replaceState: true });
+			return;
+		}
+		void loadSessions();
+	});
 </script>
 
 <svelte:head>
-  <title>Pilih Ujian - Aether CBT</title>
+	<title>Pilih Sesi Ujian | Aether CBT</title>
 </svelte:head>
 
-<div class="min-h-dvh bg-slate-950 bg-grid-sovereign text-slate-100 flex flex-col justify-between select-none relative overflow-hidden">
-  <header class="border-b border-slate-800 bg-slate-950/80 backdrop-blur-md sticky top-0 z-10 px-6 py-4">
-    <div class="max-w-6xl mx-auto flex justify-between items-center">
-      <div class="flex items-center gap-3">
-        <span class="text-lg font-bold tracking-tight text-cobalt-400 font-display">AETHER CBT</span>
-        <Badge variant="cobalt" theme="dark">Siswa</Badge>
-      </div>
-      <div class="flex items-center gap-6 text-sm">
-        <div class="text-right hidden sm:block">
-          <div class="font-bold text-slate-200">No. Peserta: <span class="font-mono tabular-nums">{pesertaNoId}</span></div>
-          <div class="text-xs text-slate-400 font-medium">{examInfo.exam_title}</div>
-        </div>
-        <Button variant="ghost" size="sm" class="text-ruby-400 hover:text-ruby-300 hover:bg-ruby-950/30" on:click={logout}>
-          Keluar
-        </Button>
-      </div>
-    </div>
-  </header>
+<div class="flex min-h-dvh flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+	<header class="border-b border-[var(--border-default)] bg-[var(--bg-surface)]">
+		<div class="mx-auto flex h-16 max-w-4xl items-center justify-between gap-4 px-5 sm:px-8">
+			<BrandMark size="sm" />
+			<div class="flex items-center gap-3">
+				<ThemeToggle iconOnly />
+				<Button variant="ghost" size="sm" onclick={handleLogout}>
+					<Icon name="logout" size={16} />
+					<span>Keluar</span>
+				</Button>
+			</div>
+		</div>
+	</header>
 
-  <main class="flex-1 max-w-6xl w-full mx-auto p-6 md:p-8 flex flex-col z-10">
-    <div class="bg-slate-900 border border-slate-800 p-6 md:p-8 rounded-2xl mb-8 shadow-xs">
-      <span class="text-xs uppercase font-bold tracking-wider text-cobalt-400 block mb-2 font-display">Dashboard Sesi Siswa</span>
-      <h2 class="text-2xl md:text-3xl font-extrabold text-white tracking-tight mb-2 font-display">{examInfo.exam_title}</h2>
-      <p class="text-slate-400 text-sm leading-relaxed max-w-2xl text-pretty">
-        Selamat datang. Pilih salah satu sesi ujian aktif yang dijadwalkan untuk Anda di bawah ini untuk memulai pengerjaan.
-      </p>
-    </div>
+	<main class="mx-auto w-full max-w-4xl flex-1 px-5 py-8 sm:px-8 sm:py-10">
+		<div class="flex flex-wrap items-end justify-between gap-4 border-b border-[var(--border-default)] pb-6">
+			<div>
+				<h1 class="t-section text-[var(--text-primary)]">
+					{examInfo?.exam_title ?? 'Daftar sesi ujian'}
+				</h1>
+				<p class="t-body mt-1 text-[var(--text-secondary)]">
+					{authState.user?.nama_peserta ?? 'Peserta'}
+					<span class="tabular text-[var(--text-muted)]">({authState.user?.no_id ?? '-'})</span>
+				</p>
+			</div>
+			<Button variant="secondary" size="sm" onclick={loadSessions} disabled={loading}>
+				<Icon name="refresh" size={15} />
+				<span>Muat ulang</span>
+			</Button>
+		</div>
 
-    {#if loading}
-      <div class="flex-1 flex flex-col items-center justify-center py-20 text-slate-400 gap-3">
-        <svg class="animate-spin h-8 w-8 text-cobalt-500" fill="none" viewBox="0 0 24 24">
-          <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-          <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
-        </svg>
-        <p class="text-sm font-semibold">Mengambil daftar sesi ujian...</p>
-      </div>
-    {:else}
-      <!-- Session-model list (preferred) -->
-      {#if sessions.length > 0}
-        <h3 class="text-xs font-bold uppercase tracking-wider text-slate-400 mb-6 font-mono">Sesi Ujian Aktif</h3>
-        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {#each sessions as s}
-            <Card theme="dark" padding="lg" class="border-slate-800 bg-slate-900/90 hover:border-slate-700 transition-colors shadow-xs flex flex-col justify-between rounded-2xl min-h-56 group">
-              <div>
-                <div class="flex justify-between items-center gap-2">
-                  <Badge variant="cobalt" theme="dark">{s.status}</Badge>
-                  {#if s.enterable}
-                    <Badge variant="emerald" theme="dark">Dapat Dimasuki</Badge>
-                  {/if}
-                </div>
-                <h4 class="text-xl font-bold text-slate-100 mt-4 group-hover:text-cobalt-400 transition-colors font-display leading-tight">{sessionLabel(s)}</h4>
-                <p class="text-xs text-slate-400 mt-2 font-mono tabular-nums">
-                  {new Date(s.waktu_mulai).toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' })}
-                  → {new Date(s.waktu_selesai).toLocaleString('id-ID', { timeStyle: 'short' })}
-                </p>
-              </div>
-              <div class="pt-5 z-10">
-                <Button
-                  variant="primary"
-                  size="md"
-                  class="w-full font-semibold"
-                  disabled={!s.enterable}
-                  on:click={() => startSession(s)}
-                >
-                  {s.enterable ? 'Mulai Ujian' : 'Belum Dapat Dimasuki'}
-                </Button>
-              </div>
-            </Card>
-          {/each}
-        </div>
-      {:else}
-        <div class="col-span-full bg-slate-900/40 border border-slate-800 rounded-2xl p-12 text-center text-slate-400 shadow-xs">
-          <svg class="h-10 w-10 mx-auto text-slate-500 mb-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M9.172 16.172a4 4 0 015.656 0M9 10h.01M15 10h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-          </svg>
-          <p class="font-bold text-slate-200 text-base font-display">Belum Ada Sesi Ujian Aktif</p>
-          <p class="text-xs text-slate-400 mt-1.5 max-w-sm mx-auto leading-relaxed text-pretty">
-            Tidak ada sesi ujian yang dijadwalkan untuk Anda saat ini. Silakan hubungi pengawas ruangan.
-          </p>
-        </div>
-      {/if}
-    {/if}
-  </main>
+		{#if loading}
+			<Spinner label="Memuat sesi ujian yang tersedia..." />
+		{:else if errorMsg}
+			<div class="mt-6 rounded-xl border border-[var(--status-danger)]/35 bg-[var(--status-danger-soft)] p-5">
+				<p class="t-body font-medium text-[var(--status-danger)]">{errorMsg}</p>
+				<div class="mt-3">
+					<Button variant="secondary" size="sm" onclick={loadSessions}>Coba lagi</Button>
+				</div>
+			</div>
+		{:else if sessions.length === 0}
+			<EmptyState
+				icon="calendar"
+				title="Belum ada sesi ujian untuk akun Anda"
+				description="Pastikan jadwal sesi sudah ditautkan ke kelas atau ruang Anda oleh administrator, lalu tekan muat ulang."
+			>
+				{#snippet action()}
+					<Button variant="secondary" onclick={loadSessions}>Muat ulang daftar</Button>
+				{/snippet}
+			</EmptyState>
+		{:else}
+			<div class="mt-6 overflow-hidden rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)] shadow-[var(--shadow-card)] divide-y divide-[var(--border-default)]">
+				{#each sessions as sess (sess.id)}
+					<div class="flex flex-col justify-between gap-4 px-5 py-5 sm:flex-row sm:items-center sm:px-6">
+						<div class="min-w-0">
+							<h2 class="t-body font-semibold text-[var(--text-primary)]">
+								{sessionTitle(sess)}
+							</h2>
+							<p class="t-sm tabular mt-1 text-[var(--text-muted)]">
+								Jadwal: {formatDateTime(sess.waktu_mulai)} sampai {formatDateTime(sess.waktu_selesai)}
+								{#if sess.durasi_menit}
+									· Durasi {sess.durasi_menit} menit
+								{/if}
+							</p>
+							{#if sess.submitted}
+								<p class="t-sm mt-1 text-[var(--status-success)]">
+									Jawaban Anda untuk gelombang ini sudah diterima server.
+								</p>
+							{:else if sess.has_package === false}
+								<p class="t-sm mt-1 text-[var(--status-warning)]">
+									Soal belum dipasang. Tetap di tempat dan hubungi pengawas.
+								</p>
+							{:else if !sess.enterable}
+								<p class="t-sm mt-1 text-[var(--status-warning)]">
+									Gelombang belum dibuka atau waktu masuk sudah berakhir.
+								</p>
+							{/if}
+						</div>
 
-  <footer class="border-t border-slate-800 bg-slate-950/60 py-4 px-6 text-center text-xs text-slate-400 font-mono">
-    {examInfo.footer_text || 'Aether CBT • Sistem Ujian Komputasi Multi-Tenant Berkinerja Tinggi'}
-  </footer>
+						<div class="shrink-0">
+							{#if sess.submitted}
+								<StatusBadge tone="success">Sudah dikumpulkan</StatusBadge>
+							{:else}
+								<Button
+									variant="primary"
+									disabled={!sess.enterable || sess.has_package === false || (startingId !== null && startingId !== sess.id)}
+									loading={startingId === sess.id}
+									onclick={() => startSession(sess)}
+								>
+									<span>Mulai ujian</span>
+									<Icon name="arrow-right" size={16} />
+								</Button>
+							{/if}
+						</div>
+					</div>
+				{/each}
+			</div>
+		{/if}
+	</main>
 </div>

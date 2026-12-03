@@ -1,231 +1,143 @@
 <script lang="ts">
-  import { api } from '#lib/api.js';
-  import { onMount } from 'svelte';
-  import Button from '#lib/components/ui/Button.svelte';
+	import { onMount } from 'svelte';
+	import { apiRequest } from '#lib/api/client.js';
+	import type { ClassRoom, ExamRoom, ExamSettings, Student } from '#lib/types/api.js';
+	import { getErrorMessage } from '#lib/utils/errors.js';
+	import { printShortcutLabel } from '#lib/utils/platform.js';
+	import Button from '#lib/components/ui/Button.svelte';
+	import Icon from '#lib/components/ui/Icon.svelte';
+	import LinkButton from '#lib/components/ui/LinkButton.svelte';
+	import Spinner from '#lib/components/ui/Spinner.svelte';
 
-  let roomId = 0;
-  let roomName = '';
-  let examTitle = 'Penilaian Akhir Semester 2025/2026';
-  let students: any[] = [];
-  let classesList: any[] = [];
-  let loading = true;
+	let loading = $state(true);
+	let errorMsg = $state('');
+	let roomName = $state('Semua Ruang');
+	let students = $state<Student[]>([]);
+	let classes = $state<ClassRoom[]>([]);
+	let settings = $state<ExamSettings | null>(null);
 
-  onMount(async () => {
-    if (typeof window !== 'undefined') {
-      const params = new URLSearchParams(window.location.search);
-      roomId = parseInt(params.get('room_id') || '0');
-    }
+	const classMap = $derived(new Map(classes.map((c) => [c.id, c.nama_kelas])));
+	const shortcut = $derived(printShortcutLabel());
 
-    if (roomId <= 0) {
-      loading = false;
-      return;
-    }
+	onMount(async () => {
+		try {
+			const params = new URLSearchParams(window.location.search);
+			const rawRoomId = params.get('room_id');
+			const roomId = rawRoomId ? Number(rawRoomId) : 0;
+			const [stRes, clRes, rmRes, setRes] = await Promise.all([
+				apiRequest<Student[]>('/students'),
+				apiRequest<ClassRoom[]>('/classes'),
+				apiRequest<ExamRoom[]>('/rooms'),
+				apiRequest<ExamSettings>('/admin/settings')
+			]);
+			const allStudents = Array.isArray(stRes.data) ? stRes.data : [];
+			const allRooms = Array.isArray(rmRes.data) ? rmRes.data : [];
+			classes = Array.isArray(clRes.data) ? clRes.data : [];
+			settings = setRes.data;
 
-    try {
-      const [studentsRes, classesRes, roomsRes, settingsRes] = await Promise.all([
-        api('/students'),
-        api('/classes'),
-        api('/rooms'),
-        api('/student/active-info')
-      ]);
-
-      classesList = classesRes.data || [];
-      const foundRoom = (roomsRes.data || []).find((r: any) => r.id === roomId);
-      roomName = foundRoom ? foundRoom.nama_ruang : `ID: ${roomId}`;
-
-      if (settingsRes.success && settingsRes.data) {
-        examTitle = settingsRes.data.exam_title;
-      }
-
-      // Filter students by room ID
-      students = (studentsRes.data || []).filter((s: any) => s.ruang_id === roomId);
-      
-      // Sort alphabetically or by No ID
-      students.sort((a, b) => a.no_id.localeCompare(b.no_id));
-    } catch (e) {
-      console.error('Failed to load data for printing attendance:', e);
-    }
-    loading = false;
-    // Auto trigger print after rendering completes
-    setTimeout(() => {
-      window.print();
-    }, 1000);
-  });
-
-  function getClassName(id: number): string {
-    const found = classesList.find(c => c.id === id);
-    return found ? found.nama_kelas : `ID: ${id}`;
-  }
-
-  // Get current local date string (e.g. Sabtu, 23 Mei 2026)
-  function getLocalDateString(): string {
-    const d = new Date();
-    return d.toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
-  }
+			if (rawRoomId !== null) {
+				const found = Number.isInteger(roomId) && roomId > 0 ? allRooms.find((r) => r.id === roomId) : undefined;
+				if (!found) {
+					roomName = 'Ruang tidak ditemukan';
+					errorMsg = 'Ruang ujian yang diminta tidak ditemukan. Kembali ke halaman Ruang dan pilih ruang yang valid.';
+					return;
+				}
+				roomName = found.nama_ruang;
+				students = allStudents.filter((s) => s.ruang_id === roomId);
+			} else {
+				students = allStudents;
+			}
+		} catch (err: unknown) {
+			errorMsg = getErrorMessage(err, 'Gagal memuat daftar hadir.');
+		} finally {
+			loading = false;
+		}
+	});
 </script>
 
 <svelte:head>
-  <title>Cetak Daftar Hadir - Aether CBT</title>
+	<title>Daftar Hadir {roomName} | Aether CBT</title>
 </svelte:head>
 
-<div class="min-h-screen bg-white text-black p-6 font-sans antialiased">
-  <!-- floating print controller (hidden on print) -->
-  <div class="no-print mb-6 p-4 bg-slate-100 border rounded-2xl flex justify-between items-center max-w-4xl mx-auto shadow-xs">
-    <div>
-      <h3 class="text-sm font-bold text-slate-800">Daftar Hadir - {roomName || 'Semua Ruangan'}</h3>
-      <p class="text-xs text-slate-500">Gunakan pintasan browser Ctrl+P jika printer dialog tidak terbuka secara otomatis.</p>
-    </div>
-    <Button 
-      variant="primary" 
-      size="sm"
-      theme="light"
-      class="font-semibold shadow-xs"
-      on:click={() => window.print()}
-    >
-      Cetak Halaman
-    </Button>
-  </div>
+<div class="min-h-dvh bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+	<div class="no-print sticky top-0 z-20 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-default)] bg-[var(--bg-surface)] px-6 py-3">
+		<div class="flex items-center gap-3">
+			<LinkButton href="/admin/rooms" variant="secondary" size="sm">
+				<Icon name="arrow-left" size={15} />
+				<span>Kembali</span>
+			</LinkButton>
+			<div>
+				<h1 class="t-body font-semibold text-[var(--text-primary)]">Daftar hadir peserta: {roomName}</h1>
+				<p class="t-sm text-[var(--text-muted)]">Cetak pada kertas A4 potret ({shortcut}).</p>
+			</div>
+		</div>
+		<Button variant="primary" size="sm" disabled={loading || Boolean(errorMsg)} onclick={() => window.print()}>
+			<Icon name="printer" size={15} />
+			<span>Cetak daftar hadir</span>
+		</Button>
+	</div>
 
-  {#if loading}
-    <div class="text-center py-20 text-slate-400 no-print">
-      <p class="text-sm font-semibold">Menyusun daftar hadir ruangan...</p>
-    </div>
-  {:else if roomId <= 0}
-    <div class="text-center py-20 text-red-600 no-print">
-      <p class="text-sm font-bold">Galat: Room ID tidak ditemukan.</p>
-    </div>
-  {:else}
-    <!-- Printable Sheet -->
-    <div class="max-w-4xl mx-auto p-4 border border-slate-300 rounded-sm shadow-xs bg-white printable-container">
-      
-      <!-- Document Header -->
-      <div class="text-center border-b-2 border-double pb-4 mb-6">
-        <h2 class="text-lg font-extrabold tracking-wide uppercase">DAFTAR HADIR PESERTA UJIAN</h2>
-        <h3 class="text-sm font-bold uppercase tracking-tight text-slate-700 mt-1">{examTitle}</h3>
-      </div>
+	<div class="mx-auto my-6 max-w-[210mm] bg-white p-8 text-black shadow-[var(--shadow-surface)] print:my-0 print:max-w-none print:p-0 print:shadow-none">
+		{#if loading}
+			<Spinner label="Menyiapkan daftar hadir..." />
+		{:else if errorMsg}
+			<p class="t-body text-[var(--status-danger)]">{errorMsg}</p>
+		{:else}
+			<header class="border-b-2 border-black pb-3 text-center">
+				<h2 class="text-base font-bold text-black">DAFTAR HADIR PESERTA UJIAN</h2>
+				<p class="text-sm font-medium text-gray-800">{settings?.exam_title || 'Ujian Sekolah'}</p>
+				<p class="mt-1 text-xs text-gray-700">Ruang: {roomName} | Jumlah peserta: {students.length}</p>
+			</header>
 
-      <!-- Metadata Box -->
-      <div class="grid grid-cols-2 gap-4 text-xs text-left mb-6 font-semibold">
-        <div class="space-y-1">
-          <div class="grid grid-cols-3">
-            <span class="text-slate-500">Mata Pelajaran</span>
-            <span class="col-span-2 text-slate-900">: ————————</span>
-          </div>
-          <div class="grid grid-cols-3">
-            <span class="text-slate-500">Hari / Tanggal</span>
-            <span class="col-span-2 text-slate-900">: {getLocalDateString()}</span>
-          </div>
-        </div>
-        <div class="space-y-1">
-          <div class="grid grid-cols-3">
-            <span class="text-slate-500">Ruangan</span>
-            <span class="col-span-2 text-slate-900">: {roomName}</span>
-          </div>
-          <div class="grid grid-cols-3">
-            <span class="text-slate-500">Waktu Ujian</span>
-            <span class="col-span-2 text-slate-900">: ————————</span>
-          </div>
-        </div>
-      </div>
+			<table class="mt-4 w-full border-collapse text-left text-xs">
+				<thead>
+					<tr class="bg-gray-100">
+						<th class="w-10 border border-black px-2 py-2 text-center font-semibold">No</th>
+						<th class="w-28 border border-black px-2 py-2 font-semibold">No. peserta</th>
+						<th class="border border-black px-2 py-2 font-semibold">Nama peserta</th>
+						<th class="w-28 border border-black px-2 py-2 font-semibold">Kelas</th>
+						<th class="w-48 border border-black px-2 py-2 text-center font-semibold">Tanda tangan</th>
+					</tr>
+				</thead>
+				<tbody>
+					{#each students as s, idx (s.id)}
+						<tr>
+							<td class="tabular border border-black px-2 py-2.5 text-center">{idx + 1}</td>
+							<td class="tabular border border-black px-2 py-2.5">{s.no_id}</td>
+							<td class="border border-black px-2 py-2.5 font-medium">{s.nama_peserta}</td>
+							<td class="border border-black px-2 py-2.5">{classMap.get(s.kelas_id) ?? '-'}</td>
+							<td class="border border-black px-2 py-2.5">
+								<div class="grid grid-cols-2 gap-2 text-[11px] text-gray-700">
+									<div>{#if idx % 2 === 0}{idx + 1}. ............{/if}</div>
+									<div>{#if idx % 2 === 1}{idx + 1}. ............{/if}</div>
+								</div>
+							</td>
+						</tr>
+					{/each}
+				</tbody>
+			</table>
 
-      <!-- Attendance Table -->
-      <table class="w-full text-xs text-left border-collapse border border-slate-400">
-        <thead>
-          <tr class="bg-slate-50">
-            <th class="border border-slate-400 p-2.5 text-center w-12">No.</th>
-            <th class="border border-slate-400 p-2.5 w-32">Nomor Peserta</th>
-            <th class="border border-slate-400 p-2.5">Nama Lengkap</th>
-            <th class="border border-slate-400 p-2.5 w-24">Kelas</th>
-            <th class="border border-slate-400 p-2.5 text-center w-48">Tanda Tangan</th>
-          </tr>
-        </thead>
-        <tbody>
-          {#each students as s, idx}
-            {@const isEven = idx % 2 === 0}
-            <tr class="h-11">
-              <td class="border border-slate-400 p-2 text-center font-bold text-slate-600">{idx + 1}.</td>
-              <td class="border border-slate-400 p-2 font-mono font-bold text-slate-700">{s.no_id}</td>
-              <td class="border border-slate-400 p-2 font-bold text-slate-800">{s.nama_peserta}</td>
-              <td class="border border-slate-400 p-2 font-medium text-slate-600">{getClassName(s.kelas_id)}</td>
-              <td class="border border-slate-400 p-2 relative">
-                {#if isEven}
-                  <span class="absolute left-3 text-[10px] text-slate-400 font-mono font-bold">{idx + 1}.</span>
-                  <span class="absolute bottom-1 left-8 w-24 border-b border-dotted border-slate-400"></span>
-                {:else}
-                  <span class="absolute left-24 text-[10px] text-slate-400 font-mono font-bold">{idx + 1}.</span>
-                  <span class="absolute bottom-1 left-28 w-24 border-b border-dotted border-slate-400"></span>
-                {/if}
-              </td>
-            </tr>
-          {:else}
-            <tr>
-              <td colspan="5" class="text-center py-12 text-slate-400 font-medium">
-                Belum ada siswa terdaftar di ruangan ini.
-              </td>
-            </tr>
-          {/each}
-        </tbody>
-      </table>
-
-      <!-- Signatures Footer -->
-      <div class="grid grid-cols-3 gap-4 text-xs font-semibold mt-12 text-left">
-        <div>
-          <div>Pengawas Ujian Ruangan,</div>
-          <div class="h-20"></div>
-          <div class="font-extrabold text-slate-800">1. ————————————————</div>
-          <div class="text-[10px] text-slate-400 font-medium mt-0.5">NIP. —————————————</div>
-        </div>
-        <div>
-          <div>Saksi Ruangan,</div>
-          <div class="h-20"></div>
-          <div class="font-extrabold text-slate-800">2. ————————————————</div>
-          <div class="text-[10px] text-slate-400 font-medium mt-0.5">NIP. —————————————</div>
-        </div>
-        <div class="text-center">
-          <div>Proktor Utama / Kepala Ruang,</div>
-          <div class="h-20"></div>
-          <div class="font-extrabold text-slate-800">Drs. ———————————————</div>
-          <div class="text-[10px] text-slate-400 font-medium mt-0.5">NIP. —————————————</div>
-        </div>
-      </div>
-
-    </div>
-  {/if}
+			<div class="mt-8 grid grid-cols-2 gap-8 text-xs">
+				<div>
+					<p>Keterangan:</p>
+					<p class="mt-1">Jumlah peserta seharusnya: {students.length}</p>
+					<p>Jumlah peserta hadir: ............</p>
+					<p>Jumlah peserta tidak hadir: ............</p>
+				</div>
+				<div class="text-center">
+					<p>Pengawas Ruang {roomName},</p>
+					<div class="h-16"></div>
+					<p class="font-semibold">( ............................................ )</p>
+					<p class="text-[11px] text-gray-600">NIP / NUPTK.</p>
+				</div>
+			</div>
+		{/if}
+	</div>
 </div>
 
 <style>
-  /* Print Optimization Styles */
-  @media print {
-    .no-print {
-      display: none !important;
-    }
-    :global(body) {
-      background-color: white !important;
-      color: black !important;
-    }
-    :global(aside), :global(header) {
-      display: none !important;
-    }
-    :global(.flex-1.overflow-y-auto) {
-      overflow: visible !important;
-    }
-    :global(main), :global(.min-h-screen) {
-      background-color: white !important;
-      padding: 0 !important;
-    }
-    .printable-container {
-      border: none !important;
-      box-shadow: none !important;
-      padding: 0 !important;
-      width: 100% !important;
-      max-width: none !important;
-    }
-    table {
-      width: 100% !important;
-      border-color: black !important;
-    }
-    th, td {
-      border-color: black !important;
-    }
-  }
+	@page {
+		size: A4 portrait;
+		margin: 12mm;
+	}
 </style>

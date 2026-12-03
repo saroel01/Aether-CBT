@@ -220,6 +220,15 @@
       i.type = "hidden"; i.name = name; i.value = val || "";
       form.appendChild(i);
     }
+    function formDataToQuery(fd) {
+      try {
+        var params = new URLSearchParams();
+        fd.forEach(function (v, k) { params.append(k, String(v)); });
+        return params.toString();
+      } catch (e) {
+        return "";
+      }
+    }
     HTMLFormElement.prototype.submit = function () {
       try {
         var fd = new FormData(this);
@@ -230,15 +239,32 @@
           this.action = A.webhook;
           if (window.fetch) {
             var backgroundFd = new FormData(this);
-            fetch(A.webhook, { method: "POST", body: backgroundFd }).then(function (res) {
+            var serialized = formDataToQuery(backgroundFd);
+            fetch(A.webhook, {
+              method: "POST",
+              headers: { "Content-Type": "application/x-www-form-urlencoded" },
+              body: serialized
+            }).then(function (res) {
               if (res.ok) {
                 notifyParent("aether_result", { ok: true, status: res.status });
               } else {
-                notifyParent("aether_result", { ok: false, status: res.status, error: "HTTP " + res.status });
+                notifyParent("aether_result", {
+                  ok: false,
+                  status: res.status,
+                  error: "HTTP " + res.status,
+                  payload: serialized
+                });
               }
             }).catch(function (err) {
-              notifyParent("aether_result", { ok: false, status: 0, error: err && err.message ? err.message : "Form submit network error" });
+              notifyParent("aether_result", {
+                ok: false,
+                status: 0,
+                error: err && err.message ? err.message : "Form submit network error",
+                payload: serialized
+              });
             });
+            // Prevent native form navigation (which would double-POST and replace the iframe with raw text).
+            return;
           }
         }
       } catch (e) { /* fall through */ }

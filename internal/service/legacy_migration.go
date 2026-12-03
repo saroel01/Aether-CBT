@@ -82,9 +82,9 @@ func (m *LegacyMigrator) Migrate(database *sql.DB) error {
 	return nil
 }
 
-// legacyTenants returns the tenants that have a settings row AND zero exam_sessions. The
-// guard is "any session" (not just a legacy one) so an admin who already configured the
-// new model is never clobbered.
+// legacyTenants returns the tenants that have genuine legacy hasil_tes records (without
+// exam_session_id) AND zero exam_sessions yet. Fresh installs or seeded databases without
+// historical legacy results are skipped so no phantom "Ujian Warisan" is created.
 func (m *LegacyMigrator) legacyTenants(database *sql.DB) ([]legacyTenant, error) {
 	rows, err := database.Query(`
 		SELECT s.tenant_id, s.token, COALESCE(s.is_exam_active, 0)
@@ -92,6 +92,10 @@ func (m *LegacyMigrator) legacyTenants(database *sql.DB) ([]legacyTenant, error)
 		WHERE NOT EXISTS (
 			SELECT 1 FROM exam_session es
 			WHERE es.tenant_id = s.tenant_id AND es.deleted_at IS NULL
+		)
+		AND EXISTS (
+			SELECT 1 FROM hasil_tes ht
+			WHERE ht.tenant_id = s.tenant_id AND ht.exam_session_id IS NULL
 		)
 		AND EXISTS (
 			SELECT 1 FROM tenants t
@@ -115,7 +119,8 @@ func (m *LegacyMigrator) legacyTenants(database *sql.DB) ([]legacyTenant, error)
 }
 
 // migrateTenant creates the placeholder mapel (if absent), the legacy exam (if absent),
-// and the legacy session for one tenant.
+// and a draft legacy session for one tenant. Draft status ensures an unlinked session
+// without a soal package is never exposed as active to students or supervisors.
 func (m *LegacyMigrator) migrateTenant(database *sql.DB, t legacyTenant) error {
 	// Clause 2.12: do not create enterable legacy sessions with empty tokens
 	if strings.TrimSpace(t.token) == "" {
@@ -131,16 +136,14 @@ func (m *LegacyMigrator) migrateTenant(database *sql.DB, t legacyTenant) error {
 		return err
 	}
 	now := m.now()
-	status := models.SessionStatusTerjadwal
-	if t.examActive {
-		status = models.SessionStatusAktif
-	}
+	nama := "Gelombang Warisan (Migrasi)"
 	_, err = m.sessions.Create(t.id, repository.SessionInput{
 		ExamID:       examID,
+		Nama:         &nama,
 		WaktuMulai:   now.Add(-legacyWindowPad),
 		WaktuSelesai: now.Add(legacyWindowPad),
 		Token:        t.token,
-		Status:       status,
+		Status:       models.SessionStatusDraft,
 	})
 	return err
 }

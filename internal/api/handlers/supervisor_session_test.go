@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gofiber/fiber/v2"
 
@@ -267,5 +268,94 @@ func TestResetStudentSession_SessionRoomRestriction(t *testing.T) {
 	resp := doJSON(t, app, "POST", "/api/supervisor/reset", body)
 	if resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("expected 403 Forbidden for supervisor whose room is not linked to session, got: %d", resp.StatusCode)
+	}
+}
+
+func TestGetSupervisorCockpit_UnlinkedVsLinkedRoom(t *testing.T) {
+	app, _, database, cleanup := newAdminTestApp(t, "supervisor") // user_id = 1 (Ruang A)
+	defer cleanup()
+	app.Get("/api/supervisor/cockpit", GetSupervisorCockpit)
+
+	now := time.Now()
+	testutil.SeedTenant(t, database, 1, "default", "Default School")
+	testutil.SeedKelas(t, database, 1, 1, "XII IPA 1")
+	testutil.SeedKelas(t, database, 2, 1, "XI IPA 1")
+	testutil.SeedRuang(t, database, 1, 1, "Ruang A", "ruang_a")
+	testutil.SeedPeserta(t, database, 1, 1, 1, 1, "2026001", "Siswa XII")
+	testutil.SeedPeserta(t, database, 2, 1, 2, 1, "2026002", "Siswa XI")
+	testutil.SeedMapel(t, database, 1, 1, "Matematika", "MTK")
+	testutil.SeedSoalPackage(t, database, 10, 1, "Pkg MTK", "u10")
+	testutil.SeedExam(t, database, 1, 1, 1, intPtr(10))
+	testutil.SeedExamSession(t, database, 1, 1, 1, fmtTime(now.Add(-time.Hour)), fmtTime(now.Add(time.Hour)), "MTK789", "aktif")
+
+	// Unlinked session -> has_linked_session must be false, students empty
+	respUnlinked := doJSON(t, app, "GET", "/api/supervisor/cockpit", nil)
+	if respUnlinked.StatusCode != http.StatusOK {
+		t.Fatalf("unlinked cockpit status = %d, want 200", respUnlinked.StatusCode)
+	}
+	unlinkedData, _ := decodeJSON(t, respUnlinked)["data"].(map[string]interface{})
+	if linked, _ := unlinkedData["has_linked_session"].(bool); linked {
+		t.Fatalf("has_linked_session = true, want false before linking classes")
+	}
+	if students, _ := unlinkedData["students"].([]interface{}); len(students) != 0 {
+		t.Fatalf("unlinked room students = %d, want 0", len(students))
+	}
+
+	// Link class 1 (XII IPA 1) -> Ruang A now sees MTK789 and ONLY Siswa XII (not Siswa XI)
+	_, _ = database.Exec(`INSERT INTO exam_session_kelas (session_id, kelas_id) VALUES (1, 1)`)
+	respLinked := doJSON(t, app, "GET", "/api/supervisor/cockpit", nil)
+	if respLinked.StatusCode != http.StatusOK {
+		t.Fatalf("linked cockpit status = %d, want 200", respLinked.StatusCode)
+	}
+	linkedData, _ := decodeJSON(t, respLinked)["data"].(map[string]interface{})
+	if linked, _ := linkedData["has_linked_session"].(bool); !linked {
+		t.Fatalf("has_linked_session = false, want true")
+	}
+	students, _ := linkedData["students"].([]interface{})
+	if len(students) != 1 {
+		t.Fatalf("eligible room students = %d, want 1 (only XII IPA 1)", len(students))
+	}
+	sessions, _ := linkedData["active_sessions"].([]interface{})
+	if len(sessions) != 1 {
+		t.Fatalf("active_sessions = %d, want 1", len(sessions))
+	}
+	firstSess, _ := sessions[0].(map[string]interface{})
+	if firstSess["token"] != "MTK789" {
+		t.Errorf("cockpit token = %v, want MTK789", firstSess["token"])
+	}
+}
+
+func TestForceSubmitStudentSession_TriggerAndClose(t *testing.T) {
+	app, _, database, cleanup := newAdminTestApp(t, "supervisor") // user_id = 1
+	defer cleanup()
+	app.Post("/api/supervisor/force-submit", ForceSubmitStudentSession)
+	app.Get("/api/student/remaining-time", GetRemainingTime)
+
+	s := defaultTenant1Seed("tok-force-submit")
+	s.pesertaID = 1
+	s.ruangID = 1
+	sid := seedContentGraph(t, database, s)
+
+	// Trigger mode flags force_submit=1 and GetRemainingTime surfaces force_submit: true
+	respTrigger := doJSON(t, app, "POST", "/api/supervisor/force-submit", strings.NewReader(fmt.Sprintf(`{"peserta_id":1,"session_id":%d,"mode":"trigger"}`, sid)))
+	if respTrigger.StatusCode != http.StatusOK {
+		t.Fatalf("trigger force-submit status = %d, want 200", respTrigger.StatusCode)
+	}
+	respRem := doJSON(t, app, "GET", fmt.Sprintf("/api/student/remaining-time?peserta_id=1&session_id=%d", sid), nil)
+	if respRem.StatusCode != http.StatusOK {
+		t.Fatalf("remaining-time status = %d, want 200", respRem.StatusCode)
+	}
+	remData, _ := decodeJSON(t, respRem)["data"].(map[string]interface{})
+	if fs, _ := remData["force_submit"].(bool); !fs {
+		t.Fatalf("remaining-time force_submit = false, want true after supervisor trigger")
+	}
+
+	// Close mode removes cek_login row
+	respClose := doJSON(t, app, "POST", "/api/supervisor/force-submit", strings.NewReader(fmt.Sprintf(`{"peserta_id":1,"session_id":%d,"mode":"close"}`, sid)))
+	if respClose.StatusCode != http.StatusOK {
+		t.Fatalf("close force-submit status = %d, want 200", respClose.StatusCode)
+	}
+	if _, err := repository.NewCekLoginRepository(database).GetBySession(1, 1, sid); !errors.Is(err, repository.ErrNotFound) {
+		t.Fatalf("expected cek_login deleted after close mode, got err=%v", err)
 	}
 }

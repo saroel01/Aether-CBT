@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 	"log"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -112,6 +113,15 @@ func escapeURIPath(databasePath string) string {
 // no FOREIGN KEY enforcement (codebase-bug-sweep clause 1.1). Verifying after Ping turns that
 // class of mistake from a silent data-integrity hole into a startup error.
 func Connect(databasePath string, pool PoolConfig) error {
+	// Ensure the parent directory exists on fresh installs across Windows/Linux/macOS.
+	if databasePath != "" && databasePath != ":memory:" && !strings.HasPrefix(databasePath, "file:") {
+		if dir := filepath.Dir(databasePath); dir != "" && dir != "." {
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				return fmt.Errorf("create database directory %q: %w", dir, err)
+			}
+		}
+	}
+
 	var err error
 	DB, err = sql.Open("sqlite", DSN(databasePath))
 	if err != nil {
@@ -180,5 +190,10 @@ func applyPoolConfig(database *sql.DB, pool PoolConfig) {
 }
 
 func Close() error {
-	return DB.Close()
+	if DB == nil {
+		return nil
+	}
+	err := DB.Close()
+	DB = nil
+	return err
 }

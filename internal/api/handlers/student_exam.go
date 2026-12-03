@@ -193,6 +193,24 @@ func StartExamSession(c *fiber.Ctx) error {
 	if err == nil && sessionAlreadySubmitted {
 		return utils.ErrorResponse(c, fiber.StatusForbidden, "Exam session has already been submitted")
 	}
+	examRepo := repository.NewExamRepository(db.DB)
+	exam, err := examRepo.GetByID(tenantID, session.ExamID)
+	if err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			return utils.ErrorResponse(c, fiber.StatusNotFound, "Exam definition not found")
+		}
+		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to load exam definition")
+	}
+	if exam.SoalPackageID == nil {
+		return utils.ErrorResponse(c, fiber.StatusUnprocessableEntity, "Exam content is not available")
+	}
+	pkgRepo := repository.NewSoalPackageRepository(db.DB)
+	if _, err := pkgRepo.GetByID(tenantID, *exam.SoalPackageID); err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			return utils.ErrorResponse(c, fiber.StatusUnprocessableEntity, "Exam content is not available")
+		}
+		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to verify soal package")
+	}
 
 	if err := cekRepo.Start(tenantID, req.PesertaID, req.SessionID, attemptToken); err != nil {
 		if errors.Is(err, repository.ErrConflict) {
@@ -258,7 +276,7 @@ func GetRemainingTime(c *fiber.Ctx) error {
 			// submit followed by time-up does not double-submit. Polled by the shim every few seconds,
 			// which is more reliable than a single push (a dropped WS/SSE at the moment of expiry
 			// would otherwise lose the signal).
-			"force_submit": remaining <= 0,
+			"force_submit": remaining <= 0 || cek.ForceSubmit,
 		}, "Remaining time calculated successfully")
 	}
 

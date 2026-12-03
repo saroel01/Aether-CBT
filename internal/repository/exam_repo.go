@@ -156,13 +156,27 @@ func (r *ExamRepository) List(tenantID int) ([]models.Exam, error) {
 }
 
 // Update overwrites the exam definition's fields after validating references. It returns
-// ErrNotFound if no such exam belongs to the tenant (Requirement 2.2, 2.3).
+// ErrNotFound if no such exam belongs to the tenant (Requirement 2.2, 2.3), and
+// ErrConflict if clearing soal_package_id while a scheduled or active session references it.
 func (r *ExamRepository) Update(tenantID, id int, in ExamInput) (*models.Exam, error) {
 	if _, err := r.GetByID(tenantID, id); err != nil {
 		return nil, err
 	}
 	if err := r.validateReferences(tenantID, in); err != nil {
 		return nil, err
+	}
+	if in.SoalPackageID == nil {
+		var active int
+		if err := r.db.QueryRow(
+			`SELECT COUNT(*) FROM exam_session
+			 WHERE exam_id = ? AND tenant_id = ? AND status IN ('terjadwal', 'aktif') AND deleted_at IS NULL`,
+			id, tenantID,
+		).Scan(&active); err != nil {
+			return nil, err
+		}
+		if active > 0 {
+			return nil, ErrConflict
+		}
 	}
 	durasi := in.DurasiMenit
 	if durasi <= 0 {

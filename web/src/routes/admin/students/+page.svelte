@@ -1,489 +1,468 @@
 <script lang="ts">
-  import { api, apiUrl, authHeaders } from '#lib/api.js';
-  import { onMount } from 'svelte';
-  import Button from '#lib/components/ui/Button.svelte';
-  import Card from '#lib/components/ui/Card.svelte';
-  import Input from '#lib/components/ui/Input.svelte';
-  import Table from '#lib/components/ui/Table.svelte';
-  import Badge from '#lib/components/ui/Badge.svelte';
-  import Modal from '#lib/components/ui/Modal.svelte';
-  import ConfirmModal from '#lib/components/ui/ConfirmModal.svelte';
-  import EmptyState from '#lib/components/ui/EmptyState.svelte';
-  import PasswordGenerator from '#lib/components/PasswordGenerator.svelte';
-  import { toast } from '#lib/stores/toast.js';
+	import { onMount } from 'svelte';
+	import { apiDownloadBlob, apiRequest } from '#lib/api/client.js';
+	import { toastState } from '#lib/stores/toast.svelte.js';
+	import type { ClassRoom, CSVImportResult, CSVImportRowError, ExamRoom, Student } from '#lib/types/api.js';
+	import { ApiError, getErrorMessage } from '#lib/utils/errors.js';
+	import Button from '#lib/components/ui/Button.svelte';
+	import ConfirmDialog from '#lib/components/ui/ConfirmDialog.svelte';
+	import EmptyState from '#lib/components/ui/EmptyState.svelte';
+	import Icon from '#lib/components/ui/Icon.svelte';
+	import Input from '#lib/components/ui/Input.svelte';
+	import LinkButton from '#lib/components/ui/LinkButton.svelte';
+	import Modal from '#lib/components/ui/Modal.svelte';
+	import PasswordField from '#lib/components/ui/PasswordField.svelte';
+	import Select, { type SelectOption } from '#lib/components/ui/Select.svelte';
+	import Spinner from '#lib/components/ui/Spinner.svelte';
 
-  let students: any[] = [];
-  let classesList: any[] = [];
-  let roomsList: any[] = [];
-  let searchQuery = '';
+	let loading = $state(true);
+	let students = $state<Student[]>([]);
+	let classes = $state<ClassRoom[]>([]);
+	let rooms = $state<ExamRoom[]>([]);
+	let searchQuery = $state('');
 
-  $: filteredStudents = students.filter(s => {
-    if (!searchQuery.trim()) return true;
-    const q = searchQuery.toLowerCase().trim();
-    const idMatch = (s.no_id || '').toLowerCase().includes(q);
-    const nameMatch = (s.nama_peserta || '').toLowerCase().includes(q);
-    const classMatch = getClassName(s.kelas_id).toLowerCase().includes(q);
-    const roomMatch = getRoomName(s.ruang_id).toLowerCase().includes(q);
-    return idMatch || nameMatch || classMatch || roomMatch;
-  });
-  
-  let loading = true;
-  let error = '';
-  
-  // Modal toggles
-  let showAddModal = false;
-  let showCSVModal = false;
-  let csvFile: File | null = null;
-  let importLoading = false;
+	let showAddModal = $state(false);
+	let newNoId = $state('');
+	let newName = $state('');
+	let newPassword = $state('');
+	let newKelasId = $state<number>(0);
+	let newRuangId = $state<number>(0);
+	let newGender = $state<'L' | 'P'>('L');
+	let createLoading = $state(false);
 
-  // Delete confirmation state
-  let showDeleteModal = false;
-  let studentToDelete: { id: number; name: string } | null = null;
-  let deleteLoading = false;
+	let editingStudent = $state<Student | null>(null);
+	let editNoId = $state('');
+	let editName = $state('');
+	let editPassword = $state('');
+	let editKelasId = $state<number>(0);
+	let editRuangId = $state<number>(0);
+	let editGender = $state<'' | 'L' | 'P'>('');
+	let editLoading = $state(false);
 
-  // Create form state
-  let newNoID = '';
-  let newNama = '';
-  let newKelas = 1;
-  let newRuang = 1;
-  let newPass = '';
-  let newJK: 'L' | 'P' = 'L';
-  let createLoading = false;
+	let showCsvModal = $state(false);
+	let csvFile = $state<File | null>(null);
+	let importLoading = $state(false);
+	let downloadingTemplate = $state(false);
+	let csvErrors = $state<CSVImportRowError[]>([]);
 
-  onMount(async () => {
-    await loadInitialData();
-  });
+	let studentToDelete = $state<Student | null>(null);
+	let deleteLoading = $state(false);
 
-  async function loadInitialData() {
-    loading = true;
-    try {
-      const [studentsRes, classesRes, roomsRes] = await Promise.all([
-        api('/students').catch(() => ({ data: [] })),
-        api('/classes').catch(() => ({ data: [] })),
-        api('/rooms').catch(() => ({ data: [] }))
-      ]);
-      
-      students = studentsRes.data || [];
-      classesList = classesRes.data || [];
-      roomsList = roomsRes.data || [];
-    } catch (e: any) {
-      error = e.message;
-      toast.error('Gagal memuat data awal: ' + error);
-    }
-    loading = false;
-  }
+	const classMap = $derived(new Map(classes.map((c) => [c.id, c.nama_kelas])));
+	const roomMap = $derived(new Map(rooms.map((r) => [r.id, r.nama_ruang])));
 
-  async function createStudent() {
-    if (!newNoID || !newNama || !newKelas || !newRuang) {
-      toast.warning('Harap lengkapi seluruh kolom wajib!');
-      return;
-    }
-    if (!newPass || newPass.length < 6) {
-      toast.warning('Password siswa wajib diisi (minimal 6 karakter).');
-      return;
-    }
+	const genderOptions: ReadonlyArray<SelectOption<'L' | 'P'>> = [
+		{ value: 'L', label: 'Laki-laki' },
+		{ value: 'P', label: 'Perempuan' }
+	];
 
-    createLoading = true;
-    try {
-      await api('/students', {
-        method: 'POST',
-        body: JSON.stringify({
-          no_id: newNoID,
-          password: newPass,
-          nama_peserta: newNama,
-          kelas_id: newKelas,
-          ruang_id: newRuang,
-          jenis_kelamin: newJK
-        })
-      });
-      
-      toast.success(`Siswa "${newNama}" berhasil terdaftar!`);
-      showAddModal = false;
-      
-      // Clear form
-      newNoID = ''; newNama = ''; newPass = '';
-      
-      // reload
-      await loadInitialData();
-    } catch (e: any) {
-      toast.error('Gagal menyimpan siswa: ' + e.message);
-    }
-    createLoading = false;
-  }
+	const editGenderOptions: ReadonlyArray<SelectOption<'' | 'L' | 'P'>> = [
+		{ value: '', label: 'Tetap seperti sebelumnya' },
+		{ value: 'L', label: 'Laki-laki' },
+		{ value: 'P', label: 'Perempuan' }
+	];
 
-  // Handle CSV File Change
-  function handleCSVChange(event: Event) {
-    const input = event.target as HTMLInputElement;
-    if (input.files && input.files[0]) {
-      csvFile = input.files[0];
-    }
-  }
+	const classOptions = $derived<ReadonlyArray<SelectOption<number>>>([
+		{ value: 0, label: 'Belum ditentukan' },
+		...classes.map((c) => ({ value: c.id, label: c.nama_kelas }))
+	]);
 
-  // Upload student records CSV sheet to backend Go endpoint
-  async function uploadCSV() {
-    if (!csvFile) {
-      toast.warning('Harap pilih berkas CSV terlebih dahulu!');
-      return;
-    }
+	const roomOptions = $derived<ReadonlyArray<SelectOption<number>>>([
+		{ value: 0, label: 'Belum ditentukan' },
+		...rooms.map((r) => ({ value: r.id, label: r.nama_ruang }))
+	]);
 
-    importLoading = true;
-    try {
-      const formData = new FormData();
-      formData.append('file', csvFile);
+	const filteredStudents = $derived.by(() => {
+		const q = searchQuery.trim().toLowerCase();
+		if (!q) return students;
+		return students.filter(
+			(s) =>
+				s.nama_peserta.toLowerCase().includes(q) ||
+				s.no_id.toLowerCase().includes(q) ||
+				(classMap.get(s.kelas_id) ?? '').toLowerCase().includes(q) ||
+				(roomMap.get(s.ruang_id) ?? '').toLowerCase().includes(q)
+		);
+	});
 
-      const res = await fetch(apiUrl('/admin/students/import-csv'), {
-        method: 'POST',
-        headers: authHeaders(),
-        body: formData
-      });
+	async function loadAll(): Promise<void> {
+		loading = true;
+		try {
+			const [stRes, clRes, rmRes] = await Promise.all([
+				apiRequest<Student[]>('/students'),
+				apiRequest<ClassRoom[]>('/classes'),
+				apiRequest<ExamRoom[]>('/rooms')
+			]);
+			students = Array.isArray(stRes.data) ? stRes.data : [];
+			classes = Array.isArray(clRes.data) ? clRes.data : [];
+			rooms = Array.isArray(rmRes.data) ? rmRes.data : [];
+			if (newKelasId === 0 && classes[0]) newKelasId = classes[0].id;
+			if (newRuangId === 0 && rooms[0]) newRuangId = rooms[0].id;
+		} catch (err: unknown) {
+			toastState.error(getErrorMessage(err, 'Gagal memuat data peserta.'));
+		} finally {
+			loading = false;
+		}
+	}
 
-      const data = await res.json();
+	async function handleCreate(e: SubmitEvent): Promise<void> {
+		e.preventDefault();
+		if (!newNoId.trim() || !newName.trim() || newPassword.length < 6) {
+			toastState.error('Nomor peserta, nama lengkap, dan kata sandi minimal 6 karakter wajib diisi.');
+			return;
+		}
+		createLoading = true;
+		try {
+			await apiRequest('/students', {
+				method: 'POST',
+				body: {
+					no_id: newNoId.trim(),
+					nama_peserta: newName.trim(),
+					password: newPassword,
+					kelas_id: newKelasId > 0 ? newKelasId : null,
+					ruang_id: newRuangId > 0 ? newRuangId : null,
+					jenis_kelamin: newGender
+				}
+			});
+			toastState.success(`Peserta ${newName.trim()} berhasil ditambahkan.`);
+			showAddModal = false;
+			newNoId = '';
+			newName = '';
+			newPassword = '';
+			await loadAll();
+		} catch (err: unknown) {
+			toastState.error(getErrorMessage(err, 'Gagal menambahkan peserta.'));
+		} finally {
+			createLoading = false;
+		}
+	}
 
-      if (res.ok && data.success) {
-        toast.success(`Impor sukses! Berhasil mengimpor ${data.data.success_count} siswa.`);
-        if (data.data.error_count > 0) {
-          toast.warning(`${data.data.error_count} baris CSV gagal diproses karena data tidak valid.`);
-        }
-        showCSVModal = false;
-        csvFile = null;
-        await loadInitialData();
-      } else {
-        throw new Error(data.error || 'Terjadi kesalahan sistem');
-      }
-    } catch (e: any) {
-      toast.error('Gagal mengimpor CSV: ' + e.message);
-    }
-    importLoading = false;
-  }
+	function openEdit(s: Student): void {
+		editingStudent = s;
+		editNoId = s.no_id;
+		editName = s.nama_peserta;
+		editPassword = '';
+		editKelasId = s.kelas_id ?? 0;
+		editRuangId = s.ruang_id ?? 0;
+		editGender = s.jenis_kelamin ?? '';
+	}
 
-  // Helper mapping names
-  function getClassName(id: number): string {
-    const found = classesList.find(c => c.id === id);
-    return found ? found.nama_kelas : `ID: ${id}`;
-  }
+	async function handleEdit(e: SubmitEvent): Promise<void> {
+		e.preventDefault();
+		if (!editingStudent || !editNoId.trim() || !editName.trim()) return;
+		if (editPassword && editPassword.length < 6) {
+			toastState.error('Kata sandi baru peserta minimal 6 karakter.');
+			return;
+		}
+		editLoading = true;
+		try {
+			await apiRequest(`/students/${editingStudent.id}`, {
+				method: 'PUT',
+				body: {
+					no_id: editNoId.trim(),
+					nama_peserta: editName.trim(),
+					password: editPassword,
+					kelas_id: editKelasId > 0 ? editKelasId : null,
+					ruang_id: editRuangId > 0 ? editRuangId : null,
+					jenis_kelamin: editGender
+				}
+			});
+			toastState.success(`Data peserta ${editName.trim()} berhasil diperbarui.`);
+			editingStudent = null;
+			await loadAll();
+		} catch (err: unknown) {
+			toastState.error(getErrorMessage(err, 'Gagal memperbarui data peserta.'));
+		} finally {
+			editLoading = false;
+		}
+	}
 
-  // Set first class/room values as default once lists load!
-  $: if (classesList.length > 0 && !newKelas) {
-    newKelas = classesList[0].id;
-  }
-  $: if (roomsList.length > 0 && !newRuang) {
-    newRuang = roomsList[0].id;
-  }
+	function onCsvSelect(e: Event): void {
+		const input = e.currentTarget as HTMLInputElement;
+		csvFile = input.files?.[0] ?? null;
+		csvErrors = [];
+	}
 
-  function getRoomName(id: number): string {
-    const found = roomsList.find(r => r.id === id);
-    return found ? found.nama_ruang : `ID: ${id}`;
-  }
+	async function downloadTemplate(): Promise<void> {
+		downloadingTemplate = true;
+		try {
+			await apiDownloadBlob('/admin/students/import-template', 'contoh_impor_peserta.csv');
+			toastState.success('Berkas contoh CSV berhasil diunduh.');
+		} catch (err: unknown) {
+			toastState.error(getErrorMessage(err, 'Gagal mengunduh berkas contoh CSV.'));
+		} finally {
+			downloadingTemplate = false;
+		}
+	}
 
-  function promptDeleteStudent(id: number, name: string) {
-    studentToDelete = { id, name };
-    showDeleteModal = true;
-  }
+	async function handleImportCsv(e: SubmitEvent): Promise<void> {
+		e.preventDefault();
+		if (!csvFile) {
+			toastState.error('Pilih berkas CSV terlebih dahulu.');
+			return;
+		}
+		importLoading = true;
+		csvErrors = [];
+		try {
+			const fd = new FormData();
+			fd.append('file', csvFile);
+			const res = await apiRequest<CSVImportResult>('/admin/students/import-csv', {
+				method: 'POST',
+				body: fd,
+				timeoutMs: 60_000
+			});
+			toastState.success(`Berhasil mengimpor ${res.data.imported} data peserta.`);
+			showCsvModal = false;
+			csvFile = null;
+			await loadAll();
+		} catch (err: unknown) {
+			if (err instanceof ApiError && typeof err.data === 'object' && err.data !== null) {
+				const payload = err.data as { errors?: unknown };
+				if (Array.isArray(payload.errors)) {
+					csvErrors = payload.errors as CSVImportRowError[];
+				}
+			}
+			toastState.error(getErrorMessage(err, 'Gagal mengimpor berkas CSV.'));
+		} finally {
+			importLoading = false;
+		}
+	}
 
-  async function confirmDeleteStudent() {
-    if (!studentToDelete) return;
-    deleteLoading = true;
-    try {
-      await api(`/students/${studentToDelete.id}`, { method: 'DELETE' });
-      toast.success(`Siswa "${studentToDelete.name}" berhasil dihapus!`);
-      showDeleteModal = false;
-      studentToDelete = null;
-      await loadInitialData();
-    } catch (e: any) {
-      toast.error('Gagal menghapus siswa: ' + e.message);
-    }
-    deleteLoading = false;
-  }
+	async function confirmDelete(): Promise<void> {
+		if (!studentToDelete) return;
+		deleteLoading = true;
+		try {
+			await apiRequest(`/students/${studentToDelete.id}`, { method: 'DELETE' });
+			toastState.success(`Peserta ${studentToDelete.nama_peserta} telah dinonaktifkan.`);
+			studentToDelete = null;
+			await loadAll();
+		} catch (err: unknown) {
+			toastState.error(getErrorMessage(err, 'Gagal menonaktifkan peserta.'));
+		} finally {
+			deleteLoading = false;
+		}
+	}
+
+	onMount(() => {
+		void loadAll();
+	});
 </script>
 
 <svelte:head>
-  <title>Manajemen Peserta - Aether CBT</title>
+	<title>Peserta Ujian | Aether CBT</title>
 </svelte:head>
 
-<div class="p-8 flex flex-col gap-6 max-w-7xl mx-auto">
-  <!-- Section Title -->
-  <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b border-slate-200/60 pb-6">
-    <div>
-      <h1 class="text-3xl font-extrabold text-slate-900 tracking-tight font-display">Peserta Ujian (Siswa)</h1>
-      <p class="text-slate-500 text-sm">Kelola daftar registrasi peserta ujian resmi di sekolah.</p>
-    </div>
+<div class="flex flex-col gap-6">
+	<div class="flex flex-wrap items-end justify-between gap-4">
+		<div>
+			<h1 class="t-section text-[var(--text-primary)]">Peserta ujian</h1>
+			<p class="t-sm mt-1 text-[var(--text-muted)]">
+				Kelola akun peserta, impor massal CSV dengan nama kelas dan ruang, serta cetak kartu peserta.
+			</p>
+		</div>
+		<div class="flex flex-wrap items-center gap-2">
+			{#if students.length > 0}
+				<LinkButton href="/admin/students/print-cards" target="_blank" variant="secondary" size="sm">
+					<Icon name="printer" size={15} />
+					<span>Cetak kartu QR</span>
+				</LinkButton>
+			{:else}
+				<Button variant="secondary" size="sm" disabled title="Tambahkan peserta terlebih dahulu">
+					<Icon name="printer" size={15} />
+					<span>Cetak kartu QR</span>
+				</Button>
+			{/if}
+			<Button variant="secondary" size="sm" onclick={() => { csvErrors = []; showCsvModal = true; }}>
+				<Icon name="upload" size={15} />
+				<span>Impor CSV</span>
+			</Button>
+			<Button variant="primary" size="sm" onclick={() => (showAddModal = true)}>
+				<Icon name="plus" size={15} />
+				<span>Tambah peserta</span>
+			</Button>
+		</div>
+	</div>
 
-    <!-- Header Action Buttons with theme="light" -->
-    <div class="flex items-center gap-3">
-      <a href="/admin/students/print-cards" target="_blank">
-        <Button variant="secondary" size="sm" theme="light" class="font-semibold shadow-xs">
-          Cetak Kartu Ujian
-        </Button>
-      </a>
-      <Button variant="secondary" size="sm" theme="light" class="font-semibold shadow-xs" on:click={() => showCSVModal = true}>
-        Impor CSV Massal
-      </Button>
-      <Button variant="primary" size="sm" theme="light" class="font-semibold shadow-xs" on:click={() => showAddModal = true}>
-        Tambah Siswa
-      </Button>
-    </div>
-  </div>
+	<section class="overflow-hidden rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)] shadow-[var(--shadow-card)]">
+		<div class="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-default)] px-5 py-3.5">
+			<div class="relative w-full sm:w-72">
+				<Icon name="search" size={15} class="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-[var(--text-muted)]" />
+				<input
+					type="search"
+					bind:value={searchQuery}
+					placeholder="Cari nomor, nama, kelas, atau ruang..."
+					class="ui-transition t-sm h-9 w-full rounded-lg border border-[var(--border-default)] bg-[var(--bg-canvas)] pr-3 pl-9 text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)]"
+				/>
+			</div>
+			<p class="t-sm tabular text-[var(--text-muted)]">
+				Menampilkan {filteredStudents.length} dari {students.length} peserta
+			</p>
+		</div>
 
-  {#if loading}
-    <div class="py-20 flex flex-col items-center justify-center text-slate-400 gap-3">
-      <svg class="animate-spin h-8 w-8 text-cobalt-600" fill="none" viewBox="0 0 24 24">
-        <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-        <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
-      </svg>
-      <p class="text-sm font-semibold text-slate-500">Memuat daftar siswa...</p>
-    </div>
-  {:else if error}
-    <div class="p-6 bg-ruby-50 border border-ruby-200 rounded-2xl text-center text-ruby-600 font-medium">
-      Gagal mengambil data siswa: {error}
-    </div>
-  {:else}
-    <!-- Instant Search & Quick Stats Toolbar -->
-    <div class="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-white p-3 rounded-2xl border border-slate-200/80 shadow-xs">
-      <div class="relative flex-1 max-w-md">
-        <Input 
-          type="search"
-          placeholder="Cari nama peserta, nomor ID/NIS, kelas, atau ruang..." 
-          bind:value={searchQuery}
-          theme="light"
-        >
-          <svg slot="iconLeft" class="h-4 w-4 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-          </svg>
-          <svelte:fragment slot="iconRight">
-            {#if searchQuery}
-              <button 
-                type="button" 
-                class="text-slate-400 hover:text-slate-600 p-1 rounded-full hover:bg-slate-100 transition-colors"
-                on:click={() => searchQuery = ''}
-                title="Bersihkan pencarian"
-                aria-label="Bersihkan pencarian"
-              >
-                <svg class="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                  <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
-                </svg>
-              </button>
-            {/if}
-          </svelte:fragment>
-        </Input>
-      </div>
-
-      <div class="flex items-center gap-2 text-xs text-slate-500 font-mono px-2">
-        {#if searchQuery}
-          <span>Menampilkan <strong class="text-slate-800 tabular-nums">{filteredStudents.length}</strong> dari <span class="tabular-nums">{students.length}</span> siswa</span>
-        {:else}
-          <span>Total: <strong class="text-slate-800 tabular-nums">{students.length}</strong> siswa terdaftar</span>
-        {/if}
-      </div>
-    </div>
-
-    <Table>
-      <thead>
-        <tr class="font-display">
-          <th>No. ID</th>
-          <th>Nama Lengkap</th>
-          <th>Jenis Kelamin</th>
-          <th>Kelas</th>
-          <th>Ruang Ujian</th>
-          <th>Sandi Default</th>
-          <th class="text-center">Aksi</th>
-        </tr>
-      </thead>
-      <tbody>
-        {#each filteredStudents as s}
-          <tr class="hover:bg-slate-50/50 transition-colors">
-            <!-- No ID using monospace bold tabular-nums -->
-            <td class="font-mono font-bold text-slate-600 tabular-nums">{s.no_id}</td>
-            <td class="font-semibold text-slate-800">{s.nama_peserta}</td>
-            <td>
-              {#if s.jenis_kelamin === 'L'}
-                <Badge variant="info" theme="light">Laki-laki</Badge>
-              {:else if s.jenis_kelamin === 'P'}
-                <Badge variant="warning" theme="light">Perempuan</Badge>
-              {:else}
-                <Badge variant="neutral" theme="light">—</Badge>
-              {/if}
-            </td>
-            <td class="font-semibold text-slate-700">{getClassName(s.kelas_id)}</td>
-            <td class="font-semibold text-slate-700">{getRoomName(s.ruang_id)}</td>
-            <td class="font-mono text-slate-400 text-xs">{s.password ? '••••••' : '—'}</td>
-            <td class="text-center">
-              <Button 
-                variant="danger" 
-                size="sm" 
-                theme="light"
-                on:click={() => promptDeleteStudent(s.id, s.nama_peserta)}
-              >
-                Hapus
-              </Button>
-            </td>
-          </tr>
-        {:else}
-          <tr>
-            <td colspan="7" class="py-8">
-              {#if searchQuery}
-                <EmptyState
-                  title="Siswa Tidak Ditemukan"
-                  description={`Tidak ditemukan siswa dengan kata kunci "${searchQuery}". Coba periksa ejaan nomor ID atau nama siswa.`}
-                  icon="search"
-                  actionText="Bersihkan Pencarian"
-                  actionVariant="secondary"
-                  on:action={() => searchQuery = ''}
-                />
-              {:else}
-                <EmptyState
-                  title="Belum Ada Siswa Terdaftar"
-                  description="Belum ada data siswa peserta ujian resmi. Klik tombol di bawah untuk menambah siswa baru atau impor berkas CSV."
-                  icon="users"
-                  actionText="Tambah Siswa Baru"
-                  actionVariant="primary"
-                  on:action={() => showAddModal = true}
-                />
-              {/if}
-            </td>
-          </tr>
-        {/each}
-      </tbody>
-    </Table>
-  {/if}
-
-  <!-- Manual Add Student Modal (Clean Light Inputs) -->
-  <Modal show={showAddModal} title="Tambah Siswa Baru" size="md">
-    <div class="space-y-4 text-slate-800 p-1">
-      <Input 
-        id="no_id"
-        label="Nomor ID / Nomor Peserta *" 
-        placeholder="Contoh: 2024009" 
-        bind:value={newNoID}
-        theme="light"
-      />
-      
-      <Input 
-        id="nama"
-        label="Nama Lengkap *" 
-        placeholder="Contoh: Muhammad Rian" 
-        bind:value={newNama}
-        theme="light"
-      />
-
-      <div class="grid grid-cols-2 gap-4">
-        <div class="flex flex-col gap-1.5">
-          <label for="kelas_select" class="text-xs font-semibold text-slate-500 uppercase tracking-widest block mb-1">Kelas *</label>
-          <select id="kelas_select" bind:value={newKelas} class="w-full h-12 px-4 border border-slate-200 rounded-xl outline-hidden hover:border-slate-300 focus:ring-2 focus:ring-cobalt-500/20 focus:border-cobalt-600 bg-white transition-colors duration-150 text-slate-800 text-sm font-semibold">
-            {#each classesList as c}
-              <option value={c.id}>{c.nama_kelas}</option>
-            {/each}
-          </select>
-        </div>
-
-        <div class="flex flex-col gap-1.5">
-          <label for="ruang_select" class="text-xs font-semibold text-slate-500 uppercase tracking-widest block mb-1">Ruang Ujian *</label>
-          <select id="ruang_select" bind:value={newRuang} class="w-full h-12 px-4 border border-slate-200 rounded-xl outline-hidden hover:border-slate-300 focus:ring-2 focus:ring-cobalt-500/20 focus:border-cobalt-600 bg-white transition-colors duration-150 text-slate-800 text-sm font-semibold">
-            {#each roomsList as r}
-              <option value={r.id}>{r.nama_ruang}</option>
-            {/each}
-          </select>
-        </div>
-      </div>
-
-      <div class="grid grid-cols-2 gap-4 items-end">
-        <div class="flex flex-col gap-1.5">
-          <label for="jk_select" class="text-xs font-semibold text-slate-500 uppercase tracking-widest block mb-1">Jenis Kelamin *</label>
-          <select id="jk_select" bind:value={newJK} class="w-full h-12 px-4 border border-slate-200 rounded-xl outline-hidden hover:border-slate-300 focus:ring-2 focus:ring-cobalt-500/20 focus:border-cobalt-600 bg-white transition-colors duration-150 text-slate-800 text-sm font-semibold">
-            <option value="L">Laki-laki</option>
-            <option value="P">Perempuan</option>
-          </select>
-        </div>
-
-        <!-- Password Generator themed light -->
-        <PasswordGenerator 
-          bind:value={newPass} 
-          length={10}
-          label="Kata Sandi Login"
-          placeholder="Buat password login otomatis"
-          theme="light"
-        />
-      </div>
-    </div>
-
-    <div slot="footer" class="flex gap-3 justify-end">
-      <Button variant="secondary" size="sm" theme="light" on:click={() => showAddModal = false} disabled={createLoading}>Batal</Button>
-      <Button variant="primary" size="sm" theme="light" class="shadow-xs" on:click={createStudent} {createLoading}>Simpan</Button>
-    </div>
-  </Modal>
-
-  <!-- CSV Import Modal (Light Theme Elegant styling) -->
-  <Modal show={showCSVModal} title="Impor Data Siswa CSV Massal" size="md">
-    <div class="space-y-5 text-slate-800 p-1">
-      <p class="text-sm text-slate-500 leading-relaxed">
-        Anda dapat mendaftarkan siswa secara sekaligus dengan mengunggah lembar spreadsheet dalam format CSV (.csv). 
-      </p>
-
-      <div class="bg-cobalt-50/50 border border-cobalt-100 p-4 rounded-xl text-xs space-y-3 text-slate-800 font-medium shadow-xs">
-        <div class="font-bold uppercase tracking-wider text-cobalt-700 mb-1 flex items-center gap-1.5">
-          <span>📋</span> Skema Kolom CSV Resmi:
-        </div>
-        <div class="flex flex-wrap gap-1 font-mono text-[11px] bg-white p-2 border border-cobalt-100 rounded-xl shadow-inner">
-          <span class="px-1.5 py-0.5 bg-cobalt-50 text-cobalt-700 rounded-sm font-semibold">no_id</span>
-          <span class="text-slate-300">,</span>
-          <span class="px-1.5 py-0.5 bg-cobalt-50 text-cobalt-700 rounded-sm font-semibold">nama_peserta</span>
-          <span class="text-slate-300">,</span>
-          <span class="px-1.5 py-0.5 bg-cobalt-50 text-cobalt-700 rounded-sm font-semibold">kelas_id</span>
-          <span class="text-slate-300">,</span>
-          <span class="px-1.5 py-0.5 bg-cobalt-50 text-cobalt-700 rounded-sm font-semibold">ruang_id</span>
-          <span class="text-slate-300">,</span>
-          <span class="px-1.5 py-0.5 bg-cobalt-50 text-cobalt-700 rounded-sm font-semibold">jenis_kelamin</span>
-          <span class="text-slate-300">,</span>
-          <span class="px-1.5 py-0.5 bg-cobalt-50 text-cobalt-700 rounded-sm font-semibold">password</span>
-        </div>
-        <div class="text-slate-500 text-[11px] leading-relaxed pt-1 space-y-1">
-          <p>• <strong>kelas_id</strong> dan <strong>ruang_id</strong> diisi berdasarkan angka ID relational database.</p>
-          <p>• <strong>jenis_kelamin</strong> wajib diisi <strong>"L"</strong> atau <strong>"P"</strong>.</p>
-          <p>• Kolom ke-6 <strong>password</strong> wajib untuk siswa baru. Siswa lama dengan kolom kosong tetap memakai password lamanya. Password minimal 6 karakter.</p>
-          <p class="text-amber-700 dark:text-amber-400">• <strong>Perhatian:</strong> siswa lama yang kolom password-nya diisi akan otomatis logout (sesinya dicabut) walaupun password-nya sama. Jangan impor ulang CSV berpassword saat ujian sedang berlangsung; kosongkan kolom password bila hanya memperbarui data.</p>
-          <p>• Baris pertama berkas CSV bertindak sebagai tajuk/header dan dilewati otomatis oleh sistem.</p>
-        </div>
-      </div>
-
-      <!-- Dropzone Widget -->
-      <div class="flex flex-col gap-2 pt-1">
-        <label for="csv_file_input" class="text-xs font-semibold text-slate-500 uppercase tracking-widest">Pilih Berkas CSV</label>
-        <div class="border-2 border-dashed border-cobalt-200 bg-cobalt-50/20 rounded-xl p-6 flex flex-col items-center justify-center text-center cursor-pointer hover:bg-cobalt-50/40 hover:border-cobalt-300 transition-colors duration-150 relative h-32 overflow-hidden">
-          <input 
-            id="csv_file_input"
-            type="file" 
-            accept=".csv" 
-            on:change={handleCSVChange}
-            class="absolute inset-0 opacity-0 cursor-pointer z-10 w-full h-full"
-          />
-          {#if csvFile}
-            <span class="text-2xl mb-1.5">📄</span>
-            <span class="text-xs font-bold text-cobalt-700 truncate max-w-[300px]">{csvFile.name}</span>
-            <span class="text-[10px] text-slate-500 font-semibold mt-1">Ukuran: {Math.round(csvFile.size / 1024)} KB • Klik untuk mengganti berkas</span>
-          {:else}
-            <span class="text-2xl mb-1.5">📂</span>
-            <span class="text-xs font-bold text-slate-700">Tarik berkas CSV ke sini atau klik untuk mencari</span>
-            <span class="text-[10px] text-slate-400 font-semibold mt-1">Mendukung berkas ekstensi .csv hingga 5MB</span>
-          {/if}
-        </div>
-      </div>
-    </div>
-
-    <div slot="footer" class="flex gap-3 justify-end">
-      <Button variant="secondary" size="sm" theme="light" on:click={() => showCSVModal = false} disabled={importLoading}>Batal</Button>
-      <Button variant="primary" size="sm" theme="light" class="shadow-xs" on:click={uploadCSV} {importLoading}>Unggah & Proses</Button>
-    </div>
-  </Modal>
-
-  <!-- Delete Student Confirm Modal -->
-  <ConfirmModal 
-    bind:isOpen={showDeleteModal}
-    title="Hapus Peserta Ujian"
-    message={`Apakah Anda yakin ingin menghapus data siswa "${studentToDelete?.name || ''}"? Tindakan ini tidak dapat dibatalkan.`}
-    confirmLabel="Hapus Siswa"
-    cancelLabel="Batal"
-    variant="danger"
-    loading={deleteLoading}
-    on:confirm={confirmDeleteStudent}
-    on:cancel={() => { showDeleteModal = false; studentToDelete = null; }}
-  />
+		{#if loading}
+			<Spinner label="Memuat data peserta..." />
+		{:else if students.length === 0}
+			<EmptyState
+				icon="users"
+				title="Belum ada peserta"
+				description="Tambahkan peserta secara satuan atau unggah berkas CSV daftar peserta sekolah."
+			/>
+		{:else if filteredStudents.length === 0}
+			<EmptyState
+				icon="search"
+				title="Tidak ada peserta yang cocok"
+				description="Ubah kata kunci pencarian Anda."
+			/>
+		{:else}
+			<div class="overflow-x-auto">
+				<table class="w-full border-collapse text-left">
+					<thead>
+						<tr class="border-b border-[var(--border-default)] bg-[var(--bg-subtle)]/50 text-[var(--text-muted)]">
+							<th class="t-sm px-5 py-2.5 font-medium">No. peserta</th>
+							<th class="t-sm px-4 py-2.5 font-medium">Nama lengkap</th>
+							<th class="t-sm px-4 py-2.5 font-medium">Kelas</th>
+							<th class="t-sm px-4 py-2.5 font-medium">Ruang</th>
+							<th class="t-sm px-5 py-2.5 text-right font-medium">Tindakan</th>
+						</tr>
+					</thead>
+					<tbody class="divide-y divide-[var(--border-default)]">
+						{#each filteredStudents as s (s.id)}
+							<tr class="ui-transition hover:bg-[var(--bg-subtle)]/45">
+								<td class="t-dense tabular px-5 py-2.5 font-medium text-[var(--text-primary)]">{s.no_id}</td>
+								<td class="t-dense px-4 py-2.5 text-[var(--text-primary)]">{s.nama_peserta}</td>
+								<td class="t-dense px-4 py-2.5 text-[var(--text-secondary)]">{classMap.get(s.kelas_id) ?? 'Belum diatur'}</td>
+								<td class="t-dense px-4 py-2.5 text-[var(--text-secondary)]">{roomMap.get(s.ruang_id) ?? 'Belum diatur'}</td>
+								<td class="px-5 py-2.5 text-right">
+									<div class="inline-flex items-center gap-1.5">
+										<Button variant="ghost" size="sm" onclick={() => openEdit(s)}>Ubah</Button>
+										<Button variant="ghost" size="sm" onclick={() => (studentToDelete = s)}>
+											<span class="text-[var(--status-danger)]">Nonaktifkan</span>
+										</Button>
+									</div>
+								</td>
+							</tr>
+						{/each}
+					</tbody>
+				</table>
+			</div>
+		{/if}
+	</section>
 </div>
+
+<Modal bind:open={showAddModal} title="Tambah peserta ujian" size="md">
+	<form id="create-student-form" onsubmit={handleCreate} class="flex flex-col gap-4">
+		<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+			<Input label="Nomor peserta" bind:value={newNoId} placeholder="Contoh: 2026001" required />
+			<Select label="Jenis kelamin" options={genderOptions} bind:value={newGender} />
+		</div>
+
+		<Input label="Nama lengkap" bind:value={newName} placeholder="Nama sesuai daftar hadir" required />
+
+		<PasswordField
+			label="Kata sandi peserta"
+			bind:value={newPassword}
+			placeholder="Minimal 6 karakter"
+			minlength={6}
+			required
+		/>
+
+		<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+			<Select label="Kelas" options={classOptions} bind:value={newKelasId} />
+			<Select label="Ruang ujian" options={roomOptions} bind:value={newRuangId} />
+		</div>
+	</form>
+	{#snippet footer()}
+		<Button variant="secondary" onclick={() => (showAddModal = false)}>Batal</Button>
+		<Button type="submit" form="create-student-form" variant="primary" loading={createLoading}>
+			Simpan peserta
+		</Button>
+	{/snippet}
+</Modal>
+
+<Modal open={editingStudent !== null} onclose={() => (editingStudent = null)} title="Ubah data peserta" size="md">
+	<form id="edit-student-form" onsubmit={handleEdit} class="flex flex-col gap-4">
+		<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+			<Input label="Nomor peserta" bind:value={editNoId} required />
+			<Select label="Jenis kelamin" options={editGenderOptions} bind:value={editGender} />
+		</div>
+
+		<Input label="Nama lengkap" bind:value={editName} required />
+
+		<PasswordField
+			label="Kata sandi baru (opsional)"
+			bind:value={editPassword}
+			placeholder="Minimal 6 karakter"
+			minlength={6}
+			hint="Kosongkan jika tidak ingin mengganti kata sandi peserta."
+		/>
+
+		<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+			<Select label="Kelas" options={classOptions} bind:value={editKelasId} />
+			<Select label="Ruang ujian" options={roomOptions} bind:value={editRuangId} />
+		</div>
+	</form>
+	{#snippet footer()}
+		<Button variant="secondary" onclick={() => (editingStudent = null)}>Batal</Button>
+		<Button type="submit" form="edit-student-form" variant="primary" loading={editLoading}>
+			Simpan perubahan
+		</Button>
+	{/snippet}
+</Modal>
+
+<Modal bind:open={showCsvModal} title="Impor peserta dari CSV" size="md">
+	<form id="import-csv-form" onsubmit={handleImportCsv} class="flex flex-col gap-4">
+		<div class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border-default)] bg-[var(--bg-subtle)]/50 px-4 py-3">
+			<div class="min-w-0 flex-1">
+				<p class="t-sm font-medium text-[var(--text-primary)]">Format kolom CSV</p>
+				<p class="t-sm mt-0.5 text-[var(--text-secondary)]">
+					Urutan: <code class="text-[var(--text-primary)]">no_id, nama_peserta, kelas, ruang, jenis_kelamin, password</code>.
+					Gunakan <strong>nama kelas</strong> dan <strong>nama ruang</strong> yang sudah terdaftar (jenis kelamin: L atau P).
+				</p>
+			</div>
+			<Button variant="secondary" size="sm" loading={downloadingTemplate} onclick={downloadTemplate}>
+				<Icon name="download" size={14} />
+				<span>Unduh contoh CSV</span>
+			</Button>
+		</div>
+
+		<label class="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-canvas)] px-4 py-3 hover:border-[var(--accent)]">
+			<span class="t-sm truncate text-[var(--text-secondary)]">
+				{csvFile ? csvFile.name : 'Belum ada berkas CSV dipilih'}
+			</span>
+			<span class="t-sm shrink-0 rounded-lg bg-[var(--accent)] px-3 py-1.5 font-medium text-[var(--accent-fg)]">
+				Pilih berkas CSV
+			</span>
+			<input type="file" accept=".csv,text/csv" onchange={onCsvSelect} required class="sr-only" />
+		</label>
+
+		{#if csvErrors.length > 0}
+			<div class="max-h-48 overflow-y-auto rounded-xl border border-[var(--status-danger)]/35 bg-[var(--status-danger-soft)] p-3.5">
+				<p class="t-sm font-semibold text-[var(--status-danger)]">
+					Impor dibatalkan. Perbaiki {csvErrors.length} baris berikut:
+				</p>
+				<ul class="mt-2 space-y-1">
+					{#each csvErrors as err (err.row)}
+						<li class="t-sm text-[var(--status-danger)]">
+							Baris {err.row}{err.no_id ? ` (${err.no_id})` : ''}: {err.reason}
+						</li>
+					{/each}
+				</ul>
+			</div>
+		{/if}
+	</form>
+	{#snippet footer()}
+		<Button variant="secondary" onclick={() => (showCsvModal = false)}>Batal</Button>
+		<Button type="submit" form="import-csv-form" variant="primary" loading={importLoading}>
+			Mulai impor
+		</Button>
+	{/snippet}
+</Modal>
+
+<ConfirmDialog
+	open={studentToDelete !== null}
+	title="Nonaktifkan peserta?"
+	message={`Peserta ${studentToDelete?.nama_peserta ?? ''} (${studentToDelete?.no_id ?? ''}) akan dinonaktifkan dari daftar ujian.`}
+	confirmLabel="Nonaktifkan"
+	loading={deleteLoading}
+	onconfirm={confirmDelete}
+	oncancel={() => (studentToDelete = null)}
+/>

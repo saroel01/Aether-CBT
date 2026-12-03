@@ -15,3 +15,6 @@ var ErrTokenConflict = errors.New("service: session token overlaps another sessi
 // ErrPackageRequired is returned when transitioning a session to terjadwal/aktif while
 // the exam has no linked soal package (Requirement 2.5, 4.3).
 var ErrPackageRequired = errors.New("service: exam must have a linked soal package before scheduling or activating")
+
+// ErrClassesRequired is returned when activating a session that has no linked classes.
+var ErrClassesRequired = errors.New("service: link at least one class before activating the session")

@@ -46,6 +46,7 @@ web/.svelte-kit/
 web/build/
 bin/
 dist/
+internal/webui/dist/
 release/
 release-test/
 aether-cbt-release.zip

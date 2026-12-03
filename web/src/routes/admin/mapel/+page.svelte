@@ -1,200 +1,207 @@
 <script lang="ts">
-  import { api } from '#lib/api.js';
-  import { onMount } from 'svelte';
-  import Button from '#lib/components/ui/Button.svelte';
-  import Card from '#lib/components/ui/Card.svelte';
-  import Input from '#lib/components/ui/Input.svelte';
-  import Table from '#lib/components/ui/Table.svelte';
-  import Badge from '#lib/components/ui/Badge.svelte';
-  import ConfirmModal from '#lib/components/ui/ConfirmModal.svelte';
-  import { toast } from '#lib/stores/toast.js';
+	import { onMount } from 'svelte';
+	import { apiRequest } from '#lib/api/client.js';
+	import { toastState } from '#lib/stores/toast.svelte.js';
+	import type { Subject } from '#lib/types/api.js';
+	import { getErrorMessage } from '#lib/utils/errors.js';
+	import Button from '#lib/components/ui/Button.svelte';
+	import ConfirmDialog from '#lib/components/ui/ConfirmDialog.svelte';
+	import EmptyState from '#lib/components/ui/EmptyState.svelte';
+	import Icon from '#lib/components/ui/Icon.svelte';
+	import Input from '#lib/components/ui/Input.svelte';
+	import LinkButton from '#lib/components/ui/LinkButton.svelte';
+	import Modal from '#lib/components/ui/Modal.svelte';
+	import Spinner from '#lib/components/ui/Spinner.svelte';
 
-  let items: any[] = [];
-  let newName = '';
-  let newCode = '';
-  let loading = true;
-  let createLoading = false;
+	let loading = $state(true);
+	let subjects = $state<Subject[]>([]);
+	let kode = $state('');
+	let nama = $state('');
+	let creating = $state(false);
 
-  // Delete confirmation state
-  let showDeleteModal = false;
-  let mapelToDelete: { id: number; name: string } | null = null;
-  let deleteLoading = false;
+	let editing = $state<Subject | null>(null);
+	let editKode = $state('');
+	let editNama = $state('');
+	let savingEdit = $state(false);
 
-  onMount(async () => {
-    await loadMapels();
-  });
+	let toDelete = $state<Subject | null>(null);
+	let deleting = $state(false);
 
-  async function loadMapels() {
-    loading = true;
-    try {
-      const res = await api('/mapel');
-      items = res.data || [];
-    } catch {
-      toast.error('Gagal mengambil data mata pelajaran.');
-    }
-    loading = false;
-  }
+	async function loadSubjects(): Promise<void> {
+		loading = true;
+		try {
+			const res = await apiRequest<Subject[]>('/mapel');
+			subjects = Array.isArray(res.data) ? res.data : [];
+		} catch (err: unknown) {
+			toastState.error(getErrorMessage(err, 'Gagal memuat mata pelajaran.'));
+		} finally {
+			loading = false;
+		}
+	}
 
-  async function createMapel() {
-    if (!newName || !newCode) {
-      toast.warning('Harap lengkapi nama dan kode mata pelajaran!');
-      return;
-    }
+	async function handleCreate(e: SubmitEvent): Promise<void> {
+		e.preventDefault();
+		if (!kode.trim() || !nama.trim()) return;
+		creating = true;
+		try {
+			await apiRequest('/mapel', {
+				method: 'POST',
+				body: { kode_mapel: kode.trim().toUpperCase(), nama_mapel: nama.trim() }
+			});
+			toastState.success(`Mata pelajaran ${nama.trim()} ditambahkan.`);
+			kode = '';
+			nama = '';
+			await loadSubjects();
+		} catch (err: unknown) {
+			toastState.error(getErrorMessage(err, 'Gagal menambahkan mata pelajaran.'));
+		} finally {
+			creating = false;
+		}
+	}
 
-    createLoading = true;
-    try {
-      await api('/mapel', {
-        method: 'POST',
-        body: JSON.stringify({ nama_mapel: newName, kode_mapel: newCode })
-      });
-      toast.success(`Mata Pelajaran "${newName}" berhasil terdaftar!`);
-      newName = '';
-      newCode = '';
-      await loadMapels();
-    } catch (e: any) {
-      toast.error('Gagal menyimpan mata pelajaran: ' + e.message);
-    }
-    createLoading = false;
-  }
+	function openEdit(m: Subject): void {
+		editing = m;
+		editKode = m.kode_mapel;
+		editNama = m.nama_mapel;
+	}
 
-  function promptDeleteMapel(id: number, name: string) {
-    mapelToDelete = { id, name };
-    showDeleteModal = true;
-  }
+	async function handleEdit(e: SubmitEvent): Promise<void> {
+		e.preventDefault();
+		if (!editing || !editKode.trim() || !editNama.trim()) return;
+		savingEdit = true;
+		try {
+			await apiRequest(`/mapel/${editing.id}`, {
+				method: 'PUT',
+				body: { kode_mapel: editKode.trim().toUpperCase(), nama_mapel: editNama.trim() }
+			});
+			toastState.success(`Mata pelajaran ${editNama.trim()} diperbarui.`);
+			editing = null;
+			await loadSubjects();
+		} catch (err: unknown) {
+			toastState.error(getErrorMessage(err, 'Gagal memperbarui mata pelajaran.'));
+		} finally {
+			savingEdit = false;
+		}
+	}
 
-  async function confirmDeleteMapel() {
-    if (!mapelToDelete) return;
-    deleteLoading = true;
-    try {
-      await api(`/mapel/${mapelToDelete.id}`, { method: 'DELETE' });
-      toast.success(`Mata Pelajaran "${mapelToDelete.name}" berhasil dihapus!`);
-      showDeleteModal = false;
-      mapelToDelete = null;
-      await loadMapels();
-    } catch (e: any) {
-      toast.error('Gagal menghapus mata pelajaran: ' + e.message);
-    }
-    deleteLoading = false;
-  }
+	async function confirmDelete(): Promise<void> {
+		if (!toDelete) return;
+		deleting = true;
+		try {
+			await apiRequest(`/mapel/${toDelete.id}`, { method: 'DELETE' });
+			toastState.success(`Mata pelajaran ${toDelete.nama_mapel} dinonaktifkan.`);
+			toDelete = null;
+			await loadSubjects();
+		} catch (err: unknown) {
+			toastState.error(getErrorMessage(err, 'Gagal menonaktifkan mata pelajaran.'));
+		} finally {
+			deleting = false;
+		}
+	}
+
+	onMount(() => {
+		void loadSubjects();
+	});
 </script>
 
 <svelte:head>
-  <title>Kelola Mapel - Aether CBT</title>
+	<title>Mata Pelajaran | Aether CBT</title>
 </svelte:head>
 
-<div class="p-8 flex flex-col gap-6 max-w-7xl mx-auto">
-  <!-- Section Title -->
-  <div class="border-b pb-6">
-    <h1 class="text-3xl font-extrabold text-slate-900 tracking-tight">Mata Pelajaran Ujian</h1>
-    <p class="text-slate-500 text-sm">Kelola daftar silabus mata pelajaran aktif di dalam sistem.</p>
-  </div>
+<div class="flex flex-col gap-6">
+	<div class="flex flex-wrap items-end justify-between gap-4">
+		<div>
+			<h1 class="t-section text-[var(--text-primary)]">Mata pelajaran</h1>
+			<p class="t-sm mt-1 text-[var(--text-muted)]">Daftar mata pelajaran yang diujikan pada sekolah ini.</p>
+		</div>
+		<LinkButton href="/admin/classes" variant="secondary" size="sm">
+			<span>Atur di Kelas dan kurikulum</span>
+			<Icon name="arrow-right" size={15} />
+		</LinkButton>
+	</div>
 
-  <div class="grid grid-cols-1 lg:grid-cols-3 gap-8 items-start">
-    <!-- List of mapels (2/3) -->
-    <div class="lg:col-span-2 flex flex-col gap-4">
-      <h3 class="text-lg font-bold uppercase tracking-wider text-slate-500">Daftar Mata Pelajaran</h3>
+	<form
+		onsubmit={handleCreate}
+		class="grid grid-cols-1 gap-4 rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-5 shadow-[var(--shadow-card)] sm:grid-cols-12 sm:items-end"
+	>
+		<div class="sm:col-span-3">
+			<Input label="Kode" bind:value={kode} placeholder="Contoh: MTK" required />
+		</div>
+		<div class="sm:col-span-6">
+			<Input label="Nama mata pelajaran" bind:value={nama} placeholder="Contoh: Matematika Wajib" required />
+		</div>
+		<div class="sm:col-span-3">
+			<Button type="submit" variant="primary" fullWidth loading={creating}>
+				<Icon name="plus" size={16} />
+				<span>Tambah mapel</span>
+			</Button>
+		</div>
+	</form>
 
-      {#if loading}
-        <div class="bg-white border rounded-2xl p-16 flex flex-col items-center justify-center gap-3">
-          <svg class="animate-spin h-6 w-6 text-indigo-600" fill="none" viewBox="0 0 24 24">
-            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
-          </svg>
-          <span class="text-xs font-semibold text-slate-500">Memuat data mapel...</span>
-        </div>
-      {:else}
-        <Table>
-          <thead>
-            <tr>
-              <th class="w-20">ID</th>
-              <th class="w-32">Kode Mapel</th>
-              <th>Nama Mata Pelajaran</th>
-              <th>Dibuat Pada</th>
-              <th class="text-center w-28">Aksi</th>
-            </tr>
-          </thead>
-          <tbody>
-            {#each items as m}
-              <tr>
-                <td class="font-mono text-slate-400 font-bold">{m.id}</td>
-                 <td>
-                  <Badge theme="light" variant="neutral" class="font-mono">{m.kode_mapel}</Badge>
-                </td>
-                <td class="font-semibold text-slate-800">{m.nama_mapel}</td>
-                <td class="text-xs text-slate-400 font-mono">
-                  {new Date(m.created_at).toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })}
-                </td>
-                <td class="text-center">
-                  <Button 
-                    variant="danger" 
-                    size="sm" 
-                    theme="light"
-                    on:click={() => promptDeleteMapel(m.id, m.nama_mapel)}
-                  >
-                    Hapus
-                  </Button>
-                </td>
-              </tr>
-            {:else}
-              <tr>
-                <td colspan="5" class="text-center py-12 text-slate-400 font-medium">
-                  Belum ada mata pelajaran terdaftar. Gunakan panel kanan untuk menambah.
-                </td>
-              </tr>
-            {/each}
-          </tbody>
-        </Table>
-      {/if}
-    </div>
-
-    <!-- Create card (1/3) -->
-    <div class="lg:col-span-1">
-      <Card padding="md" class="border-slate-200/50 bg-white shadow-xs">
-        <h3 class="text-base font-bold text-slate-800 mb-4 pb-2 border-b">Tambah Mapel Baru</h3>
-        
-        <div class="space-y-4">
-          <Input 
-            id="kode_mapel"
-            label="Kode Mapel" 
-            placeholder="Contoh: MTK" 
-            bind:value={newCode}
-            disabled={createLoading}
-            theme="light"
-          />
-
-          <Input 
-            id="nama_mapel"
-            label="Nama Mata Pelajaran" 
-            placeholder="Contoh: Matematika" 
-            bind:value={newName}
-            disabled={createLoading}
-            theme="light"
-          />
-
-          <Button 
-            variant="primary" 
-            size="sm" 
-            theme="light"
-            class="w-full" 
-            on:click={createMapel}
-            loading={createLoading}
-          >
-            Simpan Mapel
-          </Button>
-        </div>
-      </Card>
-    </div>
-  </div>
-
-  <ConfirmModal
-    show={showDeleteModal}
-    title="Hapus Mata Pelajaran"
-    message={`Apakah Anda yakin ingin menghapus mata pelajaran "${mapelToDelete?.name || ''}"? Tindakan ini tidak dapat dibatalkan.`}
-    confirmLabel="Hapus Mapel"
-    cancelLabel="Batal"
-    variant="danger"
-    loading={deleteLoading}
-    on:confirm={confirmDeleteMapel}
-    on:cancel={() => (showDeleteModal = false)}
-  />
+	<section class="overflow-hidden rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)] shadow-[var(--shadow-card)]">
+		{#if loading}
+			<Spinner label="Memuat mata pelajaran..." />
+		{:else if subjects.length === 0}
+			<EmptyState icon="book" title="Belum ada mata pelajaran" description="Tambahkan mata pelajaran pertama di atas." />
+		{:else}
+			<div class="overflow-x-auto">
+				<table class="w-full border-collapse text-left">
+					<thead>
+						<tr class="border-b border-[var(--border-default)] bg-[var(--bg-subtle)]/50 text-[var(--text-muted)]">
+							<th class="t-sm px-5 py-2.5 font-medium">Kode</th>
+							<th class="t-sm px-4 py-2.5 font-medium">Nama mata pelajaran</th>
+							<th class="t-sm px-4 py-2.5 font-medium">Pemetaan kelas</th>
+							<th class="t-sm px-5 py-2.5 text-right font-medium">Tindakan</th>
+						</tr>
+					</thead>
+					<tbody class="divide-y divide-[var(--border-default)]">
+						{#each subjects as m (m.id)}
+							<tr class="ui-transition hover:bg-[var(--bg-subtle)]/45">
+								<td class="t-dense px-5 py-2.5 font-semibold text-[var(--accent)]">{m.kode_mapel}</td>
+								<td class="t-dense px-4 py-2.5 text-[var(--text-primary)]">{m.nama_mapel}</td>
+								<td class="t-dense px-4 py-2.5">
+									{#if (m.unlinked_class_count ?? 0) > 0}
+										<a href="/admin/classes" class="text-[var(--accent)] hover:underline">
+											Belum masuk di {m.unlinked_class_count} kelas
+										</a>
+									{:else}
+										<span class="text-[var(--text-muted)]">Sudah masuk ke semua kelas</span>
+									{/if}
+								</td>
+								<td class="px-5 py-2.5 text-right">
+									<div class="inline-flex items-center gap-1.5">
+										<Button variant="ghost" size="sm" onclick={() => openEdit(m)}>Ubah</Button>
+										<Button variant="ghost" size="sm" onclick={() => (toDelete = m)}>
+											<span class="text-[var(--status-danger)]">Nonaktifkan</span>
+										</Button>
+									</div>
+								</td>
+							</tr>
+						{/each}
+					</tbody>
+				</table>
+			</div>
+		{/if}
+	</section>
 </div>
+
+<Modal open={editing !== null} onclose={() => (editing = null)} title="Ubah mata pelajaran" size="sm">
+	<form id="edit-mapel-form" onsubmit={handleEdit} class="flex flex-col gap-4">
+		<Input label="Kode" bind:value={editKode} required />
+		<Input label="Nama mata pelajaran" bind:value={editNama} required />
+	</form>
+	{#snippet footer()}
+		<Button variant="secondary" onclick={() => (editing = null)}>Batal</Button>
+		<Button type="submit" form="edit-mapel-form" variant="primary" loading={savingEdit}>Simpan perubahan</Button>
+	{/snippet}
+</Modal>
+
+<ConfirmDialog
+	open={toDelete !== null}
+	title="Nonaktifkan mata pelajaran?"
+	message={`Mata pelajaran ${toDelete?.nama_mapel ?? ''} akan dinonaktifkan dari daftar aktif.`}
+	confirmLabel="Nonaktifkan"
+	loading={deleting}
+	onconfirm={confirmDelete}
+	oncancel={() => (toDelete = null)}
+/>

@@ -77,10 +77,13 @@ func UploadSoalPackage(c *fiber.Ctx) error {
 		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to store package")
 	}
 
-	ext := filepath.Ext(file.Filename)
-	nama := file.Filename
-	if strings.EqualFold(ext, ".zip") {
-		nama = file.Filename[:len(file.Filename)-len(ext)]
+	nama := strings.TrimSpace(c.FormValue("nama"))
+	if nama == "" {
+		ext := filepath.Ext(file.Filename)
+		nama = file.Filename
+		if strings.EqualFold(ext, ".zip") {
+			nama = file.Filename[:len(file.Filename)-len(ext)]
+		}
 	}
 	if nama == "" {
 		nama = res.PackageUUID

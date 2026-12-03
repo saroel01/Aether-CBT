@@ -1,0 +1,177 @@
+package ops
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+
+	"github.com/saroel01/aether-cbt/internal/db"
+)
+
+// ActiveSessionToken represents a live or scheduled exam session ready for proctors to share.
+type ActiveSessionToken struct {
+	SessionID   int    `json:"sessionId"`
+	SessionName string `json:"sessionName"`
+	ExamName    string `json:"examName"`
+	SubjectName string `json:"subjectName"`
+	Token       string `json:"token"`
+	Status      string `json:"status"`
+	StartTime   string `json:"startTime"`
+	EndTime     string `json:"endTime"`
+	HasPackage  bool   `json:"hasPackage"`
+	ClassCount  int    `json:"classCount"`
+}
+
+// ExamReadiness summarizes real database counts and active session tokens so the
+// desktop control panel can guide the proctor accurately through exam preparation.
+type ExamReadiness struct {
+	DatabaseExists         bool                 `json:"databaseExists"`
+	AdminCount             int                  `json:"adminCount"`
+	StudentCount           int                  `json:"studentCount"`
+	ClassCount             int                  `json:"classCount"`
+	RoomCount              int                  `json:"roomCount"`
+	SubjectCount           int                  `json:"subjectCount"`
+	SoalPackageCount       int                  `json:"soalPackageCount"`
+	ExamCount              int                  `json:"examCount"`
+	ScheduledCount         int                  `json:"scheduledCount"`
+	ActiveCount            int                  `json:"activeCount"`
+	SessionsMissingPackage int                  `json:"sessionsMissingPackage"`
+	SessionsMissingClasses int                  `json:"sessionsMissingClasses"`
+	ReadyActiveCount       int                  `json:"readyActiveCount"`
+	BlockingReasons        []string             `json:"blockingReasons"`
+	Sessions               []ActiveSessionToken `json:"sessions"`
+}
+
+// CheckExamReadiness inspects dbPath and returns real operational counts from SQLite.
+func CheckExamReadiness(dbPath string) (*ExamReadiness, error) {
+	res := &ExamReadiness{
+		BlockingReasons: []string{},
+		Sessions:        []ActiveSessionToken{},
+	}
+	if strings.TrimSpace(dbPath) == "" {
+		return res, errors.New("database path is required")
+	}
+	if _, err := os.Stat(dbPath); os.IsNotExist(err) {
+		return res, nil
+	} else if err != nil {
+		return res, fmt.Errorf("stat database %q: %w", dbPath, err)
+	}
+	res.DatabaseExists = true
+
+	conn, err := sql.Open("sqlite", db.DSN(dbPath))
+	if err != nil {
+		return res, fmt.Errorf("open database: %w", err)
+	}
+	defer conn.Close()
+
+	res.AdminCount = safeCountQuery(conn, `SELECT COUNT(*) FROM users WHERE role IN ('admin', 'superadmin') AND is_active = 1 AND deleted_at IS NULL`)
+	res.StudentCount = safeCountQuery(conn, `SELECT COUNT(*) FROM peserta WHERE deleted_at IS NULL`)
+	res.ClassCount = safeCountQuery(conn, `SELECT COUNT(*) FROM kelas WHERE deleted_at IS NULL`)
+	res.RoomCount = safeCountQuery(conn, `SELECT COUNT(*) FROM ruang WHERE deleted_at IS NULL`)
+	res.SubjectCount = safeCountQuery(conn, `SELECT COUNT(*) FROM mapel WHERE deleted_at IS NULL`)
+	res.SoalPackageCount = safeCountQuery(conn, `SELECT COUNT(*) FROM soal_package WHERE deleted_at IS NULL`)
+	res.ExamCount = safeCountQuery(conn, `SELECT COUNT(*) FROM exam WHERE deleted_at IS NULL`)
+	res.ScheduledCount = safeCountQuery(conn, `SELECT COUNT(*) FROM exam_session WHERE status = 'terjadwal' AND deleted_at IS NULL`)
+	res.ActiveCount = safeCountQuery(conn, `SELECT COUNT(*) FROM exam_session WHERE status = 'aktif' AND deleted_at IS NULL`)
+
+	rows, err := conn.Query(`
+		SELECT
+			es.id,
+			COALESCE(es.nama, 'Gelombang Ujian'),
+			COALESCE(e.nama, ''),
+			COALESCE(m.nama_mapel, ''),
+			COALESCE(es.token, ''),
+			COALESCE(es.status, ''),
+			COALESCE(CAST(es.waktu_mulai AS TEXT), ''),
+			COALESCE(CAST(es.waktu_selesai AS TEXT), ''),
+			CASE WHEN e.soal_package_id IS NOT NULL THEN 1 ELSE 0 END AS has_package,
+			(SELECT COUNT(*) FROM exam_session_kelas esk WHERE esk.session_id = es.id) AS class_count
+		FROM exam_session es
+		LEFT JOIN exam e ON e.id = es.exam_id
+		LEFT JOIN mapel m ON m.id = e.mapel_id
+		WHERE es.deleted_at IS NULL
+		  AND es.status IN ('aktif', 'terjadwal')
+		ORDER BY
+			CASE WHEN es.status = 'aktif' THEN 0 ELSE 1 END,
+			es.waktu_mulai ASC
+		LIMIT 20
+	`)
+	if err != nil {
+		// Unmigrated or partial schema: return counts collected so far cleanly.
+		if strings.Contains(strings.ToLower(err.Error()), "no such table") {
+			return res, nil
+		}
+		return res, fmt.Errorf("query exam sessions: %w", err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var tok ActiveSessionToken
+		var hasPkgInt int
+		if scanErr := rows.Scan(
+			&tok.SessionID,
+			&tok.SessionName,
+			&tok.ExamName,
+			&tok.SubjectName,
+			&tok.Token,
+			&tok.Status,
+			&tok.StartTime,
+			&tok.EndTime,
+			&hasPkgInt,
+			&tok.ClassCount,
+		); scanErr != nil {
+			return res, fmt.Errorf("scan exam session token: %w", scanErr)
+		}
+		tok.HasPackage = hasPkgInt != 0
+		label := strings.TrimSpace(tok.ExamName)
+		if label == "" {
+			label = strings.TrimSpace(tok.SubjectName)
+		}
+		if label == "" {
+			label = strings.TrimSpace(tok.SessionName)
+		}
+		if !tok.HasPackage {
+			res.SessionsMissingPackage++
+			res.BlockingReasons = append(res.BlockingReasons, fmt.Sprintf("Gelombang %s belum menempel paket soal", label))
+		}
+		if tok.ClassCount == 0 {
+			res.SessionsMissingClasses++
+			res.BlockingReasons = append(res.BlockingReasons, fmt.Sprintf("Gelombang %s belum memasukkan kelas", label))
+		}
+		if tok.Status == "aktif" && tok.HasPackage && tok.ClassCount > 0 {
+			res.ReadyActiveCount++
+		}
+		res.Sessions = append(res.Sessions, tok)
+	}
+	if err := rows.Err(); err != nil {
+		return res, fmt.Errorf("iterate exam sessions: %w", err)
+	}
+
+	if res.ClassCount == 0 || res.RoomCount == 0 {
+		res.BlockingReasons = append(res.BlockingReasons, "Kelas dan ruang ujian belum lengkap di Portal Admin")
+	}
+	if res.StudentCount == 0 {
+		res.BlockingReasons = append(res.BlockingReasons, "Daftar peserta belum dimasukkan di Portal Admin")
+	}
+	if res.SoalPackageCount == 0 {
+		res.BlockingReasons = append(res.BlockingReasons, "Paket soal belum diunggah di Portal Admin")
+	}
+	if res.ExamCount == 0 {
+		res.BlockingReasons = append(res.BlockingReasons, "Definisi ujian belum dibuat di Portal Admin")
+	}
+	if res.ActiveCount == 0 && res.ScheduledCount == 0 {
+		res.BlockingReasons = append(res.BlockingReasons, "Belum ada gelombang ujian yang dijadwalkan atau diaktifkan")
+	}
+
+	return res, nil
+}
+
+func safeCountQuery(conn *sql.DB, query string) int {
+	var n int
+	if err := conn.QueryRow(query).Scan(&n); err != nil {
+		return 0
+	}
+	return n
+}

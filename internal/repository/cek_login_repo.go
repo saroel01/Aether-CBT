@@ -21,17 +21,18 @@ func NewCekLoginRepository(db *sql.DB) *CekLoginRepository {
 	return &CekLoginRepository{db: db}
 }
 
-const cekLoginColumns = `id, tenant_id, peserta_id, ruang_id, mapel_id, session_id, attempt_token, content_token, locked, tab_switch_count, answered_count, total_questions, login_time, last_activity`
+const cekLoginColumns = `id, tenant_id, peserta_id, ruang_id, mapel_id, session_id, attempt_token, content_token, locked, COALESCE(force_submit, 0), tab_switch_count, answered_count, total_questions, login_time, last_activity`
 
 func scanCekLogin(s scanner) (*models.CekLogin, error) {
 	c := &models.CekLogin{}
 	var ruangID, mapelID, sessionID sql.NullInt64
 	var attemptToken, contentToken sql.NullString
 	var locked int // stored as INTEGER; converted to bool below
+	var forceSubmit int
 	var lastActivity sql.NullTime
 	if err := s.Scan(
 		&c.ID, &c.TenantID, &c.PesertaID, &ruangID, &mapelID, &sessionID,
-		&attemptToken, &contentToken, &locked, &c.TabSwitchCount, &c.AnsweredCount, &c.TotalQuestions,
+		&attemptToken, &contentToken, &locked, &forceSubmit, &c.TabSwitchCount, &c.AnsweredCount, &c.TotalQuestions,
 		&c.LoginTime, &lastActivity,
 	); err != nil {
 		return nil, err
@@ -42,6 +43,7 @@ func scanCekLogin(s scanner) (*models.CekLogin, error) {
 	c.AttemptToken = nullString(attemptToken)
 	c.ContentToken = nullString(contentToken)
 	c.Locked = locked != 0
+	c.ForceSubmit = forceSubmit != 0
 	c.LastActivity = nullTime(lastActivity)
 	return c, nil
 }
@@ -112,6 +114,30 @@ func (r *CekLoginRepository) Unlock(tenantID, pesertaID, sessionID int) error {
 		`UPDATE cek_login SET locked = 0, tab_switch_count = 0 WHERE tenant_id = ? AND peserta_id = ? AND session_id = ?`,
 		tenantID, pesertaID, sessionID,
 	)
+	if err != nil {
+		return err
+	}
+	return requireAffected(res)
+}
+
+// SetForceSubmit flags an active session so the student's exam screen triggers iSpring submit
+// on its next remaining-time sync.
+func (r *CekLoginRepository) SetForceSubmit(tenantID, pesertaID, sessionID int) error {
+	var (
+		res sql.Result
+		err error
+	)
+	if sessionID > 0 {
+		res, err = r.db.Exec(
+			`UPDATE cek_login SET force_submit = 1, last_activity = CURRENT_TIMESTAMP WHERE tenant_id = ? AND peserta_id = ? AND session_id = ?`,
+			tenantID, pesertaID, sessionID,
+		)
+	} else {
+		res, err = r.db.Exec(
+			`UPDATE cek_login SET force_submit = 1, last_activity = CURRENT_TIMESTAMP WHERE tenant_id = ? AND peserta_id = ?`,
+			tenantID, pesertaID,
+		)
+	}
 	if err != nil {
 		return err
 	}

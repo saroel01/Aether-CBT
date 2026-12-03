@@ -16,11 +16,13 @@ package handlers
 import (
 	"bytes"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/gofiber/fiber/v2"
@@ -450,9 +452,14 @@ func TestImportStudentsCSVPreservesValidReferencesAndResponses(t *testing.T) {
 		if status != fiber.StatusOK {
 			t.Fatalf("status = %d, want 200 (body: %s)", status, body)
 		}
-		const wantBody = `{"success":true,"message":"Import succeeded","data":{"imported":2}}`
-		if string(body) != wantBody {
-			t.Errorf("body = %s, want %s (clause 3.2)", body, wantBody)
+		var parsed struct {
+			Success bool `json:"success"`
+			Data    struct {
+				Imported int `json:"imported"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(body, &parsed); err != nil || !parsed.Success || parsed.Data.Imported != 2 {
+			t.Errorf("unexpected response body = %s", body)
 		}
 		for _, noID := range []string{"CSV-P1", "CSV-P2"} {
 			kelasID, ruangID := readPesertaFK(t, database, noID)
@@ -462,36 +469,53 @@ func TestImportStudentsCSVPreservesValidReferencesAndResponses(t *testing.T) {
 		}
 	})
 
-	t.Run("existing validation failures keep their message", func(t *testing.T) {
+	t.Run("supports class and room names plus semicolon delimiter", func(t *testing.T) {
+		app, database := newStudentApp(t)
+		status, body := postCSVData(
+			t,
+			app,
+			"/admin/students/import-csv",
+			"no_id;nama_peserta;kelas;ruang;jenis_kelamin;password\nCSV-NAME1;Siti Rahma;XII IPA 1;Ruang A;Perempuan;rahasia1\n",
+		)
+		if status != fiber.StatusOK {
+			t.Fatalf("name-based CSV status = %d, want 200 (body: %s)", status, body)
+		}
+		kelasID, ruangID := readPesertaFK(t, database, "CSV-NAME1")
+		if kelasID != (sql.NullInt64{Int64: 1, Valid: true}) || ruangID != (sql.NullInt64{Int64: 1, Valid: true}) {
+			t.Errorf("name-based import references = %v / %v, want 1 / 1", kelasID, ruangID)
+		}
+	})
+
+	t.Run("validation failures return 400 and structured row errors", func(t *testing.T) {
 		for _, tc := range []struct {
-			name     string
-			rows     string
-			wantBody string
+			name    string
+			rows    string
+			wantSub string
 		}{
 			{
-				name:     "non numeric kelas_id",
-				rows:     "CSV-bad,Siswa,abc,1,L,rahasia1\n",
-				wantBody: `{"success":false,"error":"Row 2: missing/invalid no_id, nama, kelas_id, or ruang_id"}`,
+				name:    "unknown class name",
+				rows:    "CSV-bad,Siswa,abc,1,L,rahasia1\n",
+				wantSub: `tidak ditemukan`,
 			},
 			{
-				name:     "negative kelas_id",
-				rows:     "CSV-neg,Siswa,-3,1,L,rahasia1\n",
-				wantBody: `{"success":false,"error":"Row 2: missing/invalid no_id, nama, kelas_id, or ruang_id"}`,
+				name:    "negative kelas_id",
+				rows:    "CSV-neg,Siswa,-3,1,L,rahasia1\n",
+				wantSub: `tidak valid`,
 			},
 			{
-				name:     "blank nama",
-				rows:     "CSV-noname,,1,1,L,rahasia1\n",
-				wantBody: `{"success":false,"error":"Row 2: missing/invalid no_id, nama, kelas_id, or ruang_id"}`,
+				name:    "blank nama",
+				rows:    "CSV-noname,,1,1,L,rahasia1\n",
+				wantSub: `wajib diisi`,
 			},
 			{
-				name:     "unknown kelas_id",
-				rows:     "CSV-unknown,Siswa,999,1,L,rahasia1\n",
-				wantBody: `{"success":false,"error":"Row 2: kelas_id 999 not found in tenant"}`,
+				name:    "unknown kelas_id",
+				rows:    "CSV-unknown,Siswa,999,1,L,rahasia1\n",
+				wantSub: `tidak ditemukan`,
 			},
 			{
-				name:     "unknown ruang_id",
-				rows:     "CSV-unknownruang,Siswa,1,999,L,rahasia1\n",
-				wantBody: `{"success":false,"error":"Row 2: ruang_id 999 not found in tenant"}`,
+				name:    "unknown ruang_id",
+				rows:    "CSV-unknownruang,Siswa,1,999,L,rahasia1\n",
+				wantSub: `tidak ditemukan`,
 			},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
@@ -500,8 +524,8 @@ func TestImportStudentsCSVPreservesValidReferencesAndResponses(t *testing.T) {
 				if status != fiber.StatusBadRequest {
 					t.Errorf("status = %d, want 400", status)
 				}
-				if string(body) != tc.wantBody {
-					t.Errorf("body = %s, want %s", body, tc.wantBody)
+				if !strings.Contains(string(body), tc.wantSub) {
+					t.Errorf("body = %s, want substring %q", body, tc.wantSub)
 				}
 			})
 		}

@@ -299,6 +299,362 @@ func (r *ExamSessionRepository) AttachRooms(tenantID, sessionID int, ruangIDs []
 	return nil
 }
 
+// RoomSessionSummary describes an active/scheduled session that applies to a room.
+type RoomSessionSummary struct {
+	ID           int       `json:"id"`
+	ExamID       int       `json:"exam_id"`
+	Nama         string    `json:"nama"`
+	ExamNama     string    `json:"exam_nama"`
+	WaktuMulai   time.Time `json:"waktu_mulai"`
+	WaktuSelesai time.Time `json:"waktu_selesai"`
+	Token        string    `json:"token"`
+	Status       string    `json:"status"`
+	HasPackage   bool      `json:"has_package"`
+}
+
+// CreateWithLinks inserts a session and replaces its class/room links atomically inside
+// a single BEGIN IMMEDIATE transaction.
+func (r *ExamSessionRepository) CreateWithLinks(
+	tenantID int,
+	in SessionInput,
+	kelasIDs []int,
+	ruangIDs []int,
+) (*models.ExamSession, error) {
+	if err := r.validateExam(tenantID, in.ExamID); err != nil {
+		return nil, err
+	}
+	for _, kelasID := range kelasIDs {
+		ok, err := r.tenantHasRow("kelas", tenantID, kelasID)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			return nil, ErrInvalidReference
+		}
+	}
+	for _, ruangID := range ruangIDs {
+		ok, err := r.tenantHasRow("ruang", tenantID, ruangID)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			return nil, ErrInvalidReference
+		}
+	}
+	status := in.Status
+	if status == "" {
+		status = models.SessionStatusDraft
+	}
+
+	var tx *sql.Tx
+	var err error
+	for attempt := 0; ; attempt++ {
+		tx, err = r.db.BeginTx(context.Background(), &sql.TxOptions{Isolation: sql.LevelSerializable})
+		if err == nil {
+			break
+		}
+		if !isBusyErr(err) || attempt >= busyRetries {
+			return nil, err
+		}
+		time.Sleep(busyBackoff << uint(attempt))
+	}
+	defer tx.Rollback() //nolint:errcheck
+
+	var count int
+	if err := tx.QueryRow(`
+		SELECT COUNT(*) FROM exam_session
+		WHERE tenant_id = ? AND token = ? AND deleted_at IS NULL AND id <> 0
+		  AND waktu_mulai < ? AND waktu_selesai > ?
+	`, tenantID, in.Token, sqlDatetime(in.WaktuSelesai), sqlDatetime(in.WaktuMulai)).Scan(&count); err != nil {
+		return nil, err
+	}
+	if count > 0 {
+		return nil, ErrConflict
+	}
+
+	res, err := tx.Exec(`
+		INSERT INTO exam_session (tenant_id, exam_id, nama, waktu_mulai, waktu_selesai, token, status)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
+	`, tenantID, in.ExamID, in.Nama, sqlDatetime(in.WaktuMulai), sqlDatetime(in.WaktuSelesai), in.Token, status)
+	if err != nil {
+		return nil, err
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return nil, err
+	}
+	sessionID := int(id)
+	for _, kelasID := range kelasIDs {
+		if _, err := tx.Exec(
+			`INSERT OR IGNORE INTO exam_session_kelas (session_id, kelas_id) VALUES (?, ?)`,
+			sessionID, kelasID,
+		); err != nil {
+			return nil, err
+		}
+	}
+	for _, ruangID := range ruangIDs {
+		if _, err := tx.Exec(
+			`INSERT OR IGNORE INTO exam_session_ruang (session_id, ruang_id) VALUES (?, ?)`,
+			sessionID, ruangID,
+		); err != nil {
+			return nil, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return r.GetByID(tenantID, sessionID)
+}
+
+// GetLinkedClassIDs returns the class IDs linked to a session.
+func (r *ExamSessionRepository) GetLinkedClassIDs(tenantID, sessionID int) ([]int, error) {
+	owns, err := r.tenantOwnsSession(tenantID, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	if !owns {
+		return nil, ErrNotFound
+	}
+	rows, err := r.db.Query(
+		`SELECT kelas_id FROM exam_session_kelas WHERE session_id = ? ORDER BY kelas_id ASC`,
+		sessionID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	ids := []int{}
+	for rows.Next() {
+		var id int
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+// GetLinkedRoomIDs returns the room IDs linked to a session.
+func (r *ExamSessionRepository) GetLinkedRoomIDs(tenantID, sessionID int) ([]int, error) {
+	owns, err := r.tenantOwnsSession(tenantID, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	if !owns {
+		return nil, ErrNotFound
+	}
+	rows, err := r.db.Query(
+		`SELECT ruang_id FROM exam_session_ruang WHERE session_id = ? ORDER BY ruang_id ASC`,
+		sessionID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	ids := []int{}
+	for rows.Next() {
+		var id int
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+// CountLinkedClasses returns the number of classes linked to a session.
+func (r *ExamSessionRepository) CountLinkedClasses(tenantID, sessionID int) (int, error) {
+	owns, err := r.tenantOwnsSession(tenantID, sessionID)
+	if err != nil {
+		return 0, err
+	}
+	if !owns {
+		return 0, ErrNotFound
+	}
+	var count int
+	if err := r.db.QueryRow(
+		`SELECT COUNT(*) FROM exam_session_kelas WHERE session_id = ?`,
+		sessionID,
+	).Scan(&count); err != nil {
+		return 0, err
+	}
+	return count, nil
+}
+
+// ReplaceClasses atomically replaces the session's linked classes.
+func (r *ExamSessionRepository) ReplaceClasses(tenantID, sessionID int, kelasIDs []int) error {
+	ownsSession, err := r.tenantOwnsSession(tenantID, sessionID)
+	if err != nil {
+		return err
+	}
+	if !ownsSession {
+		return ErrNotFound
+	}
+	for _, kelasID := range kelasIDs {
+		ok, err := r.tenantHasRow("kelas", tenantID, kelasID)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return ErrInvalidReference
+		}
+	}
+	tx, err := r.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback() //nolint:errcheck
+
+	if _, err := tx.Exec(`DELETE FROM exam_session_kelas WHERE session_id = ?`, sessionID); err != nil {
+		return err
+	}
+	for _, kelasID := range kelasIDs {
+		if _, err := tx.Exec(
+			`INSERT OR IGNORE INTO exam_session_kelas (session_id, kelas_id) VALUES (?, ?)`,
+			sessionID, kelasID,
+		); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// ReplaceRooms atomically replaces the session's linked rooms.
+func (r *ExamSessionRepository) ReplaceRooms(tenantID, sessionID int, ruangIDs []int) error {
+	ownsSession, err := r.tenantOwnsSession(tenantID, sessionID)
+	if err != nil {
+		return err
+	}
+	if !ownsSession {
+		return ErrNotFound
+	}
+	for _, ruangID := range ruangIDs {
+		ok, err := r.tenantHasRow("ruang", tenantID, ruangID)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return ErrInvalidReference
+		}
+	}
+	tx, err := r.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback() //nolint:errcheck
+
+	if _, err := tx.Exec(`DELETE FROM exam_session_ruang WHERE session_id = ?`, sessionID); err != nil {
+		return err
+	}
+	for _, ruangID := range ruangIDs {
+		if _, err := tx.Exec(
+			`INSERT OR IGNORE INTO exam_session_ruang (session_id, ruang_id) VALUES (?, ?)`,
+			sessionID, ruangID,
+		); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// RotateToken updates a session's token after verifying no overlapping session uses the
+// new token.
+func (r *ExamSessionRepository) RotateToken(tenantID, sessionID int, newToken string) (*models.ExamSession, error) {
+	sess, err := r.GetByID(tenantID, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	overlaps, err := r.TokenOverlaps(tenantID, newToken, sess.WaktuMulai, sess.WaktuSelesai, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	if overlaps {
+		return nil, ErrConflict
+	}
+	if _, err := r.db.Exec(
+		`UPDATE exam_session SET token = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND tenant_id = ? AND deleted_at IS NULL`,
+		newToken, sessionID, tenantID,
+	); err != nil {
+		return nil, err
+	}
+	return r.GetByID(tenantID, sessionID)
+}
+
+// ListActiveForRoom returns active/scheduled sessions applicable to a room: either the room
+// is explicitly linked via exam_session_ruang, OR exam_session_ruang is empty and at least
+// one student in the room belongs to a class linked via exam_session_kelas.
+func (r *ExamSessionRepository) ListActiveForRoom(tenantID, ruangID int) ([]RoomSessionSummary, error) {
+	rows, err := r.db.Query(`
+		SELECT DISTINCT
+			es.id,
+			es.exam_id,
+			COALESCE(es.nama, ''),
+			COALESCE(e.nama, m.nama_mapel, ''),
+			es.waktu_mulai,
+			es.waktu_selesai,
+			es.token,
+			es.status,
+			CASE WHEN e.soal_package_id IS NOT NULL THEN 1 ELSE 0 END
+		FROM exam_session es
+		JOIN exam e ON e.id = es.exam_id AND e.deleted_at IS NULL
+		LEFT JOIN mapel m ON m.id = e.mapel_id AND m.deleted_at IS NULL
+		WHERE es.tenant_id = ?
+		  AND es.deleted_at IS NULL
+		  AND es.status IN ('aktif', 'terjadwal')
+		  AND e.soal_package_id IS NOT NULL
+		  AND EXISTS (SELECT 1 FROM exam_session_kelas esk WHERE esk.session_id = es.id)
+		  AND (
+			EXISTS (
+				SELECT 1 FROM exam_session_ruang esr
+				WHERE esr.session_id = es.id AND esr.ruang_id = ?
+			)
+			OR (
+				NOT EXISTS (SELECT 1 FROM exam_session_ruang esr WHERE esr.session_id = es.id)
+				AND EXISTS (
+					SELECT 1 FROM exam_session_kelas esk
+					JOIN peserta p ON p.kelas_id = esk.kelas_id
+					WHERE esk.session_id = es.id
+					  AND p.ruang_id = ?
+					  AND p.tenant_id = ?
+					  AND p.deleted_at IS NULL
+				)
+			)
+		  )
+		ORDER BY CASE WHEN es.status = 'aktif' THEN 0 ELSE 1 END, es.waktu_mulai ASC
+	`, tenantID, ruangID, ruangID, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := []RoomSessionSummary{}
+	for rows.Next() {
+		var item RoomSessionSummary
+		var hasPkg int
+		if err := rows.Scan(
+			&item.ID,
+			&item.ExamID,
+			&item.Nama,
+			&item.ExamNama,
+			&item.WaktuMulai,
+			&item.WaktuSelesai,
+			&item.Token,
+			&item.Status,
+			&hasPkg,
+		); err != nil {
+			return nil, err
+		}
+		item.HasPackage = hasPkg != 0
+		if strings.TrimSpace(item.Nama) == "" {
+			item.Nama = item.ExamNama
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
 // TokenOverlaps reports whether another non-deleted session in the tenant uses the same
 // token with an overlapping time window (Requirement 4.4). Pass excludeSessionID to skip
 // a session itself (use during updates); 0 excludes nothing.

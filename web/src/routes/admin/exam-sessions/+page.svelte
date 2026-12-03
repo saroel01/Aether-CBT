@@ -1,420 +1,635 @@
 <script lang="ts">
-  import { api } from '#lib/api.js';
-  import { onMount } from 'svelte';
-  import Button from '#lib/components/ui/Button.svelte';
-  import Card from '#lib/components/ui/Card.svelte';
-  import Input from '#lib/components/ui/Input.svelte';
-  import Modal from '#lib/components/ui/Modal.svelte';
-  import Table from '#lib/components/ui/Table.svelte';
-  import Badge from '#lib/components/ui/Badge.svelte';
-  import ConfirmModal from '#lib/components/ui/ConfirmModal.svelte';
-  import { toast } from '#lib/stores/toast.js';
+	import { onMount } from 'svelte';
+	import { apiRequest } from '#lib/api/client.js';
+	import { toastState } from '#lib/stores/toast.svelte.js';
+	import {
+		SESSION_STATUS_LABEL,
+		type ClassRoom,
+		type Exam,
+		type ExamRoom,
+		type ExamSession,
+		type SessionStatus
+	} from '#lib/types/api.js';
+	import { copyText, generateSessionToken, type ExamTokenMode } from '#lib/utils/clipboard.js';
+	import { getErrorMessage } from '#lib/utils/errors.js';
+	import { formatDateTime, localInputToRFC3339, toLocalDateTimeInput } from '#lib/utils/format.js';
+	import Button from '#lib/components/ui/Button.svelte';
+	import ConfirmDialog from '#lib/components/ui/ConfirmDialog.svelte';
+	import EmptyState from '#lib/components/ui/EmptyState.svelte';
+	import Icon from '#lib/components/ui/Icon.svelte';
+	import Input from '#lib/components/ui/Input.svelte';
+	import Modal from '#lib/components/ui/Modal.svelte';
+	import SegmentedControl, { type SegmentOption } from '#lib/components/ui/SegmentedControl.svelte';
+	import Select, { type SelectOption } from '#lib/components/ui/Select.svelte';
+	import Spinner from '#lib/components/ui/Spinner.svelte';
+	import StatusBadge, { type StatusTone } from '#lib/components/ui/StatusBadge.svelte';
+	import TokenField from '#lib/components/ui/TokenField.svelte';
 
-  // Requirement 4.1-4.8: session CRUD + token + classes/rooms + effective status.
-  let items: any[] = [];
-  let examList: any[] = [];
-  let classList: any[] = [];
-  let roomList: any[] = [];
+	let loading = $state(true);
+	let sessions = $state<ExamSession[]>([]);
+	let exams = $state<Exam[]>([]);
+	let classes = $state<ClassRoom[]>([]);
+	let rooms = $state<ExamRoom[]>([]);
 
-  let loading = true;
-  let modalOpen = false;
-  let editingId: number | null = null;
-  let saving = false;
-  let linkOpen = false;
-  let linkSession: any = null;
-  let selectedClasses: number[] = [];
-  let selectedRooms: number[] = [];
-  let linking = false;
+	let showModal = $state(false);
+	let editingId = $state<number | null>(null);
+	let formExamId = $state<number>(0);
+	let formNama = $state('');
+	let formStart = $state('');
+	let formEnd = $state('');
+	let formToken = $state('');
+	let formStatus = $state<SessionStatus>('terjadwal');
+	let formClassIds = $state<Set<number>>(new Set());
+	let formRoomIds = $state<Set<number>>(new Set());
+	let saving = $state(false);
 
-  // Delete confirmation state
-  let showDeleteModal = false;
-  let sessionToDelete: { id: number; name: string } | null = null;
-  let deleteLoading = false;
+	let pendingLongWindowSubmit = $state<SessionStatus | null>(null);
 
-  // Form state.
-  let fExamID = 0;
-  let fNama = '';
-  let fMulai = '';   // datetime-local string
-  let fSelesai = '';
-  let fToken = '';
-  let fStatus = 'draft';
+	let linkTarget = $state<ExamSession | null>(null);
+	let selectedClassIds = $state<Set<number>>(new Set());
+	let selectedRoomIds = $state<Set<number>>(new Set());
+	let linking = $state(false);
 
-  const STATUS_OPTIONS = [
-    { value: 'draft', label: 'Draft' },
-    { value: 'terjadwal', label: 'Terjadwal' },
-    { value: 'aktif', label: 'Aktif' },
-    { value: 'selesai', label: 'Selesai' },
-    { value: 'dibatalkan', label: 'Dibatalkan' }
-  ];
+	let toRotate = $state<ExamSession | null>(null);
+	let rotateMode = $state<ExamTokenMode>('mixed');
+	let rotateLen = $state<'6' | '7'>('6');
+	let rotating = $state(false);
 
-  function resetForm() {
-    editingId = null;
-    fExamID = 0;
-    fNama = '';
-    fMulai = '';
-    fSelesai = '';
-    fToken = '';
-    fStatus = 'draft';
-  }
+	const rotateModeOptions: ReadonlyArray<SegmentOption<ExamTokenMode>> = [
+		{ value: 'mixed', label: 'Campuran' },
+		{ value: 'letters', label: 'Huruf saja' },
+		{ value: 'digits', label: 'Angka saja' }
+	];
 
-  // Requirement 4.1: token auto-generate (unguessable).
-  function generateToken(): string {
-    const bytes = new Uint8Array(12);
-    crypto.getRandomValues(bytes);
-    return Array.from(bytes).map((b) => b.toString(16).padStart(2, '0')).join('');
-  }
+	const rotateLenOptions: ReadonlyArray<SegmentOption<'6' | '7'>> = [
+		{ value: '6', label: '6 karakter' },
+		{ value: '7', label: '7 karakter' }
+	];
 
-  // Convert a datetime-local string (e.g. 2026-06-15T08:00) into RFC3339 with local offset,
-  // which the backend parses via time.Parse(time.RFC3339).
-  function toRFC3339(local: string): string {
-    if (!local) return '';
-    const d = new Date(local);
-    if (isNaN(d.getTime())) return '';
-    return d.toISOString();
-  }
+	let toDelete = $state<ExamSession | null>(null);
+	let deleting = $state(false);
 
-  // The <input type="datetime-local"> value format is "YYYY-MM-DDTHH:MM" (no tz). Convert
-  // from an ISO/RFC3339 timestamp (from the server, scanned as UTC) into that local input.
-  function fromRFC3339ToLocal(iso: string): string {
-    if (!iso) return '';
-    const d = new Date(iso);
-    if (isNaN(d.getTime())) return '';
-    const pad = (n: number) => String(n).padStart(2, '0');
-    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-  }
+	const examMap = $derived(new Map(exams.map((e) => [e.id, e])));
 
-  // Effective-status heuristic for display: combines the administrative status with the
-  // server-provided window. The authoritative check is server-side (Requirement 4.5); this
-  // is only a UI hint.
-  function effectiveBadge(s: any): { label: string; tone: string } {
-    if (s.status === 'dibatalkan') return { label: 'Dibatalkan', tone: 'muted' };
-    if (s.status === 'selesai') return { label: 'Selesai', tone: 'muted' };
-    const now = Date.now();
-    const mulai = new Date(s.waktu_mulai).getTime();
-    const selesai = new Date(s.waktu_selesai).getTime();
-    if (now < mulai) return { label: 'Belum dibuka', tone: 'warn' };
-    if (now > selesai) return { label: 'Berakhir', tone: 'muted' };
-    if (s.status === 'aktif' || s.status === 'terjadwal') return { label: 'Dapat dimasuki', tone: 'ok' };
-    return { label: s.status, tone: 'muted' };
-  }
+	const selectedExam = $derived(examMap.get(formExamId) ?? null);
+	const selectedExamHasPackage = $derived(Boolean(selectedExam?.soal_package_id));
+	const canActivateForm = $derived(selectedExamHasPackage && formClassIds.size > 0);
 
-  onMount(async () => {
-    await loadAll();
-  });
+	const examOptions = $derived<ReadonlyArray<SelectOption<number>>>([
+		{ value: 0, label: 'Pilih definisi ujian' },
+		...exams.map((ex) => ({
+			value: ex.id,
+			label: ex.soal_package_id ? ex.nama : `${ex.nama} (belum ada paket soal)`
+		}))
+	]);
 
-  async function loadAll() {
-    loading = true;
-    try {
-      const [sessRes, examRes, classRes, roomRes] = await Promise.all([
-        api('/admin/exam-sessions').catch(() => ({ data: [] })),
-        api('/admin/exams').catch(() => ({ data: [] })),
-        api('/classes').catch(() => ({ data: [] })),
-        api('/rooms').catch(() => ({ data: [] }))
-      ]);
-      items = sessRes.data || [];
-      examList = examRes.data || [];
-      classList = classRes.data || [];
-      roomList = roomRes.data || [];
-    } catch {
-      toast.error('Gagal memuat data sesi.');
-    }
-    loading = false;
-  }
+	const editStatusOptions = $derived<ReadonlyArray<SelectOption<SessionStatus>>>([
+		{ value: 'draft', label: 'Draf' },
+		{ value: 'terjadwal', label: 'Terjadwal' },
+		...(canActivateForm ? [{ value: 'aktif' as const, label: 'Aktif' }] : []),
+		{ value: 'selesai', label: 'Selesai' },
+		{ value: 'dibatalkan', label: 'Dibatalkan' }
+	]);
 
-  function openCreate() {
-    resetForm();
-    fToken = generateToken();
-    // Default window: today 08:00 → today 10:00 (local).
-    const now = new Date();
-    const pad = (n: number) => String(n).padStart(2, '0');
-    const day = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
-    fMulai = `${day}T08:00`;
-    fSelesai = `${day}T10:00`;
-    modalOpen = true;
-  }
+	function statusLabel(status: string): string {
+		const key = status as SessionStatus;
+		return SESSION_STATUS_LABEL[key] ?? status;
+	}
 
-  function openEdit(s: any) {
-    editingId = s.id;
-    fExamID = s.exam_id;
-    fNama = s.nama ?? '';
-    fMulai = fromRFC3339ToLocal(s.waktu_mulai);
-    fSelesai = fromRFC3339ToLocal(s.waktu_selesai);
-    fToken = s.token;
-    fStatus = s.status;
-    modalOpen = true;
-  }
+	function statusTone(status: string): StatusTone {
+		if (status === 'aktif') return 'success';
+		if (status === 'terjadwal') return 'accent';
+		if (status === 'selesai') return 'neutral';
+		if (status === 'dibatalkan') return 'danger';
+		return 'warning';
+	}
 
-  async function saveSession() {
-    if (!fExamID) { toast.warning('Pilih ujian terlebih dahulu.'); return; }
-    if (!fToken) { toast.warning('Token sesi wajib diisi.'); return; }
-    const mulai = toRFC3339(fMulai);
-    const selesai = toRFC3339(fSelesai);
-    if (!mulai || !selesai) { toast.warning('Waktu mulai/selesai tidak valid.'); return; }
-    const payload = {
-      exam_id: Number(fExamID),
-      nama: fNama || null,
-      waktu_mulai: mulai,
-      waktu_selesai: selesai,
-      token: fToken,
-      status: fStatus
-    };
-    saving = true;
-    try {
-      if (editingId) {
-        await api(`/admin/exam-sessions/${editingId}`, { method: 'PUT', body: JSON.stringify(payload) });
-        toast.success('Sesi diperbarui.');
-      } else {
-        await api('/admin/exam-sessions', { method: 'POST', body: JSON.stringify(payload) });
-        toast.success('Sesi dibuat.');
-      }
-      modalOpen = false;
-      resetForm();
-      await loadAll();
-    } catch (e: any) {
-      // 400 invalid window / 409 token overlap / 400 package required (Requirement 4.2-4.4).
-      toast.error('Gagal menyimpan sesi: ' + e.message);
-    }
-    saving = false;
-  }
+	function displaySessionName(s: ExamSession): string {
+		const wave = (s.nama ?? '').trim();
+		const examName = (s.exam_nama ?? examMap.get(s.exam_id)?.nama ?? '').trim();
+		return wave || examName || `Gelombang #${s.id}`;
+	}
 
-  function promptDeleteSession(id: number, nama: string) {
-    sessionToDelete = { id, name: nama || '#' + id };
-    showDeleteModal = true;
-  }
+	function toggleSet(setRef: Set<number>, id: number): Set<number> {
+		const next = new Set(setRef);
+		if (next.has(id)) next.delete(id);
+		else next.add(id);
+		return next;
+	}
 
-  async function confirmDeleteSession() {
-    if (!sessionToDelete) return;
-    deleteLoading = true;
-    try {
-      await api(`/admin/exam-sessions/${sessionToDelete.id}`, { method: 'DELETE' });
-      toast.success(`Sesi "${sessionToDelete.name}" dihapus.`);
-      showDeleteModal = false;
-      sessionToDelete = null;
-      await loadAll();
-    } catch (e: any) {
-      toast.error('Gagal menghapus sesi: ' + e.message);
-    }
-    deleteLoading = false;
-  }
+	async function loadAll(): Promise<void> {
+		loading = true;
+		try {
+			const [sRes, eRes, cRes, rRes] = await Promise.all([
+				apiRequest<ExamSession[]>('/admin/exam-sessions'),
+				apiRequest<Exam[]>('/admin/exams'),
+				apiRequest<ClassRoom[]>('/classes'),
+				apiRequest<ExamRoom[]>('/rooms')
+			]);
+			sessions = Array.isArray(sRes.data) ? sRes.data : [];
+			exams = Array.isArray(eRes.data) ? eRes.data : [];
+			classes = Array.isArray(cRes.data) ? cRes.data : [];
+			rooms = Array.isArray(rRes.data) ? rRes.data : [];
+		} catch (err: unknown) {
+			toastState.error(getErrorMessage(err, 'Gagal memuat jadwal dan gelombang.'));
+		} finally {
+			loading = false;
+		}
+	}
 
-  async function openLinker(s: any) {
-    linkSession = s;
-    // Best-effort: start from empty selection; the backend attaches additively (INSERT OR
-    // IGNORE), so re-submitting existing links is a no-op.
-    selectedClasses = [];
-    selectedRooms = [];
-    linkOpen = true;
-  }
+	function openCreate(): void {
+		editingId = null;
+		const readyExam = exams.find((ex) => Boolean(ex.soal_package_id)) ?? exams[0];
+		formExamId = readyExam?.id ?? 0;
+		formNama = '';
+		const now = new Date();
+		const later = new Date(now.getTime() + 2 * 3600 * 1000);
+		formStart = toLocalDateTimeInput(now.toISOString());
+		formEnd = toLocalDateTimeInput(later.toISOString());
+		formToken = generateSessionToken();
+		formStatus = 'terjadwal';
+		formClassIds = new Set();
+		formRoomIds = new Set();
+		showModal = true;
+	}
 
-  async function linkParticipants() {
-    if (!linkSession) return;
-    linking = true;
-    try {
-      if (selectedClasses.length) {
-        await api(`/admin/exam-sessions/${linkSession.id}/classes`, { method: 'POST', body: JSON.stringify({ ids: selectedClasses }) });
-      }
-      if (selectedRooms.length) {
-        await api(`/admin/exam-sessions/${linkSession.id}/rooms`, { method: 'POST', body: JSON.stringify({ ids: selectedRooms }) });
-      }
-      toast.success('Peserta tertaut ke sesi.');
-      linkOpen = false;
-      await loadAll();
-    } catch (e: any) {
-      // 400 = cross-tenant id rejected (Requirement 4.7).
-      toast.error('Gagal menautkan peserta: ' + e.message);
-    }
-    linking = false;
-  }
+	function openEdit(s: ExamSession): void {
+		editingId = s.id;
+		formExamId = s.exam_id;
+		formNama = s.nama ?? '';
+		formStart = toLocalDateTimeInput(s.waktu_mulai);
+		formEnd = toLocalDateTimeInput(s.waktu_selesai);
+		formToken = s.token;
+		formStatus = s.status;
+		formClassIds = new Set(s.kelas_ids ?? []);
+		formRoomIds = new Set(s.ruang_ids ?? []);
+		showModal = true;
+	}
 
-  function examLabel(id: number): string {
-    const e = examList.find((x) => x.id === id);
-    if (!e) return '—';
-    return e.nama || `Ujian #${e.id}`;
-  }
+	function isWindowOverOneDay(): boolean {
+		const startMs = new Date(formStart).getTime();
+		const endMs = new Date(formEnd).getTime();
+		if (Number.isNaN(startMs) || Number.isNaN(endMs)) return false;
+		return endMs - startMs > 24 * 3600 * 1000;
+	}
+
+	function requestSave(targetStatus: SessionStatus): void {
+		if (formExamId <= 0 || !formStart || !formEnd || !formToken.trim()) {
+			toastState.error('Definisi ujian, waktu mulai/selesai, dan token ujian wajib diisi.');
+			return;
+		}
+		if (!editingId && formClassIds.size === 0) {
+			toastState.error('Pilih minimal satu kelas yang akan mengikuti gelombang ini.');
+			return;
+		}
+		if (targetStatus === 'aktif' && !canActivateForm) {
+			toastState.error('Gelombang hanya dapat diaktifkan jika ujian punya paket soal dan minimal satu kelas tertaut.');
+			return;
+		}
+		if (isWindowOverOneDay()) {
+			pendingLongWindowSubmit = targetStatus;
+			return;
+		}
+		void persistSession(targetStatus);
+	}
+
+	async function persistSession(targetStatus: SessionStatus): Promise<void> {
+		pendingLongWindowSubmit = null;
+		saving = true;
+		try {
+			const fallbackName = selectedExam?.nama?.trim() || 'Gelombang 1';
+			const payload = {
+				exam_id: Number(formExamId),
+				nama: formNama.trim() || fallbackName,
+				waktu_mulai: localInputToRFC3339(formStart),
+				waktu_selesai: localInputToRFC3339(formEnd),
+				token: formToken.trim().toUpperCase(),
+				status: targetStatus,
+				kelas_ids: Array.from(formClassIds),
+				ruang_ids: Array.from(formRoomIds)
+			};
+			if (editingId) {
+				await apiRequest(`/admin/exam-sessions/${editingId}`, { method: 'PUT', body: payload });
+				toastState.success('Gelombang ujian berhasil diperbarui.');
+			} else {
+				await apiRequest('/admin/exam-sessions', { method: 'POST', body: payload });
+				toastState.success(
+					targetStatus === 'aktif'
+						? 'Gelombang ujian dibuat dan langsung diaktifkan.'
+						: 'Gelombang ujian berhasil dijadwalkan.'
+				);
+			}
+			showModal = false;
+			await loadAll();
+		} catch (err: unknown) {
+			toastState.error(getErrorMessage(err, 'Gagal menyimpan gelombang ujian.'));
+		} finally {
+			saving = false;
+		}
+	}
+
+	async function activateSessionRow(s: ExamSession): Promise<void> {
+		try {
+			await apiRequest(`/admin/exam-sessions/${s.id}`, {
+				method: 'PUT',
+				body: {
+					exam_id: s.exam_id,
+					nama: displaySessionName(s),
+					waktu_mulai: s.waktu_mulai,
+					waktu_selesai: s.waktu_selesai,
+					token: s.token,
+					status: 'aktif'
+				}
+			});
+			toastState.success(`Gelombang ${displaySessionName(s)} kini aktif.`);
+			await loadAll();
+		} catch (err: unknown) {
+			toastState.error(getErrorMessage(err, 'Gagal mengaktifkan gelombang.'));
+		}
+	}
+
+	async function confirmRotateToken(): Promise<void> {
+		if (!toRotate) return;
+		rotating = true;
+		try {
+			const res = await apiRequest<ExamSession>(`/admin/exam-sessions/${toRotate.id}/rotate-token`, {
+				method: 'POST',
+				body: {
+					mode: rotateMode,
+					length: rotateLen === '7' ? 7 : 6
+				}
+			});
+			toastState.success(
+				`Token ujian diperbarui menjadi ${res.data.token}. Dasbor, Panel Proktor, dan Pengawas kini menampilkan token baru.`
+			);
+			toRotate = null;
+			await loadAll();
+		} catch (err: unknown) {
+			toastState.error(getErrorMessage(err, 'Gagal mengacak token ujian.'));
+		} finally {
+			rotating = false;
+		}
+	}
+
+	function openLinkModal(s: ExamSession): void {
+		linkTarget = s;
+		selectedClassIds = new Set(s.kelas_ids ?? []);
+		selectedRoomIds = new Set(s.ruang_ids ?? []);
+	}
+
+	async function handleSaveLinks(e: SubmitEvent): Promise<void> {
+		e.preventDefault();
+		if (!linkTarget) return;
+		if (linkTarget.status === 'aktif' && selectedClassIds.size === 0) {
+			toastState.error('Gelombang aktif wajib memiliki minimal satu kelas tertaut.');
+			return;
+		}
+		linking = true;
+		try {
+			await Promise.all([
+				apiRequest(`/admin/exam-sessions/${linkTarget.id}/classes`, {
+					method: 'PUT',
+					body: { ids: Array.from(selectedClassIds) }
+				}),
+				apiRequest(`/admin/exam-sessions/${linkTarget.id}/rooms`, {
+					method: 'PUT',
+					body: { ids: Array.from(selectedRoomIds) }
+				})
+			]);
+			toastState.success('Tautan kelas dan ruang peserta berhasil diperbarui.');
+			linkTarget = null;
+			await loadAll();
+		} catch (err: unknown) {
+			toastState.error(getErrorMessage(err, 'Gagal memperbarui tautan kelas atau ruang.'));
+		} finally {
+			linking = false;
+		}
+	}
+
+	async function confirmDelete(): Promise<void> {
+		if (!toDelete) return;
+		deleting = true;
+		try {
+			await apiRequest(`/admin/exam-sessions/${toDelete.id}`, { method: 'DELETE' });
+			toastState.success(`Gelombang ${displaySessionName(toDelete)} dinonaktifkan.`);
+			toDelete = null;
+			await loadAll();
+		} catch (err: unknown) {
+			toastState.error(getErrorMessage(err, 'Gagal menonaktifkan gelombang.'));
+		} finally {
+			deleting = false;
+		}
+	}
+
+	onMount(() => {
+		void loadAll();
+	});
 </script>
 
 <svelte:head>
-  <title>Sesi Ujian - Admin</title>
+	<title>Jadwal dan Gelombang | Aether CBT</title>
 </svelte:head>
 
-<div class="p-8 flex flex-col gap-6 max-w-7xl mx-auto">
-  <div class="border-b border-slate-200/60 pb-6 flex items-end justify-between gap-4">
-    <div>
-      <h1 class="text-3xl font-extrabold text-slate-900 tracking-tight font-display">Sesi Ujian</h1>
-      <p class="text-slate-500 text-sm">Gelombang terjadwal dengan jendela waktu, token unik, dan daftar kelas/ruang peserta.</p>
-    </div>
-    <Button variant="primary" theme="light" on:click={openCreate}>+ Buat Sesi</Button>
-  </div>
+<div class="flex flex-col gap-6">
+	<div class="flex flex-wrap items-end justify-between gap-4">
+		<div>
+			<h1 class="t-section text-[var(--text-primary)]">Jadwal dan gelombang</h1>
+			<p class="t-sm mt-1 text-[var(--text-muted)]">
+				Atur jendela waktu, token ujian, dan kelas peserta dalam satu langkah. Gelombang hanya dapat aktif bila paket soal menempel dan minimal satu kelas tertaut.
+			</p>
+		</div>
+		<Button variant="primary" size="sm" onclick={openCreate}>
+			<Icon name="plus" size={15} />
+			<span>Buat gelombang</span>
+		</Button>
+	</div>
 
-  {#if loading}
-    <div class="bg-white border rounded-2xl p-16 flex flex-col items-center justify-center gap-3">
-      <svg class="animate-spin h-6 w-6 text-indigo-600" fill="none" viewBox="0 0 24 24">
-        <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-        <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
-      </svg>
-      <span class="text-xs font-semibold text-slate-500">Memuat sesi...</span>
-    </div>
-  {:else}
-    <Table>
-      <thead>
-        <tr>
-          <th class="w-16">ID</th>
-          <th>Nama / Ujian</th>
-          <th>Token</th>
-          <th>Jendela Waktu</th>
-          <th class="w-32">Status Admin</th>
-          <th class="w-32">Status Efektif</th>
-          <th class="text-center w-40">Aksi</th>
-        </tr>
-      </thead>
-      <tbody>
-        {#each items as s}
-          {@const eff = effectiveBadge(s)}
-          <tr>
-            <td class="font-mono text-slate-400 font-bold">{s.id}</td>
-            <td>
-              <div class="font-semibold text-slate-800">{s.nama || '—'}</div>
-              <div class="text-xs text-slate-500">{examLabel(s.exam_id)}</div>
-            </td>
-            <td class="font-mono text-xs text-blue-600 font-bold select-all">{s.token}</td>
-            <td class="text-xs text-slate-500">
-              <div>{new Date(s.waktu_mulai).toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' })}</div>
-              <div>s/d {new Date(s.waktu_selesai).toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' })}</div>
-            </td>
-            <td><Badge>{s.status}</Badge></td>
-            <td>
-              <span class="text-xs font-bold px-2 py-1 rounded-full
-                {eff.tone === 'ok' ? 'bg-emerald-50 text-emerald-700' : ''}
-                {eff.tone === 'warn' ? 'bg-amber-50 text-amber-700' : ''}
-                {eff.tone === 'muted' ? 'bg-slate-100 text-slate-500' : ''}">
-                {eff.label}
-              </span>
-            </td>
-            <td class="text-center">
-              <div class="flex items-center justify-center gap-1.5">
-                <Button variant="secondary" size="sm" theme="light" on:click={() => openLinker(s)}>Peserta</Button>
-                <Button variant="ghost" size="sm" theme="light" on:click={() => openEdit(s)}>Sunting</Button>
-                <Button variant="danger" size="sm" theme="light" on:click={() => promptDeleteSession(s.id, s.nama)}>Hapus</Button>
-              </div>
-            </td>
-          </tr>
-        {:else}
-          <tr>
-            <td colspan="7" class="text-center py-12 text-slate-400 font-medium">
-              Belum ada sesi. Klik "+ Buat Sesi" untuk menjadwalkan.
-            </td>
-          </tr>
-        {/each}
-      </tbody>
-    </Table>
-  {/if}
+	<section class="overflow-hidden rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)] shadow-[var(--shadow-card)]">
+		{#if loading}
+			<Spinner label="Memuat jadwal gelombang..." />
+		{:else if sessions.length === 0}
+			<EmptyState icon="calendar" title="Belum ada gelombang ujian" description="Buat gelombang pertama untuk menjadwalkan ujian peserta." />
+		{:else}
+			<div class="overflow-x-auto">
+				<table class="w-full border-collapse text-left">
+					<thead>
+						<tr class="border-b border-[var(--border-default)] bg-[var(--bg-subtle)]/50 text-[var(--text-muted)]">
+							<th class="t-sm px-5 py-2.5 font-medium">Gelombang dan peserta</th>
+							<th class="t-sm px-4 py-2.5 font-medium">Jendela waktu</th>
+							<th class="t-sm px-4 py-2.5 font-medium">Token ujian</th>
+							<th class="t-sm px-4 py-2.5 font-medium">Status</th>
+							<th class="t-sm px-5 py-2.5 text-right font-medium">Tindakan</th>
+						</tr>
+					</thead>
+					<tbody class="divide-y divide-[var(--border-default)]">
+						{#each sessions as s (s.id)}
+							<tr class="ui-transition hover:bg-[var(--bg-subtle)]/45">
+								<td class="px-5 py-3">
+									<div class="t-dense font-medium text-[var(--text-primary)]">{displaySessionName(s)}</div>
+									<div class="t-dense text-[var(--text-muted)]">
+										{s.exam_nama || examMap.get(s.exam_id)?.nama || `Ujian #${s.exam_id}`}
+										{#if (s.kelas_names?.length ?? 0) > 0}
+											· Kelas: {s.kelas_names?.join(', ')}
+										{/if}
+										{#if (s.ruang_names?.length ?? 0) > 0}
+											· Ruang: {s.ruang_names?.join(', ')}
+										{/if}
+									</div>
+									{#if s.blocking_reason}
+										<p class="t-sm mt-1 text-[var(--status-warning)]">{s.blocking_reason}</p>
+									{/if}
+								</td>
+								<td class="t-dense tabular px-4 py-3 text-[var(--text-secondary)]">
+									<div>{formatDateTime(s.waktu_mulai)}</div>
+									<div class="text-[var(--text-muted)]">sampai {formatDateTime(s.waktu_selesai)}</div>
+								</td>
+								<td class="px-4 py-3">
+									<div class="flex items-center gap-2">
+										<button
+											type="button"
+											onclick={async () => {
+												if (await copyText(s.token)) toastState.success('Token ujian disalin.');
+											}}
+											class="t-dense tabular inline-flex items-center gap-1.5 font-semibold text-[var(--accent)] hover:underline"
+										>
+											<span>{s.token}</span>
+											<Icon name="copy" size={13} />
+										</button>
+										<Button variant="ghost" size="sm" onclick={() => (toRotate = s)}>Acak</Button>
+									</div>
+								</td>
+								<td class="px-4 py-3">
+									<StatusBadge tone={statusTone(s.status)}>
+										{statusLabel(s.status)}
+									</StatusBadge>
+								</td>
+								<td class="px-5 py-3 text-right">
+									<div class="inline-flex flex-wrap items-center justify-end gap-1">
+										{#if (s.status === 'terjadwal' || s.status === 'draft') && !s.blocking_reason}
+											<Button variant="primary" size="sm" onclick={() => void activateSessionRow(s)}>
+												Aktifkan
+											</Button>
+										{/if}
+										<Button variant="secondary" size="sm" onclick={() => openLinkModal(s)}>Peserta</Button>
+										<Button variant="ghost" size="sm" onclick={() => openEdit(s)}>Ubah</Button>
+										<Button variant="ghost" size="sm" onclick={() => (toDelete = s)}>
+											<span class="text-[var(--status-danger)]">Nonaktifkan</span>
+										</Button>
+									</div>
+								</td>
+							</tr>
+						{/each}
+					</tbody>
+				</table>
+			</div>
+		{/if}
+	</section>
 </div>
 
-<!-- Create / Edit session modal -->
-<Modal bind:show={modalOpen} title={editingId ? 'Sunting Sesi' : 'Buat Sesi'} size="lg" theme="light">
-  <div class="space-y-4">
-    <div class="flex flex-col gap-2">
-      <label for="sess_exam" class="text-xs font-semibold text-slate-500 uppercase tracking-wider">Ujian *</label>
-      <select id="sess_exam" bind:value={fExamID} disabled={saving}
-        class="w-full h-12 px-4 border border-slate-200 rounded-2xl outline-hidden hover:border-slate-300 focus:ring-4 focus:ring-indigo-600/10 focus:border-indigo-600 bg-white transition-all duration-300 text-slate-800 text-sm font-semibold">
-        <option value={0}>Pilih Ujian...</option>
-        {#each examList as e}
-          <option value={e.id}>{e.nama || 'Ujian #' + e.id} (mapel {e.mapel_id})</option>
-        {/each}
-      </select>
-    </div>
+<Modal bind:open={showModal} title={editingId ? 'Ubah gelombang ujian' : 'Buat gelombang ujian'} size="lg">
+	<form
+		id="session-form"
+		onsubmit={(e) => {
+			e.preventDefault();
+			requestSave(editingId ? formStatus : selectedExamHasPackage ? 'terjadwal' : 'draft');
+		}}
+		class="flex flex-col gap-4"
+	>
+		<Select label="Definisi ujian" options={examOptions} bind:value={formExamId} required />
 
-    <Input id="sess_nama" label="Nama Sesi (opsional)" placeholder="Contoh: Gelombang 1" bind:value={fNama} disabled={saving} theme="light" />
+		{#if formExamId > 0 && !selectedExamHasPackage}
+			<p class="t-sm rounded-lg border border-[var(--status-warning)]/35 bg-[var(--status-warning-soft)] px-3.5 py-2.5 text-[var(--status-warning)]">
+				Ujian ini belum menempel pada paket soal sehingga hanya dapat disimpan sebagai Draf.
+			</p>
+		{/if}
 
-    <div class="grid grid-cols-2 gap-4">
-      <div class="flex flex-col gap-2">
-        <label for="sess_mulai" class="text-xs font-semibold text-slate-500 uppercase tracking-wider">Waktu Mulai *</label>
-        <input id="sess_mulai" type="datetime-local" bind:value={fMulai} disabled={saving}
-          class="w-full h-12 px-4 border border-slate-200 rounded-2xl outline-hidden hover:border-slate-300 focus:ring-4 focus:ring-indigo-600/10 focus:border-indigo-600 bg-white transition-all duration-300 text-slate-800 text-sm font-semibold" />
-      </div>
-      <div class="flex flex-col gap-2">
-        <label for="sess_selesai" class="text-xs font-semibold text-slate-500 uppercase tracking-wider">Waktu Selesai *</label>
-        <input id="sess_selesai" type="datetime-local" bind:value={fSelesai} disabled={saving}
-          class="w-full h-12 px-4 border border-slate-200 rounded-2xl outline-hidden hover:border-slate-300 focus:ring-4 focus:ring-indigo-600/10 focus:border-indigo-600 bg-white transition-all duration-300 text-slate-800 text-sm font-semibold" />
-      </div>
-    </div>
+		<Input
+			label="Nama gelombang (opsional)"
+			bind:value={formNama}
+			placeholder={selectedExam ? `Kosongkan untuk memakai: ${selectedExam.nama}` : 'Contoh: Gelombang 1 Pagi'}
+		/>
 
-    <div class="grid grid-cols-2 gap-4">
-      <div class="flex flex-col gap-2">
-        <label for="sess_token" class="text-xs font-semibold text-slate-500 uppercase tracking-wider">Token Sesi *</label>
-        <div class="flex gap-2">
-          <input id="sess_token" bind:value={fToken} disabled={saving}
-            class="flex-1 h-12 px-4 border border-slate-200 rounded-2xl outline-hidden hover:border-slate-300 focus:ring-4 focus:ring-indigo-600/10 focus:border-indigo-600 bg-white transition-all duration-300 text-slate-800 text-sm font-mono font-bold" />
-          <Button variant="secondary" size="sm" theme="light" on:click={() => (fToken = generateToken())} disabled={saving}>Acak</Button>
-        </div>
-      </div>
-      <div class="flex flex-col gap-2">
-        <label for="sess_status" class="text-xs font-semibold text-slate-500 uppercase tracking-wider">Status</label>
-        <select id="sess_status" bind:value={fStatus} disabled={saving}
-          class="w-full h-12 px-4 border border-slate-200 rounded-2xl outline-hidden hover:border-slate-300 focus:ring-4 focus:ring-indigo-600/10 focus:border-indigo-600 bg-white transition-all duration-300 text-slate-800 text-sm font-semibold">
-          {#each STATUS_OPTIONS as o}
-            <option value={o.value}>{o.label}</option>
-          {/each}
-        </select>
-      </div>
-    </div>
-    <p class="text-[11px] text-slate-400 leading-relaxed">
-      Catatan: transisi ke <strong>terjadwal/aktif</strong> ditolak bila ujian belum menautkan paket soal (Requirement 4.3).
-    </p>
-  </div>
+		<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+			<Input label="Waktu mulai" type="datetime-local" bind:value={formStart} required />
+			<Input label="Waktu selesai" type="datetime-local" bind:value={formEnd} required />
+		</div>
 
-  <div slot="footer" class="flex items-center justify-end gap-3 w-full">
-    <Button variant="ghost" size="sm" theme="light" on:click={() => { modalOpen = false; resetForm(); }} disabled={saving}>Batal</Button>
-    <Button variant="primary" size="sm" theme="light" on:click={saveSession} loading={saving}>{editingId ? 'Simpan Perubahan' : 'Buat Sesi'}</Button>
-  </div>
+		<TokenField label="Token ujian" bind:value={formToken} required />
+
+		<div class="grid grid-cols-1 gap-5 border-t border-[var(--border-default)] pt-4 sm:grid-cols-2">
+			<div>
+				<p class="t-sm font-semibold text-[var(--text-primary)]">Kelas peserta (wajib minimal 1)</p>
+				<div class="mt-2 max-h-44 divide-y divide-[var(--border-default)] overflow-y-auto rounded-lg border border-[var(--border-default)] px-3">
+					{#each classes as c (c.id)}
+						<label class="flex cursor-pointer items-center justify-between py-2">
+							<span class="t-sm text-[var(--text-primary)]">{c.nama_kelas}</span>
+							<input
+								type="checkbox"
+								checked={formClassIds.has(c.id)}
+								onchange={() => (formClassIds = toggleSet(formClassIds, c.id))}
+								class="h-4 w-4 accent-[var(--accent)]"
+							/>
+						</label>
+					{/each}
+				</div>
+			</div>
+
+			<div>
+				<p class="t-sm font-semibold text-[var(--text-primary)]">Batasi ruang (opsional)</p>
+				<p class="t-sm text-[var(--text-muted)]">Kosongkan agar berlaku untuk semua ruang kelas terpilih.</p>
+				<div class="mt-2 max-h-40 divide-y divide-[var(--border-default)] overflow-y-auto rounded-lg border border-[var(--border-default)] px-3">
+					{#each rooms as r (r.id)}
+						<label class="flex cursor-pointer items-center justify-between py-2">
+							<span class="t-sm text-[var(--text-primary)]">{r.nama_ruang}</span>
+							<input
+								type="checkbox"
+								checked={formRoomIds.has(r.id)}
+								onchange={() => (formRoomIds = toggleSet(formRoomIds, r.id))}
+								class="h-4 w-4 accent-[var(--accent)]"
+							/>
+						</label>
+					{/each}
+				</div>
+			</div>
+		</div>
+
+		{#if editingId}
+			<Select label="Status gelombang" options={editStatusOptions} bind:value={formStatus} />
+		{/if}
+	</form>
+	{#snippet footer()}
+		<Button variant="secondary" onclick={() => (showModal = false)}>Batal</Button>
+		{#if editingId}
+			<Button type="submit" form="session-form" variant="primary" loading={saving}>Simpan perubahan</Button>
+		{:else}
+			<Button
+				variant="secondary"
+				loading={saving}
+				onclick={() => requestSave(selectedExamHasPackage ? 'terjadwal' : 'draft')}
+			>
+				{selectedExamHasPackage ? 'Simpan jadwal' : 'Simpan draf'}
+			</Button>
+			<Button
+				variant="primary"
+				loading={saving}
+				disabled={!canActivateForm}
+				onclick={() => requestSave('aktif')}
+			>
+				Simpan dan aktifkan
+			</Button>
+		{/if}
+	{/snippet}
 </Modal>
 
-<!-- Link participants modal -->
-<Modal bind:show={linkOpen} title={`Tautkan Peserta — ${linkSession?.nama || '#' + (linkSession?.id ?? '')}`} size="lg" theme="light">
-  <div class="space-y-5">
-    <div class="flex flex-col gap-2">
-      <span class="text-xs font-semibold text-slate-500 uppercase tracking-wider">Kelas Peserta</span>
-      <div class="grid grid-cols-2 gap-2 max-h-44 overflow-y-auto p-2 border border-slate-100 rounded-2xl bg-slate-50/40">
-        {#each classList as c}
-          <label class="flex items-center gap-2 text-sm text-slate-700 cursor-pointer p-1">
-            <input type="checkbox" value={c.id} bind:group={selectedClasses} class="h-4 w-4 rounded-sm border-slate-300 text-indigo-600 focus:ring-indigo-600/20" />
-            <span class="font-semibold">{c.nama_kelas}</span>
-            {#if c.tingkat}<span class="text-[10px] text-slate-400">{c.tingkat}</span>{/if}
-          </label>
-        {:else}
-          <span class="text-xs text-slate-400 col-span-2 p-2">Belum ada kelas.</span>
-        {/each}
-      </div>
-    </div>
-    <div class="flex flex-col gap-2">
-      <span class="text-xs font-semibold text-slate-500 uppercase tracking-wider">Ruang Peserta (opsional, batasi peserta)</span>
-      <div class="grid grid-cols-2 gap-2 max-h-44 overflow-y-auto p-2 border border-slate-100 rounded-2xl bg-slate-50/40">
-        {#each roomList as r}
-          <label class="flex items-center gap-2 text-sm text-slate-700 cursor-pointer p-1">
-            <input type="checkbox" value={r.id} bind:group={selectedRooms} class="h-4 w-4 rounded-sm border-slate-300 text-indigo-600 focus:ring-indigo-600/20" />
-            <span class="font-semibold">{r.nama_ruang}</span>
-          </label>
-        {:else}
-          <span class="text-xs text-slate-400 col-span-2 p-2">Belum ada ruang.</span>
-        {/each}
-      </div>
-      <p class="text-[11px] text-slate-400">Bila ruang dipilih, hanya peserta di ruang tersebut yang berhak (Requirement 5.2).</p>
-    </div>
-  </div>
-  <div slot="footer" class="flex items-center justify-end gap-3 w-full">
-    <Button variant="ghost" size="sm" theme="light" on:click={() => (linkOpen = false)} disabled={linking}>Tutup</Button>
-    <Button variant="primary" size="sm" theme="light" on:click={linkParticipants} loading={linking}>Tautkan Terpilih</Button>
-  </div>
+<Modal
+	open={linkTarget !== null}
+	title={`Tautkan peserta ke ${linkTarget ? displaySessionName(linkTarget) : ''}`}
+	size="md"
+	onclose={() => (linkTarget = null)}
+>
+	<form id="link-participants-form" onsubmit={handleSaveLinks} class="grid grid-cols-1 gap-6 sm:grid-cols-2">
+		<div>
+			<h3 class="t-body font-semibold text-[var(--text-primary)]">Pilih kelas (wajib)</h3>
+			<div class="mt-2 max-h-60 divide-y divide-[var(--border-default)] overflow-y-auto border-t border-[var(--border-default)]">
+				{#each classes as c (c.id)}
+					<label class="flex cursor-pointer items-center justify-between py-2.5">
+						<span class="t-sm text-[var(--text-primary)]">{c.nama_kelas}</span>
+						<input
+							type="checkbox"
+							checked={selectedClassIds.has(c.id)}
+							onchange={() => (selectedClassIds = toggleSet(selectedClassIds, c.id))}
+							class="h-4 w-4 accent-[var(--accent)]"
+						/>
+					</label>
+				{/each}
+			</div>
+		</div>
+		<div>
+			<h3 class="t-body font-semibold text-[var(--text-primary)]">Batasi ruang (opsional)</h3>
+			<div class="mt-2 max-h-60 divide-y divide-[var(--border-default)] overflow-y-auto border-t border-[var(--border-default)]">
+				{#each rooms as r (r.id)}
+					<label class="flex cursor-pointer items-center justify-between py-2.5">
+						<span class="t-sm text-[var(--text-primary)]">{r.nama_ruang}</span>
+						<input
+							type="checkbox"
+							checked={selectedRoomIds.has(r.id)}
+							onchange={() => (selectedRoomIds = toggleSet(selectedRoomIds, r.id))}
+							class="h-4 w-4 accent-[var(--accent)]"
+						/>
+					</label>
+				{/each}
+			</div>
+		</div>
+	</form>
+	{#snippet footer()}
+		<Button variant="secondary" onclick={() => (linkTarget = null)}>Batal</Button>
+		<Button type="submit" form="link-participants-form" variant="primary" loading={linking}>Simpan penautan</Button>
+	{/snippet}
 </Modal>
 
-<ConfirmModal
-  show={showDeleteModal}
-  title="Hapus Sesi Ujian"
-  message={`Hapus sesi ujian "${sessionToDelete?.name || ''}"? Tindakan ini tidak dapat dibatalkan.`}
-  confirmLabel="Hapus Sesi"
-  cancelLabel="Batal"
-  variant="danger"
-  loading={deleteLoading}
-  on:confirm={confirmDeleteSession}
-  on:cancel={() => (showDeleteModal = false)}
+<ConfirmDialog
+	open={pendingLongWindowSubmit !== null}
+	title="Rentang waktu lebih dari satu hari?"
+	message="Jendela waktu gelombang ini melebihi 24 jam. Pastikan tanggal mulai dan selesai sudah benar sebelum menyimpan."
+	confirmLabel="Ya, tetap simpan"
+	variant="warning"
+	loading={saving}
+	onconfirm={() => {
+		if (pendingLongWindowSubmit) void persistSession(pendingLongWindowSubmit);
+	}}
+	oncancel={() => (pendingLongWindowSubmit = null)}
+/>
+
+<Modal
+	open={toRotate !== null}
+	title="Acak token ujian"
+	size="sm"
+	onclose={() => (toRotate = null)}
+>
+	<div class="flex flex-col gap-4">
+		<p class="t-sm text-[var(--text-secondary)]">
+			Token ujian untuk <strong class="text-[var(--text-primary)]">{toRotate ? displaySessionName(toRotate) : ''}</strong> akan diganti. Dasbor Admin, Panel Proktor, dan meja Pengawas akan langsung menampilkan token baru.
+		</p>
+
+		<div class="flex flex-col gap-2">
+			<span class="t-sm font-medium text-[var(--text-secondary)]">Jenis karakter token</span>
+			<SegmentedControl
+				options={rotateModeOptions}
+				bind:value={rotateMode}
+				ariaLabel="Jenis karakter token"
+				compact
+			/>
+		</div>
+
+		<div class="flex flex-col gap-2">
+			<span class="t-sm font-medium text-[var(--text-secondary)]">Panjang token</span>
+			<SegmentedControl
+				options={rotateLenOptions}
+				bind:value={rotateLen}
+				ariaLabel="Panjang token"
+				compact
+			/>
+		</div>
+
+		<p class="t-dense text-[var(--text-muted)]">
+			Selalu mengecualikan huruf O, I dan angka 0, 1 agar mudah dibaca di ruang ujian.
+		</p>
+	</div>
+	{#snippet footer()}
+		<Button variant="secondary" onclick={() => (toRotate = null)}>Batal</Button>
+		<Button variant="primary" loading={rotating} onclick={() => void confirmRotateToken()}>
+			<Icon name="refresh" size={14} />
+			<span>Acak token sekarang</span>
+		</Button>
+	{/snippet}
+</Modal>
+
+<ConfirmDialog
+	open={toDelete !== null}
+	title="Nonaktifkan gelombang ujian?"
+	message={`Gelombang ${toDelete ? displaySessionName(toDelete) : ''} akan dinonaktifkan dari jadwal.`}
+	confirmLabel="Nonaktifkan"
+	loading={deleting}
+	onconfirm={confirmDelete}
+	oncancel={() => (toDelete = null)}
 />

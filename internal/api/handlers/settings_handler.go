@@ -58,9 +58,9 @@ func getSettingsForTenant(tenantID int) (SettingsResponse, error) {
 	if err != nil {
 		if err == sql.ErrNoRows {
 			// Seed settings automatically if missing. The default token is a crypto-random
-			// value per tenant (NOT a known constant) so it cannot be guessed (review H22,
-			// Task 18). GenerateSecureToken(16) yields 32 hex chars.
-			randomToken, genErr := utils.GenerateSecureToken(16)
+			// 6-character human-readable exam token without O/0/I/1 so teachers can write
+			// it clearly on a board or projector without confusion.
+			randomToken, genErr := utils.GenerateExamToken(6, "mixed")
 			if genErr != nil {
 				return SettingsResponse{}, fmt.Errorf("generate default exam token: %w", genErr)
 			}
@@ -91,8 +91,23 @@ func UpdateSettings(c *fiber.Ctx) error {
 		return utils.ErrorResponse(c, fiber.StatusBadRequest, "Invalid request body")
 	}
 
-	if req.ExamTitle == "" || req.Token == "" {
-		return utils.ErrorResponse(c, fiber.StatusBadRequest, "Exam Title and Token are required")
+	if req.ExamTitle == "" {
+		return utils.ErrorResponse(c, fiber.StatusBadRequest, "Exam Title is required")
+	}
+
+	// Preserve existing legacy settings.token if omitted so callers no longer need to manage
+	// a separate global token outside exam_session.
+	if req.Token == "" {
+		existing, err := getSettingsForTenant(tenantID)
+		if err == nil && existing.Token != "" {
+			req.Token = existing.Token
+		} else {
+			genTok, genErr := utils.GenerateExamToken(6, "mixed")
+			if genErr != nil {
+				return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to prepare settings record")
+			}
+			req.Token = genTok
+		}
 	}
 
 	_, err := db.DB.Exec(`

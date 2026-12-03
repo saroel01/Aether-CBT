@@ -142,9 +142,14 @@ func (s *SchedulingService) validatePackageForStatus(tenantID int, in repository
 }
 
 // ValidateCreate enforces the rules that must hold before a new session is persisted: a
-// valid window, a token that does not overlap another session's window in the tenant, and
-// (when created directly in terjadwal/aktif) a linked package (Requirement 4.2, 4.4, 4.3).
+// valid window, a token that does not overlap another session's window in the tenant,
+// a linked package for terjadwal/aktif, and at least one linked class for aktif.
 func (s *SchedulingService) ValidateCreate(tenantID int, in repository.SessionInput) error {
+	return s.ValidateCreateWithLinks(tenantID, in, nil)
+}
+
+// ValidateCreateWithLinks validates creation when class links are supplied atomically.
+func (s *SchedulingService) ValidateCreateWithLinks(tenantID int, in repository.SessionInput, kelasIDs []int) error {
 	if err := s.ValidateWindow(in.WaktuMulai, in.WaktuSelesai); err != nil {
 		return err
 	}
@@ -155,14 +160,30 @@ func (s *SchedulingService) ValidateCreate(tenantID int, in repository.SessionIn
 	if overlaps {
 		return ErrTokenConflict
 	}
-	return s.validatePackageForStatus(tenantID, in)
+	if err := s.validatePackageForStatus(tenantID, in); err != nil {
+		return err
+	}
+	if in.Status == models.SessionStatusAktif && len(kelasIDs) == 0 {
+		return ErrClassesRequired
+	}
+	return nil
 }
 
 // ValidateUpdate enforces the rules that must hold before a session is updated: a valid
-// window, a token that does not overlap another (non-self) session's window, and - when
-// transitioning to terjadwal/aktif - that the exam has a linked soal package
-// (Requirement 4.2, 4.4, 2.5, 4.3).
+// window, a token that does not overlap another (non-self) session's window, a linked
+// soal package for terjadwal/aktif, and at least one linked class for aktif.
 func (s *SchedulingService) ValidateUpdate(tenantID, id int, in repository.SessionInput) error {
+	return s.ValidateUpdateWithLinks(tenantID, id, in, nil)
+}
+
+// ValidateUpdateWithLinks validates an update with optional replacement class IDs.
+// When kelasIDs is nil, existing linked classes in the database are checked.
+func (s *SchedulingService) ValidateUpdateWithLinks(
+	tenantID int,
+	id int,
+	in repository.SessionInput,
+	kelasIDs *[]int,
+) error {
 	if err := s.ValidateWindow(in.WaktuMulai, in.WaktuSelesai); err != nil {
 		return err
 	}
@@ -173,7 +194,25 @@ func (s *SchedulingService) ValidateUpdate(tenantID, id int, in repository.Sessi
 	if overlaps {
 		return ErrTokenConflict
 	}
-	return s.validatePackageForStatus(tenantID, in)
+	if err := s.validatePackageForStatus(tenantID, in); err != nil {
+		return err
+	}
+	if in.Status == models.SessionStatusAktif {
+		if kelasIDs != nil {
+			if len(*kelasIDs) == 0 {
+				return ErrClassesRequired
+			}
+		} else {
+			count, err := s.sessions.CountLinkedClasses(tenantID, id)
+			if err != nil {
+				return err
+			}
+			if count == 0 {
+				return ErrClassesRequired
+			}
+		}
+	}
+	return nil
 }
 
 // IsParticipantEligible reports whether the participant may enter the session, computed

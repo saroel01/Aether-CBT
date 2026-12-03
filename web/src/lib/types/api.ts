@@ -1,0 +1,323 @@
+export interface ApiResponse<T> {
+	status: 'success' | 'error';
+	message: string;
+	data: T;
+}
+
+export type UserRole = 'superadmin' | 'admin' | 'supervisor' | 'student';
+
+export interface AuthUser {
+	id: number;
+	tenant_id: number;
+	username?: string;
+	full_name?: string;
+	role: UserRole;
+	ruang_id?: number;
+	room_name?: string;
+	no_id?: string;
+	nama_peserta?: string;
+	kelas_id?: number;
+}
+
+export interface AdminLoginData {
+	token: string;
+	user: {
+		id: number;
+		tenant_id: number;
+		username: string;
+		role: UserRole;
+		full_name: string;
+		is_active: boolean;
+	};
+}
+
+export interface SupervisorLoginData {
+	token: string;
+	ruang_id: number;
+	room_name: string;
+}
+
+export interface StudentLoginData {
+	token: string;
+	peserta_id: number;
+	no_id: string;
+	nama_peserta: string;
+	kelas_id: number;
+	ruang_id: number;
+	tenant_id?: number;
+	session_id?: number;
+	exam_token?: string;
+	user?: {
+		id: number;
+		tenant_id?: number;
+		no_id: string;
+		nama_peserta: string;
+		kelas_id: number;
+		ruang_id: number;
+	};
+}
+
+export interface Tenant {
+	id: number;
+	slug: string;
+	name: string;
+	logo?: string;
+	is_active: boolean;
+	created_at?: string;
+}
+
+export interface Student {
+	id: number;
+	no_id: string;
+	nama_peserta: string;
+	kelas_id: number;
+	ruang_id: number;
+	jenis_kelamin?: 'L' | 'P';
+	created_at: string;
+}
+
+export interface ClassRoom {
+	id: number;
+	nama_kelas: string;
+	tingkat?: string | null;
+	created_at?: string;
+}
+
+export interface ExamRoom {
+	id: number;
+	nama_ruang: string;
+	kode_ruang?: string;
+	username: string;
+	password?: string;
+	created_at?: string;
+}
+
+export interface Subject {
+	id: number;
+	nama_mapel: string;
+	kode_mapel: string;
+	durasi_menit?: number;
+	unlinked_class_count?: number;
+	created_at?: string;
+}
+
+export type AnswerKeyStatus = 'full' | 'partial' | 'none';
+
+export interface SoalPackage {
+	id: number;
+	tenant_id: number;
+	nama: string;
+	package_uuid: string;
+	entry_path: string;
+	ispring_version?: string | null;
+	total_size: number;
+	checksum?: string | null;
+	answer_key_status?: AnswerKeyStatus;
+	created_at: string;
+}
+
+export interface Exam {
+	id: number;
+	tenant_id: number;
+	mapel_id: number;
+	soal_package_id?: number | null;
+	nama: string;
+	tingkat: string;
+	durasi_menit: number;
+	kkm: number;
+	shuffle_questions: boolean;
+	shuffle_answers: boolean;
+	created_at?: string;
+}
+
+export type SessionStatus = 'draft' | 'terjadwal' | 'aktif' | 'selesai' | 'dibatalkan';
+
+export const SESSION_STATUS_LABEL: Readonly<Record<SessionStatus, string>> = {
+	draft: 'Draf',
+	terjadwal: 'Terjadwal',
+	aktif: 'Aktif',
+	selesai: 'Selesai',
+	dibatalkan: 'Dibatalkan'
+};
+
+export interface ExamSession {
+	id: number;
+	tenant_id: number;
+	exam_id: number;
+	nama: string;
+	waktu_mulai: string;
+	waktu_selesai: string;
+	token: string;
+	status: SessionStatus;
+	effective_status?: string;
+	enterable?: boolean;
+	exam_nama?: string;
+	mapel_nama?: string;
+	durasi_menit?: number;
+	has_package?: boolean;
+	submitted?: boolean;
+	kelas_ids?: number[];
+	ruang_ids?: number[];
+	kelas_names?: string[];
+	ruang_names?: string[];
+	blocking_reason?: string;
+	created_at?: string;
+}
+
+export interface RoomSessionSummary {
+	id: number;
+	exam_id: number;
+	nama: string;
+	exam_nama: string;
+	waktu_mulai: string;
+	waktu_selesai: string;
+	token: string;
+	status: SessionStatus;
+	has_package: boolean;
+}
+
+export interface SupervisorRoomStatusData {
+	room_name: string;
+	has_linked_session: boolean;
+	active_sessions: RoomSessionSummary[];
+	selected_session_id: number;
+	students: LiveStudentStatus[];
+}
+
+export interface ExamResultRow {
+	id: number;
+	peserta_id: number;
+	no_id: string;
+	nama_peserta: string;
+	kelas_id: number;
+	nama_kelas: string;
+	ruang_id: number;
+	nama_ruang: string;
+	exam_session_id?: number | null;
+	session_nama: string;
+	exam_nama: string;
+	nama_mapel: string;
+	skor: number;
+	skor_maks: number;
+	status: string;
+	score_source?: ScoreSource | null;
+	has_essays: boolean;
+	waktu_selesai?: string | null;
+}
+
+export type StudentLiveState = 'not_logged_in' | 'in_progress' | 'locked' | 'submitted';
+export type ScoreSource = 'server' | 'mixed' | 'client' | 'unmatched';
+
+export interface LiveStudentStatus {
+	id: number;
+	no_id: string;
+	nama_peserta: string;
+	kelas_id: number;
+	nama_kelas: string;
+	is_logged_in: boolean;
+	login_time?: string | null;
+	session_id?: number | null;
+	mapel_id?: number | null;
+	nama_mapel?: string | null;
+	skor?: number | null;
+	skor_maks?: number | null;
+	hasil_status?: string | null;
+	score_source?: ScoreSource | null;
+	waktu_selesai?: string | null;
+	tab_switches: number;
+	answered_count: number;
+	total_questions: number;
+	locked: boolean;
+	status: StudentLiveState;
+}
+
+export interface SubmissionFailure {
+	id: number;
+	tenant_id: number;
+	no_id: string;
+	validasi: string;
+	attempt_token: string;
+	error_message: string;
+	submitted_at: string;
+	created_at: string;
+}
+
+export interface ExamSettings {
+	exam_title: string;
+	proctor_name: string;
+	footer_text: string;
+	token: string;
+	is_exam_active: boolean;
+	token_expiry?: string;
+}
+
+export interface ActiveExamInfo {
+	exam_title: string;
+	proctor_name: string;
+	footer_text: string;
+	is_exam_active: boolean;
+}
+
+export interface StartSessionData {
+	attempt_token: string;
+	session_id: number;
+}
+
+export interface RemainingTimeData {
+	remaining_seconds: number;
+	is_active: boolean;
+	locked: boolean;
+	force_submit: boolean;
+}
+
+export interface InfractionData {
+	infraction_count: number;
+	locked: boolean;
+}
+
+export interface EssayAnswer {
+	detail_id: number;
+	hasil_tes_id: number;
+	question_id: string;
+	question_text: string;
+	awarded_points: number;
+	max_points: number;
+	user_answer: string;
+	correct_answer: string;
+	peserta_id: number;
+	no_id: string;
+	nama_peserta: string;
+	nama_kelas: string;
+	nama_mapel: string;
+}
+
+export interface GradeEssayResponse {
+	hasil_tes_id: number;
+	new_total_skor: number;
+	status: 'correct' | 'partial' | 'incorrect';
+}
+
+export interface ItemDifficultyAnalysis {
+	soal_package_id: number;
+	package_nama: string;
+	mapel_id: number;
+	question_id: string;
+	question_text: string;
+	question_type: string;
+	correct_count: number;
+	total_attempts: number;
+	success_rate: number;
+	difficulty_classification: string;
+}
+
+export interface CSVImportRowError {
+	row: number;
+	no_id?: string;
+	reason: string;
+}
+
+export interface CSVImportResult {
+	imported: number;
+	failed_count?: number;
+	errors?: CSVImportRowError[];
+}

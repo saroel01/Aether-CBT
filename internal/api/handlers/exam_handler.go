@@ -55,6 +55,8 @@ func UpdateExam(c *fiber.Ctx) error {
 			return utils.ErrorResponse(c, fiber.StatusNotFound, "Exam not found")
 		case errors.Is(err, repository.ErrInvalidReference):
 			return utils.ErrorResponse(c, fiber.StatusBadRequest, "Referenced mapel or soal package not found in tenant")
+		case errors.Is(err, repository.ErrConflict):
+			return utils.ErrorResponse(c, fiber.StatusConflict, "Cannot unlink soal package while exam has a scheduled or active session")
 		}
 		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to update exam")
 	}

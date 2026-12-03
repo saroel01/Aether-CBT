@@ -1,7 +1,9 @@
 package handlers
 
 import (
+	"database/sql"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/gofiber/fiber/v2"
@@ -82,4 +84,71 @@ func CreateTenant(c *fiber.Ctx) error {
 	}
 
 	return utils.SuccessResponse(c, nil, "Tenant created successfully")
+}
+
+// CreateTenantAdmin provisions an initial or additional admin user for a specific tenant (superadmin only).
+func CreateTenantAdmin(c *fiber.Ctx) error {
+	role, _ := c.Locals("role").(string)
+	if role != "superadmin" {
+		return utils.ErrorResponse(c, fiber.StatusForbidden, "Access denied")
+	}
+
+	targetTenantID, err := strconv.Atoi(c.Params("id"))
+	if err != nil || targetTenantID <= 0 {
+		return utils.ErrorResponse(c, fiber.StatusBadRequest, "Invalid tenant ID")
+	}
+
+	var tenantName string
+	if err := db.DB.QueryRow(`SELECT name FROM tenants WHERE id = ? AND deleted_at IS NULL`, targetTenantID).Scan(&tenantName); err != nil {
+		if err == sql.ErrNoRows {
+			return utils.ErrorResponse(c, fiber.StatusNotFound, "Tenant not found")
+		}
+		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to verify tenant")
+	}
+
+	var req struct {
+		Username string `json:"username"`
+		FullName string `json:"full_name"`
+		Password string `json:"password"`
+	}
+	if err := c.BodyParser(&req); err != nil {
+		return utils.ErrorResponse(c, fiber.StatusBadRequest, "Invalid request")
+	}
+
+	username := strings.TrimSpace(req.Username)
+	fullName := strings.TrimSpace(req.FullName)
+	if username == "" || req.Password == "" {
+		return utils.ErrorResponse(c, fiber.StatusBadRequest, "username and password are required")
+	}
+	if len(req.Password) < 8 {
+		return utils.ErrorResponse(c, fiber.StatusBadRequest, "password must be at least 8 characters")
+	}
+	if fullName == "" {
+		fullName = "Administrator " + tenantName
+	}
+
+	hash, err := utils.HashPassword(req.Password)
+	if err != nil {
+		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to hash password")
+	}
+
+	res, err := db.DB.Exec(`
+		INSERT INTO users (tenant_id, username, password_hash, role, full_name, is_active)
+		VALUES (?, ?, ?, 'admin', ?, TRUE)
+	`, targetTenantID, username, hash, fullName)
+	if err != nil {
+		if strings.Contains(err.Error(), "UNIQUE") {
+			return utils.ErrorResponse(c, fiber.StatusConflict, "Username already exists in this tenant")
+		}
+		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to create tenant admin")
+	}
+	id, _ := res.LastInsertId()
+
+	return utils.SuccessResponse(c, fiber.Map{
+		"id":        id,
+		"tenant_id": targetTenantID,
+		"username":  username,
+		"full_name": fullName,
+		"role":      "admin",
+	}, "Tenant admin created successfully")
 }

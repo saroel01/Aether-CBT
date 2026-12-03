@@ -1,7 +1,9 @@
 {
   "extends": "$app/tsconfig",
   "compilerOptions": {
-    "strict": false,
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
     "checkJs": false
   },
   "include": [
