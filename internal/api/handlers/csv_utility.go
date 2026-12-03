@@ -412,21 +412,6 @@ func prepareCSVImportWithLookups(
 	return out, rowErrors, nil
 }
 
-// parseOptionalCSVRef converts a kelas_id / ruang_id cell into a value safe to write into a
-// FOREIGN KEY column. An empty cell or an explicit 0 normalizes to SQL NULL ("not assigned",
-// clause 2.2); a positive integer is passed through unchanged; anything else is an error so a
-// malformed cell is still reported to the admin rather than silently discarded.
-func parseOptionalCSVRef(cell string) (sql.NullInt64, error) {
-	if cell == "" {
-		return sql.NullInt64{}, nil
-	}
-	id, err := strconv.ParseInt(cell, 10, 64)
-	if err != nil || id < 0 {
-		return sql.NullInt64{}, fmt.Errorf("invalid reference %q", cell)
-	}
-	return db.NullableFK(id), nil
-}
-
 // scoreSourceLabel renders hasil_tes.score_source for the SUMBER_SKOR column (audit C1, D5).
 func scoreSourceLabel(source string) string {
 	switch source {

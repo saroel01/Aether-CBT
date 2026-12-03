@@ -52,42 +52,54 @@ func main() {
 	fmt.Println("CATATAN PENTING:")
 	fmt.Println("  - Simpan password ini di tempat yang aman.")
 	fmt.Println("  - Jangan bagikan melalui chat yang tidak aman.")
-	fmt.Println("  - Ikuti prosedur rotasi di file PANDUAN_ROTASI_KREDENSIAL_PRODUKSI.txt")
+	fmt.Println("  - Ikuti prosedur rotasi di docs/credential-rotation.md")
 	fmt.Println("========================================")
 }
 
+func randomChar(pool string) (rune, error) {
+	n, err := rand.Int(rand.Reader, big.NewInt(int64(len(pool))))
+	if err != nil {
+		return 0, err
+	}
+	return rune(pool[n.Int64()]), nil
+}
+
 func generateSecurePassword(length int, charset string, noSymbols bool) (string, error) {
+	if length < 4 {
+		length = 4
+	}
 	var password strings.Builder
 	password.Grow(length)
 
-	// Pastikan ada minimal 1 huruf besar, 1 angka, dan 1 simbol (kecuali no-symbols)
-	required := []rune{rune(upper[0]), rune(digits[0])}
+	// Pastikan ada minimal 1 huruf kecil, 1 huruf besar, 1 angka, dan 1 simbol (kecuali no-symbols)
+	requiredPools := []string{lower, upper, digits}
 	if !noSymbols {
-		required = append(required, rune(symbols[0]))
+		requiredPools = append(requiredPools, symbols)
 	}
-
-	for _, ch := range required {
-		password.WriteRune(ch)
-		// Sisipkan di posisi acak
-		pos, _ := rand.Int(rand.Reader, big.NewInt(int64(length)))
-		if int(pos.Int64()) < password.Len() {
-			// sederhana: tambahkan saja di akhir untuk simplicity
+	for _, pool := range requiredPools {
+		ch, err := randomChar(pool)
+		if err != nil {
+			return "", err
 		}
+		password.WriteRune(ch)
 	}
 
 	// Isi sisanya
 	for password.Len() < length {
-		n, err := rand.Int(rand.Reader, big.NewInt(int64(len(charset))))
+		ch, err := randomChar(charset)
 		if err != nil {
 			return "", err
 		}
-		password.WriteRune(rune(charset[n.Int64()]))
+		password.WriteRune(ch)
 	}
 
 	// Shuffle
 	pwd := []rune(password.String())
-	for i := range pwd {
-		j, _ := rand.Int(rand.Reader, big.NewInt(int64(len(pwd))))
+	for i := len(pwd) - 1; i > 0; i-- {
+		j, err := rand.Int(rand.Reader, big.NewInt(int64(i+1)))
+		if err != nil {
+			return "", err
+		}
 		pwd[i], pwd[j.Int64()] = pwd[j.Int64()], pwd[i]
 	}
 

@@ -52,22 +52,6 @@ func NewWorkerWithConfig(q Queue, processBatch ProcessBatchFunc, batchSize int, 
 	}
 }
 
-// NewWorkerSingle membuat Worker yang memproses satu job sekaligus (batch-of-1).
-// Disediakan untuk backward compatibility dengan test fixture lama yang memakai
-// signature func(ctx, *SubmissionJob) error.
-//
-// Adaptor ini memetakan setiap job ke slot errornya sendiri, sehingga fixture lama pun
-// mendapat isolasi per-job: satu job gagal tidak lagi menjatuhkan job lain di batch.
-func NewWorkerSingle(q Queue, single func(ctx context.Context, job *SubmissionJob) error) *Worker {
-	return NewWorker(q, func(ctx context.Context, jobs []*SubmissionJob) ([]error, error) {
-		jobErrs := make([]error, len(jobs))
-		for i, job := range jobs {
-			jobErrs[i] = single(ctx, job)
-		}
-		return jobErrs, nil
-	})
-}
-
 // Run menjalankan loop worker sampai ctx dibatalkan atau Stop dipanggil.
 func (w *Worker) Run(ctx context.Context) {
 	w.wg.Add(1)

@@ -66,7 +66,7 @@ Tipe yang belum dikenal tetap tidak boleh dianggap sebagai jawaban valid otomati
 
 - `hasil_tes.validasi` menggunakan format **`tenant_id + no_id + session_id`** (model sesi, Req 14.2). Sebelum model sesi, formatnya `tenant_id + no_id + mapel_id`; hasil lama tetap terbaca karena struktur kolom & indeks tidak berubah, hanya komposisi string-nya. Saat `session_id` tidak tersedia (data warisan), handler fallback ke format lama.
 - `hasil_tes(tenant_id, validasi)` memiliki unique index sehingga satu peserta hanya memiliki satu hasil final per kunci validasi (kini per-sesi) dalam satu tenant (Property 9, idempoten terhadap kiriman ulang).
-- `cek_login(tenant_id, peserta_id, session_id)` memiliki unique index (migrasi 025, `idx_cek_login_unique_session`) agar sesi aktif tidak dobel; indeks lama berbasis `mapel_id` sudah di-drop.
+- `cek_login(tenant_id, peserta_id, session_id)` memiliki unique index (migrasi `025`, `idx_cek_login_unique_session`) dan indeks parsial satu sesi aktif per peserta (migrasi `028`, `idx_cek_login_one_active_session`); indeks lama `idx_cek_login_unique_exam_session` (migrasi `017`) tetap dipertahankan untuk kompatibilitas riwayat migrasi.
 - `cek_login.attempt_token` menyimpan rahasia per sesi. Kiriman hasil tanpa token ini ditolak dengan HTTP `403`.
 - Setelah hasil diterima & diproses worker, baris `cek_login` untuk sesi yang tepat dihapus (scoped by `attempt_token` agar sesi saudara tidak terkena, Req 11.3).
 
@@ -87,7 +87,7 @@ Batasan: kunci jawaban tetap ada di file paket yang dimuat browser (player iSpri
 
 ## Batas Waktu (Grace)
 
-Webhook menolak hasil yang tiba lebih dari durasi ujian + 5 menit setelah login sesi dengan HTTP `409 grace period exceeded`, tanpa memasukkannya ke antrean. Penolakan dicatat sekali per `attempt_token` di tabel `submission_failure` (pesan `grace period exceeded`) sehingga tampil di daftar kegagalan pengiriman pengawas. Halaman ujian siswa berhenti mencoba ulang, menghapus payload tertunda, dan menampilkan pesan agar siswa menghubungi pengawas.
+Webhook menolak hasil yang tiba lebih dari durasi ujian + 5 menit setelah login sesi dengan HTTP `409 grace period exceeded`, tanpa memasukkannya ke antrean. Penolakan dicatat sekali per `attempt_token` di tabel `submission_failure` (pesan `grace period exceeded`) sehingga tampil pada komponen `SubmissionFailuresBanner` di kokpit pengawas (`/supervisor`), dasbor admin (`/admin`), dan secara permanen di halaman hasil terpadu (`/admin/results`). Halaman ujian siswa berhenti mencoba ulang, menghapus payload tertunda, dan menampilkan pesan agar siswa menghubungi pengawas.
 
 ## Konfigurasi Export iSpring (wajib sebelum hari-H)
 

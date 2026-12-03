@@ -1,56 +1,62 @@
-# Production Readiness - Aether CBT
+# Checklist Kesiapan Produksi — Aether CBT v2
 
-Last updated: 2026-05-26
+Dokumen ini menjadi gerbang evaluasi teknis dan operasional sebelum Aether CBT dipakai untuk ujian resmi sekolah.
 
-## Status Singkat
+---
 
-Aplikasi sudah melewati verifikasi teknis utama untuk jalur kritis hasil ujian:
+## 1. Jaminan Arsitektur & Pengujian Terverifikasi
 
-- `go test ./...` lulus.
-- `npm run build` lulus.
-- E2E queue/load skala 50, 100, 200, dan 500 lulus secara data integrity: semua submission tersimpan ke `hasil_tes`, 0 failed queue files.
-- Filesystem queue sudah aktif, durable, recoverable, dan bisa dipantau lewat `/api/debug/queue` serta folder `data/queue/`.
+- **Integritas Pengiriman Skala Besar**: Antrean filesystem (`data/queue/`) + batch worker SQLite WAL telah lulus uji E2E skala 50, 100, 200, dan **500 peserta serentak** dengan **0 kehilangan data dan 0 file gagal** (lihat [tests/load/E2E_RESULTS.md](../tests/load/E2E_RESULTS.md)).
+- **Keamanan Hardened**:
+  - `JWT_SECRET` wajib (≥ 32 karakter acak di produksi, menolak nilai lemah).
+  - Revokasi token instan berbasis `token_version` di `users`, `ruang`, dan `peserta`.
+  - Password 100% `bcrypt` tanpa fallback plaintext; tanpa akun default `admin123`.
+  - `CORS_ALLOWED_ORIGINS` wajib di produksi; rate limit login 2 lapis (per akun + per IP) + `TRUSTED_PROXIES`.
+  - Batas body per rute (2 MB umum, 1 MB webhook, streaming upload paket soal).
+  - Penilaian skor di sisi server dari kunci jawaban paket (`score_source`), validasi `attempt_token`, dan jendela grace period +5 menit (`submission_failure`).
+- **Kontrak Pengujian**: Seluruh `TestGolden*`, test unit/integrasi Go, cek tipe TypeScript ketat Svelte 5 (`web/` & `desktop/frontend/`), dan kompilasi silang Windows `CGO_ENABLED=0` menjadi bagian dari CI (`.github/workflows/ci.yml`).
 
-Catatan penting: target HTTP P95 <100ms belum lulus untuk burst 200 dan 500. Hasil terakhir:
+---
 
-| Skala | Data Tersimpan | Failed | Drain | HTTP P95 |
-|---:|---:|---:|---:|---:|
-| 50 | 50/50 | 0 | 202ms | 45ms |
-| 100 | 100/100 | 0 | 406ms | 90ms |
-| 200 | 200/200 | 0 | 408ms | 380ms |
-| 500 | 500/500 | 0 | 1.212s | 314ms |
+## 2. Checklist Pra-Ujian (Wajib Centang di Mesin Target)
 
-## Keputusan Yang Perlu Diambil
+### Infrastruktur & Jaringan
+- [ ] Komputer server menggunakan **SSD** (NVMe untuk >60 peserta) dan tersambung melalui **kabel LAN Ethernet** (bukan Wi-Fi).
+- [ ] Mode Sleep/Hibernate/Screen Lock komputer server dimatikan.
+- [ ] *AP Isolation / Client Isolation* di seluruh Access Point Wi-Fi **nonaktif**; DHCP pool mencukupi jumlah peserta + pengawas.
+- [ ] Port server (default `3000/TCP`) terbuka di firewall (verifikasi via tab **Jaringan & Klien** Panel Proktor Desktop atau uji akses dari 1 HP peserta).
+- [ ] Jam sistem & zona waktu komputer server akurat.
 
-1. Target pilot pertama:
-   - Aman untuk pilot kecil sekitar 50-100 siswa serentak.
-   - Untuk 200-500 siswa serentak, data integrity sudah baik, tetapi SLA penerimaan webhook perlu diterima sebagai ratusan ms atau dioptimasi lagi.
+### Keamanan & Kredensial
+- [ ] Akun Admin dibuat dengan kata sandi kuat (≥ 8 karakter) dan `SETUP_ADMIN_PASSWORD` sudah dihapus dari `.env`.
+- [ ] Akun Pengawas Ruang seluruhnya memiliki kata sandi kuat (≥ 8 karakter), bukan data seed contoh.
+- [ ] Seluruh peserta memiliki kata sandi masing-masing (≥ 6 karakter, bukan `siswa123`).
+- [ ] Setiap gelombang aktif di `/admin/exam-sessions` memiliki **Token ujian** unik (6–7 karakter, tanpa `O/0/I/1`).
+- [ ] Jika menggunakan reverse proxy (Nginx/Coolify/Traefik), `TRUSTED_PROXIES` dan `CORS_ALLOWED_ORIGINS` sudah diisi benar.
+- [ ] Jika menggunakan Safe Exam Browser, `SEB_REQUIRED_CONFIG_KEY_HASH` sudah diuji dengan berkas `.seb` resmi sekolah.
 
-2. Target SLA:
-   - Jika HTTP P95 <100ms wajib sampai 500 siswa, lanjutkan optimasi arsitektur.
-   - Jika yang paling penting adalah tidak kehilangan hasil ujian, kondisi saat ini sudah jauh lebih dekat ke siap pilot.
+### Data Ujian & Paket Soal
+- [ ] Diagnostik `aether-cbt doctor` (atau tab **Pemeliharaan** Panel Desktop) seluruhnya berstatus `OK` / `Baik`.
+- [ ] Semua 5 tahap kesiapan di tab **Ringkasan** Panel Proktor Desktop dan 7 langkah persiapan Dasbor Admin sudah hijau hingga menampilkan **Kartu Serah Terima (tahap ke-8)**.
+- [ ] Semua paket soal iSpring di `/admin/soal-packages` menampilkan status kunci jawaban terdeteksi (bukan *"Tanpa kunci — unggah ulang"*) dan telah diuji submit 1 kali end-to-end dengan paket asli sekolah (lihat [tests/load/SHIM_VERIFICATION.md](../tests/load/SHIM_VERIFICATION.md)).
+- [ ] Saklar **`Izinkan login peserta baru`** di `/admin/settings` dalam kondisi aktif saat ujian dimulai.
+- [ ] Kartu Peserta (QR tanpa token), Daftar Hadir, dan Berita Acara ruang sudah dicetak.
 
-3. Mode deployment:
-   - Pilih Windows sekolah/lab lokal, VPS, atau container/Coolify.
-   - Pilihan ini menentukan cara backup, auto-start service, reverse proxy, dan monitoring.
+### Backup & Pemulihan
+- [ ] Antrean awal bersih (`GET /api/debug/queue`: `pending=0`, `processing=0`, `failed=0`) dan panel **Pengiriman gagal** di `/admin/results` kosong.
+- [ ] Latihan backup (`aether-cbt backup` atau Backup arsip `.tar.gz` Desktop) dan latihan restore sudah pernah dicoba di mesin target sebelum hari-H.
+- [ ] Autostart server / systemd service aktif jika mesin tidak diawasi langsung.
 
-## Checklist Sebelum Dipakai Pilot
+---
 
-- [ ] Tentukan jumlah siswa serentak untuk pilot pertama.
-- [ ] Putuskan apakah HTTP P95 <100ms wajib untuk semua skala atau hanya target ideal.
-- [ ] Rotasi semua kredensial produksi: admin, ruang, siswa, global token.
-- [ ] Pastikan `WEBHOOK_RATE_LIMIT_PER_MIN` cukup untuk jam ujian.
-- [ ] Pastikan `QUEUE_DIR` berada di disk yang stabil dan ikut backup.
-- [ ] Uji restore database dan folder `data/queue/` di mesin target.
-- [ ] Siapkan cara menjalankan server otomatis setelah restart mesin.
-- [ ] Pastikan `/api/health` dan `/api/debug/queue` bisa dicek admin/operator.
-- [ ] Jalankan simulasi ujian kecil di mesin target, bukan hanya laptop dev.
+## 3. Gerbang Verifikasi Pengembang (Sebelum Rilis)
 
-## Rekomendasi Berikutnya
-
-Urutan kerja yang paling masuk akal:
-
-1. Finalisasi keputusan pilot: mulai dari 50-100 siswa serentak atau tetap mengejar 500 siswa dengan P95 <100ms.
-2. Siapkan deployment target dan backup restore di mesin nyata.
-3. Jalankan smoke test ujian end-to-end dengan data sekolah.
-4. Baru setelah itu tutup checkpoint `.kiro/specs/filesystem-submission-queue/tasks.md` task 14.
+```bash
+gofmt -w cmd internal desktop
+go vet ./cmd/... ./internal/...
+go test -count=1 ./cmd/... ./internal/...
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ./cmd/...
+cd web && npm run check && npm run build
+cd ../desktop/frontend && npm run check && npm run build
+cd .. && go vet ./... && go test -count=1 ./... && GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ./...
+```

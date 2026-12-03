@@ -19,6 +19,7 @@ web/build/
 web/.svelte-kit/
 web/.env*
 node_modules/
+desktop/
 
 # Local environment configuration
 .env

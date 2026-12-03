@@ -1,108 +1,143 @@
 # Aether CBT — Quick Start (Developer)
 
-This guide gets the multi-tenant CBT platform running locally.
+Panduan cepat untuk menjalankan server web, frontend SvelteKit, CLI operasional, dan Panel Proktor Desktop secara lokal.
 
-## Prerequisites
-- Go 1.26+ (see `go.mod`)
-- Node.js 22 (for frontend)
-- Git
+---
 
-## 1. Configure
+## Prasyarat
 
-Copy `.env.example` to `.env` and set at least:
+- **Go 1.26+** (lihat `go.mod`, CI memakai `1.26.8`)
+- **Node.js 22.17+** & npm (dibutuhkan oleh Vite 8 / SvelteKit 3)
+- **Git**
+- *(Opsional untuk Panel Proktor Desktop)* **Wails CLI v2** (`go install github.com/wailsapp/wails/v2/cmd/wails@latest`); di Linux modern (Ubuntu 24.04+ / Debian 13+) pastikan `libwebkit2gtk-4.1-dev` dan `libgtk-3-dev` terpasang.
+
+---
+
+## 1. Konfigurasi Awal
+
+Salin `.env.example` ke `.env`, lalu isi minimal variabel berikut:
 
 ```bash
 ENV=development
-JWT_SECRET=<output of: openssl rand -hex 32>
-SETUP_ADMIN_PASSWORD=<your first admin password, min 8 chars>
+JWT_SECRET=<hasil: openssl rand -hex 32>
+SETUP_ADMIN_PASSWORD=<sandi-admin-pertama-minimal-8-karakter>
 ```
 
-There is no default admin account. If `SETUP_ADMIN_PASSWORD` is empty, create the first
-admin with `go run ./cmd/createadmin -password '<password>'` instead.
+> Tidak ada akun admin bawaan (`033_remove_default_admin.sql` menghapus hash default lama). Jika `SETUP_ADMIN_PASSWORD` dikosongkan, buat admin pertama lewat CLI:
+> ```bash
+> go run ./cmd/server create-admin --username admin --password '<sandi-minimal-8>' --role superadmin
+> ```
 
-## 2. Start Everything
+---
 
-From the project root:
+## 2. Jalankan Mode Pengembangan (Web + Backend)
+
+Dari root repositori:
 
 ```bash
+npm install
+cd web && npm install && cd ..
 npm run dev
 ```
 
-This starts backend (Go) and frontend (SvelteKit) together using `concurrently`.
+Perintah `npm run dev` menjalankan backend Go (`air`, port `3000`) dan frontend SvelteKit (`vite`, port `5173`) secara paralel.
 
-On first run the server will:
-- Create `data/cbt_aether.db`
-- Apply all 34 migrations from `internal/db/migrations` (embedded in the binary). Applied
-  files are recorded in `schema_migrations` and never run twice; each file runs in one
-  transaction. Set `MIGRATIONS_DIR` only to run migrations from a folder on disk instead.
-- Create the admin user `admin` from `SETUP_ADMIN_PASSWORD` (only when no admin exists)
+Saat pertama kali berjalan, server otomatis:
+1. Membuat `data/cbt_aether.db` (SQLite WAL + `PRAGMA foreign_keys = ON` + `busy_timeout = 5000`).
+2. Menjalankan seluruh **35 berkas migrasi embedded** (`001`–`037`, terbaru `037_cek_login_force_submit.sql`) dan mencatatnya di `schema_migrations`.
+3. Membuat akun `admin` dari `SETUP_ADMIN_PASSWORD` jika belum ada akun admin/superadmin aktif.
 
-## 3. Seed Sample Data (Optional)
+---
 
-In another terminal:
+## 3. Isi Data Contoh (Opsional, Non-Produksi)
+
+Di terminal terpisah:
 
 ```bash
 npm run seed
-# or
+# atau:
 go run ./cmd/seed
 ```
 
-This adds classes, subjects, 2 exam rooms, 8 students and room supervisors, and prints a
-random exam token.
+Seeder menambahkan 3 kelas (`XII IPA 1`, `XII IPA 2`, `XII IPS 1` lengkap dengan `tingkat = XII`), 4 mata pelajaran, 2 ruang (`Ruang A`: `ruang_a` / `ruang123`, `Ruang B`: `ruang_b` / `ruang123`), dan 8 peserta (`2024001`–`2024008`, sandi `siswa123`).
 
-**Sample credentials (development data only)**
-- Student: No. ID `2024001`, password `siswa123`, plus the printed exam token
-- Room supervisor: `ruang_a` / `ruang123`
+> **Catatan**: Token ujian **tidak lagi diatur** di Pengaturan global. Untuk mulai menguji login peserta, buat minimal 1 paket soal → definisi ujian → **Jadwal dan gelombang** (`/admin/exam-sessions`) lalu aktifkan gelombang tersebut dan gunakan **Token ujian** gelombang.
 
-## 4. Login Flows
+---
 
-### Admin
-1. Open http://localhost:5173/admin
-2. Login with `admin` and the password you configured
+## 4. Alur Login Lokal
 
-### Student
-1. Open http://localhost:5173/student/login
-2. Use No. ID + password + the token of an active exam session
-3. Choose a session. Entering a session requires that same session token (the frontend
-   sends the token used at login automatically)
+- **Admin Sekolah**: `http://localhost:5173/admin` → login dengan `admin` dan sandi yang dikonfigurasi. Ikuti 7 langkah persiapan di Dasbor hingga beralih ke Kartu Serah Terima (tahap ke-8).
+- **Pengawas Ruang**: `http://localhost:5173/supervisor/login` → login dengan akun ruang (misal `ruang_a` / `ruang123`) → diarahkan ke kokpit `/supervisor`. Pengawas bisa mengganti kata sandi sendiri melalui tombol **Ganti sandi**.
+- **Peserta**: `http://localhost:5173/` atau `http://localhost:5173/student/login` → masukkan No. peserta, kata sandi, dan **Token ujian** dari gelombang yang aktif.
 
-### Supervisor
-http://localhost:5173/supervisor/login — supervisors can change their room password from
-the dashboard header ("Ganti Password").
+---
 
-## Useful Commands
+## 5. Menjalankan Panel Proktor Desktop (Wails v2)
 
-| Command                    | Description                      |
-|----------------------------|----------------------------------|
-| `make run`                 | Start backend                    |
-| `make seed`                | Seed sample data                 |
-| `make clean`               | Delete database + rebuild        |
-| `go run ./cmd/server`      | Direct backend start             |
-| `go run ./cmd/migratepasswords` | Hash legacy plaintext passwords (required for old data) |
-
-## API Testing (with curl or Postman)
-
-Before login, identify the tenant with `X-Tenant-ID: 1` (or `X-Tenant-Slug`, a tenant
-subdomain, or `DEFAULT_TENANT_ID` on the server). After login the tenant comes from the JWT:
-```
-Authorization: Bearer <token>
+```bash
+cd desktop/frontend && npm install && cd ..
+# Linux (Ubuntu 24.04+ / Debian 13+ / WebKitGTK 4.1):
+wails dev -tags webkit2_41
+# Windows:
+wails dev
 ```
 
-## Environment Variables
+Untuk membangun biner distribusi Desktop (Windows & Linux):
 
-| Variable                  | Required?  | Notes |
-|---------------------------|------------|-------|
-| `JWT_SECRET`              | **Yes**    | Min. 32 chars, random (`openssl rand -hex 32`). The server refuses to start with an empty or known-weak value. |
-| `CORS_ALLOWED_ORIGINS`    | **Yes in production** | Comma-separated origins. Without it the server exits at startup in production. |
-| `SETUP_ADMIN_PASSWORD`    | First start | Bootstraps the `admin` account when none exists. |
-| `DEFAULT_TENANT_ID`       | Single-school servers | Tenant used when a request carries no tenant identifier (production). |
-| `TRUSTED_PROXIES`         | Behind a proxy | IPs/CIDRs whose `X-Forwarded-For` is trusted (needed for correct login rate limiting). |
-| `MIGRATIONS_DIR`          | Optional   | Empty = embedded migrations. |
-| `PORT`, `DATABASE_URL`    | Optional   | Defaults: `3000`, `data/cbt_aether.db` |
+```bash
+npm run build:desktop
+```
 
-## Notes
+---
 
-- Student passwords are mandatory (CSV column 6 is required for new students; existing
-  students keep their password when the column is empty).
-- Packages uploaded before answer-key extraction existed show "Tanpa kunci — unggah ulang"
-  in the package list; upload them again so scores are graded by the server.
+## 6. Perintah CLI `aether-cbt` & Utilitas
+
+Biner server (`cmd/server`) sudah memuat seluruh utilitas operasional:
+
+| Perintah | Fungsi |
+| :--- | :--- |
+| `aether-cbt serve --host 0.0.0.0 --port 3000 --data-dir data` | Menjalankan server HTTP (default jika tanpa subperintah) |
+| `aether-cbt backup --db data/cbt_aether.db` | Membuat salinan backup SQLite atomik (`VACUUM INTO`) + cek integritas & FK |
+| `aether-cbt restore --from data/backups/<file>.db --yes` | Memulihkan database (otomatis membuat backup keamanan pra-restore) |
+| `aether-cbt create-admin --username admin --password '...' --role admin\|superadmin --force` | Membuat atau mereset akun admin/superadmin (otomatis menaikkan `token_version`) |
+| `aether-cbt migrate-passwords` | Migrasi idempoten hash bcrypt untuk password peserta lama |
+| `aether-cbt doctor` | Memeriksa kesehatan database, PRAGMA, izin folder, ruang disk, dan IP LAN |
+| `aether-cbt version` | Menampilkan versi biner dan target OS/arsitektur |
+
+### Skrip Root & Makefile
+
+| Perintah | Fungsi |
+| :--- | :--- |
+| `npm run dev` | Menjalankan backend (`air`) + frontend SvelteKit bersamaan |
+| `npm run seed` | Mengisi data simulasi (hanya non-produksi) |
+| `npm run build` | Membangun static frontend di `web/build/` |
+| `npm run release` | Membangun biner tunggal lintas-OS (`-tags embedweb`) beserta checksum SHA256 ke `release/` |
+| `npm run build:desktop` | Membangun Panel Proktor Desktop Wails v2 |
+| `npm run clean` | Menghapus artefak build (`web/.svelte-kit`, `web/build`, `bin`, `release`, `internal/webui/dist`, `desktop/frontend/dist`, `desktop/build/bin`) |
+| `make clean` | Menghapus folder `bin/` dan `release/` (tidak menghapus database di `data/`) |
+| `make test` | Menjalankan `go vet` dan `go test` untuk `cmd/` dan `internal/` |
+
+---
+
+## 7. Variabel Lingkungan Utama
+
+| Variabel | Status | Keterangan |
+| :--- | :--- | :--- |
+| `JWT_SECRET` | **Wajib** | Minimal 32 karakter acak di produksi (`openssl rand -hex 32`); nilai lemah ditolak saat start. |
+| `CORS_ALLOWED_ORIGINS` | **Wajib di produksi** | Daftar origin dipisah koma. |
+| `SETUP_ADMIN_PASSWORD` | Start pertama | Membuat akun `admin` awal bila belum ada admin aktif. |
+| `DEFAULT_TENANT_ID` | Server 1 sekolah | Tenant default saat akses melalui IP LAN / localhost tanpa subdomain. |
+| `HOST`, `PORT` | Opsional | Default: semua antarmuka (`""`), port `3000`. |
+| `DATA_DIR`, `DATABASE_URL`, `SOAL_DIR`, `QUEUE_DIR` | Opsional | Default: `data`, `data/cbt_aether.db`, `data/soal`, `data/queue`. |
+| `TRUSTED_PROXIES` | Di balik proxy | IP/CIDR reverse proxy tepercaya untuk pembacaan IP klien asli. |
+| `SEB_REQUIRED_CONFIG_KEY_HASH` | Opsional | SHA-256 hex digest config key Safe Exam Browser (kosong = browser standar diizinkan). |
+| `MIGRATIONS_DIR` | Opsional | Kosong = gunakan 35 migrasi embedded di biner. |
+
+---
+
+## Catatan Penting Pengujian
+
+- **Impor CSV Peserta (`/admin/students`)**: Gunakan template unduhan (`GET /api/admin/students/import-template`) berformat `no_id,nama_peserta,kelas,ruang,jenis_kelamin,password`. Kolom `kelas` dan `ruang` menerima **nama kelas/ruang** secara langsung (case-insensitive) atau ID numerik; mendukung koma (`,`) maupun titik koma (`;`). Password wajib minimal 6 karakter untuk peserta baru.
+- **Konfigurasi Frontend (`web/.env`)**: `VITE_API_BASE` (default `/api` saat produksi, `http://localhost:3000/api` saat dev) dan `VITE_TENANT_ID=1`.
+- **Uji API manual**: Sertakan `X-Tenant-ID: 1` sebelum login; setelah login, tenant dibaca otomatis dari klaim JWT `Authorization: Bearer <token>`.

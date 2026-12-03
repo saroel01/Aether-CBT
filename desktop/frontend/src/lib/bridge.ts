@@ -9,7 +9,6 @@ import type {
 	ConnectedClientsSnapshot,
 	DoctorCheck,
 	ExamReadiness,
-	FirewallStatus,
 	LogEntry,
 	NetworkOverview,
 	PortCheckResult,
@@ -35,7 +34,6 @@ interface WailsAppBindings {
 	TestRouter(gatewayIp: string): Promise<RouterTestResult>;
 	GenerateQRDataURL(rawUrl: string): Promise<string>;
 	GetConnectedClients(): Promise<ConnectedClientsSnapshot>;
-	GetFirewallStatus(port: number): Promise<FirewallStatus>;
 	OpenFirewallPort(port: number): Promise<ActionResult>;
 	CloseFirewallPort(port: number): Promise<ActionResult>;
 	RelaunchAsAdmin(): Promise<ActionResult>;

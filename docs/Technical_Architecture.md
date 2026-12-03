@@ -1,332 +1,166 @@
-# TECHNICAL ARCHITECTURE DOCUMENT
-## Aether CBT — Modern Computer-Based Testing Platform
+# Arsitektur Teknis Aether CBT (v2)
 
-**Version**: 1.0  
-**Date**: 23 May 2026  
-**Tech Stack**: Go (Fiber) + SQLite + SvelteKit + Tailwind + PWA
+Dokumen ini memaparkan arsitektur aktual backend Go, frontend web SvelteKit/Svelte 5, Panel Proktor Desktop Wails v2, antrean pengiriman, keamanan, serta inventaris lengkap **77 endpoint HTTP** yang terdaftar di `internal/server/engine.go`.
 
 ---
 
-## 1. ARCHITECTURE OVERVIEW
+## 1. Gambaran Sistem
 
-### 1.1 High-Level Architecture (Multi-Tenant)
-
-```
-┌─────────────────────────────────────────────────────────────┐
-│                        Client Layer                         │
-│  Tenant A (School 1)     Tenant B (School 2)                │
-│  /tenant/sekolah1       /tenant/sekolah2                    │
-└───────────────────────────┬─────────────────────────────────┘
-                            │
-┌───────────────────────────▼────────────────────────────────┐
-│              Tenant Middleware (Isolation Layer)           │
-│         - Resolve tenant from path/subdomain               │
-│         - Inject tenant_id into all requests               │
-│         - Enforce strict data isolation                    │
-└───────────────────────────┬────────────────────────────────┘
-                            │
-┌───────────────────────────▼────────────────────────────────┐
-│                      API Gateway                           │
-│                   Go Fiber Server                          │
-│  ┌─────────────┐ ┌─────────────┐ ┌─────────────┐          │
-│  │   Auth      │ │   Student   │ │  Supervisor │          │
-│  │  Middleware │ │   Routes    │ │   Routes    │          │
-│  └─────────────┘ └─────────────┘ └─────────────┘          │
-│  ┌─────────────┐ ┌─────────────┐ ┌─────────────┐          │
-│  │   Admin     │ │   iSpring   │ │   Export    │          │
-│  │   Routes    │ │  Webhook    │ │   Routes    │          │
-│  └─────────────┘ └─────────────┘ └─────────────┘          │
-└───────────────────────────┬────────────────────────────────┘
-                            │
-┌───────────────────────────▼────────────────────────────────┐
-│                    Data Layer                              │
-│                    SQLite (WAL)                            │
-│  ┌─────────────────────────────────────────────────────┐   │
-│  │         Single Database with Tenant Isolation       │   │
-│  │  - tenants table                                    │   │
-│  │  - All other tables contain tenant_id               │   │
-│  │  - Strict row-level isolation enforced in queries   │   │
-│  └─────────────────────────────────────────────────────┘   │
-└────────────────────────────────────────────────────────────┘
-```
-
-### 1.2 Design Principles
-
-- **Simplicity First**: Prefer simple, proven solutions over complex abstractions
-- **Single Responsibility**: Each module has one clear purpose
-- **Offline Native**: Architecture designed from the ground up for offline operation
-- **Zero External Dependencies** at runtime (except iSpring HTML5 assets)
-- **Observable**: Every critical path has logging and metrics
-
----
-
-## 2. PROJECT STRUCTURE (Recommended)
-
-```
-aether-cbt/
-├── cmd/
-│   └── server/
-│       └── main.go                 # Application entrypoint
-├── internal/
-│   ├── api/
-│   │   ├── handlers/
-│   │   │   ├── auth.go
-│   │   │   ├── student.go
-│   │   │   ├── supervisor.go
-│   │   │   ├── admin.go
-│   │   │   └── ispring.go
-│   │   ├── middleware/
-│   │   │   ├── auth.go
-│   │   │   ├── cors.go
-│   │   │   └── rate_limit.go
-│   │   └── routes.go
-│   ├── config/
-│   │   └── config.go
-│   ├── db/
-│   │   ├── sqlite.go
-│   │   └── migrations/
-│   │       └── *.sql
-│   ├── models/
-│   │   ├── user.go
-│   │   ├── peserta.go
-│   │   ├── hasil.go
-│   │   └── ...
-│   ├── services/
-│   │   ├── auth/
-│   │   ├── exam/
-│   │   ├── result/
-│   │   └── ispring/
-│   ├── utils/
-│   │   ├── excel/
-│   │   ├── token/
-│   │   └── logger/
-│   └── repository/
-│       ├── user_repo.go
-│       ├── peserta_repo.go
-│       └── hasil_repo.go
-├── web/                            # SvelteKit frontend
-│   ├── src/
-│   │   ├── lib/
-│   │   │   ├── components/
-│   │   │   ├── stores/
-│   │   │   ├── api/
-│   │   │   └── utils/
-│   │   ├── routes/
-│   │   │   ├── (admin)/
-│   │   │   ├── (supervisor)/
-│   │   │   └── (student)/
-│   │   └── app.html
-│   ├── static/
-│   │   └── (icons, manifest, etc.)
-│   └── package.json
-├── data/                           # Runtime data directory
-│   ├── soal/                       # iSpring HTML5 folders
-│   └── uploads/
-├── docs/                           # All documentation
-├── go.mod
-├── go.sum
-├── Makefile
-└── README.md
+```text
+┌─────────────────────────────────────────────────────────────────────────┐
+│             Panel Proktor Desktop (Wails v2, Win 10/11 & Linux)         │
+│  desktop/app.go  ──(in-process)──►  internal/server.Engine              │
+│  desktop/internal/sysops (Firewall, IP Statis, Autostart, UAC/pkexec)   │
+└───────────────────────────────────────┬─────────────────────────────────┘
+                                        │ HTTP/1.1 (LAN / Reverse Proxy)
+        ┌───────────────────────────────┼───────────────────────────────┐
+        ▼                               ▼                               ▼
+┌───────────────┐               ┌───────────────┐               ┌───────────────┐
+│ Portal Peserta│               │Kokpit Pengawas│               │ Portal Admin  │
+│ / & /student/*│               │ /supervisor   │               │ /admin/*      │
+│(Poll 15 detik)│               │(Poll 4 detik) │               │(7+1 Dashboard)│
+└───────┬───────┘               └───────┬───────┘               └───────┬───────┘
+        └───────────────────────────────┼───────────────────────────────┘
+                                        ▼
+┌─────────────────────────────────────────────────────────────────────────┐
+│                    Go Fiber v2 HTTP Server (77 rute)                    │
+│  Recover → Logger/ClientTracker → Compress → BodyLimitGuard → CORS →    │
+│  SecurityHeaders → TenantMiddleware → Auth/RoleMiddleware (+ SEB Guard) │
+└──────────────┬───────────────────────────────────────┬──────────────────┘
+               │                                       │
+               ▼                                       ▼
+┌────────────────────────────────┐     ┌──────────────────────────────────┐
+│  Filesystem Queue (data/queue/)│     │  Pure-Go SQLite 3 (WAL + FK ON)  │
+│  tmp/ → pending/ → processing/ │────►│  data/cbt_aether.db (001..037)   │
+│  → done/ | failed/             │batch│  + data/soal/ (HTML5 packages)   │
+└────────────────────────────────┘     └──────────────────────────────────┘
 ```
 
 ---
 
-## 3. MODULE DESIGN
+## 2. Struktur Paket Kode Aktual
 
-### 3.1 Backend Modules (Go)
-
-| Module          | Responsibility                              | Key Files |
-|-----------------|---------------------------------------------|---------|
-| `api/handlers`  | HTTP request handling & response (thin)     | exam.go, student_exam.go, exam_session_handler.go, content_serving_handler.go, etc. |
-| `api/middleware`| Cross-cutting concerns (auth, tenant, rate limit) | auth.go, tenant.go, cors.go |
-| `ispring/`      | Parse iSpring `quizReport` detail XML from webhook payloads | parser.go |
-| `service/`      | Cross-entity scheduling rules, content auth, legacy migration | scheduling_service.go, content_session_service.go, legacy_migration.go |
-| `soalpkg/`      | iSpring package storage/serve/shim injection (Req 3, 8, 9) | storage.go, serve.go, shim.go, assets/ispring-shim.js |
-| `repository/`   | Tenant-scoped data access layer             | exam_repo.go, exam_session_repo.go, soal_package_repo.go, grade_repo.go, cek_login_repo.go |
-| `submission/`   | Filesystem submission queue + worker (no-loss) | fsqueue.go, worker.go, processor.go |
-| `models/`       | Struct definitions & status consts          | exam.go, exam_session.go, soal_package.go, cek_login.go |
-| `db/`           | Database connection, per-statement migrations, canonical pool config | sqlite.go, migrate.go, migrations/ |
-| `utils/`        | Shared utilities (Excel, secure-token, JWT, logging) | excel/, token.go, jwt.go |
-
-### 3.2 Frontend Modules (SvelteKit)
-
-| Module               | Responsibility                          |
-|----------------------|-----------------------------------------|
-| `routes/(admin)`     | Admin panel pages                       |
-| `routes/(supervisor)`| Supervisor room dashboard               |
-| `routes/(student)`   | Student exam flow                       |
-| `lib/components`     | Reusable UI components                  |
-| `lib/stores`         | Svelte stores (auth, exam state, etc.)  |
-| `lib/api`            | Typed API client functions              |
+- **`cmd/`**:
+  - `cmd/server` (`aether-cbt`): Biner utama dengan dispatcher CLI (`serve`, `backup`, `restore`, `create-admin`, `migrate-passwords`, `doctor`, `version`, `help`) dan dukungan `-tags embedweb`.
+  - `cmd/createadmin`, `cmd/migratepasswords`, `cmd/password-generator`, `cmd/seed`: Utilitas CLI pendamping.
+- **`internal/`**:
+  - `server/`: `Engine` in-process (dipakai bersama oleh `cmd/server` dan `desktop/`), pendaftaran 77 rute, `BodyLimitGuard`, `ClientTracker` (perangkat LAN aktif 10 menit terakhir), `StaticCacheControl`, `ProxyConfig`.
+  - `api/handlers/` & `api/middleware/`: Controller HTTP, JWT + `token_version` auth, resolusi multi-tenant, rate limiter 2 lapis, `SecurityHeaders`, dan guard opsional Safe Exam Browser (`SEB_REQUIRED_CONFIG_KEY_HASH`).
+  - `config/`: Pemuat dan validator env vars (`JWT_SECRET`, `CORS_ALLOWED_ORIGINS`, `HOST`, `PORT`, `DATA_DIR`, `SOAL_DIR`, `QUEUE_DIR`, pool DB, rate limit, SEB).
+  - `db/`: SQLite WAL + `VerifyPragmas`, `NullableFK`, perbaikan FK `peserta`, dan 35 migrasi embedded (`001`–`037`).
+  - `ispring/` & `soalpkg/`: Ekstraksi ZIP aman (anti zip-slip & zip-bomb), injeksi shim pelaporan ke `index.html`, ekstraksi kunci jawaban, dan parser XML `quizReport` (13 tipe soal).
+  - `submission/`: `FilesystemQueue` atomik (`tmp/` → `pending/` → `processing/` → `done/`|`failed/`) dengan backoff `-due<unix_nano>`, startup recovery, `MigrateLegacyTable`, dan batch `Worker`/`Processor`.
+  - `service/` & `repository/`: Validasi jadwal/bentrok gelombang (`SchedulingService`), `LegacyMigrator`, dan query repository.
+  - `ops/`: `BackupDatabase` (`VACUUM INTO` + integrity/FK check), `RestoreDatabase` (backup keamanan pra-restore), arsip `.tar.gz` DB+soal, `RunDoctor`, `GetExamReadiness`, manajemen akun admin.
+  - `webui/`: Embed `internal/webui/dist` saat build `-tags embedweb`.
+- **`web/`**: SvelteKit 3 SPA (`ssr = false`, `prerender = false`, `adapter-static`), Svelte 5 Runes, TypeScript 6 strict, Tailwind CSS v4, Three.js.
+- **`desktop/`**: Aplikasi Wails v2 (`desktop/main.go`, `desktop/app.go`, `desktop/internal/{loghub,settings,sysops}`, `desktop/frontend/`).
 
 ---
 
-## 4. API SPECIFICATION (High-Level)
+## 3. Arsitektur Panel Proktor Desktop (`desktop/`)
 
-### 4.1 Authentication
-
-| Method | Endpoint                    | Description                  | Auth |
-|--------|-----------------------------|------------------------------|------|
-| POST   | `/api/auth/login`           | Login (admin/supervisor)     | Public |
-| POST   | `/api/auth/student-login`   | Student login                | Public |
-| POST   | `/api/auth/logout`          | Logout                       | Protected |
-
-### 4.2 Student Flow
-
-| Method | Endpoint                          | Description                     |
-|--------|-----------------------------------|---------------------------------|
-| GET    | `/api/student/subjects`           | Get available subjects          |
-| POST   | `/api/student/start-exam`         | Start selected subject          |
-| POST   | `/api/ispring/webhook`            | Receive iSpring result (public) |
-
-`/api/ispring/webhook` accepts iSpring POST fields such as `sid`, `USER_NAME`, `sp`, `tp`, `dr`, and `attempt_token`. The `dr` field must use iSpring `quizReport` XML; parser behavior and supported question types are documented in `docs/ISPRING_RESULT_INTEGRATION.md`.
-
-### 4.2a Exam Scheduling & iSpring Content Delivery (session model)
-
-The scheduling spec replaces the single global `settings.token`/`is_exam_active` model with
-**per-session tokens and time windows**. Entities: `kelas.tingkat` (grade level),
-`soal_package` (uploaded iSpring export), `exam` (reusable definition), `exam_session`
-(a scheduled wave), and `exam_session_kelas`/`exam_session_ruang` (eligible classes/rooms).
-See `docs/Database_Schema.md §2.S` for the schema.
-
-| Method | Endpoint                              | Description                                          | Auth |
-|--------|---------------------------------------|------------------------------------------------------|------|
-| GET    | `/api/student/my-sessions`            | Sessions the student may enter now (Req 5.3, 6.4)   | JWT student |
-| POST   | `/api/student/start`                  | Start session → `attempt_token` + content cookie     | JWT student |
-| GET    | `/api/student/remaining-time`         | `min(duration, sessionEnd − now)` clamped (Req 7.5)  | JWT student |
-| POST   | `/api/student/progress`               | Debounced progress UPSERT (Req 13.2)                 | JWT student |
-| POST   | `/api/student/infraction`             | Increment; server-locks at threshold (Req 10.2)      | JWT student |
-| GET    | `/api/exam/content/*`                 | Serve iSpring package + shim (Req 8)                 | **content cookie** (not Bearer) |
-| POST   | `/api/ispring/webhook`                | Receive result → enqueue (no-loss queue)             | Public (rate-limited) |
-| PUT    | `/api/classes/:id/tingkat`            | Set class grade level (Req 1.1)                      | admin |
-| GET/POST/DELETE | `/api/admin/soal-packages[/...]` | Upload/list/delete iSpring packages (Req 3)        | admin |
-| GET/POST/PUT/DELETE | `/api/admin/exams[/...]`     | Exam definition CRUD (Req 2)                         | admin |
-| GET/POST/PUT/DELETE | `/api/admin/exam-sessions[/...]` | Session CRUD + link classes/rooms (Req 4, 5)    | admin |
-
-**Content authorization (AD-2):** the iSpring player loads sub-assets (`data/player.js`,
-fonts, images) via plain HTML tags with no `Authorization` header, so `GET /api/exam/content/*`
-is registered **outside** the Bearer `AuthMiddleware` group and authorized instead by the
-same-origin `aether_exam` cookie set on `POST /student/start`. The cookie value (`content_token`)
-maps 1:1 to a `cek_login` row (unique partial index, migration 026). `TenantMiddleware`
-early-returns for the exact `/api/exam/content` path (the tenant comes from the cookie token).
-
-**iSpring shim (AD-3):** the shim (`internal/soalpkg/assets/ispring-shim.js`, embedded via
-`go:embed`) is injected into the served `index.html` only (disk untouched — Property 12). It
-intercepts the browser network layer (`XMLHttpRequest`, `fetch`, `sendBeacon`, form submit),
-detects iSpring result payloads (`dr`/`sp`/`tp`), and re-routes them to the same-origin
-`/api/ispring/webhook`, appending `attempt_token`/`tenant_id`/`sid` from the injected context.
-This frees teachers from configuring a server URL at export — any placeholder works (see
-`tests/load/SHIM_VERIFICATION.md` for the export instruction and manual verification checklist).
-
-**Submission queue (no-loss):** the webhook only `Enqueue`s (atomic rename to `queued/`) and
-returns 200; a single worker drains batches in one transaction (write `hasil_tes` + detail,
-delete `cek_login` per-session), serializing writes so the SQLite write-lock is not contended
-on the hot path. Property 10 (no lost results under ~500-concurrent submission) is verified by
-`internal/submission/property10_test.go`.
-
-**Legacy migration (Req 14.3):** at startup, after `RunMigrations`, `service.LegacyMigrator`
-creates one placeholder `exam` + `exam_session` (wide-open window, status `aktif`) for each
-tenant that still has a `settings` row but no `exam_session`, using the old `settings.token` as
-the session token so existing logins resolve to the session path. Idempotent; tenants already on
-the session model are skipped. The legacy `mapel`-based `StudentLogin`/`StartExamSession` paths
-remain during the transition (Req 6.6).
-
-**Anti-cheat (Req 10):** `RecordInfraction` increments on the server and sets `cek_login.locked`
-when the count reaches `ANTICHEAT_LOCK_THRESHOLD` (default 3). A locked session is rejected at
-start, content-serve, and progress (Property 11); a supervisor `reset` clears the row/lock.
-
-### 4.3 Supervisor
-
-| Method | Endpoint                          | Description                     |
-|--------|-----------------------------------|---------------------------------|
-| GET    | `/api/supervisor/room-status`     | Live status of room             |
-| POST   | `/api/supervisor/reset-student`   | Reset specific student          |
-
-### 4.4 Admin
-
-| Method | Endpoint                          | Description                          |
-|--------|-----------------------------------|--------------------------------------|
-| GET    | `/api/admin/peserta`              | List students (with filters)         |
-| POST   | `/api/admin/peserta/import`       | Bulk import from Excel               |
-| GET    | `/api/admin/results/export`       | Export results (Excel/PDF)           |
-| POST   | `/api/admin/settings`             | Update global configuration          |
+- **In-Process Engine**: `desktop/app.go` menjalankan `internal/server.Engine` di dalam proses yang sama (`DesktopMode: true` mengaktifkan CORS localhost + LAN otomatis) dengan `SingleInstanceLock` sehingga tidak terjadi duplikasi instance atau port bentrok.
+- **Konfigurasi Persisten (`desktop/internal/settings`)**: Disimpan atomik (`0600`) di `<exe-dir>/aether-desktop.json` (mode portabel) atau `<UserConfigDir>/AetherCBT/desktop-config.json`. `JWTSecret` 32-byte hex dibuat otomatis pada startup pertama dan tidak pernah dikirim ke frontend.
+- **Log & Status Real-Time (`desktop/internal/loghub`)**: Ring-buffer maksimal 500 entri; mendorong event Wails `server:log` per baris dan heartbeat `server:status` tiap 2 detik saat server berjalan.
+- **Isolasi OS (`desktop/internal/sysops/`, `//go:build windows` & `//go:build linux`)**:
+  - *Windows 10/11*: cek elevasi token proses, relaunch UAC (`ShellExecute("runas")`), `netsh advfirewall` & `netsh interface ipv4` dengan `SysProcAttr{HideWindow: true}`, ping/TCP probe router, autostart Registry `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
+  - *Linux*: `os.Geteuid() == 0` + eskalasi per aksi via `pkexec` (dengan perintah manual fallback), `ufw`/`firewall-cmd`, `/proc/net/route` + `nmcli` IP statis/DHCP, autostart XDG `~/.config/autostart/aether-cbt-proctor.desktop`.
+  - Seluruh argumen perintah OS melewati validasi ketat (`validation.go`) tanpa interpolasi shell.
 
 ---
 
-## 5. DATABASE CONNECTION & MIGRATIONS (Multi-Tenant)
+## 4. Keamanan & Alur Autentikasi
 
-- Single SQLite file: `data/cbt_aether.db`
-- WAL mode enabled for better concurrency
-- All tables (except `tenants`) **must** contain `tenant_id`
-- Every query **must** filter by `tenant_id` (enforced via repository layer)
-- Migrations stored in `internal/db/migrations/`
-- Version table (`schema_migrations`) to track applied migrations
-- Tenant creation automatically creates isolated data scope (no separate database)
-
----
-
-## 6. SECURITY ARCHITECTURE
-
-- JWT tokens protect admin, supervisor, superadmin, and student routes.
-- Role middleware enforces route-level access boundaries.
-- Student exam starts generate a per-attempt token stored in `cek_login`; result submission must echo this token.
-- **Content serving uses a same-origin `aether_exam` cookie (HttpOnly, SameSite=Strict, Secure on HTTPS), not Bearer JWT** — because the iSpring player loads sub-assets with no `Authorization` header (AD-2). The cookie maps 1:1 to a `cek_login` row.
-- **Server-side anti-cheat lock:** `cek_login.locked` is authoritative — when set, start/serve/progress are rejected with 403 regardless of client state (Property 11). Only a supervisor reset clears it (Req 10.4).
-- Newly created/imported student passwords are stored with bcrypt; legacy plaintext rows are accepted for migration compatibility.
-- Production deployment must still add full login rate limiting (webhook already has rate limiting + body limits).
-- CORS is now enforced via allow-list (`CORS_ALLOWED_ORIGINS`); wildcard is no longer used.
-- All user inputs sanitized
-- SQL queries use prepared statements only
-- File uploads validated (type, size, content)
+1. **Multi-Tenant Resolution (`middleware/tenant.go`)**:
+   - Setelah login: klaim `tenant_id` di JWT selalu digunakan.
+   - Sebelum login: `X-Tenant-ID` → `X-Tenant-Slug` → subdomain pertama host (kecuali `www`/`api`) → `DEFAULT_TENANT_ID`. Tanpa salah satunya di produksi, request ditolak HTTP `400`.
+   - Tidak ada path-based `/tenant/{slug}` routing.
+2. **JWT & Revokasi Instan**:
+   - HS256 dengan validasi metode tanda tangan eksplisit dan `JWT_SECRET` wajib (≥ 32 karakter di produksi, menolak nilai lemah yang dikenal).
+   - Klaim `tv` dicocokkan terhadap `token_version` di DB (`users`, `ruang`, `peserta`) pada setiap request terproteksi.
+3. **Password & Rate Limiting**:
+   - Semua password memakai `bcrypt` cost 10 (`CheckPasswordHash` menolak plaintext sepenuhnya).
+   - Minimum panjang sandi: Admin/Superadmin & Pengawas Ruang ≥ 8 karakter; Peserta ≥ 6 karakter.
+   - Rate limit login 2 lapis: per akun+IP+tenant (`AUTH_RATE_LIMIT_PER_MIN`, default `10`) dan per IP+tenant (`AUTH_IP_RATE_LIMIT_PER_MIN`, default `100`), mendukung `TRUSTED_PROXIES`.
+4. **Batas Ukuran Body (`BodyLimitGuard`)**:
+   - Umum: `2 MB`; Webhook iSpring: `1 MB`; Unggah paket soal (`POST /api/admin/soal-packages/upload`): di-stream hingga `SOAL_UPLOAD_MAX_BYTES` (default `100 MB`).
+5. **Penyajian Konten Soal & Anti-Cheat**:
+   - `POST /api/student/start` memvalidasi `exam_session.token`, jendela jadwal, eligiabilitas kelas/ruang, dan kunci anti-cheat, lalu menerbitkan `attempt_token` + cookie `HttpOnly` `aether_exam` (`content_token`) untuk `GET /api/exam/content/*`.
+   - Jika `SEB_REQUIRED_CONFIG_KEY_HASH` disetel, middleware SEB memverifikasi header `X-SafeExamBrowser-ConfigKeyHash` pada rute login & pelaksanaan ujian peserta.
+6. **Sinkronisasi Real-Time (HTTP Polling)**:
+   - Kokpit Pengawas: polling `GET /api/supervisor/cockpit` tiap **4 detik** (berhenti sementara saat tab tersembunyi).
+   - Runner Peserta: polling `GET /api/student/remaining-time` tiap **15 detik** (membaca sisa waktu server, status `locked`, dan sinyal `force_submit` dari migrasi `037`).
+   - Tidak memakai SSE, WebSocket, atau Service Worker/IndexedDB (antrean offline klien memakai `localStorage`).
 
 ---
 
-## 7. DEPLOYMENT MODEL (Multi-Tenant Ready)
+## 5. Daftar Lengkap Endpoint API (77 Rute)
 
-**Recommended Production Deployment**:
-- Single Linux server (or even Windows)
-- One compiled binary (`aether-cbt`)
-- One SQLite database file (contains all tenants)
-- iSpring quiz folders placed in `data/soal/{tenant_slug}/`
-- Reverse proxy (Caddy/Nginx) **recommended** for clean URL routing (`/tenant/{slug}`)
-- Default tenant created automatically on first run
+Prefix seluruh endpoint API: `/api`. Route non-`/api` dilayani oleh SPA fallback SvelteKit (`index.html`).
 
-**Development**:
-- `npm run dev` runs both Go backend and SvelteKit dev server
-- Hot reload enabled for frontend
-- Default tenant `default` automatically created for single-tenant usage
-- Frontend API configuration uses `VITE_API_BASE` and `VITE_TENANT_ID`; production defaults to same-origin `/api`.
+### A. Publik, Kesehatan, & Konten iSpring (4)
+- `GET /api/health` — Pemeriksaan liveness HTTP server (`{"status": "ok"}`).
+- `GET /api/qrcode?text=<str>` — Generator PNG QR Code (maks. 256 karakter).
+- `POST /api/ispring/webhook` — Penerima hasil iSpring (rate-limited, validasi `attempt_token` & grace period +5 menit, tulis ke `data/queue/`).
+- `GET /api/exam/content/*` — Penyajian berkas paket soal HTML5 iSpring (cookie `aether_exam`, injeksi shim pada `index.html`, opsional SEB).
 
-**iSpring export (teacher, per quiz — Requirement 9.6, AD-3):**
-In iSpring QuizMaker → **Reporting**, enable **"Send quiz result to server"** at export. The
-server **address field can be any placeholder** — the injected shim overrides the destination
-at runtime to the same-origin `/api/ispring/webhook` and appends `attempt_token`/`tenant_id`/
-`sid`. Without this setting the player emits no POST and the shim has nothing to intercept.
-Same package works on LAN (IP) and online (domain) with no per-deployment URL change. Run the
-manual checklist in `tests/load/SHIM_VERIFICATION.md` before each exam day.
+### B. Autentikasi & Profil (5)
+- `POST /api/auth/login` — Login `admin` / `superadmin` (menolak `supervisor`).
+- `POST /api/auth/student-login` — Login peserta (`no_id`, `password`, `token` dari `exam_session.token`; memeriksa saklar `settings.is_exam_active`; opsional SEB).
+- `POST /api/auth/supervisor-login` — Login pengawas ruang (`username`, `password`).
+- `GET /api/me` — Info akun terautentikasi.
+- `PUT /api/me` — Ubah profil/sandi sendiri (`admin`, `superadmin`, `supervisor`; membump `token_version`).
 
-**Kiosk / lockdown mode (deployment guidance, out of code scope):**
-For exam integrity at the OS level, run student devices in a locked-down browser/OS profile:
-- **Windows:** assign the exam device to a kiosk account (Assigned Access) launching the
-  browser fullscreen to the exam URL; or use a managed browser (e.g. Edge kiosk mode
-  `--kiosk https://exam.url --edge-kiosk-type=fullscreen`).
-- **Chrome/Chromium OS:** use the Kiosk App / Single App mode policy.
-- Network: restrict egress to the exam server origin only (firewall/proxy) so students cannot
-  reach search engines or chat. The application enforces tab-switch/blur infractions
-  server-side regardless (Req 10), but kiosk mode prevents the easier circumvention paths.
-These are deployment/operator steps, not code; the app itself is kiosk-agnostic.
+### C. Portal Peserta (7)
+- `GET /api/student/active-info` — Info judul ujian & status portal aktif.
+- `GET /api/student/mapels` — Daftar mapel peserta *(kontrak golden-pinned)*.
+- `GET /api/student/my-sessions` — Daftar gelombang yang berhak diikuti peserta.
+- `POST /api/student/start` — Memulai percobaan gelombang (wajib membawa `token` gelombang).
+- `POST /api/student/infraction` — Melaporkan pelanggaran pindah tab/aplikasi (mengunci otomatis di ambang `ANTICHEAT_LOCK_THRESHOLD`).
+- `POST /api/student/progress` — Pembaruan progres soal terjawab.
+- `GET /api/student/remaining-time` — Sisa waktu server, status kunci, dan flag `force_submit`.
 
----
+### D. Kokpit & Kontrol Pengawas (7)
+- `GET /api/supervisor/cockpit` — Data terpadu kokpit ruang (gelombang aktif, token, daftar peserta & status live).
+- `GET /api/supervisor/room-status` — Status ruang peserta *(kontrak test-pinned)*.
+- `GET /api/supervisor/settings` — Info pengaturan ruang *(kontrak test-pinned)*.
+- `POST /api/supervisor/unlock` — Membuka kunci peserta yang **Terkunci**.
+- `POST /api/supervisor/reset` — Mereset ikatan perangkat sesi peserta.
+- `POST /api/supervisor/force-submit` — Kirim paksa 2 mode (`mode: "trigger"` | `"close"`).
+- `GET /api/supervisor/submission-failures` — Daftar pengiriman gagal permanen (`submission_failure`).
 
-## 8. OBSERVABILITY
+### E. Hasil, Koreksi Esai, Ekspor, & Analisis (8)
+- `GET /api/admin/results` — Daftar hasil ujian dengan filter `session_id`, `kelas_id`, `ruang_id`, `q`.
+- `GET /api/admin/results/export/:format` — Ekspor rekap nilai (`csv` | `xlsx` | `pdf`).
+- `GET /api/admin/results/export-csv` — Ekspor CSV rekap nilai *(kontrak golden-pinned)*.
+- `GET /api/admin/results/export-essay/:format` — Ekspor lembar jawaban esai (`csv` | `xlsx` | `pdf`).
+- `GET /api/admin/results/essays` — Daftar jawaban esai untuk koreksi.
+- `POST /api/admin/results/essays/grade` — Simpan nilai koreksi esai & hitung ulang skor total (`admin`/`superadmin`).
+- `GET /api/admin/results/analysis` — Analisis hasil pendidikan.
+- `GET /api/admin/results/item-analysis` — Analisis tingkat kesukaran butir soal.
 
-- Structured logging (JSON format)
-- Request ID propagation
-- Basic metrics endpoint (`/metrics`) for Prometheus (optional)
-- Error tracking with stack traces
+### F. Pengaturan, Kurikulum, CSV, & Diagnostik Antrean (8)
+- `GET /api/admin/settings` & `POST /api/admin/settings` — Konfigurasi umum ujian & saklar `is_exam_active`.
+- `POST /api/admin/curriculum/link`, `POST /api/admin/curriculum/unlink`, `GET /api/admin/curriculum/class/:kelas_id`.
+- `GET /api/admin/students/import-template` — Unduh template CSV peserta ber-UTF-8 BOM.
+- `POST /api/admin/students/import-csv` — Impor peserta CSV berbasis nama kelas/ruang (atomik, error per baris).
+- `GET /api/debug/queue` — Status antrean filesystem (`pending`, `processing`, `failed`, `done`).
 
----
+### G. Paket Soal, Definisi Ujian, & Jadwal Gelombang (16)
+- `GET /api/admin/soal-packages`, `POST /api/admin/soal-packages/upload`, `DELETE /api/admin/soal-packages/:id`.
+- `GET /api/admin/exams`, `POST /api/admin/exams`, `PUT /api/admin/exams/:id`, `DELETE /api/admin/exams/:id`.
+- `GET /api/admin/exam-sessions`, `POST /api/admin/exam-sessions`, `PUT /api/admin/exam-sessions/:id`, `DELETE /api/admin/exam-sessions/:id`.
+- `POST /api/admin/exam-sessions/:id/classes`, `PUT /api/admin/exam-sessions/:id/classes`.
+- `POST /api/admin/exam-sessions/:id/rooms`, `PUT /api/admin/exam-sessions/:id/rooms`.
+- `POST /api/admin/exam-sessions/:id/rotate-token` — Rotasi token ujian 6–7 karakter (`mixed`/`letters`/`digits`).
 
-**This architecture prioritizes simplicity, performance, and reliability while remaining maintainable for a single developer or small team.**
+### H. Master Data & Akun (19)
+- `GET/POST /api/students`, `PUT/DELETE /api/students/:id`.
+- `GET/POST /api/classes`, `PUT/DELETE /api/classes/:id`, `PUT /api/classes/:id/tingkat`.
+- `GET/POST /api/mapel`, `PUT/DELETE /api/mapel/:id`.
+- `GET/POST /api/rooms`, `PUT/DELETE /api/rooms/:id`.
+- `GET/POST /api/users`.
 
-*Next: Detailed Database Schema*
+### I. Manajemen Tenant — Khusus `superadmin` (3)
+- `GET /api/tenants`, `POST /api/tenants`, `POST /api/tenants/:id/admin`.

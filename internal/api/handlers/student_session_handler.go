@@ -27,15 +27,6 @@ func SetContentCookieSecureMode(mode string) {
 	}
 }
 
-// SetContentCookieSecure forces the content-session cookie to be Secure (backward compat).
-func SetContentCookieSecure(force bool) {
-	if force {
-		contentCookieSecureMode = "true"
-	} else {
-		contentCookieSecureMode = "false"
-	}
-}
-
 func isContentCookieSecure(c *fiber.Ctx) bool {
 	switch contentCookieSecureMode {
 	case "true":

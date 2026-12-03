@@ -29,7 +29,7 @@ export function apiUrl(path: string): string {
 	return `${API_BASE}${clean}`;
 }
 
-export function buildHeaders(isFormData = false): Record<string, string> {
+function buildHeaders(isFormData = false): Record<string, string> {
 	const headers: Record<string, string> = {};
 	if (!isFormData) {
 		headers['Content-Type'] = 'application/json';
@@ -45,7 +45,7 @@ export function buildHeaders(isFormData = false): Record<string, string> {
 	return headers;
 }
 
-export function qrCodeUrl(text: string): string {
+function qrCodeUrl(text: string): string {
 	return apiUrl(`/qrcode?text=${encodeURIComponent(text)}`);
 }
 
@@ -75,7 +75,7 @@ function redirectOnUnauthorized(): void {
 	}
 }
 
-export interface RequestOptions {
+interface RequestOptions {
 	method?: 'GET' | 'POST' | 'PUT' | 'DELETE';
 	body?: unknown;
 	raw401?: boolean;

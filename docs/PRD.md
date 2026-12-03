@@ -1,222 +1,61 @@
-# PRODUCT REQUIREMENTS DOCUMENT (PRD)
-## Aether CBT — Modern Computer-Based Testing Platform
+# Product Requirements Document (PRD) — Aether CBT v2
 
-**Version**: 1.0  
-**Date**: 23 May 2026  
-**Tech Stack**: Go (Fiber) + SQLite + SvelteKit + Tailwind CSS + PWA  
-**Status**: Final Draft
+**Status:** Produksi / Terimplementasi  
+**Platform:** Server Lintas-OS (Windows 10/11 & Linux), Web Modern (Desktop & Mobile Browser), dan Panel Proktor Desktop (Wails v2)
 
 ---
 
-## 1. EXECUTIVE SUMMARY
+## 1. Visi Produk
 
-**Aether CBT** is a next-generation Computer-Based Testing (CBT) platform designed specifically for educational institutions. It is a complete rebuild of the legacy `cbt_sekolah` system with a strong focus on performance, reliability, offline capability, and premium user experience.
-
-The platform enables schools to conduct large-scale digital examinations (up to 500 concurrent students) even in environments with limited or no internet access. It integrates seamlessly with iSpring QuizMaker HTML5 output while offering a modern, elegant, and trustworthy interface.
-
-**Core Differentiators**:
-- Single-binary deployment (Go)
-- True offline-first architecture
-- Premium luxury design language
-- Extremely low resource consumption
-- Enterprise-grade reliability for mission-critical exams
+Aether CBT adalah platform Computer-Based Testing (CBT) mandiri, ringan, dan multi-tenant yang dirancang khusus untuk kebutuhan sekolah di Indonesia — berjalan 100% tanpa internet di jaringan LAN/Wi-Fi sekolah maupun online di VPS/Coolify, dengan integrasi penuh terhadap paket soal HTML5 **iSpring QuizMaker**.
 
 ---
 
-## 2. PRODUCT VISION & GOALS
+## 2. Profil Pengguna & Empat Peran Utama
 
-### 2.1 Vision Statement
-To become the most reliable, elegant, and accessible digital examination platform for schools in Indonesia — empowering educators and students with a calm, confident, and professional testing experience.
-
-### 2.2 Success Metrics (First 12 Months)
-
-| Metric                        | Target                  | Measurement Method             |
-|-------------------------------|-------------------------|--------------------------------|
-| Concurrent Users Supported    | 500+ students per tenant | Load testing                   |
-| Average Response Time         | < 200ms                 | APM / Server logs              |
-| System Uptime During Exams    | 99.9%                   | Monitoring dashboard           |
-| Offline Functionality         | 100% core flows         | QA testing                     |
-| User Satisfaction (NPS)       | ≥ 70                    | Post-exam survey               |
-| Deployment Time (New School)  | < 15 minutes            | Internal benchmark             |
-| Multi-Tenant Isolation        | Zero data leakage between tenants | Security audit          |
-| Bug Reports (Critical)        | 0 during exam windows   | Issue tracker                  |
+1. **Proktor Desktop (Teknisi / Operator Server Lab)**:
+   - Mengelola server lokal, konfigurasi jaringan LAN (IP statis/DHCP, firewall, cek port), kesiapan sistem, akun admin awal, serta backup/restore `.tar.gz` melalui aplikasi desktop native **Aether CBT Proctor** tanpa harus menghafal perintah terminal.
+2. **Admin Sekolah (Panitia Ujian)**:
+   - Mengelola master data (`Mata pelajaran`, `Kelas dan kurikulum`, `Ruang dan pengawas`, `Peserta ujian`), mengunggah `Paket soal` iSpring HTML5, membuat `Definisi ujian` & `Jadwal dan gelombang`, mencetak kartu peserta / daftar hadir / berita acara, serta mengelola nilai, koreksi esai, dan ekspor di `/admin/results`.
+   - *Superadmin* mengelola banyak sekolah/tenant beserta akun admin awalnya melalui `/admin/tenants`.
+3. **Pengawas Ruang**:
+   - Memproyeksikan **Token ujian** & QR login, memantau progres & pelanggaran pindah tab peserta di ruangnya secara real-time, membuka kunci peserta **Terkunci**, melakukan **Reset**, dan **Kirim paksa 2 mode** (`trigger` atau `close`).
+4. **Peserta (Siswa)**:
+   - Login cepat via scan QR kartu (`no_id` terisi otomatis) + sandi + **Token ujian** gelombang, memilih gelombang yang aktif, dan mengerjakan soal iSpring dengan perlindungan anti-cheat serta ketahanan terhadap gangguan jaringan singkat.
 
 ---
 
-## 3. TARGET USERS & PERSONAS
+## 3. Kebutuhan Fungsional Utama
 
-### 3.1 Primary Personas
+### A. Panel Proktor Desktop (Wails v2)
+- Menjalankan mesin server HTTP Go secara *in-process* (tanpa proses eksternal) dan mencegah dua instance berjalan bersamaan (`SingleInstanceLock`).
+- Menyediakan 5 tab operasional: **Ringkasan** (dengan checklist kesiapan 5 tahap), **Jaringan & Klien**, **Pengaturan**, **Pemeliharaan** (`Doctor`, manajemen admin, backup/restore `.tar.gz`), dan **Log Server** real-time.
+- Mendukung Windows 10/11 (UAC relaunch, `netsh` tersembunyi tanpa flash CMD, Registry autostart) dan Linux (`pkexec`, `ufw`/`firewalld`, `nmcli`, XDG autostart).
 
-**1. Bu Sari – School Administrator / Proktor**
-- Age: 42 | Tech-savvy but not a developer
-- Goals: Easy setup, real-time monitoring, reliable result export
-- Pain Points: Legacy system is slow, hard to monitor multiple rooms, complicated Excel imports
-- Success Criteria: Can manage an entire exam day with minimal IT support
+### B. Administrasi & Persiapan Ujian Terpandu
+- Dasbor Admin menampilkan **7 langkah persiapan berurutan** hingga otomatis berganti ke **tahap ke-8 (Kartu Serah Terima / Siap Ujian)** begitu minimal satu gelombang aktif/terjadwal memiliki paket soal dan ≥ 1 kelas tertaut.
+- **Impor CSV Peserta berbasis nama**: Template unduhan UTF-8 BOM (`no_id,nama_peserta,kelas,ruang,jenis_kelamin,password`), resolusi nama kelas/ruang case-insensitive, deteksi `,`/`;`, validasi atomik dengan laporan error per baris.
+- **Token Ujian Tunggal (`exam_session.token`)**: 6–7 karakter, pilihan mode `mixed`/`letters`/`digits`, tanpa karakter ambigu (`O`, `0`, `I`, `1`), dengan rotasi token per gelombang. Tidak ada token global di Pengaturan; Pengaturan hanya memuat saklar portal `is_exam_active` (*Izinkan login peserta baru*).
+- **Cetak Dokumen Siap Print (Forced Light Mode)**:
+  - Kartu Peserta memuat QR `no_id` **tanpa token ujian** dan kolom tulis tangan sandi.
+  - Daftar Hadir dan Berita Acara per ruang (Berita Acara mengisi gelombang & jadwal otomatis jika tepat 1 gelombang aktif/terjadwal cocok dengan ruang).
 
-**2. Pak Budi – Room Supervisor (Pengawas)**
-- Age: 38 | Moderate tech literacy
-- Goals: Monitor his assigned room, reset specific students quickly, see live status
-- Pain Points: Cannot see who is still working, resetting students is tedious
-- Success Criteria: Feels in full control of his room during the exam
+### C. Pelaksanaan Ujian, Anti-Cheat, & Integrasi iSpring
+- Penyajian paket soal HTML5 iSpring via iframe same-origin terproteksi cookie `aether_exam` + injeksi shim otomatis ke `POST /api/ispring/webhook`.
+- Penilaian di sisi server berdasarkan kunci jawaban yang diekstrak saat unggah paket (`score_source`: `server`, `mixed`, `client`, `unmatched`), ditambah dukungan koreksi esai manual di `/admin/results/essays`.
+- Anti-cheat pindah tab dengan ambang penguncian server-side (`ANTICHEAT_LOCK_THRESHOLD`, default 3), 1 sesi aktif per peserta (`idx_cek_login_one_active_session`), batas grace period +5 menit, serta dukungan opsional Safe Exam Browser (`SEB_REQUIRED_CONFIG_KEY_HASH`).
+- Ketahanan offline sisi klien memakai antrean retry `localStorage` dan antrean disk sisi server (`data/queue/`) dengan batch worker SQLite WAL.
 
-**3. Andi – Grade 12 Student**
-- Age: 17 | Digital native
-- Goals: Clean interface, clear timer, confidence that answers are saved even if connection drops
-- Pain Points: Old interface feels cheap and stressful, fear of losing progress
-- Success Criteria: Feels calm and focused throughout the exam
-
-### 3.2 Secondary Users
-- School Principal (high-level result dashboards)
-- Subject Teachers (question analysis & result review)
-- IT Staff (deployment & maintenance)
-
----
-
-## 4. CORE FEATURES & SCOPE
-
-### 4.1 MVP Features (Phase 1)
-
-**Administration Module**
-- Full CRUD for Students, Classes, Subjects, Rooms
-- Bulk import/export via Excel (.xlsx)
-- iSpring HTML5 quiz upload and configuration
-- Token management (generate, rotate, reset)
-- Exam activation per subject/class
-- Global settings (school name, logo, footer, exam title)
-
-**Supervision Module**
-- Room-based login for supervisors
-- Live student status dashboard per room
-- Individual student reset capability
-- Token display (QR code + text)
-- Real-time count of students working vs finished
-
-**Student Module**
-- Secure login (No ID + Password + Global Token)
-- Subject selection (if multiple active)
-- iSpring quiz delivery with timer
-- Auto-submit on time expiry
-- Graceful handling of connection loss
-
-**Result Module**
-- View and export results (Excel + PDF)
-- Basic scoring and duration data
-- Validation of submitted results
-
-### 4.2 Post-MVP Features (Phase 2+)
-
-- Detailed answer analysis (parsed from iSpring XML)
-- Student photo capture & verification
-- Advanced analytics dashboard
-- Offline mode with background sync
-- Native question authoring (beyond iSpring)
-- Multi-tenant management dashboard (untuk super admin)
+### D. Pengawasan & Pelaporan Hasil
+- Kokpit Pengawas (`/supervisor`) menyegarkan data otomatis tiap 4 detik; klien peserta menyinkronkan waktu/status/force-submit tiap 15 detik.
+- Kirim paksa 2 mode jujur: `trigger` (memicu pengiriman dari perangkat peserta yang masih aktif via `cek_login.force_submit`) dan `close` (menutup sesi server langsung bila perangkat mati/hang).
+- Halaman terpadu `/admin/results` menyediakan filter gelombang/kelas/ruang/pencarian, ekspor **Excel (XLSX)**, **PDF**, dan **CSV** untuk rekap nilai maupun lembar jawaban esai, tautan cepat ke koreksi esai, serta panel permanen pengiriman gagal (`submission_failure`).
 
 ---
 
-## 5. TECHNICAL REQUIREMENTS
+## 4. Kebutuhan Non-Fungsional
 
-### 5.1 Technology Stack (Locked)
-
-| Layer          | Technology                          | Rationale |
-|----------------|-------------------------------------|---------|
-| Backend        | Go 1.22+ + Fiber                    | Highest performance, single binary, minimal memory |
-| Database       | SQLite 3 (WAL mode)                 | True offline support, single file, zero config |
-| Frontend       | SvelteKit 2 + TypeScript            | Excellent DX, smallest bundle size, modern |
-| Styling        | Tailwind CSS v4                     | Consistency, speed, premium aesthetic control |
-| Real-time      | Server-Sent Events (SSE)            | Lightweight, sufficient for monitoring |
-| Offline        | PWA + Service Worker + IndexedDB    | Full offline capability |
-| Authentication | JWT + secure session cookies        | Industry standard, simple to implement |
-| File Handling  | Go standard library + excelize      | No heavy external dependencies |
-
-### 5.2 Non-Functional Requirements
-
-- **Performance**: Support 500 concurrent students with p95 latency < 200ms
-- **Reliability**: Zero data loss during connection interruptions
-- **Offline**: All core student flows must work without internet
-- **Security**: Protection against SQL injection, XSS, CSRF, and brute-force
-- **Maintainability**: Modular codebase with clear separation of concerns
-- **Deployability**: Single binary + one database file deployment
-
----
-
-## 6. DESIGN SYSTEM DIRECTION
-
-### 6.1 Design Philosophy
-**"Modern Professional Elegance"** — A calm, confident, and premium interface that respects the seriousness of examinations while providing a delightful user experience.
-
-### 6.2 Visual Direction
-- Clean, spacious layouts with excellent typography
-- Subtle depth using soft shadows and elegant borders
-- Indigo as primary accent color for trust and focus
-- High readability with generous line height and contrast
-- Smooth, purposeful micro-interactions (not flashy)
-
-### 6.3 Color Palette (Luxury Professional)
-
-| Token              | Hex       | Usage                          |
-|--------------------|-----------|--------------------------------|
-| `--color-primary`  | `#0F172A` | Headers, text, dark backgrounds |
-| `--color-surface`  | `#1E2937` | Cards, sidebars                |
-| `--color-accent`   | `#6366F1` | Primary buttons, highlights    |
-| `--color-success`  | `#10B981` | Completed status               |
-| `--color-warning`  | `#F59E0B` | Time warnings                  |
-| `--color-danger`   | `#EF4444` | Errors, critical alerts        |
-| `--color-bg`       | `#F8FAFC` | Page backgrounds               |
-| `--color-muted`    | `#64748B` | Secondary text                 |
-
-### 6.4 Typography
-- **Primary Font**: Inter (or Satoshi for premium feel)
-- **Base Size**: 16px
-- **Scale**: 1.25 modular scale
-- **Headings**: Semibold/Bold with tight tracking
-- **Body**: Regular with generous line-height (1.6)
-
----
-
-## 7. OFFLINE STRATEGY
-
-1. **Progressive Web App (PWA)** with Service Worker caching entire application shell
-2. **IndexedDB** for temporary storage of student data and answers
-3. **Background Sync** for automatic result submission when connection returns
-4. **Graceful Degradation** — student can continue working even if connection drops mid-exam
-5. **Conflict Resolution** — last-write-wins with clear visual indicators
-
----
-
-## 8. FUTURE ROADMAP
-
-- Native question editor (multiple choice, essay, matching, etc.)
-- Advanced statistical analysis of results
-- Integration API for school information systems
-- Mobile companion app for supervisors
-- Multi-school / multi-tenant architecture
-- AI-assisted question analysis and cheating detection
-
----
-
-## 9. ARCHITECTURE DECISION (FINAL)
-
-**Multi-Tenant by Design**
-
-Aplikasi dibangun dengan arsitektur **multi-tenant** sejak awal, dengan ketentuan berikut:
-
-- Setiap sekolah = 1 tenant
-- Data antar tenant **sepenuhnya terisolasi**
-- Single tenant deployment tetap didukung (menggunakan 1 tenant default)
-- Super Admin (opsional) dapat mengelola multiple tenants
-- Setiap tenant memiliki:
-  - Konfigurasi sendiri (nama sekolah, logo, token, settings)
-  - Data peserta, hasil, ruangan, dll yang terisolasi
-  - Subdomain atau path-based isolation (contoh: `/tenant/{slug}`)
-
-Keputusan ini diambil karena:
-- Lebih future-proof
-- Single tenant tetap bisa berjalan tanpa perubahan
-- Memungkinkan model SaaS di masa depan tanpa rewrite besar
-
----
-
-**Document Status**: Ready for Technical Architecture phase.
-
-*This PRD serves as the single source of truth for product decisions.*
+- **Keamanan**: `bcrypt` ketat (tanpa plaintext), `JWT_SECRET` wajib (≥ 32 karakter di produksi), revokasi token per akun (`token_version`), rate limiting login 2 lapis, CORS allow-list wajib di produksi, batas ukuran body per rute, dan proteksi zip-slip/zip-bomb.
+- **Performa & Skalabilitas**: Pure-Go SQLite WAL + filesystem queue mampu menyerap lonjakan ratusan pengiriman hasil serentak (500/500 lulus uji E2E integritas data) pada perangkat keras standar ber-SSD.
+- **Portabilitas**: Kompilasi silang `CGO_ENABLED=0` ke Windows amd64 dan Linux amd64/arm64 tanpa dependensi runtime eksternal.
+- **Aksesibilitas Visual**: Light Mode, Dark Mode, System, dan Forced Light Mode untuk cetak; font lokal offline (`Plus Jakarta Sans` + `Inter` dengan `tabular-nums`); bebas overflow horizontal pada desktop (`1440×900`) dan ponsel (`390×844`).

@@ -246,9 +246,7 @@ export interface ExamSettings {
 	exam_title: string;
 	proctor_name: string;
 	footer_text: string;
-	token: string;
 	is_exam_active: boolean;
-	token_expiry?: string;
 }
 
 export interface ActiveExamInfo {

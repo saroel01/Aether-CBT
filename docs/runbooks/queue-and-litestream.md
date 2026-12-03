@@ -1,21 +1,21 @@
 # Runbook: Filesystem Queue & Litestream Backup
 
-**Untuk:** Admin sekolah  
-**Terakhir diperbarui:** 26 Mei 2026
+**Untuk:** Proktor Desktop & Admin Sekolah  
+**Terakhir diperbarui:** Desember 2026
 
 ## Gambaran Umum
 
-Aether CBT memakai filesystem queue untuk memproses hasil ujian iSpring. Setiap submission disimpan sebagai file JSON di `data/queue/`, lalu worker memproses file tersebut di belakang layar.
+Aether CBT memakai filesystem queue untuk memproses hasil ujian iSpring. Setiap submission disimpan sebagai file JSON di `data/queue/`, lalu worker memproses file tersebut secara batch ke SQLite WAL.
 
 Alurnya:
 
-1. iSpring mengirim hasil ujian ke server.
-2. Server memvalidasi sesi dan token, lalu menyimpan submission ke `pending/`.
-3. Worker memindahkan file ke `processing/` dan menyimpan hasil ke database.
+1. iSpring mengirim hasil ujian ke `POST /api/ispring/webhook`.
+2. Server memvalidasi sesi, `attempt_token`, dan masa toleransi (+5 menit grace), lalu menyimpan submission secara atomik ke `pending/`. *(Jika ditolak karena melewati grace period, dicatat langsung di tabel `submission_failure` dan tampil pada panel **Pengiriman gagal** di `/admin/results` serta `/supervisor`.)*
+3. Worker memindahkan file ke `processing/` dan menyimpan hasil + penilaian server ke database.
 4. Jika sukses, file pindah ke `done/`.
-5. Jika gagal, file dicoba ulang hingga batas retry, lalu pindah ke `failed/`.
+5. Jika gagal sementara, file dicoba ulang hingga batas `QUEUE_MAX_RETRIES`, lalu pindah ke `failed/` dan dicatat di `submission_failure`.
 
-Litestream tetap digunakan untuk membackup database SQLite. Folder queue perlu ikut dibackup oleh mekanisme backup server biasa jika sekolah ingin menyimpan jejak submission mentah.
+Untuk pencadangan rutin, gunakan `aether-cbt backup` / **Buat backup lengkap (.tar.gz)** di Panel Proktor Desktop, atau replikasi berkelanjutan dengan Litestream (`docs/litestream-config.example.yml`). Folder `data/queue/` dapat ikut dibackup bila sekolah ingin menyimpan jejak submission mentah.
 
 ## Cara Cek Status Antrean
 
@@ -90,6 +90,17 @@ Artinya, ketika Anda melihat file `-due...` di `pending/`:
 
 Membaca waktu jatuh tempo sebuah file:
 
+**Linux / macOS (Bash):**
+```bash
+for f in data/queue/pending/*-due*.json; do
+  [ -e "$f" ] || continue
+  nano="${f##*-due}"; nano="${nano%.json}"
+  sec=$((nano / 1000000000))
+  printf '%s -> %s\n' "$(basename "$f")" "$(date -u -d "@$sec" '+%Y-%m-%d %H:%M:%S UTC')"
+done
+```
+
+**Windows (PowerShell):**
 ```powershell
 # Tampilkan setiap retry di pending/ beserta waktu jatuh temponya dalam waktu lokal.
 Get-ChildItem data/queue/pending/*-due*.json | ForEach-Object {
@@ -117,6 +128,20 @@ korelasi cukup dengan mencari nama yang sama. Sejak jadwal retry disandikan ke n
 
 Jadi korelasi dilakukan dengan pencocokan prefix, bukan kesamaan nama penuh.
 
+**Linux / macOS (Bash):**
+```bash
+# 1. Cari job milik seorang peserta (mis. tenant 1, no_id 5050) di seluruh direktori queue.
+find data/queue -type f -name '*-1-5050-*.json' -ls
+
+# 2. Lacak satu job spesifik lintas direktori memakai 3 segmen pertama.
+prefix='1788159222842754300-1-5050'
+find data/queue -type f -name "${prefix}-*"
+
+# 3. Lihat isi ringkas job (memakai jq atau cat).
+cat data/queue/pending/<nama-file>.json
+```
+
+**Windows (PowerShell):**
 ```powershell
 # 1. Cari job milik seorang siswa (mis. no_id 5050) di seluruh direktori queue.
 Get-ChildItem data/queue/*/ -Filter '*-1-5050-*.json' -Recurse |
@@ -271,15 +296,15 @@ Verifikasi:
 
 ## Checklist Sebelum Ujian
 
-- [ ] Server berjalan dan `/api/health` OK.
-- [ ] Litestream aktif dan backup berjalan.
-- [ ] Queue aktif bersih: `pending_count = 0`, `processing_count = 0`, `failed_count = 0`.
-- [ ] Rate limiter webhook cukup longgar untuk jam ujian.
-- [ ] Log monitoring aktif.
+- [ ] Server berjalan, `./aether-cbt doctor` seluruhnya `OK`, dan `/api/health` OK.
+- [ ] Litestream aktif (jika dipakai) atau jadwal `./aether-cbt backup` siap.
+- [ ] Queue aktif bersih: `pending_count = 0`, `processing_count = 0`, `failed_count = 0`, dan panel **Pengiriman gagal** di `/admin/results` kosong.
+- [ ] Rate limiter webhook (`WEBHOOK_RATE_LIMIT_PER_MIN`) cukup longgar untuk jam ujian.
+- [ ] Log monitoring aktif (tab **Log Server** di Panel Proktor Desktop atau `journalctl`).
 
 ## Checklist Setelah Ujian
 
 - [ ] Tunggu `pending_count = 0` dan `processing_count = 0`.
-- [ ] Cek `failed_count`; jika ada, investigasi file di `data/queue/failed/`.
-- [ ] Verifikasi semua hasil ujian tersimpan.
-- [ ] Backup database manual sebagai snapshot.
+- [ ] Cek `failed_count` dan panel **Pengiriman gagal** di `/admin/results`; jika ada, investigasi file di `data/queue/failed/`.
+- [ ] Verifikasi semua hasil ujian tersimpan di `/admin/results`.
+- [ ] Buat snapshot backup terverifikasi via `./aether-cbt backup` atau **Buat backup lengkap (.tar.gz)** di Panel Proktor Desktop.

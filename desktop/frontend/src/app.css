@@ -65,10 +65,7 @@
 	/* Light Mode: Architectural Stone + Aegean Petrol */
 	--bg-canvas: #F4F5F7;
 	--bg-surface: #FFFFFF;
-	--bg-glass: rgba(255, 255, 255, 0.86);
 	--bg-subtle: #EBECEF;
-	--bg-exam-stage: #E6E8EC;
-	--stage-glow: rgba(11, 93, 107, 0.08);
 	--border-default: #D8DBE2;
 	--border-strong: #B8BCC6;
 
@@ -101,17 +98,13 @@
 
 	--ease-out: cubic-bezier(0.22, 1, 0.36, 1);
 	--dur-fast: 160ms;
-	--dur-base: 220ms;
 }
 
 :root[data-theme='dark'] {
 	/* Dark Mode: Carbon Ink + Luminous Aegean */
 	--bg-canvas: #0D1014;
 	--bg-surface: #15191E;
-	--bg-glass: rgba(21, 25, 30, 0.84);
 	--bg-subtle: #1E232B;
-	--bg-exam-stage: #090B0E;
-	--stage-glow: rgba(67, 189, 210, 0.11);
 	--border-default: #29303A;
 	--border-strong: #3E4754;
 
@@ -221,10 +214,6 @@
 	font-variant-numeric: tabular-nums;
 }
 
-.prose-measure {
-	max-width: 65ch;
-}
-
 /* Explicit transitions only (never transition: all) */
 .ui-transition {
 	transition-property: color, background-color, border-color, opacity, transform;
@@ -240,33 +229,5 @@
 		animation-iteration-count: 1 !important;
 		transition-duration: 0.01ms !important;
 		scroll-behavior: auto !important;
-	}
-}
-
-/* Print: always force crisp Light Mode black-on-white regardless of user theme */
-@media print {
-	:root,
-	:root[data-theme='dark'] {
-		--bg-canvas: #FFFFFF !important;
-		--bg-surface: #FFFFFF !important;
-		--bg-subtle: #F3F4F6 !important;
-		--border-default: #1F2937 !important;
-		--border-strong: #111827 !important;
-		--text-primary: #000000 !important;
-		--text-secondary: #1F2937 !important;
-		--text-muted: #374151 !important;
-		color-scheme: light !important;
-	}
-
-	html,
-	body {
-		background: #FFFFFF !important;
-		color: #000000 !important;
-		-webkit-print-color-adjust: exact !important;
-		print-color-adjust: exact !important;
-	}
-
-	.no-print {
-		display: none !important;
 	}
 }

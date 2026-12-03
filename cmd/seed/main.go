@@ -126,25 +126,19 @@ func main() {
 		}
 	}
 
-	// Ensure settings token exists using a crisp 6-char human-readable exam token (no O/0/I/1).
-	token, _ := utils.GenerateExamToken(6, "mixed")
+	// Ensure a settings row exists (token column is NOT NULL in schema, while actual exam tokens live in exam_session.token).
+	seedPlaceholderToken, _ := utils.GenerateExamToken(6, "mixed")
 	_, _ = db.DB.Exec(`
 		INSERT OR IGNORE INTO settings (tenant_id, exam_title, token, is_exam_active)
 		VALUES (1, 'Ujian Akhir Semester 2025/2026', ?, TRUE)
-	`, token)
-	// If a row already existed (INSERT OR IGNORE no-op), read its token so we print the truth.
-	var actualToken string
-	_ = db.DB.QueryRow(`SELECT token FROM settings WHERE tenant_id = 1`).Scan(&actualToken)
-	if actualToken == "" {
-		actualToken = token
-	}
+	`, seedPlaceholderToken)
 
 	fmt.Println("✅ Sample data seeded successfully for tenant 'default'")
-	fmt.Println("   - 3 Classes")
-	fmt.Println("   - 4 Subjects")
+	fmt.Println("   - 3 Classes (XII IPA 1, XII IPA 2, XII IPS 1)")
+	fmt.Println("   - 4 Subjects (MTK, BID, BIG, FIS)")
 	fmt.Println("   - 2 Rooms (supervisor login: ruang_a / ruang123)")
 	fmt.Println("   - 8 Students (student login: no_id + password 'siswa123')")
-	fmt.Printf("   - Settings with random exam token '%s'\n", actualToken)
+	fmt.Println("   - Portal settings initialized (exam tokens are managed per wave in /admin/exam-sessions)")
 }
 
 // mustLookupID reads a single id, aborting the seed when the row is missing. Swallowing the

@@ -23,15 +23,17 @@ Sebelum berkas dikirimkan, Anda harus membuat direktori aplikasi di server Linux
     sudo chmod -R 755 /var/www/aether-cbt
     ```
 
-Struktur direktori produksi di server Anda harus terlihat seperti ini setelah berkas disalin:
+Struktur direktori produksi di server Anda (direkomendasikan memakai biner tunggal embedded hasil `npm run release`, sehingga tidak perlu menyalin folder `web/build/` terpisah):
 ```
 /var/www/aether-cbt/
-├── 📄 aether-cbt            (File biner aplikasi Linux hasil kompilasi)
-├── 📁 web/
-│   └── 📁 build/           (Folder aset statis frontend hasil 'npm run build')
-└── 📁 data/
-    └── 📄 cbt_aether.db    (Database SQLite utama - otomatis dibuat saat berjalan)
+├── aether-cbt              (Biner tunggal Linux hasil `npm run release` dengan UI tersemat)
+└── data/
+    ├── cbt_aether.db       (Database SQLite utama - otomatis dibuat saat berjalan)
+    ├── queue/              (Antrean pengiriman hasil iSpring berbasis filesystem)
+    ├── soal/               (Paket soal HTML5 iSpring terekstrak per tenant)
+    └── backups/            (Hasil backup terverifikasi `aether-cbt backup`)
 ```
+*(Bila membangun tanpa tag `-tags embedweb`, letakkan pula folder `web/build/` di `/var/www/aether-cbt/web/build/`.)*
 
 ---
 
@@ -162,7 +164,7 @@ sudo certbot --nginx -d ujiancbt.id -d *.ujiancbt.id
 
 ## 4. SISTEM PENCADANGAN DATABASE OTOMATIS (BACKUP CRON JOB)
 
-SQLite berkinerja tinggi dalam mode WAL, namun berkas database tidak boleh langsung disalin secara paksa saat server aktif menulis karena berisiko merusak database. Kita harus menggunakan utilitas `.backup` bawaan SQLite.
+SQLite berkinerja tinggi dalam mode WAL, namun berkas database tidak boleh disalin mentah saat server aktif menulis. Gunakan subperintah bawaan **`aether-cbt backup`** (memakai `VACUUM INTO` atomik + verifikasi `PRAGMA integrity_check` & `foreign_key_check`, tanpa perlu menginstal CLI `sqlite3` eksternal):
 
 1.  Buat berkas skrip pencadangan otomatis:
     ```bash
@@ -171,21 +173,20 @@ SQLite berkinerja tinggi dalam mode WAL, namun berkas database tidak boleh langs
 2.  Masukkan kode skrip shell berikut:
     ```bash
     #!/bin/bash
-    BACKUP_DIR="/var/www/aether-cbt/backups"
+    set -euo pipefail
+    BACKUP_DIR="/var/www/aether-cbt/data/backups"
     DB_PATH="/var/www/aether-cbt/data/cbt_aether.db"
     DATE=$(date +%Y-%m-%d_%H%M%S)
 
-    # Buat direktori backup jika belum ada
-    mkdir -p $BACKUP_DIR
-    
-    # Lakukan pencadangan database secara aman tanpa mematikan server
-    sqlite3 $DB_PATH ".backup '$BACKUP_DIR/backup_$DATE.db'"
-    
-    # Ubah kepemilikan agar aman
-    chown -R www-data:www-data $BACKUP_DIR
-    
-    # Hapus file cadangan lama yang berusia lebih dari 30 hari untuk menghemat disk VPS
-    find $BACKUP_DIR -type f -name "*.db" -mtime +30 -delete
+    mkdir -p "$BACKUP_DIR"
+
+    # Backup atomik + verifikasi integritas & foreign key tanpa menghentikan server
+    /var/www/aether-cbt/aether-cbt backup --db "$DB_PATH" --output "$BACKUP_DIR/backup_${DATE}.db"
+
+    chown -R www-data:www-data "$BACKUP_DIR"
+
+    # Hapus file cadangan lama yang berusia lebih dari 30 hari
+    find "$BACKUP_DIR" -type f -name "*.db" -mtime +30 -delete
     ```
 3.  Simpan dan keluar (**Ctrl+O**, **Enter**, **Ctrl+X**).
 4.  Berikan izin eksekusi pada berkas skrip tersebut:
@@ -197,12 +198,23 @@ SQLite berkinerja tinggi dalam mode WAL, namun berkas database tidak boleh langs
     (sudo crontab -l 2>/dev/null; echo "0 0 * * * /var/www/aether-cbt/backup.sh") | sudo crontab -
     ```
 
+Untuk pemulihan darurat, hentikan service terlebih dahulu lalu jalankan `aether-cbt restore --from <file>.db --db /var/www/aether-cbt/data/cbt_aether.db --yes` (lihat [docs/backup-restore.md](docs/backup-restore.md)).
+
 ---
 
 ## 5. CATATAN OPERASIONAL
 
-*   **Migrasi database** berjalan otomatis saat start dari berkas yang di-embed di biner. Setiap berkas tercatat di tabel `schema_migrations` dan hanya dijalankan sekali, dalam satu transaksi. Database lama (sebelum ada `schema_migrations`) di-bootstrap sekali secara otomatis. `MIGRATIONS_DIR` hanya diisi bila ingin memakai folder migrasi di disk.
-*   **Data lama dengan password plaintext** tidak bisa login. Jalankan `go run ./cmd/migratepasswords` (atau biner yang setara) sekali sebelum ujian.
-*   **Resolusi tenant (wildcard subdomain)**: setelah login tenant diambil dari JWT. Sebelum login urutannya `X-Tenant-ID`, `X-Tenant-Slug`, subdomain pertama host (harus sama dengan `tenants.slug`), lalu `DEFAULT_TENANT_ID`; tanpa semua itu request ditolak 400 di produksi. Tenant baru dibuat superadmin lewat `POST /api/tenants`.
-*   **Rate limit login** dihitung per akun + IP (`AUTH_RATE_LIMIT_PER_MIN`, default 10) dan per IP (`AUTH_IP_RATE_LIMIT_PER_MIN`, default 100). Di balik Nginx, `TRUSTED_PROXIES` wajib diisi agar IP klien terbaca.
-*   **Reset data uji beban** (`scripts/reset_queue.go`) wajib menyebut tenant: `go run scripts/reset_queue.go -tenant 1`. Hanya baris tenant itu yang dihapus.
+*   **Pemeriksaan kesehatan sistem**: Jalankan `/var/www/aether-cbt/aether-cbt doctor` untuk memverifikasi integritas SQLite, PRAGMA WAL/FK, izin tulis folder `data/queue` & `data/soal`, ruang disk, dan IP jaringan.
+*   **Migrasi database**: Berjalan otomatis saat start dari 35 berkas embedded (`001`–`037`, tercatat di `schema_migrations`). `MIGRATIONS_DIR` hanya diisi bila ingin memakai folder migrasi di disk.
+*   **Data lama dengan password plaintext**: Tidak bisa login. Jalankan sekali sebelum ujian:
+    ```bash
+    sudo -u www-data /var/www/aether-cbt/aether-cbt migrate-passwords
+    ```
+*   **Pembuatan & reset akun admin/superadmin**:
+    ```bash
+    sudo -u www-data /var/www/aether-cbt/aether-cbt create-admin --username admin --password '<sandi-kuat>' --role superadmin --force
+    ```
+*   **Resolusi tenant (wildcard subdomain)**: Setelah login, tenant diambil dari klaim JWT. Sebelum login, urutannya `X-Tenant-ID`, `X-Tenant-Slug`, subdomain pertama host (harus sama dengan `tenants.slug`), lalu `DEFAULT_TENANT_ID`; tanpa semua itu request ditolak 400 di produksi. Superadmin dapat membuat tenant baru dan akun admin tenant melalui UI **`/admin/tenants`** (atau API `POST /api/tenants`).
+*   **Token ujian**: Token ujian dikelola per gelombang pada **Jadwal dan gelombang** (`/admin/exam-sessions`, kolom `exam_session.token`), bukan di Pengaturan global.
+*   **Rate limit login**: Dihitung per akun + IP (`AUTH_RATE_LIMIT_PER_MIN`, default 10) dan per IP (`AUTH_IP_RATE_LIMIT_PER_MIN`, default 100). Di balik Nginx, `TRUSTED_PROXIES` wajib diisi agar IP klien terbaca.
+*   **Reset data uji beban**: `scripts/reset_queue.go` wajib menyebut tenant: `go run scripts/reset_queue.go -tenant 1`. Hanya baris uji tenant itu yang dihapus.

@@ -385,16 +385,6 @@ func (a *App) GetConnectedClients() server.ConnectedClientsSnapshot {
 
 // --- 4. Firewall & OS Privileges ---
 
-func (a *App) GetPrivilegeStatus() sysops.PrivilegeStatus {
-	return sysops.GetPrivilegeStatus()
-}
-
-func (a *App) GetFirewallStatus(port int) sysops.FirewallStatus {
-	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-	defer cancel()
-	return sysops.GetFirewallStatus(ctx, port)
-}
-
 func (a *App) OpenFirewallPort(port int) sysops.ActionResult {
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()

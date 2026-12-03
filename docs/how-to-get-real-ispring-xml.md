@@ -1,111 +1,48 @@
 # Cara Mendapatkan XML Asli dari iSpring QuizMaker
 
-Dokumen ini menjelaskan cara paling **paling efektif dan realistis** untuk mendapatkan file `quizReport` XML asli yang dihasilkan langsung oleh iSpring QuizMaker.
-
-## Mengapa Cara Ini Diperlukan?
-
-Parser Aether CBT (`internal/ispring/parser.go`) sudah diuji dengan XML sintetis. Namun untuk production, kita **membutuhkan XML asli** yang dihasilkan oleh versi iSpring yang benar-benar dipakai sekolah (termasuk namespace, struktur, dan edge case yang mungkin berbeda).
+Panduan pengembang untuk menangkap berkas `quizReport` XML asli dari versi iSpring QuizMaker yang digunakan sekolah tertentu dan menyimpannya sebagai fixture uji parser (`internal/ispring/`).
 
 ---
 
-## Cara Terbaik: Gunakan Tool Capture Otomatis
+## Kapan Panduan Ini Digunakan?
 
-Kami sudah menyediakan dua script yang akan:
+Repositori sudah menyertakan fixture XML asli di `tests/fixtures/ispring/kimia-xii-uas-2025-real-20260525.xml` yang diverifikasi otomatis oleh `internal/ispring/parser_test.go`. Gunakan skrip capture di bawah ini apabila sekolah memakai versi iSpring QuizMaker baru atau tipe soal khusus yang ingin ditambahkan ke suite pengujian.
 
-- Otomatis mengubah URL webhook di quiz menjadi `localhost`
-- Menyajikan quiz di browser Anda
-- Menangkap XML `quizReport` yang dikirim iSpring saat submit
-- Menyimpannya sebagai fixture siap pakai
+---
 
-### Opsi 1: Node.js (Direkomendasikan - Lebih Stabil)
+## Menjalankan Skrip Capture (Lintas OS, Tanpa Dependency Eksternal)
+
+Jalankan server proxy lokal dengan Node.js dari root repositori:
 
 ```bash
 node scripts/capture-real-ispring-xml.mjs
 ```
 
-### Opsi 2: PowerShell (Windows Native)
-
-```powershell
-.\scripts\capture-real-ispring-xml.ps1
-```
-
----
-
-## Langkah-langkah Lengkap
-
-1. **Jalankan salah satu script di atas** dari root folder proyek.
-
-2. **Buka URL yang muncul** di browser (Chrome atau Edge sangat direkomendasikan):
-   ```
-   http://localhost:4000/
-   ```
-
-3. **Isi form otorisasi** (Authorization Form):
-   - Pilih Sekolah
-   - Pilih Nama Tes
-   - Pilih Kelas
-   - Isi No Ujian
-   - Isi Nama Lengkap
-   - Klik tombol **JAWAB** atau **MULAI**
-
-4. **Jawab beberapa soal** (minimal 5–10 soal). Jawaban boleh sembarangan untuk keperluan testing.
-
-5. **Submit / Finish** kuis.
-
-6. **Lihat hasil di terminal**:
-   Script akan otomatis mendeteksi dan menyimpan XML asli dari iSpring.
-
-7. **File akan tersimpan di**:
-   ```
-   tests/fixtures/ispring/
-   ```
-
-   Contoh nama file:
-   - `kimia-xii-uas-2025-real-2026-05-25T14-30-22.xml`
-   - `kimia-xii-uas-2025-real-2026-05-25T14-30-22.json` (metadata)
+Skrip ini otomatis:
+1. Menyajikan paket kuis iSpring pada `http://localhost:4000/` dengan mengarahkan endpoint pelaporan ke proxy lokal.
+2. Menangkap payload `POST` `quizReport` XML asli ketika Anda menyelesaikan kuis di browser sungguhan.
+3. Menyimpan hasil XML dan metadata JSON ke `tests/fixtures/ispring/`.
 
 ---
 
-## Setelah Mendapatkan XML
+## Langkah Pengambilan Fixture
 
-1. Jalankan test parser:
-
+1. Pastikan folder paket HTML5 iSpring yang ingin diuji tersedia (default skrip merujuk ke `contoh_soal/KIMIA_XII_UAS_2025 (Published)` — sesuaikan path di skrip jika menguji paket lain).
+2. Jalankan `node scripts/capture-real-ispring-xml.mjs`.
+3. Buka `http://localhost:4000/` di browser sungguhan (Chrome / Edge / Firefox — **jangan** gunakan headless browser seperti Puppeteer/Playwright karena player iSpring sensitif terhadap lingkungan browser).
+4. Jawab beberapa soal hingga selesai, lalu klik **Submit / Finish**.
+5. Verifikasi file `.xml` baru tersimpan di `tests/fixtures/ispring/`.
+6. Jalankan uji parser Go:
    ```bash
-   go test ./internal/ispring -run TestParseDetailedResults -v
+   go test -v ./internal/ispring
    ```
-
-2. Tambahkan file XML tersebut ke dalam test jika diperlukan.
-
-3. Update dokumentasi jika menemukan edge case baru.
-
----
-
-## Catatan Penting
-
-- **Jangan gunakan headless browser** (Puppeteer, Playwright, dll) untuk capture ini. iSpring QuizMaker sangat kompleks dan sulit diotomasi.
-- Gunakan **browser sungguhan** (Chrome/Edge) agar XML yang dihasilkan 100% asli.
-- Satu kali submit sudah cukup untuk mendapatkan satu fixture berkualitas tinggi.
-- Anda bisa menjalankan script ini berkali-kali untuk mendapatkan variasi XML (skor berbeda, jawaban berbeda, dll).
 
 ---
 
 ## Troubleshooting
 
 | Masalah | Solusi |
-|---------|--------|
-| Port 4000 sudah dipakai | Matikan aplikasi lain atau ubah port di script |
-| Quiz tidak load | Pastikan folder `contoh_soal/KIMIA_XII_UAS_2025 (Published)` masih utuh |
-| Tidak ada XML yang tertangkap | Pastikan Anda benar-benar klik tombol submit/finish sampai muncul halaman hasil |
-| Error di PowerShell | Coba jalankan sebagai Administrator atau gunakan versi Node.js |
-
----
-
-## Tujuan Akhir
-
-Dengan cara ini kita akan mendapatkan **fixture XML asli** dari iSpring yang benar-benar digunakan sekolah, sehingga parser Aether CBT teruji dengan data produksi sebelum ujian pilot.
-
-Setelah mendapatkan minimal 1–2 file XML asli, lanjutkan ke task berikutnya di roadmap (backup procedure, credential rotation, load testing, dll).
-
----
-
-**Good luck!** Jalankan script-nya sekarang dan kirim hasil XML yang didapat ke tim. 
+| :--- | :--- |
+| Port `4000` sudah terpakai | Hentikan proses di port `4000` atau ubah nomor port di `scripts/capture-real-ispring-xml.mjs`. |
+| Kuis gagal dimuat | Pastikan folder sumber berisi publikasi HTML5 iSpring yang utuh (lengkap dengan `index.html` dan `data/`). |
+| Tidak ada XML yang tertangkap | Pastikan opsi **Send quiz result to server** aktif saat publikasi di iSpring QuizMaker dan Anda menekan tombol Submit sampai layar hasil tampil. |

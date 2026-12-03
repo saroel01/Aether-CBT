@@ -1,448 +1,79 @@
-# Panduan Pengujian Lab Aether CBT
+# Panduan Uji Coba Lab Sekolah — Aether CBT v2
 
-## 1. Tujuan
-
-Dokumen ini berfungsi sebagai panduan uji coba laboratorium untuk mengevaluasi kesiapan aplikasi Aether CBT sebelum digunakan dalam pilot sekolah atau deployment nyata. Pengujian dilakukan untuk menilai:
-
-- stabilitas startup aplikasi;
-- kelayakan alur autentikasi dan otorisasi;
-- kekuatan keamanan sesi, token, dan tenant;
-- integritas data hasil ujian;
-- performa pada skenario multi-user;
-- kesiapan backup dan restore;
-- keberhasilan operasi admin, supervisor, dan siswa.
-
-## 2. Ruang Lingkup
-
-Pengujian ini mencakup:
-
-- login admin, siswa, dan supervisor;
-- alur pelaksanaan ujian siswa;
-- validasi token dan sesi ujian aktif;
-- webhook hasil iSpring;
-- monitoring ruang pengawas;
-- pengelolaan data admin;
-- keamanan akses dan tenant isolation;
-- load test terbatas di lingkungan lab;
-- backup dan restore data penting.
-
-## 3. Persyaratan Lingkungan Lab
-
-### 3.1 Infrastruktur
-
-- 1 mesin server atau VM untuk menjalankan aplikasi
-- 1 workstation untuk pengujian browser
-- Jaringan lokal yang memungkinkan akses aplikasi dari browser
-- Akses ke database SQLite local atau folder data aplikasi
-
-### 3.2 Perangkat Lunak
-
-- Go 1.26+ (toolchain go1.26.8 diunduh otomatis bila online)
-- Node.js 22.12+ (atau 20.19+)
-- Git
-- Browser: Chrome atau Edge terbaru
-- Terminal/PowerShell
-
-### 3.3 Variabel Lingkungan
-
-Pastikan variabel berikut disiapkan sebelum menjalankan aplikasi:
-
-```bash
-JWT_SECRET=your_secure_secret_here
-CORS_ALLOWED_ORIGINS=http://localhost:5173
-PORT=3000
-DATABASE_URL=data/cbt_aether.db
-```
-
-Catatan:
-- `JWT_SECRET` wajib diisi agar aplikasi dapat berjalan dengan aman.
-- `CORS_ALLOWED_ORIGINS` harus dibatasi pada origin yang benar-benar diizinkan.
-- Jangan menggunakan secret default untuk lingkungan nyata.
-
-## 4. Persiapan Pelaksanaan Uji Coba
-
-### 4.1 Langkah Persiapan
-
-1. Clone repository ke mesin lab.
-2. Pastikan dependency telah terinstall.
-3. Jalankan aplikasi dengan perintah berikut:
-
-```bash
-npm run dev
-```
-
-4. Jika diperlukan, jalankan seeding data awal:
-
-```bash
-npm run seed
-```
-
-5. Siapkan akun uji coba:
-   - admin test
-   - siswa test
-   - supervisor test
-   - tenant test
-
-### 4.2 Data Uji Coba
-
-Gunakan data dummy dan non-produktif. Hindari penggunaan data sekolah asli, validasi siswa nyata, atau payload ujian produksi.
-
-### 4.3 Dokumentasi Hasil
-
-Setiap pengujian harus dicatat dengan format:
-
-- ID pengujian
-- Nama skenario
-- Waktu pelaksanaan
-- Pelaku pengujian
-- Hasil: Pass / Fail / Blocked
-- Catatan detail
-- Tindakan perbaikan jika diperlukan
-
-## 5. Checklist Persiapan Sebelum Pengujian
-
-- [ ] Aplikasi dapat dijalankan tanpa error startup.
-- [ ] Database berhasil dibuat.
-- [ ] Migrasi otomatis berjalan.
-- [ ] Login page dapat diakses.
-- [ ] Data seed tersedia jika diperlukan.
-- [ ] Akun uji coba siap dibuat.
-- [ ] Browser test siap digunakan.
-- [ ] Log aplikasi dipantau selama pengujian.
-- [ ] Folder backup dan data ujian siap diawasi.
-
-## 6. Skenario Pengujian
-
-### TC-01: Startup Aplikasi
-
-**Tujuan**
-Menguji apakah aplikasi dapat berjalan dengan benar setelah startup.
-
-**Langkah**
-1. Jalankan aplikasi dari root project.
-2. Tunggu proses startup selesai.
-3. Buka halaman utama aplikasi.
-4. Amati log console dan server log.
-
-**Kriteria Diterima**
-- Aplikasi berjalan tanpa crash.
-- Database dapat dibuat atau dibuka.
-- Tidak terdapat error fatal di log.
-- Halaman login atau halaman awal dapat diakses.
-
-**Status**
-- Pass / Fail / Blocked
+Panduan langkah demi langkah untuk menguji seluruh alur **4 peran** (Proktor Desktop, Admin Sekolah, Pengawas Ruang, dan Peserta) di jaringan lab sekolah sebelum pelaksanaan ujian resmi.
 
 ---
 
-### TC-02: Login Admin
+## 1. Prasyarat Pengujian
 
-**Tujuan**
-Menguji validasi autentikasi admin.
+### Opsi A — Menggunakan Paket Rilis / Panel Proktor Desktop (Disarankan untuk Lab)
+- Komputer server Windows 10/11 atau Linux (terhubung kabel LAN ke switch/router lab).
+- Biner **Panel Proktor Desktop** (`aether-cbt-proctor`) atau biner server tunggal `aether-cbt`.
+- Minimal 1 laptop/tablet untuk Pengawas Ruang dan 2–5 perangkat peserta (HP/tablet/PC lab).
+- 1 arsip `.zip` paket soal HTML5 asli hasil ekspor iSpring QuizMaker sekolah (dengan opsi **Send quiz result to server** aktif).
 
-**Langkah**
-1. Buka halaman login admin.
-2. Masukkan username admin yang valid.
-3. Masukkan password valid.
-4. Klik Login.
-5. Ulangi dengan password salah.
-6. Ulangi dengan username tidak terdaftar.
-
-**Kriteria Diterima**
-- Login berhasil untuk akun valid.
-- Login gagal untuk kredensial salah.
-- Sistem tidak menampilkan detail sensitif.
-- Tidak terjadi crash atau loop login.
-
-**Status**
-- Pass / Fail / Blocked
+### Opsi B — Dari Source Code (Mode Developer)
+- **Go 1.26+** dan **Node.js 22.17+**.
+- File `.env` sudah diisi `ENV=development`, `JWT_SECRET` (≥ 32 karakter), dan `SETUP_ADMIN_PASSWORD` (≥ 8 karakter).
+- Jalankan `npm run dev` (atau `npm run release` / `npm run build:desktop` untuk menguji biner produksi).
 
 ---
 
-### TC-03: Login Siswa
-
-**Tujuan**
-Menguji autentikasi dan validasi token siswa.
-
-**Langkah**
-1. Masuk ke halaman login siswa.
-2. Gunakan nomor induk dan password valid.
-3. Masukkan token ujian yang benar.
-4. Uji dengan token salah.
-5. Uji dengan akun siswa tidak aktif.
-
-**Kriteria Diterima**
-- Siswa dapat login hanya dengan kombinasi data yang valid.
-- Token ujian wajib valid.
-- Akses ditolak untuk akun atau token tidak valid.
-- Informasi error aman dan jelas.
-
-**Status**
-- Pass / Fail / Blocked
-
----
-
-### TC-04: Login Supervisor / Ruang
-
-**Tujuan**
-Menguji autentikasi bagian monitoring supervisor.
-
-**Langkah**
-1. Buka halaman supervisor.
-2. Login dengan akun supervisor valid.
-3. Login dengan akun yang tidak berhak.
-4. Coba akses halaman monitor ruang tanpa login.
-
-**Kriteria Diterima**
-- Supervisor dapat masuk ke area yang sesuai.
-- Akses ditolak untuk role yang salah.
-- Tidak ada bypass otorisasi.
-
-**Status**
-- Pass / Fail / Blocked
-
----
-
-### TC-05: Alur Mulai Ujian
-
-**Tujuan**
-Menguji kemampuan siswa memulai ujian dengan benar.
-
-**Langkah**
-1. Login sebagai siswa.
-2. Pilih mata pelajaran atau subjek ujian.
-3. Klik tombol mulai ujian.
-4. Periksa tampilan halaman ujian.
-5. Cek apakah soal tampil lengkap.
-
-**Kriteria Diterima**
-- Ujian dapat dimulai tanpa error.
-- Soal ditampilkan sesuai mapel yang dipilih.
-- System mencatat sesi aktif dan token ujian.
-- Siswa tidak bisa memulai lebih dari satu sesi aktif yang tidak sah.
-
-**Status**
-- Pass / Fail / Blocked
-
----
-
-### TC-06: Penyimpanan Jawaban dan Submit Ujian
-
-**Tujuan**
-Menguji integritas jawaban siswa selama ujian.
-
-**Langkah**
-1. Mulai ujian baru.
-2. Jawab beberapa soal.
-3. Simpan atau lanjutkan ke soal berikutnya.
-4. Submit ujian.
-5. Cek apakah status submit berubah menjadi sukses.
-
-**Kriteria Diterima**
-- Jawaban disimpan dengan benar.
-- Submit akhir berhasil.
-- Data tidak hilang saat berpindah soal.
-- Siswa tidak bisa submit tanpa sesi yang valid.
-
-**Status**
-- Pass / Fail / Blocked
-
----
-
-### TC-07: Validasi Token dan Sesi Ujian
-
-**Tujuan**
-Menguji keamanan sesi dan integritas submit.
-
-**Langkah**
-1. Login siswa dan mulai ujian.
-2. Catat `attempt_token` atau token sesi aktif.
-3. Coba submit hasil tanpa token.
-4. Coba submit dengan token salah.
-5. Coba submit setelah sesi berakhir.
-6. Coba submit dari akun lain.
-
-**Kriteria Diterima**
-- Submit ditolak untuk token tidak valid.
-- Submit ditolak di luar sesi aktif.
-- Data tidak dapat tertukar antar siswa.
-- Aplikasi menolak akses tidak sah.
-
-**Status**
-- Pass / Fail / Blocked
-
----
-
-### TC-08: Pengujian Webhook iSpring
-
-**Tujuan**
-Menguji penerimaan hasil ujian yang dikirim dari iSpring.
-
-**Langkah**
-1. Siapkan payload iSpring valid.
-2. Kirim ke endpoint webhook.
-3. Uji payload dengan XML tidak valid.
-4. Uji payload dengan field yang hilang.
-5. Uji payload dengan token atau sesi tidak valid.
-6. Cek database hasil tes.
-
-**Kriteria Diterima**
-- Payload valid diterima dan disimpan.
-- Payload invalid ditolak dengan error yang jelas.
-- Data hasil tersimpan ke tabel yang benar.
-- Tidak terjadi duplikasi data.
-- Tidak ada hasil ujian yang masuk tanpa validasi yang tepat.
-
-**Status**
-- Pass / Fail / Blocked
-
----
-
-### TC-09: Validasi Tenant Isolation
-
-**Tujuan**
-Menguji bahwa data tenant tidak bercampur antar sekolah atau ruang.
-
-**Langkah**
-1. Login ke tenant A.
-2. Akses data siswa, mapel, atau ujian tenant A.
-3. Ubah header tenant atau akses data tenant B.
-4. Coba akses route yang seharusnya dibatasi.
-
-**Kriteria Diterima**
-- Pengguna hanya melihat data tenant yang berhak.
-- Data tenant lain tidak terlihat atau tidak bisa diakses.
-- Middleware tenant bekerja sesuai konteks.
-
-**Status**
-- Pass / Fail / Blocked
-
----
-
-### TC-10: Validasi Akses Admin dan Supervisor
-
-**Tujuan**
-Menguji batasan peran pengguna.
-
-**Langkah**
-1. Login sebagai admin.
-2. Akses halaman yang hanya supervisor yang boleh buka.
-3. Login sebagai supervisor.
-4. Akses halaman admin.
-5. Login sebagai siswa.
-6. Akses route admin atau supervisor.
-
-**Kriteria Diterima**
-- Role yang tidak berhak ditolak.
-- Akses sesuai hak peran.
-- Tidak ada route yang bisa diakses tanpa otorisasi.
-
-**Status**
-- Pass / Fail / Blocked
-
----
-
-### TC-11: Load Test Sederhana pada Lab
-
-**Tujuan**
-Menilai ketahanan aplikasi pada skenario multi-user terbatas.
-
-**Langkah**
-1. Buat skenario login bersamaan untuk 20 user.
-2. Lanjutkan dengan 50 user dan 100 user jika kapasitas lab mencukupi.
-3. Jalankan submit ujian dalam jumlah bersamaan.
-4. Amati waktu respon, log, dan hasil database.
-
-**Kriteria Diterima**
-- Aplikasi tetap responsif selama skenario load kecil.
-- Tidak ada data hilang.
-- Tidak ada hasil submit yang gagal tanpa alasan jelas.
-- Tidak terjadi deadlock atau crash server.
-
-**Status**
-- Pass / Fail / Blocked
-
----
-
-### TC-12: Backup, Restore, dan Pemulihan Data
-
-**Tujuan**
-Menguji kesiapan operasi saat data perlu dipulihkan.
-
-**Langkah**
-1. Lakukan backup database dan file data penting.
-2. Ubah data atau tambahkan data uji coba.
-3. Restore data ke lingkungan test.
-4. Bandingkan hasil sebelum dan sesudah restore.
-
-**Kriteria Diterima**
-- Backup berhasil dibuat.
-- Restore berhasil dijalankan.
-- Data kembali konsisten.
-- Tidak ada data penting yang hilang.
-
-**Status**
-- Pass / Fail / Blocked
-
----
-
-### TC-13: Keamanan Dasar Akses API
-
-**Tujuan**
-Menguji pengamanan endpoint aplikasi.
-
-**Langkah**
-1. Akses endpoint API tanpa autentikasi.
-2. Gunakan token valid untuk endpoint tidak sah.
-3. Kirim payload dengan ukuran besar ke webhook.
-4. Coba akses origin yang tidak diizinkan.
-5. Lakukan rate-limit test dengan permintaan berulang.
-
-**Kriteria Diterima**
-- Endpoint terlindungi.
-- Akses tidak sah ditolak.
-- Webhook merespons sesuai batasan keamanan.
-- Request berbahaya tidak diterima.
-
-**Status**
-- Pass / Fail / Blocked
-
-## 7. Kriteria Kelulusan Lab
-
-Aplikasi dinyatakan layak untuk pilot terbatas jika semua kondisi berikut terpenuhi:
-
-- startup aplikasi stabil;
-- login admin, siswa, dan supervisor berhasil diuji;
-- token dan sesi ujian aktif valid;
-- hasil ujian tersimpan dengan benar;
-- data tidak bercampur antar tenant;
-- role dan akses ditolak sesuai ketentuan;
-- webhook iSpring menerima dan menolak payload yang benar-benar invalid;
-- pengujian load kecil berjalan tanpa kehilangan data;
-- backup dan restore berhasil dipraktikkan.
-
-Jika ada satu atau lebih item gagal, maka aplikasi belum siap untuk pilot resmi dan harus diperbaiki sebelum ujicoba lanjutan.
-
-## 8. Formulir Rekap Hasil Uji Coba
-
-| ID Skenario | Nama Skenario | Hasil | Catatan | Tindakan |
-|---|---|---|---|---|
-| TC-01 | Startup Aplikasi | Pass / Fail / Blocked | | |
-| TC-02 | Login Admin | Pass / Fail / Blocked | | |
-| TC-03 | Login Siswa | Pass / Fail / Blocked | | |
-| TC-04 | Login Supervisor | Pass / Fail / Blocked | | |
-| TC-05 | Mulai Ujian | Pass / Fail / Blocked | | |
-| TC-06 | Submit Ujian | Pass / Fail / Blocked | | |
-| TC-07 | Token & Sesi | Pass / Fail / Blocked | | |
-| TC-08 | Webhook iSpring | Pass / Fail / Blocked | | |
-| TC-09 | Tenant Isolation | Pass / Fail / Blocked | | |
-| TC-10 | Akses Role | Pass / Fail / Blocked | | |
-| TC-11 | Load Test | Pass / Fail / Blocked | | |
-| TC-12 | Backup/Restore | Pass / Fail / Blocked | | |
-| TC-13 | Keamanan API | Pass / Fail / Blocked | | |
-
-## 9. Kesimpulan
-
-Dokumen ini dirancang untuk memberi panduan yang jelas, terukur, dan mudah diikuti oleh tim lab atau operator sekolah sebelum penggunaan aplikasi Aether CBT pada skala lebih besar. Fokus utama pengujian bukan hanya pada fitur, tetapi pada integritas data, keamanan, dan keandalan operasional.
-
-Jika semua skenario di atas lolos, maka aplikasi masuk dalam kategori siap untuk pilot terbatas. Jika ada kegagalan pada aspek keamanan, validasi sesi, atau integritas hasil ujian, maka aplikasi harus dikembalikan ke tahapan perbaikan sebelum digunakan dalam event nyata.
+## 2. Skenario Uji Terstruktur
+
+### Skenario 1 — Panel Proktor Desktop & Kesiapan Jaringan
+1. Jalankan `aether-cbt-proctor` (pastikan membuka dua kali tidak menggandakan jendela — *SingleInstanceLock*).
+2. Di tab **Pemeliharaan**:
+   - Klik **Periksa ulang** pada **Diagnostik sistem** (`Doctor`) dan pastikan semua item berstatus **Baik**.
+   - Buat akun admin pertama (misal `admin`, sandi ≥ 8 karakter).
+3. Di tab **Pengaturan**: uji tombol **Periksa port** pada port `3000`.
+4. Di tab **Jaringan & Klien**:
+   - Verifikasi IP LAN server terbaca dan klik **Uji router**.
+   - Klik **Buka port** pada bagian Firewall (Windows: uji UAC bila perlu; Linux: uji `pkexec` / perintah manual).
+5. Di tab **Ringkasan**: klik **Mulai server ujian**, salin URL LAN, dan verifikasi perangkat lain di Wi-Fi lab dapat membuka alamat tersebut.
+
+### Skenario 2 — Persiapan Admin Sekolah (7 Langkah + Tahap 8 Handover)
+Login di `http://<IP-SERVER>:3000/admin` dan ikuti kartu langkah di Dasbor:
+1. **Mata pelajaran (`/admin/mapel`)**: tambah minimal 1 mapel (uji juga edit & hapus).
+2. **Kelas dan kurikulum (`/admin/classes`)**: tambah kelas beserta **Tingkat** (misal `XII IPA 1`, tingkat `XII`) dan centang mapelnya.
+3. **Ruang dan pengawas (`/admin/rooms`)**: tambah ruang (misal `Ruang A`, user `ruang_a`, sandi ≥ 8 karakter).
+4. **Peserta ujian (`/admin/students`)**:
+   - Klik **Unduh template CSV**, isi 3–5 peserta uji memakai **nama kelas & nama ruang** langsung (`XII IPA 1`, `Ruang A`), sandi ≥ 6 karakter.
+   - Uji kasus gagal (1 baris dengan kelas tidak dikenal atau sandi < 6 karakter) → pastikan impor dibatalkan atomik dan pesan error per baris tampil jelas.
+   - Perbaiki CSV lalu impor ulang → pastikan seluruh peserta masuk.
+5. **Paket soal (`/admin/soal-packages`)**: unggah ZIP HTML5 iSpring dan pastikan status ekstraksi kunci jawaban tampil.
+6. **Definisi ujian (`/admin/exams`)**: tautkan mapel + paket soal + durasi (misal 15 menit) + KKM.
+7. **Jadwal dan gelombang (`/admin/exam-sessions`)**:
+   - Uji bahwa gelombang **tidak dapat diaktifkan** sebelum kelas ditautkan.
+   - Tautkan kelas `XII IPA 1`, atur **Token ujian** lewat `TokenField` (cek panjang 6/7 & bebas karakter `O/0/I/1`), lalu aktifkan gelombang.
+   - Uji tombol **Acak token ujian** (rotasi token) dan pastikan token baru ikut tampil di Dasbor Admin (Kartu Serah Terima tahap ke-8) dan Panel Proktor Desktop.
+8. **Dokumen Cetak**:
+   - Buka **Kartu Peserta** (`/admin/students/print-cards`) → pastikan QR **hanya berisi `no_id`** (tanpa token ujian) dan tampilan cetak hitam-putih bersih meski Dark Mode aktif.
+   - Buka **Daftar Hadir** & **Berita Acara** dari `/admin/rooms` → pastikan Berita Acara mengisi otomatis gelombang & jadwal ruang.
+
+### Skenario 3 — Saklar Portal & Autentikasi Peserta
+1. Di `/admin/settings`, matikan saklar **`Izinkan login peserta baru`** (`is_exam_active`) → coba login peserta baru → pastikan ditolak dengan pesan Bahasa Indonesia yang jelas.
+2. Aktifkan kembali saklar **`Izinkan login peserta baru`**.
+3. Uji login peserta di `http://<IP-SERVER>:3000` menggunakan:
+   - Token salah → ditolak.
+   - Token gelombang aktif + No. peserta + sandi benar → berhasil masuk ke `/student/select-subject`, lalu klik **Mulai ujian**.
+
+### Skenario 4 — Kokpit Pengawas, Anti-Cheat, & Kirim Paksa 2 Mode
+1. Login pengawas ruang di `http://<IP-SERVER>:3000/supervisor/login` → masuk `/supervisor`.
+2. Uji **Mode proyektor** untuk menampilkan token & QR besar.
+3. Di perangkat peserta 1: pindah tab/aplikasi 3 kali → pastikan layar peserta **Terkunci** dan status di `/supervisor` berubah menjadi **Terkunci** dalam ≤ 4 detik → klik **Buka kunci** → pastikan peserta dapat melanjutkan tanpa kehilangan jawaban.
+4. Di perangkat peserta 1 (tetap terbuka): klik **Kirim paksa** → pilih mode **`trigger`** (*Kirim dari perangkat peserta yang masih terbuka*) → pastikan dalam ≤ 15 detik layar peserta otomatis mengirim jawaban dan status menjadi **Selesai**.
+5. Di perangkat peserta 2 (simulasikan tab ditutup / perangkat mati): klik **Kirim paksa** → pilih mode **`close`** (*Tutup sesi — perangkat mati atau hang*) → pastikan sesi langsung ditutup.
+6. Di perangkat peserta 3: uji **Reset** lalu login ulang dari browser/perangkat berbeda.
+
+### Skenario 5 — Hasil Terpadu, Koreksi Esai, & Backup/Restore
+1. Buka `/admin/results`:
+   - Uji filter gelombang, kelas, ruang, dan pencarian peserta.
+   - Unduh **Rekap nilai** dalam format **Excel (XLSX)**, **PDF**, dan **CSV**.
+   - Jika paket memiliki esai, klik tautan ke `/admin/results/essays`, beri skor (kelipatan `0.5`), simpan, dan verifikasi total skor di `/admin/results` ikut terbarui; unduh **Lembar jawaban esai** (XLSX/PDF/CSV).
+   - Buka `/admin/results/analysis` dan verifikasi tabel tingkat kesukaran butir soal.
+   - Cek panel **Pengiriman gagal** di bagian bawah `/admin/results` serta `GET /api/debug/queue` (`pending=0, processing=0, failed=0`).
+2. Di Panel Proktor Desktop tab **Pemeliharaan** (atau `./aether-cbt backup`):
+   - Klik **Buat backup lengkap (.tar.gz)**, lalu uji **Pulihkan dari arsip backup** dan pastikan seluruh nilai hasil uji tetap utuh.
+
+Gunakan [LAB_TEST_CHECKLIST.md](./LAB_TEST_CHECKLIST.md) sebagai lembar centang selama pengujian berlangsung.

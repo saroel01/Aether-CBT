@@ -90,8 +90,8 @@ type LiveStudentStatus struct {
 }
 
 // fetchRoomStatus queries the per-student room overview, optionally scoped to a single
-// exam_session (Requirement 11.1). Shared by GetRoomStatus and the SSE stream so the two
-// never drift apart. Each cek_login subquery is tenant-scoped (and session-scoped when
+// exam_session (Requirement 11.1). Shared by GetRoomStatus and GetSupervisorCockpit so the
+// two never drift apart. Each cek_login subquery is tenant-scoped (and session-scoped when
 // sessionID > 0); the result stays one row per student.
 func fetchRoomStatus(tenantID, ruangID, sessionID int) ([]LiveStudentStatus, error) {
 	// sub is the per-student cek_login predicate fragment; subArgs are its bind values.

@@ -1,43 +1,40 @@
-# Panduan Resmi Setup Server & Infrastruktur Jaringan Aether CBT
-**Pedoman Teknis untuk Proktor, Teknisi IT Jaringan, dan Administrator Sekolah**
+# Panduan Setup Server & Infrastruktur Jaringan Aether CBT
+
+**Pedoman Teknis untuk Proktor Desktop, Teknisi Jaringan Sekolah, dan Administrator**
 
 ---
 
-## 1. KEUNGGULAN OPERASIONAL AETHER CBT
-Aether CBT dirancang untuk kemandirian dan keandalan penuh dalam pelaksanaan ujian di sekolah:
-1. **Instalasi Mandiri (Zero-Dependency):** Tidak membutuhkan instalasi web server eksternal (Apache/XAMPP/Nginx) ataupun database terpisah (MySQL/PostgreSQL). Seluruh komponen backend, antarmuka web, dan database telah terkompilasi utuh di dalam satu paket eksekusi.
-2. **Kinerja Tinggi Berbasis Disk SSD:** Menggunakan penyimpanan lokal berkecepatan tinggi yang sanggup melayani ratusan pengumpulan jawaban siswa secara serentak tanpa latensi antrean.
-3. **Penyelamatkan Jawaban Persisten (Crash-Resilient):** Jika terjadi pemadaman listrik secara mendadak di tengah ujian, seluruh progres dan jawaban siswa tersimpan aman di disk lokal dan otomatis dipulihkan saat server menyala kembali.
-4. **100% Bekerja Tanpa Internet:** Sistem bekerja secara mandiri di jaringan lokal sekolah (*intranet*) sehingga sekolah tidak memerlukan kuota internet berbayar saat ujian berlangsung.
+## 1. Keunggulan Operasional di Sekolah
+
+1. **Zero-Dependency & Lintas OS**: Tidak membutuhkan XAMPP, Apache, Nginx, MySQL, atau PostgreSQL. Seluruh mesin server, UI web, dan SQLite WAL terpaket utuh dalam **Panel Proktor Desktop** (`aether-cbt-proctor`) atau biner tunggal `aether-cbt` untuk **Windows 10/11** dan **Linux**.
+2. **100% Berjalan Tanpa Internet**: Dirancang untuk intranet/LAN sekolah; kabel WAN router dapat dicabut selama ujian agar peserta tidak dapat mengakses internet.
+3. **Tahan Beban & Listrik Padam**: Pengiriman jawaban ditulis lebih dulu secara atomik ke antrean disk (`data/queue/`) sebelum diproses batch ke SQLite WAL, sehingga aman dari lonjakan ratusan pengumpulan serentak maupun listrik padam mendadak.
 
 ---
 
-## 2. STANDAR SPESIFIKASI PERANGKAT KERAS (HARDWARE REQUIREMENTS)
+## 2. Rekomendasi Perangkat Keras Server
 
-| Skala Pengujian | Kapasitas Peserta | Rekomendasi CPU Server | RAM Server | Jenis Media Penyimpanan |
+| Skala Ujian | Kapasitas Peserta | CPU Server | RAM | Penyimpanan |
 | :--- | :--- | :--- | :--- | :--- |
-| **Uji Coba Mandiri** | 1 – 10 Siswa | Laptop Intel Core i3 / Celeron | 4 GB | HDD / SSD apa pun |
-| **1 Lab Komputer** | 30 – 50 Siswa | PC/Laptop Core i5 / Ryzen 5 | 8 GB | **Wajib SSD** (SATA III) |
-| **Multi-Lab / 1 Gedung** | 60 – 120 Siswa | PC Desktop Core i5/i7 gen 8+ | 16 GB | **Wajib SSD NVMe** |
-| **Skala Sekolah Penuh** | 150 – 250 Siswa | PC Server Core i7/Xeon | 16 – 32 GB | **Wajib SSD NVMe High Endurance** |
+| **Uji Coba Mandiri** | 1 – 10 peserta | Core i3 / setara | 4 GB | SSD / HDD |
+| **1 Lab Komputer** | 30 – 50 peserta | Core i5 / Ryzen 5 | 8 GB | **Wajib SSD** (SATA III) |
+| **Multi-Lab / 1 Gedung** | 60 – 120 peserta | Core i5/i7 gen 8+ | 16 GB | **Wajib SSD NVMe** |
+| **Skala Sekolah Penuh** | 150 – 250+ peserta | Core i7 / Xeon | 16 – 32 GB | **Wajib SSD NVMe** |
 
-> [!NOTE]
-> **Mengapa SSD Diwajibkan untuk Ujian >30 Siswa?**  
-> Saat puluhan siswa serentak mengirim jawaban dan deteksi anti-cheat, sistem melakukan pencatatan transaksi data ke berkas database secara intensif. Hard disk mekanik (HDD) memiliki piringan berputar yang lambat dan dapat memicu antrean (*lag*). SSD memiliki kecepatan akses instan (<0.1 ms) sehingga seluruh aksi siswa terproses mulus tanpa jeda.
+> **Mengapa SSD wajib untuk >30 peserta?** Penulisan file antrean `data/queue/`, WAL SQLite, dan pencatatan status anti-cheat terjadi serentak. SSD mencegah bottleneck I/O saat ratusan peserta menekan tombol kirim secara bersamaan.
 
 ---
 
-## 3. DESAIN TOPOLOGI JARINGAN UJIAN SEKOLAH
+## 3. Topologi Jaringan Ujian Sekolah
 
-### A. Diagram Fisik Pemasangan Kabel & WiFi:
 ```text
                          ┌────────────────────────────────────┐
                          │   ROUTER UTAMA (MIKROTIK / TPLINK) │
                          │   - IP Gateway  : 192.168.1.1      │
-                         │   - DHCP Server : 192.168.1.50-250 │
-                         │   - KABEL WAN / INTERNET: DICABUT  │
+                         │   - DHCP Pool   : 192.168.1.50-250 │
+                         │   - Kabel WAN   : Cabut saat ujian │
                          └─────────────────┬──────────────────┘
-                                           │ (Kabel LAN UTP Gigabit)
+                                           │ Kabel LAN Gigabit (Cat5e/Cat6)
                                            ▼
                          ┌────────────────────────────────────┐
                          │     GIGABIT SWITCH (8/16/24 PORT)  │
@@ -47,104 +44,120 @@ Aether CBT dirancang untuk kemandirian dan keandalan penuh dalam pelaksanaan uji
         ▼                                                                      ▼
 ┌───────────────────────────────┐                              ┌───────────────────────────────┐
 │     KOMPUTER SERVER CBT       │                              │      ACCESS POINT WIFI 5 GHz  │
-│  - IP Statis: 192.168.1.10    │                              │  - SSID: UJIAN_SEKOLAH_5G     │
-│  - Port Server: 3000          │                              │  - AP Isolation: NONAKTIF     │
-│  - Kabel LAN UTP Gigabit      │                              └───────────────┬───────────────┘
-└───────────────────────────────┘                                              │ (WiFi 5 GHz)
+│  - Panel Proktor Desktop      │                              │  - SSID: UJIAN_SEKOLAH_5G     │
+│  - IP Statis: 192.168.1.10    │                              │  - AP Isolation: NONAKTIF     │
+│  - Port Server: 3000 (TCP)    │                              └───────────────┬───────────────┘
+└───────────────────────────────┘                                              │ Wi-Fi 5 GHz
                                                         ┌──────────────────────┼──────────────────────┐
                                                         ▼                      ▼                      ▼
                                                 ┌───────────────┐      ┌───────────────┐      ┌───────────────┐
-                                                │   HP SISWA 1  │      │  TABLET SISWA │      │  LAPTOP SISWA │
+                                                │ Perangkat 1   │      │ Perangkat 2   │      │ Laptop Pengawas│
                                                 │ 192.168.1.51  │      │ 192.168.1.52  │      │ 192.168.1.53  │
                                                 └───────────────┘      └───────────────┘      └───────────────┘
 ```
 
-### B. Aturan Penting Konfigurasi Jaringan:
-1. **Server Wajib Memakai Kabel LAN (Wired Ethernet):**  
-   Hubungkan komputer server langsung ke switch/router menggunakan kabel LAN Cat5e/Cat6. Jangan menghubungkan komputer server melalui WiFi karena sinyal server akan berebut frekuensi nirkabel dengan puluhan HP siswa.
-2. **Nonaktifkan "AP Isolation" / "Client Isolation":**  
-   Di menu pengaturan Access Point / Router WiFi, pastikan fitur bernama `AP Isolation`, `Client Isolation`, atau `Station Isolation` dalam keadaan **NONAKTIF (DISABLED)**. Jika fitur ini aktif, perangkat siswa akan diblokir untuk mengakses IP komputer server.
-3. **Gunakan Frekuensi 5 GHz (Dual Band):**  
-   Untuk ruangan dengan 30–40 siswa berbasis smartphone, gunakan Access Point frekuensi 5 GHz (WiFi 5 / WiFi 6) agar pita jaringan luas dan tidak terganggu gelombang sinyal lainnya.
-4. **Alokasikan Jumlah IP DHCP yang Cukup:**  
-   Atur DHCP Pool router agar mampu menampung seluruh peserta ujian (misalnya `192.168.1.50` s/d `192.168.1.250`). Atur DHCP Lease Time ke `120 Menit` atau `240 Menit`.
-5. **Mode Ujian Terisolasi (Cabut Kabel Internet):**  
-   Untuk memastikan ujian bebas kecurangan, cukup cabut kabel internet (WAN) dari router saat ujian dimulai. Aether CBT beroperasi 100% tanpa internet.
+### Aturan Wajib Jaringan LAN/Wi-Fi
+1. **Server wajib memakai kabel LAN (Ethernet)**: Jangan hubungkan komputer server lewat Wi-Fi agar tidak berebut kanal nirkabel dengan perangkat peserta.
+2. **Matikan `AP Isolation` / `Client Isolation`** di pengaturan Access Point agar perangkat peserta bisa menghubungi IP server.
+3. **Prioritaskan Wi-Fi 5 GHz** untuk ruang berisi 30–40 ponsel/tablet (1 Access Point dual-band per 30–35 perangkat).
+4. **Pastikan ukuran DHCP Pool mencukupi** seluruh perangkat peserta + laptop pengawas (lease time 120–240 menit).
+5. **Matikan mode Sleep / Hibernate** pada komputer server (di Windows: *Settings → Power & sleep → Never*; di Linux: nonaktifkan suspend otomatis saat tercolok listrik).
 
 ---
 
-## 4. KONFIGURASI SISTEM OPERASI KOMPUTER SERVER (WINDOWS)
+## 4. Setup Server dengan Panel Proktor Desktop (Direkomendasikan)
 
-Lakukan 3 langkah konfigurasi ini pada komputer yang dijadikan server ujian:
+**Panel Proktor Desktop (`aether-cbt-proctor`)** berjalan native di **Windows 10/11** dan **Linux** serta mengotomatisasi hampir seluruh pekerjaan jaringan dan operasional:
 
-### Langkah 1: Pasang IP Statis pada Komputer Server
-Agar alamat IP server tidak berganti-ganti saat router menyala ulang:
-1. Buka **Control Panel** $\rightarrow$ **Network and Sharing Center** $\rightarrow$ **Change adapter settings**.
-2. Klik kanan pada **Ethernet** $\rightarrow$ Pilih **Properties** $\rightarrow$ Klik ganda **Internet Protocol Version 4 (TCP/IPv4)**.
-3. Pilih opsi *"Use the following IP address"*:
-   - **IP address**: `192.168.1.10`
-   - **Subnet mask**: `255.255.255.0`
-   - **Default gateway**: `192.168.1.1` (IP router Anda)
-4. Klik **OK**.
+1. **Jalankan Panel Proktor Desktop** (`aether-cbt-proctor.exe` di Windows atau `./aether-cbt-proctor` di Linux).
+2. **Atur IP Statis & Uji Router** (tab **Jaringan & Klien**):
+   - Lihat daftar antarmuka jaringan aktif (Ethernet/Wi-Fi, IPv4, gateway, DNS, DHCP/Statis).
+   - Klik **Uji router** untuk memastikan latensi ke gateway sehat.
+   - Bila perlu mengunci alamat server agar tidak berubah saat restart, gunakan formulir **Konfigurasi IP Statis** (Windows memakai `netsh` tanpa jendela CMD berkedip; Linux memakai `pkexec nmcli`). Tersedia tombol **Kembalikan ke DHCP** jika ingin mengembalikan pengaturan jaringan seperti semula.
+3. **Buka Port Firewall 1-Klik** (tab **Jaringan & Klien** atau tombol cepat di **Ringkasan**):
+   - **Windows 10/11**: Jika belum berjalan sebagai Administrator, klik **Jalankan sebagai Admin (UAC)**, lalu klik **Buka port** untuk menambahkan aturan inbound TCP (default port `3000`).
+   - **Linux**: Klik **Buka port** (`pkexec` untuk `ufw` atau `firewall-cmd`), atau salin perintah manual yang ditampilkan bila `pkexec` tidak tersedia.
+4. **Konfigurasi Port, Folder, & Autostart** (tab **Pengaturan**):
+   - Pastikan Host bind = `0.0.0.0` (semua antarmuka) atau IP LAN spesifik server.
+   - Klik **Periksa port** untuk memverifikasi port `3000` bebas konflik (panel memberi saran port alternatif bila bentrok).
+   - Aktifkan **Jalankan otomatis saat komputer menyala** (Registry HKCU di Windows / XDG autostart di Linux, tanpa butuh admin) dan **Otomatis nyalakan server saat panel dibuka** jika komputer didedikasikan sebagai server ujian.
+5. **Buat Akun Admin & Jalankan Diagnostik** (tab **Pemeliharaan**):
+   - Buat akun Admin pertama di panel **Akun admin dan reset kata sandi** (minimal 8 karakter).
+   - Klik **Periksa ulang** pada panel **Diagnostik sistem** (`Doctor`) dan pastikan semua pemeriksaan berstatus **Baik**.
+6. **Nyalakan Server** (tab **Ringkasan**):
+   - Klik **Mulai server ujian**. Panel langsung menampilkan URL LAN (misal `http://192.168.1.10:3000`), QR akses LAN, serta daftar **Token ujian** gelombang yang sedang aktif.
 
-### Langkah 2: Buka Port 3000 pada Windows Firewall
-1. Klik kanan tombol Start Windows $\rightarrow$ Pilih **Terminal (Admin)** atau **PowerShell (Admin)**.
-2. Tempelkan perintah berikut lalu tekan Enter:
-   ```powershell
-   New-NetFirewallRule -DisplayName "Aether CBT Server Port 3000" -Direction Inbound -LocalPort 3000 -Protocol TCP -Action Allow -Profile Any
-   ```
+### Jalur Alternatif: Server Headless / CLI (`aether-cbt`)
 
-### Langkah 3: Matikan Fitur Tidur (Sleep) & Kunci Layar
-1. Buka **Windows Settings** $\rightarrow$ **System** $\rightarrow$ **Power & sleep**.
-2. Ubah *"When plugged in, PC goes to sleep after"* menjadi **Never**.
-3. Pada laptop, buka **Control Panel** $\rightarrow$ **Power Options** $\rightarrow$ **Choose what closing the lid does** $\rightarrow$ Ubah ke **Do nothing** agar server tetap aktif saat layar laptop ditutup.
+Jika komputer server berjalan tanpa GUI (misalnya Ubuntu Server / Windows Server Core):
 
----
+```bash
+# 1. Buat akun admin pertama
+./aether-cbt create-admin --username admin --password '<sandi-kuat-min-8>'
 
-## 5. STANDAR OPERASIONAL PROSEDUR UJIAN (SOP PELAKSANAAN)
+# 2. Periksa kesehatan sistem & alamat IP LAN
+./aether-cbt doctor
 
-### FASE 1: H-1 Persiapan (Pra-Ujian)
-- [ ] **Upload Paket Soal:** Login ke `http://localhost:3000/admin`, masuk menu sidebar **Paket Soal**, buat mata pelajaran dan upload paket ZIP soal kuis iSpring (HTML5).
-- [ ] **Buat Jadwal Sesi Ujian:** Masuk menu sidebar **Sesi Ujian**, tentukan Nama Ujian, Rentang Tanggal, Durasi Pengerjaan, dan Token Sesi (contoh: `AETHER1`).
-- [ ] **Import Data Siswa:** Unggah daftar peserta melalui menu **Peserta Ujian** menggunakan format CSV (`no_id, nama_peserta, kelas_id, ruang_id, jenis_kelamin, password`).
-- [ ] **Cetak Kartu Peserta:** Klik tombol **"Cetak Kartu Ujian"** di menu Peserta Ujian.
-- [ ] **Cetak Dokumen Ruangan:** Masuk menu **Ruang Ujian**, klik **"Cetak Daftar Hadir"** dan **"Cetak Berita Acara"** untuk masing-masing ruangan.
-- [ ] **Uji Sampel Klien:** Hubungkan 1 HP ke WiFi ujian dan lakukan login percobaan.
+# 3. Buka port firewall
+# Linux (UFW):
+sudo ufw allow 3000/tcp
+# Windows (PowerShell Admin):
+# New-NetFirewallRule -DisplayName "Aether CBT (Port 3000)" -Direction Inbound -LocalPort 3000 -Protocol TCP -Action Allow -Profile Any
 
-### FASE 2: Hari H Pelaksanaan Ujian
-- [ ] **Nyalakan Server:** Jalankan file `run-test.bat` (atau `aether-cbt.exe`). Pastikan konsol terbuka dan menampilkan status server aktif di port 3000.
-- [ ] **Pengawas Masuk Ruangan:** Pengawas membuka laptop pengawas di alamat `http://192.168.1.10:3000/supervisor/login` dan login menggunakan akun ruangan masing-masing (misal `lab1`).
-- [ ] **Rilis Token Ujian:** Tulis Token Ujian (contoh: `AETHER1`) di papan tulis ruang ujian.
-- [ ] **Siswa Masuk:** Siswa membuka `http://192.168.1.10:3000` di HP/laptop masing-masing, mengklik **"Portal Login Siswa"**, dan memasukkan nomor peserta, password, serta token ujian.
-- [ ] **Monitoring Live (Pemantauan Ruangan Real-Time):**
-  - Pengawas memantau perkembangan ujian siswa secara langsung di layar pemantauan proktor (`http://192.168.1.10:3000/supervisor/login`).
-  - Data di tabel pemantauan melakukan penyegaran (*refresh*) otomatis secara berkala (setiap 3 detik) tanpa pengawas perlu menekan tombol reload browser.
-  - **Status Awal Siswa:** Siswa yang belum masuk atau belum mulai mengerjakan berstatus netral abu-abu: **`Idle`**.
-  - **Status Saat Siswa Mulai:** Begitu siswa login dan mengklik tombol "Mulai Ujian", status siswa otomatis berubah menjadi biru: **`Mengerjakan`**, kolom mulai terisi waktu login, dan bilah progres (*progress bar*) menampilkan perbandingan soal yang sudah dijawab terhadap total soal.
-  - **Deteksi Anti-Cheat (Pindah Layar / Tab):** Jika siswa terdeteksi berpindah tab atau membuka aplikasi lain di perangkatnya, lencana merah berkedip bertuliskan **`⚠️ 1x Tab`** (dan seterusnya) akan langsung muncul di samping nama siswa tersebut pada monitor pengawas.
-  - **Penanganan Siswa Terkunci (Auto-Lock):** Jika siswa mencapai batas pelanggaran ($\ge 3$ kali), status siswa berubah menjadi merah berkedip: **`⚠️ TERKUNCI`** dan layar siswa dibekukan. Tombol kuning **"Buka Kunci"** akan muncul di kolom Aksi siswa tersebut pada monitor pengawas. Pengawas cukup mengklik **"Buka Kunci"** untuk memulihkan akses siswa dalam 3 detik tanpa menghapus progres atau jawaban sebelumnya.
-  - **Tombol Reset Sesi:** Tombol merah **"Reset Sesi"** hanya digunakan apabila perangkat siswa mengalami masalah teknis parah (seperti HP mati total atau layar membeku permanen) dan perlu login ulang dari perangkat baru.
-
-### FASE 3: Pasca Ujian (Penutupan & Rekapitulasi)
-- [ ] **Konfirmasi Pengumpulan:** Pastikan seluruh siswa di tabel monitor pengawas telah berstatus hijau: **`Selesai`**.
-- [ ] **Ekspor Rekap Skor:** Masuk ke Admin Panel (`http://192.168.1.10:3000/admin`), lalu di pojok kanan atas halaman Dashboard klik tombol biru **"Ekspor Skor (CSV)"**. Berkas CSV yang diunduh telah disisipi UTF-8 BOM sehingga langsung terbaca rapi di Microsoft Excel Windows tanpa masalah karakter rusak.
-- [ ] **Analisis Butir Soal (Opsional):** Buka menu **Analisis Soal** di sidebar admin untuk meninjau tingkat kesukaran dan daya pembeda butir soal kuis.
-- [ ] **Matikan Server dengan Aman:** Buka jendela konsol hitam server, lalu tekan **`Ctrl + C`**. Ketik huruf **`Y`** dan tekan **Enter** untuk mematikan server secara aman (*graceful shutdown*).
-- [ ] **Arsipkan Database:** Salin berkas `data/cbt_aether.db` ke flashdisk atau penyimpanan arsip sekolah.
+# 4. Jalankan server
+./aether-cbt serve --host 0.0.0.0 --port 3000
+```
 
 ---
 
-## 6. PANDUAN PEMECAHAN MASALAH (TROUBLESHOOTING)
+## 5. SOP Pelaksanaan Ujian
 
-| Gejala Kendala | Akar Penyebab | Solusi Penanganan |
+### Fase 1: H-1 Persiapan (Admin Sekolah di `/admin`)
+Ikuti 7 langkah terpandu di Dasbor Admin:
+- [ ] **Mata pelajaran** (`/admin/mapel`) — daftarkan seluruh mapel ujian.
+- [ ] **Kelas dan kurikulum** (`/admin/classes`) — buat kelas beserta tingkat (`X`/`XI`/`XII`) dan centang mapelnya.
+- [ ] **Ruang dan pengawas** (`/admin/rooms`) — buat ruang dan akun pengawas masing-masing ruang (sandi ≥ 8 karakter).
+- [ ] **Peserta ujian** (`/admin/students`) — unduh template CSV lalu impor peserta berbasis nama (`no_id,nama_peserta,kelas,ruang,jenis_kelamin,password`).
+- [ ] **Paket soal** (`/admin/soal-packages`) — unggah arsip ZIP HTML5 iSpring dan pastikan status kunci jawaban terdeteksi.
+- [ ] **Definisi ujian** (`/admin/exams`) — tautkan mata pelajaran dengan paket soal, durasi, dan KKM.
+- [ ] **Jadwal dan gelombang** (`/admin/exam-sessions`) — jadwalkan gelombang, tautkan kelas/ruang, atur **Token ujian** (6–7 karakter tanpa `O/0/I/1`), lalu aktifkan gelombang saat siap.
+- [ ] **Cetak dokumen**:
+  - **Kartu Peserta** (`/admin/students/print-cards`) — QR kartu hanya berisi `no_id` (tanpa token ujian).
+  - **Daftar Hadir** & **Berita Acara** (dari menu **Ruang dan pengawas**; Berita Acara otomatis mengisi gelombang & jadwal bila 1 gelombang aktif cocok dengan ruang).
+- [ ] **Uji coba 1 perangkat peserta** di Wi-Fi ujian dan pastikan saklar **`Izinkan login peserta baru`** di `/admin/settings` dalam posisi aktif.
+
+### Fase 2: Hari-H Pelaksanaan
+- [ ] **Nyalakan Server** lewat Panel Proktor Desktop (pastikan 5 tahap kesiapan di tab **Ringkasan** hijau) atau `./aether-cbt serve`.
+- [ ] **Pengawas Ruang masuk** di `http://192.168.1.10:3000/supervisor/login` → otomatis diarahkan ke kokpit `/supervisor`.
+- [ ] **Proyeksikan Token ujian**: Klik **Mode proyektor** di kokpit Pengawas (atau tuliskan token gelombang di papan tulis).
+- [ ] **Peserta masuk** di `http://192.168.1.10:3000`: pindai QR kartu peserta (atau ketik No. peserta), masukkan kata sandi & **Token ujian** dari pengawas, lalu mulai ujian.
+- [ ] **Pemantauan Real-Time (`/supervisor`, refresh otomatis 4 detik)**:
+  - Status peserta: `Belum masuk` → `Mengerjakan` (menampilkan progres soal & jumlah pindah tab) → `Selesai`.
+  - Jika peserta pindah tab/aplikasi mencapai batas (default 3 kali), status berubah menjadi **Terkunci**. Klik **Buka kunci** untuk memulihkan akses tanpa menghapus jawaban.
+  - Jika waktu hampir habis dan peserta lupa menekan kirim, gunakan **Kirim paksa**:
+    - Pilih *Kirim dari perangkat peserta yang masih terbuka* (`trigger`) agar perangkat otomatis mengirim jawaban.
+    - Pilih *Tutup sesi (perangkat mati atau hang)* (`close`) bila perangkat tidak bisa dinyalakan kembali.
+  - Gunakan **Reset** hanya jika peserta harus pindah ke perangkat lain.
+
+### Fase 3: Pasca Ujian & Penutupan
+- [ ] Pastikan seluruh peserta di kokpit `/supervisor` berstatus **Selesai** dan tidak ada entri tertinggal di panel **Pengiriman gagal**.
+- [ ] Di `/admin/results`:
+  - Unduh **Rekap nilai** (`Excel` / `PDF` / `CSV`) sesuai filter gelombang/kelas/ruang.
+  - Jika ada soal esai, koreksi di `/admin/results/essays` atau unduh **Lembar jawaban esai** (`Excel` / `PDF` / `CSV`).
+  - Tinjau kualitas butir soal di `/admin/results/analysis`.
+- [ ] **Buat Backup Terverifikasi**: Klik **Buat backup lengkap (.tar.gz)** di tab **Pemeliharaan** Panel Proktor Desktop (atau jalankan `./aether-cbt backup`), lalu salin file arsip tersebut ke penyimpanan cadangan/flashdisk sekolah. *(Jangan menyalin `data/cbt_aether.db` mentah saat server masih menyala.)*
+- [ ] **Matikan Server dengan Aman**: Klik **Hentikan server** di Panel Proktor Desktop (atau tekan `Ctrl+C` pada mode CLI).
+
+---
+
+## 6. Pemecahan Masalah (Troubleshooting)
+
+| Gejala | Kemungkinan Penyebab | Solusi |
 | :--- | :--- | :--- |
-| **HP siswa loading lama atau gagal terhubung ke server (Timeout)** | 1. HP terhubung ke WiFi lain.<br>2. Windows Firewall server aktif.<br>3. Fitur *AP Isolation* di router menyala. | 1. Pastikan nama WiFi di HP sama persis dengan router server.<br>2. Jalankan perintah firewall PowerShell di Bagian 4 Langkah 2.<br>3. Buka menu router WiFi dan matikan (*Disable*) fitur AP Isolation. |
-| **Siswa login muncul error: `"session has ended"`** | Jam atau tanggal di laptop server tidak akurat (di luar jadwal ujian). | Sinkronkan tanggal dan jam di laptop server. Periksa rentang jadwal sesi ujian di menu Sesi Ujian Admin Panel. |
-| **Siswa login muncul error: `"Invalid credentials"`** | Salah memasukkan Nomor Peserta atau Password. | Pastikan nomor peserta terdaftar di menu Peserta Ujian dan kata sandi diketik dengan huruf kecil semua. |
-| **Siswa login muncul error: `"Invalid exam token"`** | Token yang dimasukkan tidak cocok dengan token aktif. | Periksa token yang berlaku di papan tulis atau menu Sesi Ujian. Pastikan diketik dengan huruf kapital. |
-| **Layar siswa terkunci (`UJIAN ANDA DIKUNCI!`)** | Siswa berpindah aplikasi atau membuka tab browser lain $\ge 3$ kali. | Pengawas mengecek monitor ruangan, lalu mengklik tombol kuning **"Buka Kunci"** di baris nama siswa tersebut. |
-| **Tombol "Reset Sesi" tidak muncul di samping nama siswa** | Siswa belum login (*Idle*) atau sudah menyelesaikan ujian (*Selesai*). | Tombol Reset Sesi hanya aktif untuk siswa yang sedang dalam sesi ujian berjalan (*Mengerjakan* atau *Terkunci*). Untuk siswa yang sudah selesai, data nilai sudah tersimpan permanen. |
-
----
-
-*Dokumentasi resmi sistem Aether CBT. Disusun berdasarkan arsitektur kode sumber aktual dan prosedur operasional standar sekolah.*
+| **Perangkat peserta gagal membuka alamat server (Timeout)** | 1. Terhubung ke Wi-Fi berbeda.<br>2. Firewall server menutup port `3000`.<br>3. *AP Isolation* di Access Point aktif. | 1. Samakan Wi-Fi dengan jaringan server.<br>2. Buka tab **Jaringan & Klien** di Panel Proktor Desktop → klik **Buka port**.<br>3. Nonaktifkan *AP/Client Isolation* di router/AP. |
+| **Muncul pesan *"Waktu gelombang ujian untuk token ini sudah berakhir."* atau *"Gelombang ujian untuk token ini belum dimulai. Tunggu instruksi pengawas."*** | Jam/tanggal komputer server meleset atau di luar rentang jadwal gelombang. | Sinkronkan jam & zona waktu server, lalu cek rentang waktu di **Jadwal dan gelombang** (`/admin/exam-sessions`). |
+| **Muncul pesan *"Nomor peserta tidak terdaftar..."*, *"Kata sandi peserta salah..."*, atau *"Nomor peserta atau kata sandi tidak sesuai."*** | Salah ketik nomor peserta atau kata sandi. | Verifikasi `no_id` di **Peserta ujian** (`/admin/students`) dan reset sandi peserta bila perlu (minimal 6 karakter). |
+| **Muncul pesan *"Token ujian salah atau tidak ditemukan..."* atau *"Gelombang ujian untuk token ini belum diaktifkan."*** | Token salah ketik, gelombang belum berstatus `Aktif`, atau kelas peserta belum ditautkan ke gelombang. | Cek token pada kokpit `/supervisor` atau `/admin/exam-sessions`; pastikan kelas peserta sudah tertaut dan gelombang berstatus `Aktif`. |
+| **Muncul pesan *"Portal ujian sedang ditutup sementara oleh admin. Hubungi pengawas ruang."*** | Saklar `Izinkan login peserta baru` di `/admin/settings` sedang mati. | Buka `/admin/settings` dan aktifkan kembali saklar **Izinkan login peserta baru**. |
+| **Layar peserta Terkunci (*"Sesi ujian Anda sedang terkunci..."*)** | Peserta berpindah tab/aplikasi mencapai ambang batas (default 3 kali). | Pengawas mengklik **Buka kunci** pada baris peserta di kokpit `/supervisor`. |
+| **Ada hasil muncul di panel Pengiriman gagal** | Pengiriman masuk melewati batas toleransi (+5 menit sesudah waktu habis) atau token sesi sudah ditutup. | Periksa detail di panel **Pengiriman gagal** pada `/admin/results` atau `/supervisor` dan lihat [docs/runbooks/queue-and-litestream.md](docs/runbooks/queue-and-litestream.md). |

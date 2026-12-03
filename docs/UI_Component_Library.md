@@ -1,291 +1,96 @@
-# UI COMPONENT LIBRARY SPECIFICATION
-## Aether CBT — Modern Computer-Based Testing Platform
+# Pustaka Komponen & Sistem Desain Aether CBT (v2)
 
-**Version**: 1.0  
-**Design System**: Modern Professional Elegance  
-**Date**: 23 May 2026
+Dokumen ini merupakan inventaris akurat dari sistem desain, token CSS, dan seluruh komponen **Svelte 5** yang ada di aplikasi Web (`web/`) dan Panel Proktor Desktop (`desktop/frontend/`).
 
 ---
 
-## 1. DESIGN SYSTEM OVERVIEW
+## 1. Token Desain & Tema (`web/src/app.css` & `desktop/frontend/src/app.css`)
 
-### 1.1 Philosophy
-**"Calm Confidence"** — Every component should make users feel in control, focused, and respected. The interface must feel premium without being distracting.
+Sistem desain menggunakan pendekatan **Architectural Stone, Carbon Ink & Aegean Petrol** berbasis Tailwind CSS v4 dengan dukungan **Light Mode**, **Dark Mode**, **System**, dan **Forced Light Mode** untuk cetak (`@media print` pada web).
 
-### 1.2 Core Principles
-- **Clarity over decoration**
-- **Subtle depth, never flat**
-- **Generous whitespace**
-- **Purposeful motion**
-- **High readability at all times**
+### Palet Warna Semantik
 
----
+| Token | Light Mode (`:root`) | Dark Mode (`[data-theme='dark']`) | Penggunaan |
+| :--- | :--- | :--- | :--- |
+| `--bg-canvas` | `#F4F5F7` | `#0D1014` | Latar belakang utama halaman |
+| `--bg-surface` | `#FFFFFF` | `#15191E` | Kartu, panel, dialog, tabel |
+| `--bg-subtle` | `#EBECEF` | `#1E232B` | Permukaan sekunder, hover lembut |
+| `--border-default` | `#D8DBE2` | `#29303A` | Garis pemisah standar |
+| `--border-strong` | `#B8BCC6` | `#3E4754` | Batas kontrol fokus/aktif |
+| `--text-primary` | `#141619` | `#F1F3F5` | Judul & teks utama |
+| `--text-secondary` | `#3A3F47` | `#C6CBD3` | Paragraf & isi tabel |
+| `--text-muted` | `#585E69` | `#929AA6` | Metadata & teks bantuan |
+| `--accent` / `--accent-hover` | `#0B5D6B` / `#084853` | `#43BDD2` / `#62CCE0` | Aksi utama & indikator fokus |
+| `--accent-fg` / `--accent-soft` | `#FFFFFF` / `#E4F2F5` | `#07171B` / `#122C33` | Kontras tombol & latar aksen lembut |
+| `--status-success` | `#146C43` (`#E6F4EC`) | `#3ECF8E` (`#102B22`) | Status aktif / selesai / sehat |
+| `--status-warning` | `#945605` (`#FCF2DF`) | `#F2B649` (`#2E2311`) | Status terjadwal / perhatian |
+| `--status-danger` | `#B42334` (`#FCEBEE`) | `#F46B7A` (`#33141B`) | Status terkunci / gagal / destruktif |
 
-## 2. COLOR SYSTEM
+*(Khusus web: `--bg-glass`, `--bg-exam-stage`, `--stage-glow`, `.prose-measure`, dan `@media print` / `.no-print` untuk panggung ujian & halaman cetak.)*
 
-### 2.1 Semantic Colors
-
-```css
-:root {
-  /* Base */
-  --color-bg: #F8FAFC;
-  --color-surface: #FFFFFF;
-  --color-surface-2: #F1F5F9;
-
-  /* Text */
-  --color-text-primary: #0F172A;
-  --color-text-secondary: #475569;
-  --color-text-muted: #94A3B8;
-
-  /* Brand */
-  --color-primary: #6366F1;
-  --color-primary-hover: #4F46E5;
-  --color-primary-light: #E0E7FF;
-
-  /* Status */
-  --color-success: #10B981;
-  --color-success-light: #D1FAE5;
-  --color-warning: #F59E0B;
-  --color-warning-light: #FEF3C7;
-  --color-danger: #EF4444;
-  --color-danger-light: #FEE2E2;
-
-  /* Border */
-  --color-border: #E2E8F0;
-  --color-border-strong: #CBD5E1;
-}
-```
+### Disiplin Tipografi & Aturan Tailwind CSS v4
+- **Font Lokal (Offline-Ready)**: `Plus Jakarta Sans` (display/heading) + `Inter` (body & angka dengan `.tabular` / `font-variant-numeric: tabular-nums`). **Dilarang memakai `font-mono`**.
+- **Skala 3+1 Kelas Utilitas** (wajib pakai kelas ini — jangan campur `text-[var(--text-body)]` dengan utilitas warna `text-[var(--...)]` karena Tailwind v4 menafsirkan `text-[var(...)]` sebagai warna):
+  - `.t-section` (`1.625rem` / 26px, `Plus Jakarta Sans`, bold)
+  - `.t-body` (`0.9375rem` / 15px, `Inter`)
+  - `.t-sm` (`0.8125rem` / 13px, label & metadata)
+  - `.t-dense` (`0.75rem` / 12px, khusus sel tabel padat)
+- **Transisi**: Gunakan `.ui-transition` (hanya menganimasikan `color`, `background-color`, `border-color`, `opacity`, `transform`, durasi `160ms`, `--ease-out`, serta menghormati `prefers-reduced-motion`).
 
 ---
 
-## 3. TYPOGRAPHY
+## 2. Inventaris Komponen Web (`web/src/lib/components/`)
 
-### 3.1 Type Scale
+Seluruh komponen menggunakan **Svelte 5 Runes** (`$state`, `$derived`, `$effect`, `$props`, `$bindable`) dan **Snippets** (`{@render}`), dengan `export type` ditempatkan di `<script module lang="ts">`.
 
-| Token          | Size   | Weight    | Line Height | Usage                     |
-|----------------|--------|-----------|-------------|---------------------------|
-| `text-xs`      | 12px   | 400       | 1.5         | Captions, timestamps      |
-| `text-sm`      | 14px   | 400/500   | 1.5         | Secondary text            |
-| `text-base`    | 16px   | 400       | 1.6         | Body text                 |
-| `text-lg`      | 18px   | 500       | 1.6         | Important body            |
-| `text-xl`      | 20px   | 600       | 1.5         | Card titles               |
-| `text-2xl`     | 24px   | 600       | 1.4         | Section headers           |
-| `text-3xl`     | 30px   | 700       | 1.3         | Page titles               |
-| `text-4xl`     | 36px   | 700       | 1.2         | Hero / Login titles       |
+### A. UI Primitives (`web/src/lib/components/ui/` — 17 Komponen)
 
-**Font Stack**: `Inter`, system-ui, sans-serif
+| Komponen | Peran & API Utama |
+| :--- | :--- |
+| `BrandMark.svelte` | Logo & wordmark Aether CBT (`size?: 'sm' \| 'md'`). |
+| `Button.svelte` | Tombol standar (`variant`: `primary` \| `secondary` \| `ghost` \| `danger` \| `warning`, `size`: `sm` \| `md` \| `lg`, `loading`, `fullWidth`, `children`). |
+| `LinkButton.svelte` | Tautan bergaya tombol (`href`, `variant`, `size`, `fullWidth`, `children`). |
+| `ConfirmDialog.svelte` | Dialog konfirmasi aksi kritis/destruktif (`open` bindable, `title`, `message`, `confirmLabel`, `variant`, `loading`, `onconfirm`, `oncancel`). |
+| `Modal.svelte` | Dialog modal aksesibel dengan backdrop & slot `footer` (`open` bindable, `title`, `size`: `sm` \| `md` \| `lg` \| `xl`, `onclose`). |
+| `Input.svelte` | Input teks standar dengan `label`, `value` bindable, `error`, `hint`. |
+| `PasswordField.svelte` | Input kata sandi dengan toggle tampil/sembunyi dan tombol generator sandi aman bawaan (`allowGenerate`). |
+| `TokenField.svelte` | Input & generator **Token ujian** (auto-strip `O`/`0`/`I`/`1`, panjang `6` atau `7`, mode `Campuran`/`Huruf`/`Angka`, tombol salin). |
+| `Select.svelte` | Dropdown portal-rendered generik (`SelectOption<V>`, pencarian/keyboard navigation, selalu menggantikan `<select>` native). |
+| `SegmentedControl.svelte` | Kontrol pilihan tersegmentasi generik (`SegmentOption<V>`, `compact`, `iconOnly`). |
+| `Switch.svelte` | Saklar on/off aksesibel (`checked` bindable, `label`, `description`, `onchange`). |
+| `StatusBadge.svelte` | Lencana status semantik (`tone`: `neutral` \| `accent` \| `success` \| `warning` \| `danger`). |
+| `EmptyState.svelte` | Penanda keadaan kosong dengan ikon, judul, deskripsi, dan `action` snippet opsional. |
+| `Icon.svelte` | Pustaka ikon SVG inline (`IconName`, 39 ikon aktif). |
+| `Spinner.svelte` | Indikator pemuatan ringan (`label`). |
+| `ThemeToggle.svelte` | Pengalih tema Light / Dark / System berbasis `SegmentedControl`. |
+| `ToastContainer.svelte` | Tumpukan notifikasi global yang membaca `toastState` (`#lib/stores/toast.svelte.ts`). |
 
----
+### B. Domain Components (`web/src/lib/components/domain/` — 3 Komponen)
 
-## 4. SPACING SYSTEM
-
-8-point grid system:
-
-```css
---space-1: 4px;
---space-2: 8px;
---space-3: 12px;
---space-4: 16px;
---space-5: 20px;
---space-6: 24px;
---space-8: 32px;
---space-10: 40px;
---space-12: 48px;
---space-16: 64px;
-```
+| Komponen | Peran |
+| :--- | :--- |
+| `AetherStageCanvas.svelte` | Kanvas latar Three.js (dynamic import) pada layar login; menghormati `prefers-reduced-motion`. |
+| `LoginPortal.svelte` | Portal login terpadu 3 tab peran (`Peserta`, `Pengawas`, `Admin`) dengan prefill URL (`?no_id=` / `?token=`) dan pesan error Bahasa Indonesia terstandar. |
+| `SubmissionFailuresBanner.svelte` | Panel antrean kiriman gagal permanen (`/api/supervisor/submission-failures`) di Dasbor Admin, Kokpit Pengawas, dan permanen (`alwaysShow`) di `/admin/results`. |
 
 ---
 
-## 5. COMPONENT LIBRARY
+## 3. Peta Rute Web (`web/src/routes/`)
 
-### 5.1 Button
-
-**Variants**:
-- `primary` — Main actions (Start Exam, Save, Submit)
-- `secondary` — Secondary actions
-- `ghost` — Subtle actions
-- `danger` — Destructive actions
-
-**Sizes**: `sm`, `md`, `lg`
-
-**States**: Default, Hover, Active, Disabled, Loading
-
-**Example**:
-```svelte
-<Button variant="primary" size="lg">
-  Mulai Ujian
-</Button>
-```
-
-### 5.2 Card
-
-**Base Card**:
-- Background: `white`
-- Border: `1px solid var(--color-border)`
-- Shadow: `0 1px 3px rgba(15, 23, 42, 0.08)`
-- Border radius: `12px`
-- Padding: `24px`
-
-**Elevated Card**:
-- Stronger shadow for important content
-
-### 5.3 Input
-
-**Text Input**:
-- Height: 44px
-- Padding: `0 16px`
-- Border radius: `8px`
-- Focus ring: `2px solid var(--color-primary)`
-
-**Variants**: Default, Error, Disabled
-
-### 5.4 Table
-
-**Features**:
-- Clean header with subtle background
-- Striped rows (`--color-surface-2`)
-- Hover highlight
-- Responsive with horizontal scroll on mobile
-
-**Components**:
-- `DataTable`
-- `SortableHeader`
-- `Pagination`
-
-### 5.5 Modal / Dialog
-
-- Backdrop: `rgba(15, 23, 42, 0.6)` with blur
-- Content: White card with generous padding
-- Animation: Fade + scale (150ms)
-
-### 5.6 Toast / Notification
-
-- Position: Top-right
-- Variants: Success, Warning, Error, Info
-- Auto-dismiss after 4 seconds (except errors)
-
-### 5.7 Status Badge
-
-| Variant     | Background          | Text Color     |
-|-------------|---------------------|----------------|
-| `success`   | `#D1FAE5`           | `#065F46`      |
-| `warning`   | `#FEF3C7`           | `#92400E`      |
-| `danger`    | `#FEE2E2`           | `#991B1B`      |
-| `info`      | `#E0E7FF`           | `#3730A3`      |
-| `neutral`   | `#F1F5F9`           | `#475569`      |
-
-### 5.8 Timer Component
-
-Special component for exam countdown:
-- Large, highly readable font
-- Color changes: Green → Amber → Red based on remaining time
-- Smooth second-by-second animation
-
-### 5.9 Loading States
-
-- **Skeleton**: Clean gray blocks matching content layout
-- **Spinner**: Subtle indigo spinner (only when necessary)
-- **Progress Bar**: For file uploads and long operations
+- **Publik / Login**: `/`, `/student/login`, `/supervisor/login`, `/admin` (menampilkan login bila belum terautentikasi), `+error.svelte`.
+- **Peserta**: `/student/select-subject`, `/student/exam`.
+- **Pengawas Ruang**: `/supervisor`.
+- **Admin Sekolah**: `/admin`, `/admin/mapel`, `/admin/classes`, `/admin/rooms`, `/admin/students`, `/admin/soal-packages`, `/admin/exams`, `/admin/exam-sessions`, `/admin/results`, `/admin/results/essays`, `/admin/results/analysis`, `/admin/settings`, `/admin/tenants` (`superadmin`).
+- **Cetak Mandiri (Forced Light Mode)**: `/admin/students/print-cards`, `/admin/rooms/print-attendance`, `/admin/rooms/print-report`.
 
 ---
 
-## 6. LAYOUT PATTERNS
+## 4. Inventaris UI Panel Proktor Desktop (`desktop/frontend/src/`)
 
-### 6.1 Admin Dashboard
-- Top navigation bar (logo + user)
-- Sidebar (collapsible)
-- Main content area with generous padding
-
-### 6.2 Supervisor View
-- Full-width status cards at top
-- Live student table below
-- Minimal chrome, maximum information density
-
-### 6.3 Student Exam View
-- Clean centered content
-- Fixed top bar with timer + student info
-- Full focus mode (minimal distractions)
-
----
-
-## 7. MOTION & INTERACTION
-
-- **Duration**: 150ms for most transitions
-- **Easing**: `cubic-bezier(0.4, 0, 0.2, 1)` (standard ease)
-- **Hover Scale**: `1.02` on primary buttons and cards
-- **Focus Ring**: Always visible for accessibility
-
----
-
-## 8. RESPONSIVE BREAKPOINTS
-
-```css
---bp-sm: 640px;
---bp-md: 768px;
---bp-lg: 1024px;
---bp-xl: 1280px;
-```
-
-Mobile-first approach. All components must work well on tablets (common in schools).
-
----
-
-## 9. ACCESSIBILITY
-
-- WCAG 2.1 AA compliance target
-- Minimum 4.5:1 contrast ratio
-- All interactive elements keyboard accessible
-- Proper ARIA labels on complex components
-- Focus management in modals
-
----
-
-## 10. ICONOGRAPHY
-
-- **Library**: Lucide Icons (or Heroicons)
-- **Size**: 16px, 20px, 24px
-- **Stroke Width**: 2px
-- **Color**: Inherits from text color or uses semantic colors
-
----
-
-## 11. COMPONENT NAMING CONVENTION
-
-All components follow PascalCase and are located in:
-
-```
-src/lib/components/
-├── ui/           # Base components (Button, Input, Card, etc.)
-├── layout/       # Layout components (Sidebar, Navbar, etc.)
-├── exam/         # Exam-specific (Timer, QuestionNav, etc.)
-├── admin/        # Admin-specific components
-└── tenant/       # Tenant-aware components (TenantSelector, TenantHeader, etc.)
-```
-
----
-
-## 12. MULTI-TENANT UI CONSIDERATIONS
-
-- Admin interface harus menampilkan **Tenant Context** di header (nama sekolah + logo)
-- Super Admin (jika ada) dapat berpindah antar tenant
-- Semua halaman admin/supervisor/student **harus** menerima `tenant_id` dari middleware
-- URL structure: `/tenant/{slug}/admin/...` atau `/tenant/{slug}/supervisor/...`
-
----
-
-**This component library is designed to be beautiful, consistent, and delightful while remaining extremely practical for a high-stakes examination environment.**
-
----
-
-## END OF DOCUMENTATION SET
-
-Semua dokumen telah di-update secara presisi dengan arsitektur **Multi-Tenant by Design**:
-
-1. `PRD.md`
-2. `Technical_Architecture.md`
-3. `Database_Schema.md`
-4. `UI_Component_Library.md`
-
-Dokumen ini sekarang **final** dan siap untuk implementasi.
-
-Ready for implementation.
+- **10 Komponen (`src/lib/components/`)**: `BrandMark`, `Button`, `ConfirmDialog`, `Icon` (35 ikon aktif), `Input`, `SegmentedControl`, `Select`, `Switch`, `ThemeToggle`, `ToastContainer`.
+- **5 View Utama (`src/views/`)**:
+  1. `DashboardView.svelte` — Kontrol server, metrik 4 kolom, checklist kesiapan 5 tahap, URL & QR LAN, dan daftar token gelombang aktif.
+  2. `NetworkView.svelte` — Daftar antarmuka jaringan + uji router, firewall Windows/Linux + UAC/pkexec, konfigurator IP statis/DHCP, serta tab **Peserta ujian aktif** & **Perangkat LAN terhubung**.
+  3. `SettingsView.svelte` — Host bind, port + `Periksa port`, picker folder data/soal, autostart OS, auto-start server, tema.
+  4. `MaintenanceView.svelte` — Diagnostik `Doctor`, buat/reset akun admin, dan backup/restore arsip `.tar.gz`.
+  5. `LogsView.svelte` — Stream log real-time 500 baris dengan filter level, pencarian, gulir otomatis, dan salin log.

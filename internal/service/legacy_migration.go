@@ -60,9 +60,8 @@ func NewLegacyMigrator(exams *repository.ExamRepository, sessions *repository.Ex
 
 // legacyTenant is a tenant that has a settings row but no exam_session yet.
 type legacyTenant struct {
-	id         int
-	token      string
-	examActive bool
+	id    int
+	token string
 }
 
 // Migrate scans for tenants still on the legacy global-token model and creates one legacy
@@ -87,7 +86,7 @@ func (m *LegacyMigrator) Migrate(database *sql.DB) error {
 // historical legacy results are skipped so no phantom "Ujian Warisan" is created.
 func (m *LegacyMigrator) legacyTenants(database *sql.DB) ([]legacyTenant, error) {
 	rows, err := database.Query(`
-		SELECT s.tenant_id, s.token, COALESCE(s.is_exam_active, 0)
+		SELECT s.tenant_id, s.token
 		FROM settings s
 		WHERE NOT EXISTS (
 			SELECT 1 FROM exam_session es
@@ -110,7 +109,7 @@ func (m *LegacyMigrator) legacyTenants(database *sql.DB) ([]legacyTenant, error)
 	var out []legacyTenant
 	for rows.Next() {
 		var lt legacyTenant
-		if err := rows.Scan(&lt.id, &lt.token, &lt.examActive); err != nil {
+		if err := rows.Scan(&lt.id, &lt.token); err != nil {
 			return nil, err
 		}
 		out = append(out, lt)

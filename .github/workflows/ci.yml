@@ -22,9 +22,9 @@ jobs:
       - name: gofmt
         if: matrix.os == 'ubuntu-latest'
         shell: bash
-        run: test -z "$(gofmt -l cmd internal scripts tests)"
+        run: test -z "$(gofmt -l cmd internal desktop tests)"
       - name: go vet
-        run: go vet ./...
+        run: go vet ./cmd/... ./internal/... ./tests/...
       # cmd/server routing tests serve the SPA from web/build (gitignored),
       # so the frontend must be built before go test.
       - uses: actions/setup-node@v4
@@ -36,7 +36,7 @@ jobs:
         working-directory: web
         run: npm ci && npm run build
       - name: go test
-        run: go test -count=1 -timeout 900s ./...
+        run: go test -count=1 -timeout 900s ./cmd/... ./internal/...
 
   web:
     runs-on: ubuntu-latest
@@ -56,3 +56,26 @@ jobs:
       - name: npm audit (informational)
         run: npm audit --audit-level=critical
         continue-on-error: true
+
+  desktop:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.8"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/frontend/package-lock.json
+      - name: desktop frontend check & build
+        working-directory: desktop/frontend
+        run: npm ci && npm run check && npm run build
+      - name: desktop Go vet, test & Windows cross-build
+        working-directory: desktop
+        shell: bash
+        run: |
+          go vet ./...
+          go test -count=1 ./...
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ./...

@@ -82,8 +82,7 @@ func StaticCacheControl() fiber.Handler {
 }
 
 func isUploadPath(p string) bool {
-	return strings.HasPrefix(p, "/api/admin/soal-packages/upload") ||
-		strings.HasPrefix(p, "/api/soal-packages/upload")
+	return strings.HasPrefix(p, "/api/admin/soal-packages/upload")
 }
 
 func payloadTooLarge(c *fiber.Ctx, msg string) error {

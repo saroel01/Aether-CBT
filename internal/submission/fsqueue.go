@@ -240,11 +240,6 @@ func (q *FilesystemQueue) Close() error {
 	return nil
 }
 
-// Shutdown calls Close to release resources.
-func (q *FilesystemQueue) Shutdown(ctx context.Context) error {
-	return q.Close()
-}
-
 func (q *FilesystemQueue) runEnqueueWriter() {
 	for req := range q.enqueueCh {
 		req.done <- q.enqueueDirect(req.ctx, req.job)

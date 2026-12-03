@@ -8,14 +8,6 @@ import (
 	"time"
 )
 
-// JobStatus mendefinisikan status pemrosesan job.
-const (
-	StatusPending    = "pending"
-	StatusProcessing = "processing"
-	StatusCompleted  = "completed"
-	StatusFailed     = "failed"
-)
-
 // SubmissionJob merepresentasikan satu permintaan webhook iSpring yang harus diproses.
 //
 // Field yang ditulis ke Job_File (urutan sesuai Requirement 10.1):
@@ -25,7 +17,7 @@ const (
 //
 // Field internal (tidak di-serialize ke Job_File, ditandai json:"-"):
 //
-//	ID, Status, CreatedAt, UpdatedAt, NextRetryAt
+//	ID
 type SubmissionJob struct {
 	// Field Job_File — urutan tetap sesuai Requirement 10.1
 	Validasi     string    `json:"validasi"` // tenant_noID_mapel (untuk idempotency)
@@ -45,26 +37,11 @@ type SubmissionJob struct {
 	DetailXML   string    `json:"detail_xml"` // dr
 
 	// Field internal — tidak di-serialize ke Job_File
-	ID          int64     `json:"-"`
-	Status      string    `json:"-"`
-	CreatedAt   time.Time `json:"-"`
-	UpdatedAt   time.Time `json:"-"`
-	NextRetryAt time.Time `json:"-"`
+	ID int64 `json:"-"`
 
 	// fileName diisi saat Dequeue; dipakai oleh MarkCompleted/MarkFailed
 	// untuk menemukan file di processing/ tanpa scan ulang.
 	fileName string
-}
-
-// FailedSubmission adalah job yang sudah gagal melebihi max retry.
-type FailedSubmission struct {
-	ID            int64     `json:"id"`
-	OriginalJobID int64     `json:"original_job_id"`
-	TenantID      int       `json:"tenant_id"`
-	NoID          string    `json:"no_id"`
-	ErrorMessage  string    `json:"error_message"`
-	DetailXML     string    `json:"detail_xml"` // simpan untuk investigasi manual
-	CreatedAt     time.Time `json:"created_at"`
 }
 
 // submissionTime is the time the grace check is evaluated at: SubmittedAt, falling back to

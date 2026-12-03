@@ -1,5 +1,7 @@
 # Load Testing Aether CBT - Full Scope Results
 
+> **Catatan Historis:** Pengujian di dokumen ini dilakukan pada **25 Mei 2026** *sebelum* implementasi antrean submission berbasis filesystem (`data/queue/` + batch worker). Kesimpulan tentang kegagalan write-heavy di bawah ini sudah tidak berlaku pada arsitektur saat ini; lihat hasil verifikasi E2E pasca-antrean filesystem (**500/500 lulus 100%**) di [E2E_RESULTS.md](./E2E_RESULTS.md).
+
 **Tanggal Pengujian:** 25 Mei 2026
 **Status:** Selesai (semua fase)
 

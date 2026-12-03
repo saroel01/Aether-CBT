@@ -46,20 +46,12 @@ export function GetExamReadiness() {
   return window['go']['main']['App']['GetExamReadiness']();
 }
 
-export function GetFirewallStatus(arg1) {
-  return window['go']['main']['App']['GetFirewallStatus'](arg1);
-}
-
 export function GetLogs() {
   return window['go']['main']['App']['GetLogs']();
 }
 
 export function GetNetworkOverview() {
   return window['go']['main']['App']['GetNetworkOverview']();
-}
-
-export function GetPrivilegeStatus() {
-  return window['go']['main']['App']['GetPrivilegeStatus']();
 }
 
 export function GetServerStatus() {

@@ -1,418 +1,105 @@
-# DETAILED DATABASE SCHEMA
-## Aether CBT — Modern Computer-Based Testing Platform
+# Skema Database Aether CBT (SQLite 3)
 
-**Version**: 1.0  
-**Database**: SQLite 3 (WAL Mode)  
-**Date**: 23 May 2026
+**Versi Skema:** Migrasi `001` – `037` (35 berkas SQL embedded; nomor `003` dan `030` historis kosong)  
+**Engine:** Pure-Go SQLite 3 (`modernc.org/sqlite`, `CGO_ENABLED=0`)
 
 ---
 
-## 1. DATABASE DESIGN PHILOSOPHY
+## 1. Konfigurasi Koneksi, PRAGMA, & Runner Migrasi
 
-- **Single File**: One `.db` file for entire application (easy backup & restore)
-- **WAL Mode**: Write-Ahead Logging enabled for better concurrency and reliability
-- **Normalization**: 3NF with minimal redundancy
-- **Audit Fields**: `created_at`, `updated_at` on all mutable tables
-- **Soft Delete**: Most tables use `deleted_at` for safe recovery
-- **Indexing Strategy**: Heavy indexing on frequently queried columns (`no_id`, `ruang_ujian`, `validasi`, etc.)
+Setiap koneksi database dibuka melalui `internal/db/sqlite.go` menggunakan DSN ber-pragma dan diverifikasi langsung saat startup oleh `VerifyPragmas`:
 
----
+| PRAGMA | Nilai Wajib | Fungsi |
+| :--- | :--- | :--- |
+| `journal_mode` | `WAL` | Memungkinkan banyak pembaca paralel + satu penulis tanpa saling memblokir. |
+| `foreign_keys` | `ON` | Menegakkan integritas relasional di tingkat SQLite pada setiap transaksi. |
+| `busy_timeout` | `5000` (5 detik) | Menunggu lock sementara tanpa langsung gagal `SQLITE_BUSY`. |
 
-## 2. CORE TABLES
-
-### 2.1 `tenants`
-
-Master table for multi-tenant support. Every school is one tenant.
-
-```sql
-CREATE TABLE tenants (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    slug TEXT UNIQUE NOT NULL,              -- URL-friendly identifier (e.g. "sman1kluet")
-    name TEXT NOT NULL,                     -- School name
-    logo TEXT,
-    is_active BOOLEAN DEFAULT TRUE,
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-    deleted_at DATETIME
-);
-
-CREATE INDEX idx_tenants_slug ON tenants(slug);
-```
-
-> **Note**: All subsequent tables must include `tenant_id` as a foreign key. Queries must always filter by `tenant_id`.
-
-### 2.2 `settings`
-
-Tenant-specific configuration.
-
-```sql
-CREATE TABLE settings (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    tenant_id INTEGER NOT NULL,
-    exam_title TEXT NOT NULL,
-    proctor_name TEXT,
-    footer_text TEXT,
-    token TEXT NOT NULL,                    -- Global exam token
-    token_expiry DATETIME,
-    is_exam_active BOOLEAN DEFAULT FALSE,
-    data_soal_path TEXT,                    -- Path to iSpring folder
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE
-);
-
-CREATE INDEX idx_settings_tenant ON settings(tenant_id);
-```
-
-### 2.3 `users`
-
-System users (Admin & Supervisor) — scoped per tenant.
-
-```sql
-CREATE TABLE users (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    tenant_id INTEGER NOT NULL,
-    username TEXT NOT NULL,
-    password_hash TEXT NOT NULL,
-    role TEXT NOT NULL CHECK(role IN ('admin', 'supervisor', 'superadmin')),
-    ruang_id INTEGER,                       -- NULL for admin
-    full_name TEXT,
-    is_active BOOLEAN DEFAULT TRUE,
-    last_login DATETIME,
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-    deleted_at DATETIME,
-    FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE,
-    FOREIGN KEY (ruang_id) REFERENCES ruang(id),
-    UNIQUE(tenant_id, username)
-);
-
-CREATE INDEX idx_users_tenant ON users(tenant_id);
-```
-
-### 2.4 `ruang`
-
-Examination rooms — scoped per tenant.
-
-```sql
-CREATE TABLE ruang (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    tenant_id INTEGER NOT NULL,
-    nama_ruang TEXT NOT NULL,
-    username TEXT NOT NULL,
-    password_hash TEXT NOT NULL,
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-    deleted_at DATETIME,
-    FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE,
-    UNIQUE(tenant_id, nama_ruang),
-    UNIQUE(tenant_id, username)
-);
-
-CREATE INDEX idx_ruang_tenant ON ruang(tenant_id);
-```
-
-### 2.4 `kelas`
-
-Classes.
-
-```sql
-CREATE TABLE kelas (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    nama_kelas TEXT UNIQUE NOT NULL,
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-    deleted_at DATETIME
-);
-```
-
-### 2.5 `mapel`
-
-Subjects.
-
-```sql
-CREATE TABLE mapel (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    nama_mapel TEXT UNIQUE NOT NULL,
-    kode_mapel TEXT,
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-    deleted_at DATETIME
-);
-```
-
-### 2.6 `kelas_mapel`
-
-Many-to-many relationship between classes and subjects.
-
-```sql
-CREATE TABLE kelas_mapel (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    kelas_id INTEGER NOT NULL,
-    mapel_id INTEGER NOT NULL,
-    is_active BOOLEAN DEFAULT TRUE,
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY (kelas_id) REFERENCES kelas(id),
-    FOREIGN KEY (mapel_id) REFERENCES mapel(id),
-    UNIQUE(kelas_id, mapel_id)
-);
-```
-
-### 2.8 `peserta`
-
-Students / Exam participants — scoped per tenant.
-
-```sql
-CREATE TABLE peserta (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    tenant_id INTEGER NOT NULL,
-    no_id TEXT NOT NULL,
-    password TEXT NOT NULL,                 -- bcrypt for new/imported rows; legacy plaintext accepted during migration
-    nama_peserta TEXT NOT NULL,
-    kelas_id INTEGER NOT NULL,
-    jenis_kelamin TEXT CHECK(jenis_kelamin IN ('L', 'P')),
-    ruang_id INTEGER NOT NULL,
-    foto TEXT,                              -- Path to photo
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-    deleted_at DATETIME,
-    FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE,
-    FOREIGN KEY (kelas_id) REFERENCES kelas(id),
-    FOREIGN KEY (ruang_id) REFERENCES ruang(id),
-    UNIQUE(tenant_id, no_id)
-);
-
-CREATE INDEX idx_peserta_tenant ON peserta(tenant_id);
-CREATE INDEX idx_peserta_no_id ON peserta(tenant_id, no_id);
-CREATE INDEX idx_peserta_ruang ON peserta(ruang_id);
-```
-
-### 2.9 `hasil_tes`
-
-Main exam results table — scoped per tenant.
-
-```sql
-CREATE TABLE hasil_tes (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    tenant_id INTEGER NOT NULL,
-    peserta_id INTEGER NOT NULL,
-    mapel_id INTEGER NOT NULL,
-    skor REAL,
-    skor_maks REAL,
-    kkm REAL,
-    durasi_kerja INTEGER,                   -- in seconds
-    waktu_mulai DATETIME,
-    waktu_selesai DATETIME,
-    status TEXT DEFAULT 'in_progress' CHECK(status IN ('in_progress', 'submitted', 'invalid')),
-    validasi TEXT NOT NULL,                 -- session model: tenant_id + no_id + session_id (legacy: + mapel_id)
-    detail_xml TEXT,                        -- Raw XML from iSpring (dr)
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE,
-    FOREIGN KEY (peserta_id) REFERENCES peserta(id),
-    FOREIGN KEY (mapel_id) REFERENCES mapel(id),
-    UNIQUE(tenant_id, validasi)
-);
-
-CREATE INDEX idx_hasil_tenant ON hasil_tes(tenant_id);
-CREATE INDEX idx_hasil_validasi ON hasil_tes(tenant_id, validasi);
-CREATE INDEX idx_hasil_peserta_mapel ON hasil_tes(peserta_id, mapel_id);
-CREATE UNIQUE INDEX idx_hasil_tes_unique_validasi ON hasil_tes(tenant_id, validasi);
-```
-
-### 2.9 `hasil_tes_detail`
-
-Parsed individual question results (from iSpring XML).
-
-```sql
-CREATE TABLE hasil_tes_detail (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    hasil_tes_id INTEGER NOT NULL,
-    question_id TEXT NOT NULL,
-    question_text TEXT,
-    question_type TEXT,
-    status TEXT,                            -- correct / incorrect / partial
-    awarded_points REAL,
-    max_points REAL,
-    user_answer TEXT,
-    correct_answer TEXT,
-    attempts_used INTEGER,
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY (hasil_tes_id) REFERENCES hasil_tes(id)
-);
-
-CREATE INDEX idx_detail_hasil ON hasil_tes_detail(hasil_tes_id);
-```
+- **Pool default**: `DB_MAX_OPEN_CONNS=25`, `DB_MAX_IDLE_CONNS=10`, `DB_CONN_MAX_LIFETIME_MIN=30`.
+- **Migrasi embedded**: Semua 35 berkas di `internal/db/migrations/*.sql` di-embed ke biner Go (`//go:embed migrations/*.sql`). `MIGRATIONS_DIR` hanya diisi bila operator ingin memuat migrasi dari disk.
+- **Pelacakan versi**: Runner (`internal/db/migrate.go`) mencatat setiap berkas yang sudah dieksekusi ke tabel `schema_migrations(version TEXT PRIMARY KEY, applied_at DATETIME DEFAULT CURRENT_TIMESTAMP)` dan menjalankan tiap berkas dalam satu transaksi.
 
 ---
 
-## 2.S SESSION & SCHEDULING MODEL (migrations 020–026)
+## 2. Daftar Lengkap Migrasi (`001` – `037`)
 
-Added by the exam-scheduling & iSpring-delivery spec. All tables are tenant-scoped
-(`tenant_id`) and idempotent under `RunMigrations` (per-statement, self-healing — AD-8).
-
-### 2.S.1 `kelas.tingkat` (migration 020)
-
-Grade level on classes (Requirement 1). `tingkat` is a nullable `TEXT` (e.g. `X`/`XI`/`XII`);
-empty/null means "not yet set" and is still readable (Req 1.3).
-
-```sql
-ALTER TABLE kelas ADD COLUMN tingkat TEXT;
-CREATE INDEX IF NOT EXISTS idx_kelas_tingkat ON kelas(tenant_id, tingkat);
-```
-
-### 2.S.2 `soal_package` (migration 021)
-
-Metadata for an uploaded iSpring QuizMaker HTML5 export, stored on disk under
-`data/soal/{tenant_slug}/{package_uuid}/` (Req 3.5, Property 2).
-
-```sql
-CREATE TABLE IF NOT EXISTS soal_package (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    tenant_id INTEGER NOT NULL,
-    nama TEXT NOT NULL,
-    package_uuid TEXT NOT NULL,
-    entry_path TEXT NOT NULL DEFAULT 'index.html',
-    ispring_version TEXT,            -- best-effort from index.html header comment
-    total_size INTEGER NOT NULL DEFAULT 0,
-    checksum TEXT,                   -- sha256 of the uploaded archive
-    uploaded_by INTEGER,             -- users.id
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-    deleted_at DATETIME,
-    UNIQUE(tenant_id, package_uuid)
-);
-```
-
-### 2.S.3 `exam` (migration 022)
-
-Reusable exam definition: mapel + tingkat + soal package + duration + KKM + shuffle flags
-(Req 2). `soal_package_id` is nullable for drafts; soft-deleted, can't be deleted while a
-scheduled/active session references it (Req 2.5).
-
-### 2.S.4 `exam_session` (migration 023)
-
-A scheduled wave of an exam with a time window `[waktu_mulai, waktu_selesai]`, a per-session
-`token`, and status `draft|terjadwal|aktif|selesai|dibatalkan` (Req 4). Effective
-enterability is computed server-side from the window + status (Req 4.5), not stored. Token
-overlap (Req 4.4) is enforced in the scheduling service against overlapping windows.
-
-### 2.S.5 `exam_session_kelas` / `exam_session_ruang` (migration 024)
-
-Many-to-many link from a session to classes/rooms whose participants are eligible (Req 5).
-When rooms are linked, only participants in those rooms may enter (Req 5.2).
-
-### 2.S.6 `cek_login` session columns (migration 025)
-
-`session_id`, `locked`, `content_token` on `cek_login`, plus the session-based unique index
-replacing the legacy mapel-based one — see `cek_login` above.
-
-### 2.11 `cek_login`
-
-Tracks currently logged-in students (real-time monitoring) — scoped per tenant.
-
-```sql
-CREATE TABLE cek_login (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    tenant_id INTEGER NOT NULL,
-    peserta_id INTEGER NOT NULL,
-    mapel_id INTEGER NOT NULL,                  -- legacy path (Req 6.6); nullable in practice via 0
-    session_id INTEGER,                         -- exam_session.id (session model, Req 7.2)
-    locked INTEGER NOT NULL DEFAULT 0,          -- server-side anti-cheat lock (Req 10.2)
-    content_token TEXT,                         -- maps the content cookie to this cek_login (Req 8, AD-2)
-    attempt_token TEXT,
-    tab_switch_count INTEGER DEFAULT 0,
-    answered_count INTEGER DEFAULT 0,
-    total_questions INTEGER DEFAULT 0,
-    login_time DATETIME DEFAULT CURRENT_TIMESTAMP,
-    last_activity DATETIME DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE,
-    FOREIGN KEY (peserta_id) REFERENCES peserta(id),
-    FOREIGN KEY (mapel_id) REFERENCES mapel(id),
-    FOREIGN KEY (session_id) REFERENCES exam_session(id)
-);
-
-CREATE INDEX idx_login_tenant ON cek_login(tenant_id);
-CREATE INDEX idx_login_peserta ON cek_login(peserta_id);
--- Session model: one active attempt per (tenant, peserta, session). The legacy mapel-based
--- unique index (idx_cek_login_unique_exam_session) was dropped in migration 025 and replaced
--- by the session-based one below; the legacy path keeps working via mapel_id during transition.
-CREATE UNIQUE INDEX idx_cek_login_unique_session ON cek_login(tenant_id, peserta_id, session_id);
-CREATE INDEX idx_cek_login_content_token ON cek_login(content_token);
-```
-
-`attempt_token` is generated by `POST /api/student/start` and must be submitted with the iSpring/web simulator result. This ties a final result to the active `cek_login` session. The `content_token` maps the same-origin `aether_exam` cookie (set on start) to this row so `GET /api/exam/content/*` can authorize sub-asset requests that carry no Authorization header (AD-2). `locked` is the authoritative server-side anti-cheat flag (Property 11).
+| No | Berkas | Ringkasan Perubahan |
+| :--- | :--- | :--- |
+| `001` | `001_create_tenants.sql` | Tabel `tenants` + seed tenant default (`id=1, slug='default'`). |
+| `002` | `002_create_users.sql` | Tabel `users` (admin/superadmin) + indeks unik `(tenant_id, username)`. |
+| `004` | `004_create_admin_user.sql` | Seed historis admin awal (kemudian dibersihkan oleh migrasi `033`). |
+| `005` | `005_create_settings.sql` | Tabel `settings` per tenant (`exam_title`, `proctor_name`, `footer_text`, `token`, `is_exam_active`). |
+| `006` | `006_create_ruang.sql` | Tabel `ruang` (ruang ujian + akun login pengawas ruang). |
+| `007` | `007_create_kelas.sql` | Tabel `kelas` per tenant. |
+| `008` | `008_create_mapel.sql` | Tabel `mapel` per tenant. |
+| `009` | `009_create_peserta.sql` | Tabel `peserta` per tenant + FK ke `kelas` dan `ruang`. |
+| `010` | `010_create_hasil_tes.sql` | Tabel `hasil_tes` (skor, status, XML mentah `detail_xml`, `validasi`). |
+| `011` | `011_create_cek_login.sql` | Tabel `cek_login` (pelacakan sesi aktif peserta). |
+| `012` | `012_alter_cek_login_anticheat.sql` | Menambahkan kolom `mapel_id` dan `tab_switch_count` pada `cek_login`. |
+| `013` | `013_create_kelas_mapel.sql` | Tabel relasi kurikulum `kelas_mapel`. |
+| `014` | `014_create_hasil_tes_detail.sql` | Tabel `hasil_tes_detail` (jawaban & skor per butir soal, termasuk esai). |
+| `015` | `015_alter_cek_login_progress.sql` | Kolom `answered_count` dan `total_questions` pada `cek_login`. |
+| `016` | `016_alter_mapel_durasi.sql` | Kolom `durasi_menit` pada `mapel`. |
+| `017` | `017_create_exam_upsert_indexes.sql` | Indeks unik upsert `(tenant_id, validasi)` pada `hasil_tes`. |
+| `018` | `018_alter_cek_login_attempt_token.sql` | Kolom `attempt_token` pada `cek_login`. |
+| `019` | `019_create_submission_queue.sql` | Tabel antrean SQLite historis `submission_queue` & `failed_submissions` (tetap ada untuk migrasi otomatis `MigrateLegacyTable`). |
+| `020` | `020_alter_kelas_tingkat.sql` | Kolom `tingkat` (`X`/`XI`/`XII`/dll.) pada `kelas`. |
+| `021` | `021_create_soal_package.sql` | Tabel `soal_package` (metadata paket HTML5 iSpring per tenant). |
+| `022` | `022_create_exam.sql` | Tabel `exam` (definisi ujian: mapel, paket soal, durasi, KKM, acak). |
+| `023` | `023_create_exam_session.sql` | Tabel `exam_session` (jadwal & gelombang ujian beserta `token` unik per gelombang). |
+| `024` | `024_create_session_kelas_ruang.sql` | Tabel penautan `exam_session_kelas` dan `exam_session_ruang`. |
+| `025` | `025_alter_cek_login_session.sql` | Menambahkan `session_id`, `locked`, `content_token`, & indeks unik `idx_cek_login_unique_session` pada `cek_login`. |
+| `026` | `026_cek_login_content_token_unique.sql` | Indeks unik pada `cek_login.content_token` untuk akses iframe konten soal. |
+| `027` | `027_password_hash_migration.sql` | Marker no-op (`SELECT 1;`) yang menandai kontrak wajib bcrypt pada `peserta.password`. |
+| `028` | `028_partial_unique_active_session.sql` | Indeks parsial unik `idx_cek_login_one_active_session (tenant_id, peserta_id) WHERE session_id IS NOT NULL` (maksimal 1 sesi aktif per peserta). |
+| `029` | `029_kelas_mapel_tenant.sql` | Menambahkan kolom `tenant_id` pada `kelas_mapel`, backfill dari `kelas`, dan indeks `idx_kelas_mapel_tenant`. |
+| `031` | `031_hasil_tes_exam_session_fk.sql` | Menambahkan `hasil_tes.exam_session_id` (FK ke `exam_session(id)`) + indeks parsial `idx_hasil_tes_session`. |
+| `032` | `032_peserta_null_fk_repair.sql` | Perbaikan FK nullable pada `peserta.kelas_id` & `peserta.ruang_id` (mengubah nilai sentinel `0` menjadi `NULL` agar `PRAGMA foreign_keys = ON` selalu valid). |
+| `033` | `033_remove_default_admin.sql` | Menghapus akun `admin` bawaan jika masih menggunakan hash default `004` (`admin123`) atau hash legacy `$2a$10$wTqS%`. |
+| `034` | `034_answer_key_score_source.sql` | Menambahkan `soal_package.answer_key`, `soal_package.answer_key_status`, dan `hasil_tes.score_source` (`server` / `mixed` / `client` / `unmatched`). |
+| `035` | `035_create_submission_failure.sql` | Tabel `submission_failure` untuk mencatat kiriman hasil yang ditolak/gagal permanen agar tampil di UI Pengawas & Admin. |
+| `036` | `036_token_version.sql` | Menambahkan `token_version INTEGER NOT NULL DEFAULT 0` pada `users`, `ruang`, dan `peserta` untuk revokasi JWT instan. |
+| `037` | `037_cek_login_force_submit.sql` | Menambahkan `cek_login.force_submit INTEGER NOT NULL DEFAULT 0` untuk sinyal kirim paksa mode `trigger` ke perangkat peserta. |
 
 ---
 
-## 3. SUPPORTING TABLES
+## 3. Tabel Inti & Kontrak Kolom Penting
 
-### 3.1 `migrations`
+### A. Multi-Tenant, Akun, & Pengaturan
+- **`schema_migrations`**: `version TEXT PRIMARY KEY`, `applied_at DATETIME`.
+- **`tenants`**: `id`, `slug` (UNIQUE), `name`, `logo`, `is_active`, `created_at`, `updated_at`, `deleted_at`.
+- **`users`**: `id`, `tenant_id` (FK `tenants`), `username`, `password_hash` (bcrypt cost 10, wajib), `role` (`admin` | `supervisor` | `superadmin`), `ruang_id`, `full_name`, `is_active`, `token_version` (dibump saat ganti sandi/nonaktif), `last_login`, `created_at`, `updated_at`, `deleted_at`.
+- **`settings`**: `id`, `tenant_id` (UNIQUE FK `tenants`), `exam_title`, `proctor_name`, `footer_text`, `token` *(kolom NOT NULL internal legacy — **tidak dipakai untuk login peserta**; sumber kebenaran tunggal token ujian adalah `exam_session.token`)*, `token_expiry`, `is_exam_active` *(saklar portal: mengizinkan/menutup login peserta baru)*, `data_soal_path`, `created_at`, `updated_at`.
 
-Tracks applied database migrations.
+### B. Master Data Sekolah
+- **`mapel`**: `id`, `tenant_id`, `nama_mapel`, `kode_mapel`, `durasi_menit`, `created_at`, `updated_at`, `deleted_at`.
+- **`kelas`**: `id`, `tenant_id`, `nama_kelas`, `tingkat`, `created_at`, `updated_at`, `deleted_at`.
+- **`kelas_mapel`**: `id`, `tenant_id` (FK `tenants`), `kelas_id` (FK `kelas`), `mapel_id` (FK `mapel`), `is_active`, `created_at`.
+- **`ruang`**: `id`, `tenant_id`, `nama_ruang`, `username`, `password_hash` (bcrypt), `token_version`, `created_at`, `updated_at`, `deleted_at`.
+- **`peserta`**: `id`, `tenant_id`, `no_id`, `password` (bcrypt ketat, tanpa fallback plaintext), `nama_peserta`, `kelas_id` (nullable FK `kelas`), `jenis_kelamin` (`L` | `P`), `ruang_id` (nullable FK `ruang`), `foto`, `token_version`, `created_at`, `updated_at`, `deleted_at`.
 
-```sql
-CREATE TABLE migrations (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    version TEXT UNIQUE NOT NULL,
-    applied_at DATETIME DEFAULT CURRENT_TIMESTAMP
-);
-```
+### C. Paket Soal, Definisi Ujian, & Gelombang
+- **`soal_package`**: `id`, `tenant_id`, `nama`, `package_uuid` (nama folder di `data/soal/{slug}/{uuid}`, UNIQUE per tenant), `entry_path` (default `'index.html'`), `ispring_version`, `total_size`, `checksum` (SHA-256 arsip ZIP), `answer_key` (JSON kunci jawaban terekstrak), `answer_key_status` (`full` | `partial` | `none`), `uploaded_by`, `created_at`, `updated_at`, `deleted_at`.
+- **`exam`**: `id`, `tenant_id`, `mapel_id` (FK `mapel`), `tingkat`, `soal_package_id` (nullable FK `soal_package`), `durasi_menit`, `kkm`, `shuffle_questions`, `shuffle_answers`, `nama`, `created_at`, `updated_at`, `deleted_at`.
+- **`exam_session`**: `id`, `tenant_id`, `exam_id` (FK `exam`), `nama`, `waktu_mulai`, `waktu_selesai`, `token` (**sumber kebenaran tunggal token ujian**, 6–7 karakter tanpa `O/0/I/1`), `status` (`draft` | `terjadwal` | `aktif` | `selesai` | `dibatalkan`), `created_at`, `updated_at`, `deleted_at`.
+- **`exam_session_kelas`**: `id`, `session_id` (FK `exam_session`), `kelas_id` (FK `kelas`).
+- **`exam_session_ruang`**: `id`, `session_id` (FK `exam_session`), `ruang_id` (FK `ruang`) — opsional; bila kosong berarti seluruh ruang dari kelas tertaut berhak ikut.
 
-### 3.2 `activity_logs`
+### D. Pelaksanaan Live, Hasil, & Kegagalan Pengiriman
+- **`cek_login`**: `id`, `tenant_id`, `peserta_id` (FK `peserta`), `ruang_id`, `mapel_id`, `session_id` (FK `exam_session`), `attempt_token`, `content_token` (UNIQUE parsial via `idx_cek_login_content_token_unique` untuk cookie `aether_exam`), `login_time`, `last_activity`, `ip_address`, `user_agent`, `tab_switch_count`, `locked`, `answered_count`, `total_questions`, `force_submit` (`0` = normal, `1` = sinyal kirim paksa mode `trigger` dari pengawas).
+  - Indeks penting: `idx_cek_login_unique_exam_session (tenant_id, peserta_id, mapel_id)` *(legacy, dipertahankan untuk kompatibilitas migrasi)*, `idx_cek_login_unique_session (tenant_id, peserta_id, session_id)`, `idx_cek_login_one_active_session (tenant_id, peserta_id) WHERE session_id IS NOT NULL`, dan `idx_cek_login_content_token_unique (content_token) WHERE content_token IS NOT NULL`.
+- **`hasil_tes`**: `id`, `tenant_id`, `peserta_id`, `mapel_id`, `exam_session_id` (FK `exam_session`), `skor`, `skor_maks`, `kkm`, `durasi_kerja`, `waktu_mulai`, `waktu_selesai`, `status` (`in_progress` | `submitted` | `invalid`), `validasi` (`<tenant_id>_<no_id>_<session_id>`, unik bersama `tenant_id`), `score_source` (`server` | `mixed` | `client` | `unmatched`), `detail_xml`, `created_at`, `updated_at`.
+- **`hasil_tes_detail`**: `id`, `hasil_tes_id` (FK `hasil_tes`), `question_id`, `question_text`, `question_type`, `status`, `awarded_points`, `max_points`, `user_answer`, `correct_answer`, `attempts_used`, `created_at`.
+- **`submission_failure`**: `id`, `tenant_id`, `no_id`, `validasi`, `attempt_token`, `error_message`, `submitted_at`, `created_at`.
 
-Audit trail for important actions.
-
-```sql
-CREATE TABLE activity_logs (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id INTEGER,
-    action TEXT NOT NULL,
-    entity_type TEXT,
-    entity_id INTEGER,
-    details TEXT,
-    ip_address TEXT,
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-);
-```
-
----
-
-## 4. INDEXING STRATEGY
-
-- Primary keys are auto-indexed
-- `no_id`, `validasi`, and `(peserta_id, mapel_id)` are heavily indexed
-- Foreign keys have dedicated indexes for join performance
-- Composite indexes used where multi-column queries are expected
+### E. Tabel Historis (Upgrade Continuity)
+- **`submission_queue`** & **`failed_submissions`** (`019`): Tidak lagi ditulis oleh runtime (digantikan antrean filesystem `data/queue/` dan tabel `submission_failure`). Tetap dibaca sekali saat startup oleh `FilesystemQueue.MigrateLegacyTable` agar database versi lama bermigrasi tanpa kehilangan data.
 
 ---
 
-## 5. DATA INTEGRITY RULES
+## 4. Backup & Integritas Database
 
-- `validasi` column in `hasil_tes` enforces one result per student per subject
-- Soft deletes used on master data (`peserta`, `kelas`, `mapel`, `ruang`)
-- Check constraints on role and gender fields
-- Foreign key constraints enforced at application level (SQLite foreign keys are optional)
-
----
-
-## 6. MULTI-TENANT DATA ISOLATION RULES (CRITICAL)
-
-1. **Every table** (except `tenants` and `migrations`) **must** have `tenant_id`.
-2. **Every query** in the repository layer **must** filter by `tenant_id`.
-3. **No query** is allowed to access data without tenant context.
-4. `validasi` column di `hasil_tes` harus unik per tenant (`tenant_id + no_id + mapel_id`).
-5. File soal iSpring disimpan di `data/soal/{tenant_slug}/` untuk isolasi fisik.
-
-## 7. BACKUP & RECOVERY
-
-- Recommended backup strategy: Copy `cbt_aether.db` + WAL file during low-traffic periods
-- Point-in-time recovery possible via WAL
-- Export functionality available for results (Excel/PDF)
-- Backup otomatis per tenant dapat ditambahkan di masa depan
-
----
-
-**This schema is designed for simplicity, performance, long-term maintainability, and strict multi-tenant isolation.**
-
-*Next: UI Component Library Specification*
+Jangan pernah menyalin `data/cbt_aether.db` mentah saat server menyala (file `-wal` dan `-shm` bisa membuat salinan korup). Gunakan:
+- **CLI**: `aether-cbt backup --db data/cbt_aether.db` (menjalankan `VACUUM INTO` atomik diikuti verifikasi `PRAGMA integrity_check` dan `PRAGMA foreign_key_check`).
+- **Panel Proktor Desktop**: Tab **Pemeliharaan** → **Backup arsip (.tar.gz)** (mencakup database terverifikasi + folder paket soal).
+- **Restore**: `aether-cbt restore --from <file>.db --yes` atau **Restore arsip** di Panel Proktor Desktop. Lihat [backup-restore.md](./backup-restore.md).

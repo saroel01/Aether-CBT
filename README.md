@@ -1,135 +1,156 @@
 # Aether CBT
 
-**Modern Computer-Based Testing Platform with Multi-Tenant Architecture**
+**Platform Computer-Based Testing (CBT) Lintas Sistem Operasi & Multi-Tenant untuk Sekolah**
 
-Aether CBT adalah platform Computer-Based Testing (CBT) multi-tenant yang sedang dipersiapkan untuk penggunaan sekolah. Platform ini memakai Go (Fiber) di sisi backend, SQLite (WAL mode) untuk penyimpanan lokal, dan SvelteKit di sisi frontend. 
-
-**Status saat ini:** Hardened MVP. JWT dengan validasi algoritma dan revokasi (`token_version`), secret wajib dari environment, CORS allow-list wajib di produksi, rate limit login per akun + IP, batas body per route, dan penilaian skor di server dari kunci jawaban paket.
-
-Deployment ujian nyata tetap membutuhkan uji dengan paket iSpring sekolah sendiri, latihan backup/restore, dan load test.
+Aether CBT adalah platform ujian berbasis komputer mandiri yang dirancang untuk jaringan lokal sekolah (100% offline/intranet) maupun deployment cloud/VPS. Seluruh sistem dikompilasi menjadi aplikasi ringan berbasis **Go + Fiber v2 + pure-Go SQLite 3 (WAL mode)**, antarmuka web modern **SvelteKit 3 + Svelte 5 + TypeScript 6 + Tailwind CSS v4**, serta **Panel Proktor Desktop Wails v2** untuk **Windows 10/11** dan **Linux**.
 
 ---
 
-## 🚀 Fitur Utama (Core Features)
+## Empat Peran Utama
 
-*   **Multi-Tenant**: setiap query difilter `tenant_id`; tenant ditentukan dari klaim JWT (setelah login), atau sebelum login dari header `X-Tenant-ID`/`X-Tenant-Slug`, subdomain, lalu `DEFAULT_TENANT_ID`. Tenant baru dibuat oleh superadmin lewat API `GET/POST /api/tenants` (tidak ada UI; superadmin dibuat out-of-band langsung di database).
-*   **Integrasi Hasil iSpring QuizMaker**:
-    *   Menerima hasil melalui endpoint `POST /api/ispring/webhook` dengan parameter standar seperti `sid`, `USER_NAME`, `sp`, `tp`, dan `dr`.
-    *   Memparse XML detail `quizReport` dari `dr`, termasuk multiple choice, multiple response, matching, sequence, fill-in-the-blank, type-in, essay, word bank, numeric, dan drag-and-drop.
-    *   Menyimpan XML mentah untuk audit serta menormalisasi jawaban per soal ke tabel `hasil_tes_detail`.
-    *   `sp`/`tp`/`dr` dianggap data tak tepercaya: skor **dinilai server** dari kunci jawaban yang diekstrak saat paket diunggah. Kolom `score_source` (SUMBER_SKOR di ekspor) bernilai `server`, `campuran`, `dilaporkan klien` (paket tanpa kunci), atau `kunci tidak cocok` (kunci tidak cocok dengan laporan). Paket lama yang diunggah sebelum fitur ini harus **diunggah ulang** agar kuncinya terekstrak.
-    *   Batasan: kunci jawaban tetap terbaca di browser siswa (sifat player iSpring yang menilai di klien). Server mencegah manipulasi skor, bukan kebocoran kunci.
-*   **Proteksi Keamanan Anti-Cheat**: Validasi sesi ujian secara langsung di monitor ruang pengawas (`cek_login`). Pengiriman hasil kuis di luar sesi aktif atau tanpa `attempt_token` yang sesuai otomatis ditolak dengan kode **`403 Forbidden`**.
-*   **Kontrol Akses Berbasis Role**: Route admin, supervisor, superadmin, dan siswa dipisahkan dengan JWT dan middleware role.
-*   **Keamanan yang Diperkuat**:
-    - JWT divalidasi dengan pengecekan algoritma (mencegah algorithm confusion).
-    - `JWT_SECRET` **wajib** dari environment (tidak ada fallback lemah).
-    - Token dicabut saat akun dinonaktifkan/dihapus atau password diganti (`token_version`, dicek per request).
-    - CORS menggunakan allow-list (`CORS_ALLOWED_ORIGINS`), wajib di produksi (server menolak start tanpa itu).
-    - Rate limit login per akun + IP (`AUTH_RATE_LIMIT_PER_MIN`, `AUTH_IP_RATE_LIMIT_PER_MIN`); di balik reverse proxy set `TRUSTED_PROXIES`.
-    - Batas body: 2 MB umum, 1 MB webhook, unggah paket di-stream hingga `SOAL_UPLOAD_MAX_BYTES`.
-    - Masuk sesi ujian (`POST /api/student/start`) wajib menyertakan token sesi yang sama dengan sesi yang diminta.
-    - Batasan yang disadari: JWT disimpan di `localStorage`, dan iframe paket memakai sandbox `allow-same-origin` (dibutuhkan shim iSpring); CSP tidak membatasi `script-src` karena player iSpring memakai inline script/eval.
-*   **Kredensial**: semua password disimpan bcrypt; hash plaintext lama **ditolak** saat login, jadi data lama wajib dimigrasi dengan `go run ./cmd/migratepasswords`. Siswa baru wajib diberi password (tidak ada password default). Pengawas dapat mengganti password ruangnya sendiri.
-*   **Ekspor Lembar Jawaban Esai Multi-Format (CSV, XLSX, PDF)**:
-    *   *CSV*: Rekapan cepat grid data.
-    *   *Excel (XLSX)*: Desain visual premium (Steel Blue header, auto-fit, grid borders, dan wrap text otomatis pada kolom esai siswa).
-    *   *PDF Cetak Premium*: Dilengkapi Kop Surat Tenant Sekolah formal, pemisah visual soal (kotak abu-abu lembut `#F5F5F5`), jawaban esai siswa berwarna biru tua, kolom input nilai fisik korektor guru (`Skor: ____ / ____`), dan penomoran halaman dinamis.
-*   **Batas Ruang Pengawas**: Supervisor dapat memantau aktivitas ruang ujian secara real-time dan melakukan reset sesi siswa jika terdeteksi kecurangan atau kendala teknis.
-*   **Penjadwalan Ujian Detail (baru)**: tingkatan kelas (X/XI/XII), definisi ujian (mapel + paket + durasi + KKM), sesi/gelombang dengan jendela waktu & token per-sesi, dan penautan kelas/ruang peserta. Server memeriksa jendela waktu (+5 menit grace untuk pengiriman hasil), sesi tunggal, dan kunci anti-cheat. Hasil yang terlambat ditolak 409 dan dicatat di daftar kegagalan pengiriman pengawas.
-*   **Pengiriman Konten iSpring Nyata (baru)**: admin mengunggah paket ekspor iSpring QuizMaker HTML5; siswa yang berhak mendapatkannya via iframe same-origin (cookie sesi konten, AD-2). Shim yang disuntikkan saat penyajian mengalihkan pengiriman hasil ke webhook internal tanpa URL hardcoded — guru cukup aktifkan "Send quiz result to server" saat export.
+| Peran | Antarmuka | Tanggung Jawab |
+| :--- | :--- | :--- |
+| **Proktor Desktop** | Aplikasi Desktop `aether-cbt-proctor` (Windows 10/11 & Linux) | Menyalakan/menghentikan server lokal, memeriksa kesiapan 5 tahap, mengatur IP statis & firewall LAN, membuat/mereset akun admin, memantau perangkat LAN, serta backup/restore arsip `.tar.gz`. |
+| **Admin Sekolah** | Portal Web `/admin` | Menyiapkan master data (`Mata pelajaran` → `Kelas dan kurikulum` → `Ruang dan pengawas` → `Peserta ujian`), mengunggah `Paket soal` iSpring HTML5, menyusun `Definisi ujian` dan `Jadwal dan gelombang` (token ujian per gelombang), mencetak kartu QR/daftar hadir/berita acara, serta mengelola hasil & ekspor di `/admin/results`. |
+| **Pengawas Ruang** | Kokpit Pengawas `/supervisor` | Memproyeksikan **Token ujian** dan QR login di layar ruang, memantau progres & pelanggaran pindah tab peserta secara real-time, membuka kunci peserta **Terkunci**, melakukan **Reset**, dan **Kirim paksa** 2 mode (`trigger` / `close`). |
+| **Peserta** | Portal Peserta `/` atau `/student/login` | Memindai QR kartu peserta (mengisi `no_id` otomatis) atau mengetik nomor peserta, memasukkan kata sandi & **Token ujian** dari pengawas, lalu mengerjakan ujian iSpring dengan perlindungan anti-cheat dan antrean pengiriman tahan putus koneksi. |
 
 ---
 
-## 🛠️ Tech Stack
+## Fitur Utama
 
-*   **Backend**: Go (Fiber v2)
-*   **Database**: SQLite 3 (WAL Mode + Enforced Foreign Keys)
-*   **Frontend**: SvelteKit + TypeScript + Tailwind CSS
-*   **Ekspor & Cetak**: `excelize/v2` (Spreadsheet XLSX), `gofpdf` (Dokumen PDF)
-*   **QR Code**: Skip2 QR Code Generator
+- **Panel Proktor Desktop (Wails v2, Windows 10/11 & Linux)**:
+  - Menjalankan mesin server Go secara *in-process* (tanpa sidecar) dengan pengunci *single-instance*.
+  - 5 tab terstruktur: **Ringkasan** (status server, QR LAN, token gelombang aktif, checklist kesiapan 5 tahap), **Jaringan & Klien** (uji router, buka/tutup port firewall 1-klik, konfigurator IP statis/DHCP aman, monitor peserta & perangkat LAN), **Pengaturan** (host, port + cek konflik, folder data/soal, autostart OS, tema Light/Dark/System), **Pemeliharaan** (`Doctor`, manajemen akun admin, backup/restore `.tar.gz`), dan **Log Server** real-time.
+- **Sumber Kebenaran Tunggal untuk Token Ujian**:
+  - Setiap **Jadwal dan gelombang** (`exam_session.token`) memiliki token ujian sendiri sepanjang **6–7 karakter** (mode `Campuran`, `Huruf saja`, atau `Angka saja`) yang bebas karakter ambigu (`O`, `0`, `I`, `1`).
+  - Pengaturan umum (`/admin/settings`) menyediakan saklar portal **`Izinkan login peserta baru`** (`is_exam_active`) tanpa token global.
+- **Dasbor Admin Terpandu & Master Data Lengkap**:
+  - Dasbor menampilkan **7 langkah persiapan berurutan** dan otomatis beralih ke **tahap ke-8 (Kartu Serah Terima / Siap Ujian)** begitu minimal satu gelombang aktif/terjadwal memiliki paket soal dan kelas tertaut.
+  - CRUD penuh untuk mata pelajaran, kelas & kurikulum, ruang & pengawas, serta peserta ujian — lengkap dengan **impor CSV berbasis nama** (kolom `kelas` dan `ruang` menerima nama langsung, mendukung pemisah `,`/`;`, UTF-8 BOM, template unduhan, dan laporan error per baris secara atomik).
+  - Cetak **Kartu Peserta** (QR hanya menyematkan `no_id`, tanpa token ujian), **Daftar Hadir**, dan **Berita Acara** (pengisian otomatis gelombang & jadwal ruang) dengan mode cetak Light Mode kontras tinggi.
+- **Kokpit Pengawas & Kirim Paksa 2 Mode**:
+  - Pemantauan ruang real-time (polling 4 detik di pengawas, 15 detik di peserta) dengan tombol **Mode proyektor**, **Buka kunci**, **Reset**, dan **Kirim paksa** 2 mode:
+    1. *Kirim dari perangkat peserta yang masih terbuka* (`trigger`, via kolom `cek_login.force_submit`).
+    2. *Tutup sesi (perangkat mati atau hang)* (`close`).
+- **Integrasi iSpring QuizMaker & Penilaian Server**:
+  - Unggah arsip ZIP HTML5 iSpring di `/admin/soal-packages`; server mengekstrak kunci jawaban otomatis untuk penilaian di sisi server (`score_source`: `server`, `mixed`, `client`, `unmatched`) serta menyuntikkan shim pengiriman yang mengarahkan hasil ke `POST /api/ispring/webhook` dengan validasi `attempt_token` dan jendela waktu (+5 menit *grace period*).
+  - Antrean pengiriman berbasis filesystem (`data/queue/`) dengan batch worker SQLite WAL dan pencatatan kegagalan permanen di `submission_failure`.
+- **Halaman Hasil Terpadu (`/admin/results`)**:
+  - Filter berdasarkan gelombang, kelas, ruang, atau pencarian peserta; ekspor **Rekap nilai** dan **Lembar jawaban esai** dalam format **Excel (XLSX)**, **PDF**, dan **CSV**; antrean pengiriman gagal permanen; serta subhalaman **Koreksi esai** (`/admin/results/essays`) dan **Analisis butir soal** (`/admin/results/analysis`).
+- **Multi-Tenant & Keamanan Produksi**:
+  - Isolasi `tenant_id` di seluruh query, manajemen tenant & pembuatan admin tenant melalui UI superadmin **`/admin/tenants`**.
+  - `JWT_SECRET` wajib (≥ 32 karakter acak di produksi), revokasi sesi instan via `token_version`, `bcrypt` ketat tanpa fallback plaintext, rate limit login 2 lapis (per akun + per IP), `CORS_ALLOWED_ORIGINS` wajib di produksi, batas ukuran body per rute, dan dukungan opsional Safe Exam Browser (`SEB_REQUIRED_CONFIG_KEY_HASH`).
 
 ---
 
-## 📁 Struktur Proyek (Project Structure)
+## Tech Stack
 
-```
+- **Backend & Ops**: Go `1.26` (`CGO_ENABLED=0`), Fiber `v2`, pure-Go SQLite 3 (`modernc.org/sqlite`, WAL mode + `PRAGMA foreign_keys = ON`)
+- **Web Frontend (`web/`)**: SvelteKit `3`, Svelte `5` (Runes & Snippets), TypeScript `6` (`strict: true`), Tailwind CSS `v4`, Vite `8`, Three.js (kanvas login)
+- **Desktop Proctor Panel (`desktop/`)**: Wails `v2` (Go + Svelte 5 + TypeScript + Tailwind CSS v4), target Windows 10/11 (WebView2) dan Linux (WebKitGTK 4.1)
+- **Ekspor & Cetak**: `excelize/v2` (XLSX), `gofpdf` (PDF), `skip2/go-qrcode` (QR PNG)
+
+---
+
+## Struktur Proyek
+
+```text
 aether-cbt/
 ├── cmd/
-│   ├── server/main.go         # Entry point server utama
-│   ├── createadmin/main.go    # Script pembuat admin default
-│   └── seed/main.go           # Script seeder data simulasi
+│   ├── server/                # Biner utama `aether-cbt` (serve, backup, restore, create-admin, migrate-passwords, doctor)
+│   ├── createadmin/           # Utilitas CLI mandiri pembuat/reset akun admin
+│   ├── migratepasswords/      # Utilitas CLI migrasi hash bcrypt password peserta lama
+│   ├── password-generator/    # Generator kata sandi acak offline
+│   └── seed/                  # Seeder data contoh (khusus non-produksi)
+├── desktop/                   # Panel Proktor Desktop Wails v2 (Go + Svelte 5)
+│   ├── app.go                 # Binding Wails ke internal/server.Engine & sysops
+│   ├── internal/              # loghub, settings, dan sysops (Windows & Linux)
+│   └── frontend/              # UI Svelte 5 + Tailwind v4 Panel Proktor
 ├── internal/
-│   ├── api/
-│   │   ├── handlers/          # Controller HTTP (ispring, csv_utility, auth, dll.)
-│   │   └── middleware/        # Middleware Auth & Tenant dinamis
-│   ├── config/                # Konfigurasi aplikasi dari env
-│   ├── db/
-│   │   ├── sqlite.go          # Pengaturan koneksi SQLite WAL
-│   │   ├── migrate.go         # Runner migrasi database otomatis
-│   │   └── migrations/        # Berkas migrasi database terurut (.sql)
-│   ├── models/                # Struktur data (database/sql, tanpa ORM)
-│   └── utils/                 # Helper enkripsi, token JWT, QR Code, dan respons
-├── web/                       # Aplikasi SvelteKit frontend
-├── data/                      # Folder database SQLite & aset kuis iSpring per tenant
-└── docs/                      # Dokumentasi lengkap arsitektur dan spesifikasi UI
+│   ├── api/                   # Handlers HTTP (77 rute) & middleware (auth, tenant, rate limit, SEB, headers)
+│   ├── config/                # Loader & validator environment variables
+│   ├── db/                    # Koneksi SQLite WAL, pragma verifier, dan 35 migrasi embedded (001–037)
+│   ├── ispring/               # Parser XML quizReport & ekstraktor kunci jawaban iSpring
+│   ├── migratepasswords/      # Logika idempoten rehash bcrypt
+│   ├── models/                # Struct domain database/sql
+│   ├── ops/                   # Backup atomik (VACUUM INTO), restore, arsip .tar.gz, doctor, kesiapan ujian
+│   ├── repository/            # Query repository (exam, session, grade, soal package)
+│   ├── server/                # Engine HTTP in-process, router, client tracker, body limit guard
+│   ├── service/               # Scheduling service & legacy migrator
+│   ├── soalpkg/               # Ekstraksi & validasi paket ZIP iSpring (anti zip-slip/zip-bomb)
+│   ├── submission/            # Antrean filesystem data/queue/ & batch processor
+│   ├── utils/                 # JWT, bcrypt, exam token generator (tanpa O/0/I/1), QR, response helper
+│   └── webui/                 # Embed static build web (`-tags embedweb`)
+├── web/                       # Aplikasi SvelteKit 3 + Svelte 5 (Portal Peserta, Pengawas, Admin)
+├── scripts/                   # Builder rilis (`release.go`, `build-desktop.go`), capture XML iSpring, reset uji beban
+├── tests/                     # Fixture iSpring & harness load test
+└── docs/                      # Dokumentasi teknis, operasional, runbook, dan arsip historis (`docs/archive/`)
 ```
 
 ---
 
-## 🏁 Memulai (Getting Started)
+## Memulai (Getting Started)
 
-Aether CBT dirancang untuk dijalankan dengan sangat mudah, baik oleh operator sekolah (pengguna awam) maupun oleh pengembang perangkat lunak.
+### A. Untuk Sekolah & Proktor (Tanpa Instalasi Go / Node.js)
 
-### A. Cara Mudah (Untuk Sekolah & Pengguna Awam)
-Sangat praktis! Anda tidak membutuhkan instalasi Go atau Node.js. Cukup gunakan berkas rilis terkompilasi yang menyajikan frontend dan backend sekaligus pada port `3000`:
-1.  Unduh paket rilis ZIP Aether CBT dan ekstrak di server lokal.
-2.  Klik dua kali berkas biner `aether-cbt.exe` (Windows) atau jalankan `./aether-cbt` (Linux/macOS).
-3.  Akses platform di alamat: `http://localhost:3000` (atau IP server Anda, misal `http://192.168.1.15:3000`).
+1. **Panel Proktor Desktop (Direkomendasikan untuk Lab/LAN Sekolah)**:
+   - Jalankan aplikasi `aether-cbt-proctor` (Windows 10/11 atau Linux).
+   - Buka tab **Pemeliharaan** untuk membuat akun Admin pertama jika belum ada.
+   - Klik **Mulai server ujian** di tab **Ringkasan**, buka port firewall lewat tab **Jaringan & Klien**, lalu bagikan alamat LAN / QR ke perangkat Pengawas dan Peserta.
+2. **Biner Tunggal CLI (`aether-cbt`)**:
+   - Ekstrak paket rilis (`npm run release`) yang sudah menyematkan frontend web.
+   - Buat akun admin pertama:
+     ```bash
+     ./aether-cbt create-admin --username admin --password '<sandi-kuat-min-8>'
+     ```
+   - Jalankan server:
+     ```bash
+     ./aether-cbt serve --port 3000
+     ```
+   - Subperintah bawaan lain: `backup`, `restore`, `migrate-passwords`, `doctor`, `version`, `help`.
 
-### B. Mode Pengembangan (Untuk Developer)
-1.  **Prerequisites**: **Go 1.26+** (lihat `go.mod`) dan **Node.js 22.17+**.
-2.  **Jalankan Mode Dev** (Hot-reload frontend & backend):
-    ```bash
-    npm run dev
-    ```
-3.  **Mengisi Data Simulasi Awal** (Seeding):
-    ```bash
-    npm run seed
-    ```
+### B. Untuk Pengembang (Developer Mode)
 
-**Peringatan Keamanan Penting**:
-- `JWT_SECRET` **wajib** diisi melalui environment variable. Aplikasi akan menolak berjalan jika tidak ada.
-- Di produksi `CORS_ALLOWED_ORIGINS` wajib; tanpa itu server berhenti saat start.
-- Admin pertama dibuat lewat `SETUP_ADMIN_PASSWORD` atau `go run ./cmd/createadmin` (tidak ada akun default).
-- Migrasi database berversi (`schema_migrations`), tiap file berjalan sekali dalam transaksi, dari berkas yang di-embed di binary (`MIGRATIONS_DIR` opsional untuk folder disk).
-- **Migrasi password (wajib untuk data lama)**: login dengan hash plaintext ditolak, jadi jalankan sekali
-  sebelum ujian (idempoten, aman dijalankan berulang):
-  ```bash
-  go run ./cmd/migratepasswords
-  ```
-  Pada instalasi baru tanpa data legacy, ini mencetak `0 hashed, 0 already-hashed skipped, 0 empty`.
-
-### Konfigurasi Frontend
-
-Frontend membaca konfigurasi berikut saat build/runtime dev:
-
-```bash
-VITE_API_BASE=http://localhost:3000/api
-VITE_TENANT_ID=1
-```
-
-Jika `VITE_API_BASE` tidak diisi, build produksi memakai `/api`. Saat Vite dev berjalan di port `5173`, fallback dev mengarah ke `http://localhost:3000/api`.
+1. **Prasyarat**: **Go 1.26+** dan **Node.js 22.17+**.
+2. Salin `.env.example` menjadi `.env`, isi `JWT_SECRET` (`openssl rand -hex 32`) dan `SETUP_ADMIN_PASSWORD`.
+3. Jalankan backend + frontend (hot-reload):
+   ```bash
+   npm run dev
+   ```
+4. (Opsional) Isi data contoh pengembangan (hanya non-produksi):
+   ```bash
+   npm run seed
+   ```
+5. Build rilis produksi:
+   ```bash
+   npm run release        # Biner server tunggal lintas-OS (embedded frontend)
+   npm run build:desktop  # Panel Proktor Desktop Wails v2
+   ```
 
 ---
 
-## 📚 Dokumentasi Lebih Lanjut
+## Dokumentasi Lengkap
 
-Seluruh spesifikasi teknis dan panduan operasional tersedia secara lengkap di folder `docs/` dan root direktori:
+### Panduan Pengguna & Operasional
+- **[QUICKSTART.md](QUICKSTART.md)** — Setup cepat developer, CLI `aether-cbt`, dan Panel Desktop.
+- **[USAGE_GUIDE.md](USAGE_GUIDE.md)** — Panduan lengkap 4 peran (Proktor Desktop, Admin, Pengawas, Peserta), impor CSV berbasis nama, integrasi iSpring, dan hasil/ekspor.
+- **[PANDUAN_SETUP_SERVER_DAN_JARINGAN.md](PANDUAN_SETUP_SERVER_DAN_JARINGAN.md)** — Topologi LAN sekolah, Panel Proktor Desktop Windows/Linux, firewall, IP statis, dan SOP hari-H.
+- **[docs/backup-restore.md](docs/backup-restore.md)** — Prosedur backup/restore atomik (`aether-cbt` CLI & Panel Proktor Desktop).
+- **[docs/credential-rotation.md](docs/credential-rotation.md)** & **[docs/PANDUAN_ROTASI_KREDENSIAL_PRODUKSI.txt](docs/PANDUAN_ROTASI_KREDENSIAL_PRODUKSI.txt)** — Rotasi kata sandi admin/pengawas/peserta & token gelombang.
 
-*   **[Panduan Penggunaan Lengkap](USAGE_GUIDE.md)** — Berisi petunjuk operasional Admin, Guru, dan Integrasi Kuis iSpring QuizMaker.
-*   **[Integrasi Hasil iSpring](docs/ISPRING_RESULT_INTEGRATION.md)** — Kontrak final endpoint hasil iSpring, format XML `dr`, tipe soal yang diparse, dan batasan implementasi.
-*   **[PRD.md](docs/PRD.md)** — Product Requirements Document.
-*   **[Technical_Architecture.md](docs/Technical_Architecture.md)** — Desain arsitektur teknis dan detail API endpoints.
-*   **[Database_Schema.md](docs/Database_Schema.md)** — Skema database lengkap SQLite 3.
-*   **[UI_Component_Library.md](docs/UI_Component_Library.md)** — Desain spesifikasi visual dan komponen PWA UI.
+### Deployment & Pengujian
+- **[DEPLOYMENT_LINUX_VPS.md](DEPLOYMENT_LINUX_VPS.md)** — Deployment mandiri di VPS Linux + systemd + reverse proxy.
+- **[DEPLOYMENT_COOLIFY.md](DEPLOYMENT_COOLIFY.md)** — Deployment kontainer Docker / Coolify.
+- **[docs/production-readiness.md](docs/production-readiness.md)** — Checklist kesiapan produksi & keamanan.
+- **[docs/LAB_TEST_GUIDE.md](docs/LAB_TEST_GUIDE.md)** & **[docs/LAB_TEST_CHECKLIST.md](docs/LAB_TEST_CHECKLIST.md)** — Panduan dan daftar periksa uji coba lab sekolah.
+- **[docs/runbooks/queue-and-litestream.md](docs/runbooks/queue-and-litestream.md)** — Runbook antrean filesystem `data/queue/` & replikasi Litestream.
+
+### Arsitektur & Referensi Teknis
+- **[AGENTS.md](AGENTS.md)** — Pedoman rekayasa, invariant kode, dan gerbang verifikasi.
+- **[PROJECT.md](PROJECT.md)** — Ringkasan arsitektur sistem dan sistem desain v2.
+- **[docs/Technical_Architecture.md](docs/Technical_Architecture.md)** — Arsitektur backend, 77 rute API, keamanan, dan Wails v2.
+- **[docs/Database_Schema.md](docs/Database_Schema.md)** — Skema lengkap SQLite 3 dan seluruh migrasi `001`–`037`.
+- **[docs/UI_Component_Library.md](docs/UI_Component_Library.md)** — Inventaris token desain dan komponen Svelte 5 (Web & Desktop).
+- **[docs/ISPRING_RESULT_INTEGRATION.md](docs/ISPRING_RESULT_INTEGRATION.md)** & **[docs/how-to-get-real-ispring-xml.md](docs/how-to-get-real-ispring-xml.md)** — Kontrak webhook XML iSpring dan penangkapan fixture asli.
+- **[docs/PRD.md](docs/PRD.md)** — Product Requirements Document Aether CBT v2.

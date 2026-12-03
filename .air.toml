@@ -21,7 +21,7 @@ tmp_dir = "tmp"
   include_ext = ["go"]
   # Abaikan direktori yang bukan backend (frontend punya Vite, data = DB/aset,
   # tmp = output binary sendiri, sisanya docs/test/build artifacts).
-  exclude_dir = ["web", "data", "tmp", "bin", "docs", "tests", "scripts", "contoh_soal", "node_modules"]
+  exclude_dir = ["web", "desktop", "data", "tmp", "bin", "docs", "tests", "scripts", "contoh_soal", "node_modules"]
   include_dir = []
   exclude_ext = []
   # Jangan rebuild karena file test berubah.

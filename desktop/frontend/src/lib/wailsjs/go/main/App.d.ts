@@ -29,13 +29,9 @@ export function GetConnectedClients():Promise<server.ConnectedClientsSnapshot>;
 
 export function GetExamReadiness():Promise<ops.ExamReadiness>;
 
-export function GetFirewallStatus(arg1:number):Promise<sysops.FirewallStatus>;
-
 export function GetLogs():Promise<Array<loghub.Entry>>;
 
 export function GetNetworkOverview():Promise<main.NetworkOverview>;
-
-export function GetPrivilegeStatus():Promise<sysops.PrivilegeStatus>;
 
 export function GetServerStatus():Promise<server.StatusSnapshot>;
 

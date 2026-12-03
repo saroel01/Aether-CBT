@@ -76,6 +76,7 @@ func main() {
 	statements := []string{
 		`DELETE FROM submission_queue WHERE tenant_id = ?1`,
 		`DELETE FROM failed_submissions WHERE tenant_id = ?1`,
+		`DELETE FROM submission_failure WHERE tenant_id = ?1`,
 		`DELETE FROM hasil_tes_detail WHERE hasil_tes_id IN (
 			SELECT id FROM hasil_tes WHERE tenant_id = ?1 AND peserta_id IN (` + testPeserta + `))`,
 		`DELETE FROM hasil_tes WHERE tenant_id = ?1 AND peserta_id IN (` + testPeserta + `)`,
@@ -97,11 +98,4 @@ func main() {
 		log.Printf("WARNING: wal_checkpoint gagal: %v", err)
 	}
 	fmt.Println("Reset complete.")
-}
-
-func min(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
 }

@@ -44,6 +44,10 @@ node_modules/
 web/node_modules/
 web/.svelte-kit/
 web/build/
+desktop/build/bin/
+desktop/frontend/node_modules/
+desktop/frontend/dist/
+desktop/frontend/package.json.md5
 bin/
 dist/
 internal/webui/dist/

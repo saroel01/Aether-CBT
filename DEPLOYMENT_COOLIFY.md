@@ -39,13 +39,15 @@ Coolify akan menangani konfigurasi *reverse proxy* dan sertifikat SSL secara oto
 1.  Buka tab **Environment Variables** di dasbor resource Coolify Anda.
 2.  Tambahkan variabel berikut:
     *   **`PORT`**: `3000`.
+    *   **`DATA_DIR`**: `/app/data` (menentukan lokasi default `DATABASE_URL`, `QUEUE_DIR`, dan `SOAL_DIR`).
     *   **`DATABASE_URL`**: `data/cbt_aether.db`.
     *   **`ENV`**: `production` (sudah default di image).
     *   **`JWT_SECRET`**: **WAJIB**. Hasil `openssl rand -hex 32` (minimal 32 karakter; nilai lemah yang dikenal ditolak).
     *   **`CORS_ALLOWED_ORIGINS`**: **WAJIB** di produksi; tanpa ini container berhenti saat start. Contoh: `https://cbt.sekolah.sch.id`
-    *   **`SETUP_ADMIN_PASSWORD`**: password admin pertama (minimal 8 karakter, bukan password default). Dipakai hanya bila belum ada admin; hapus setelah login pertama dan ganti password lewat menu Pengaturan.
+    *   **`SETUP_ADMIN_PASSWORD`**: password admin pertama (minimal 8 karakter, bukan password default). Dipakai hanya bila belum ada admin; hapus setelah login pertama dan ganti password lewat `/admin/settings`.
     *   **`TRUSTED_PROXIES`**: rentang IP proxy Coolify/Traefik (mis. `10.0.0.0/8`), agar rate limit login (`AUTH_RATE_LIMIT_PER_MIN`, `AUTH_IP_RATE_LIMIT_PER_MIN`) memakai IP klien asli.
     *   **`DEFAULT_TENANT_ID`**: isi `1` bila hanya satu sekolah memakai domain ini.
+    *   **`SEB_REQUIRED_CONFIG_KEY_HASH`** *(opsional)*: SHA-256 hex digest config key Safe Exam Browser bila ujian mewajibkan SEB.
 3.  Klik tombol **Save** di bagian bawah kolom variabel.
 
 ### Langkah 5: Konfigurasi Volume Persisten (SANGAT PENTING!)
@@ -82,4 +84,15 @@ Dengan domain wildcard (misalnya `https://*.domainanda.com`) semua subdomain dit
 2.  Sebelum login: header/parameter `X-Tenant-ID`, lalu `X-Tenant-Slug`, lalu subdomain pertama host (`sekolaha.domainanda.com` → slug `sekolaha`, kecuali `www`/`api`).
 3.  Bila tidak ada satu pun: `DEFAULT_TENANT_ID`; tanpa itu request ditolak 400 di produksi.
 
-Slug subdomain harus sama dengan `tenants.slug`. Tenant baru dibuat oleh superadmin lewat `POST /api/tenants` (slug huruf kecil/angka/tanda hubung); tidak ada UI untuk ini. `CORS_ALLOWED_ORIGINS` harus memuat setiap origin subdomain yang dipakai.
+Slug subdomain harus sama dengan `tenants.slug`. Superadmin dapat mengelola tenant dan membuat akun admin tenant langsung melalui UI **`/admin/tenants`** (atau via API `GET/POST /api/tenants` & `POST /api/tenants/:id/admin`). Untuk membuat akun superadmin pertama di dalam container, gunakan subperintah bawaan biner:
+
+```bash
+docker exec -it <container-name> /app/aether-cbt create-admin --username superadmin --password '<sandi-kuat>' --role superadmin
+```
+
+Utilitas operasional bawaan lain yang dapat dijalankan di dalam container:
+- `/app/aether-cbt doctor` — memeriksa integritas database, PRAGMA WAL/FK, izin folder, dan ruang disk.
+- `/app/aether-cbt backup --db /app/data/cbt_aether.db` — membuat backup SQLite atomik terverifikasi ke `/app/data/backups/`.
+- `/app/aether-cbt migrate-passwords` — migrasi idempoten hash bcrypt untuk database lama.
+
+Pastikan `CORS_ALLOWED_ORIGINS` memuat setiap origin subdomain yang dipakai.

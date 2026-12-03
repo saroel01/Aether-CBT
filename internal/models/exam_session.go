@@ -27,18 +27,3 @@ type ExamSession struct {
 	UpdatedAt    time.Time  `json:"updated_at"`
 	DeletedAt    *time.Time `json:"deleted_at,omitempty"`
 }
-
-// ExamSessionKelas links a session to a class whose participants are eligible.
-type ExamSessionKelas struct {
-	ID        int `json:"id"`
-	SessionID int `json:"session_id"`
-	KelasID   int `json:"kelas_id"`
-}
-
-// ExamSessionRuang links a session to a room; when rooms are set, only participants in
-// those rooms are eligible (Requirement 5.2).
-type ExamSessionRuang struct {
-	ID        int `json:"id"`
-	SessionID int `json:"session_id"`
-	RuangID   int `json:"ruang_id"`
-}

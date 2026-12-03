@@ -1,130 +1,87 @@
-# Prosedur Backup & Restore Database Aether CBT
+# Panduan Backup & Restore Aether CBT
 
-**Versi:** 1.0  
-**Tanggal:** 25 Mei 2026  
-**Status:** Siap digunakan
+Dokumen ini menjelaskan prosedur resmi untuk mencadangkan dan memulihkan data Aether CBT secara aman di **Windows 10/11** maupun **Linux**.
 
----
-
-## 1. Latar Belakang
-
-Aether CBT menggunakan **SQLite dalam mode WAL (Write-Ahead Logging)** untuk performa dan konkurensi yang lebih baik. Karena sifat WAL, backup database tidak boleh dilakukan hanya dengan menyalin file `.db` secara langsung saat aplikasi sedang berjalan.
-
-Dokumen ini menjelaskan cara backup dan restore yang **aman dan direkomendasikan**.
+> **Peringatan Penting**: **Jangan pernah** menyalin file `data/cbt_aether.db` secara manual (Copy–Paste) saat server masih menyala. SQLite berjalan dalam mode WAL (`-wal` dan `-shm`), sehingga penyalinan mentah dapat menghasilkan salinan database yang korup atau tidak lengkap.
 
 ---
 
-## 2. Alat yang Tersedia
+## 1. Metode 1: Panel Proktor Desktop (Direkomendasikan untuk Sekolah)
 
-| Alat                    | Lokasi                        | Keterangan                              |
-|-------------------------|-------------------------------|-----------------------------------------|
-| Backup Tool (Go)        | `scripts/backup.go`           | Melakukan backup atomik menggunakan `VACUUM INTO` |
-| Backup Wrapper (PS)     | `scripts/backup.ps1`          | Wrapper PowerShell yang mudah digunakan |
-| Restore Tool (PS)       | `scripts/restore.ps1`         | Prosedur restore dengan konfirmasi & safety |
-| Dokumentasi             | `docs/backup-restore.md`      | File ini                              |
+Aplikasi **Aether CBT Proctor** menyediakan backup & restore arsip **`.tar.gz`** (berisi snapshot SQLite terverifikasi + folder `data/soal/`) melalui dialog berkas native:
+
+### Membuat Backup
+1. Buka tab **Pemeliharaan**.
+2. Pada bagian **Backup dan restore arsip (.tar.gz)**, klik **Buat backup lengkap (.tar.gz)**.
+3. Pilih lokasi tujuan (misalnya flashdisk arsip atau folder cadangan).
+4. Panel otomatis menjalankan `VACUUM INTO` atomik, memverifikasi `PRAGMA integrity_check` dan `PRAGMA foreign_key_check`, lalu memaketkan database dan paket soal ke file `.tar.gz` **tanpa harus mematikan server**.
+
+### Melakukan Restore
+1. Buka tab **Pemeliharaan** → klik **Pulihkan dari arsip backup**.
+2. Pilih file `.tar.gz` (atau file `.db` hasil `aether-cbt backup`) yang sudah terverifikasi.
+3. Konfirmasi dialog. Panel secara otomatis:
+   - Menghentikan server sementara,
+   - Membuat **backup keamanan pra-restore** dari database aktif saat ini,
+   - Memulihkan database (dan paket soal jika arsip `.tar.gz`) serta memverifikasi integritasnya,
+   - Menyalakan kembali server secara otomatis jika sebelumnya sedang aktif.
 
 ---
 
-## 3. Cara Melakukan Backup
+## 2. Metode 2: CLI Biner Tunggal (`aether-cbt`, Lintas OS)
 
-### Metode yang Direkomendasikan (Paling Aman)
+Seluruh fungsi backup, restore, dan diagnostik sudah tertanam di biner utama `aether-cbt` (tidak membutuhkan instalasi Go, PowerShell, maupun CLI `sqlite3` eksternal).
 
-Gunakan script PowerShell:
+### Backup Database (Dapat Dijalankan Saat Server Aktif)
 
-```powershell
-.\scripts\backup.ps1
+```bash
+# Linux / macOS
+./aether-cbt backup --db data/cbt_aether.db
+
+# Windows (PowerShell / CMD)
+.\aether-cbt.exe backup --db data\cbt_aether.db
 ```
 
-Atau dengan parameter:
+Secara default, file hasil backup tersimpan di `data/backups/cbt_aether_<timestamp>.db`. Anda juga dapat menentukan lokasi khusus dengan `--output <path>`.
 
-```powershell
-.\scripts\backup.ps1 -Database "data/cbt_aether.db" -Output "backups"
-```
+Yang dilakukan perintah `backup` (`internal/ops/backup.go`):
+1. Membuat snapshot atomik via `VACUUM INTO` (aman saat server menerima transaksi WAL).
+2. Membuka file hasil backup secara terpisah dan menjalankan `PRAGMA integrity_check` + `PRAGMA foreign_key_check`.
+3. Jika salah satu gagal, file rusak dihapus otomatis dan perintah keluar dengan exit code non-zero.
 
-**Yang dilakukan script:**
-1. Membuka database dengan mode WAL yang benar.
-2. Menjalankan `VACUUM INTO` (backup atomik).
-3. Melakukan `integrity_check` pada file backup.
-4. Menyimpan hasil di folder `backups/` dengan nama:
-   - `cbt_aether_YYYYMMDD_HHmmss.db`
+### Restore Database
 
-### Hasil Backup
+1. **Hentikan server Aether CBT terlebih dahulu** (`systemctl stop aether-cbt`, `Ctrl+C`, atau tombol **Hentikan server** di Panel Desktop).
+2. Jalankan perintah restore dengan flag `--yes`:
+   ```bash
+   # Linux / macOS
+   ./aether-cbt restore --from data/backups/cbt_aether_20261203_100000.db --db data/cbt_aether.db --yes
 
-Setiap backup yang berhasil akan berisi:
-- File database lengkap dan konsisten.
-- Ukuran yang hampir sama dengan database asli.
-- Status integrity = `ok`.
-
----
-
-## 4. Cara Melakukan Restore
-
-### Peringatan Penting
-
-> **HENTIKAN** aplikasi server sebelum melakukan restore!
-
-### Langkah-langkah
-
-1. Jalankan script restore:
-
-   ```powershell
-   .\scripts\restore.ps1 -Backup "backups\cbt_aether_20260525_115405.db"
+   # Windows
+   .\aether-cbt.exe restore --from data\backups\cbt_aether_20261203_100000.db --db data\cbt_aether.db --yes
    ```
-
-2. Script akan:
-   - Memberi peringatan keras.
-   - Meminta konfirmasi dengan mengetik `YA`.
-   - Membuat cadangan database lama (`.before-restore-...`).
-   - Mengganti file database.
-   - Membersihkan file WAL dan SHM lama.
-
-3. Setelah restore selesai, jalankan kembali aplikasi.
+3. `restore` memverifikasi file sumber lebih dulu, menyimpan salinan keamanan pra-restore dari database lama, menimpa target secara bersih (menghapus sisa `-wal`/`-shm` lama), lalu memverifikasi integritas hasil pemulihan.
+4. Jalankan diagnostik sebelum menyalakan server:
+   ```bash
+   ./aether-cbt doctor
+   ```
+5. Nyalakan kembali server Aether CBT.
 
 ---
 
-## 5. Rekomendasi Operasional
+## 3. Apa Saja yang Perlu Dicadangkan?
 
-| Situasi                          | Rekomendasi Backup                          |
-|----------------------------------|---------------------------------------------|
-| Sebelum deployment / update      | Wajib                                       |
-| Sebelum ujian pilot              | Wajib                                       |
-| Setiap hari (production)         | Disarankan (bisa dijadwalkan via Task Scheduler) |
-| Setelah ujian selesai            | Sangat disarankan                           |
-| Sebelum rotasi credential        | Wajib                                       |
-
-**Lokasi penyimpanan backup yang baik:**
-- Folder `backups/` di dalam proyek (untuk development)
-- Drive terpisah atau cloud storage (untuk production)
+| Komponen | Lokasi Default | Cara Backup |
+| :--- | :--- | :--- |
+| **Database utama** | `data/cbt_aether.db` | `aether-cbt backup` atau Backup arsip `.tar.gz` Desktop |
+| **Paket soal iSpring** | `data/soal/` | Otomatis termasuk di Backup arsip `.tar.gz` Desktop; pada CLI/VPS salin folder `data/soal/` terpisah |
+| **Antrean pengiriman** | `data/queue/` | Salin bila ingin menyimpan jejak submission mentah (lihat [runbooks/queue-and-litestream.md](./runbooks/queue-and-litestream.md)) |
+| **Konfigurasi env** | `.env` atau `aether-desktop.json` | Simpan di brankas/penyimpanan terenkripsi sekolah (memuat `JWT_SECRET`) |
 
 ---
 
-## 6. Catatan Teknis
+## 4. Jadwal Backup yang Disarankan
 
-- Driver yang digunakan: `modernc.org/sqlite` (pure Go).
-- `VACUUM INTO` adalah metode paling aman dan direkomendasikan untuk WAL mode.
-- Script backup **bisa dijalankan** saat aplikasi sedang berjalan (online backup).
-- Script restore **harus** dilakukan saat aplikasi berhenti.
-
----
-
-## 7. Troubleshooting
-
-| Masalah                          | Solusi |
-|----------------------------------|--------|
-| `go: command not found`          | Pastikan Go sudah terinstall dan ada di PATH |
-| Backup gagal integrity check     | Jangan gunakan file tersebut. Coba backup ulang |
-| Restore gagal karena file terkunci | Pastikan aplikasi benar-benar sudah dimatikan |
-| File WAL/SHM masih tersisa       | Hapus manual file `.db-wal` dan `.db-shm` |
-
----
-
-## 8. Pengembangan Selanjutnya (Opsional)
-
-- Membuat versi Go untuk restore juga.
-- Menambahkan kompresi backup (zip).
-- Integrasi dengan scheduled task / cron.
-- Notifikasi ke Telegram/Discord setelah backup berhasil.
-
----
-
-**Dokumentasi ini dibuat sebagai bagian dari Task 1.2 - Phase 1 Pre-Pilot Readiness.**
+- **H-1 (setelah seluruh master data & paket soal siap)**: 1 kali backup arsip penuh.
+- **Setiap akhir sesi / gelombang ujian**: 1 kali backup via Panel Desktop atau `aether-cbt backup`.
+- **Server VPS / Cloud**: Jalankan cron harian `./aether-cbt backup` (lihat [DEPLOYMENT_LINUX_VPS.md](../DEPLOYMENT_LINUX_VPS.md)) atau replikasi berkelanjutan dengan Litestream ([litestream-config.example.yml](./litestream-config.example.yml)).
+- **Aturan 3-2-1**: Simpan salinan di server lokal, flashdisk/drive eksternal panitia, dan satu salinan arsip pasca-ujian di komputer terpisah.

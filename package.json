@@ -13,10 +13,10 @@
     "seed": "go run cmd/seed/main.go",
     "build": "cd web && npm run build",
     "release": "go run scripts/release.go",
-    "clean": "node -e \"const fs=require('fs'); for (const p of ['web/.svelte-kit','web/build','bin','release','internal/webui/dist']) fs.rmSync(p,{recursive:true,force:true});\""
+    "build:desktop": "go run scripts/build-desktop.go",
+    "clean": "node -e \"const fs=require('fs'); for (const p of ['web/.svelte-kit','web/build','bin','release','internal/webui/dist','desktop/frontend/dist','desktop/build/bin']) fs.rmSync(p,{recursive:true,force:true});\""
   },
   "devDependencies": {
-    "concurrently": "^9.2.1",
-    "puppeteer": "^25.0.4"
+    "concurrently": "^9.2.1"
   }
 }

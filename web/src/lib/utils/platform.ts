@@ -5,7 +5,7 @@ export function isMacOS(): boolean {
 	return /Mac|iPhone|iPad|iPod/i.test(platform) || /Macintosh/i.test(ua);
 }
 
-export function isIOSDevice(): boolean {
+function isIOSDevice(): boolean {
 	if (typeof navigator === 'undefined') return false;
 	const ua = navigator.userAgent || '';
 	return /iPhone|iPad|iPod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);

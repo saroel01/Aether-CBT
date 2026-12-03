@@ -40,9 +40,12 @@ This repository contains **Aether CBT**, a cross-platform Computer-Based Testing
   - Use our custom portal-rendered `Select.svelte` for all dropdowns — never introduce raw native `<select>` / `<option>` elements.
   - Keep max 2 font families (`Plus Jakarta Sans` + `Inter` with `tabular-nums`, no `font-mono`), sentence case UI labels, and generous whitespace without jargon or clutter.
 
-### Backend & Exam Domain (`cmd/`, `internal/`)
-- **Pure-Go Cross-OS Compatibility**: Never introduce CGO-only Go dependencies in core server packages so `GOOS=windows GOARCH=amd64 CGO_ENABLED=0` remains cleanly cross-compilable from Linux.
-- **Exam Tokens**: Human-entered exam tokens must be **6–7 characters**, configurable across `mixed`, `letters`, and `digits`, and must strictly exclude ambiguous characters **`O`, `0`, `I`, `1`**.
+### Backend & Exam Domain (`cmd/`, `internal/`, `desktop/`)
+- **Pure-Go Cross-OS Compatibility**: Never introduce CGO-only Go dependencies in core server packages or Windows desktop targets so `GOOS=windows GOARCH=amd64 CGO_ENABLED=0` remains cleanly cross-compilable from Linux.
+- **Exam Tokens & Portal Switch**:
+  - `exam_session.token` is the **single source of truth** for student exam login and session entry (no `settings.token` fallback).
+  - Human-entered exam tokens must be **6–7 characters**, configurable across `mixed`, `letters`, and `digits`, and must strictly exclude ambiguous characters **`O`, `0`, `I`, `1`**.
+  - `settings.is_exam_active` controls whether new student logins are accepted without kicking active examinees.
 - **Cross-OS Filesystem & OS Commands**:
   - Always use `filepath.Join` and `os.MkdirAll` for data/queue/soal directories.
   - Isolate OS-specific logic with `//go:build windows` and `//go:build linux` files; hide child console windows on Windows (`HideWindow: true`); never pass unsanitized strings to shell commands.
@@ -51,7 +54,8 @@ This repository contains **Aether CBT**, a cross-platform Computer-Based Testing
 
 ## 3. Verification Gates (Run Before Finishing)
 
-1. **Frontend**: `cd web && npm run check && npm run build` (must finish with **0 errors, 0 warnings**).
-2. **Backend**: `gofmt -w cmd internal` and `go vet ./cmd/... ./internal/...` (avoid `go vet ./...` at repo root because of `node_modules`) and `go test -count=1 ./cmd/... ./internal/...`.
-3. **Cross-OS Compilation**: Verify `GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ./cmd/...` (and desktop build checks when modifying desktop code).
-4. **Visual QA**: For any UI change, inspect rendered Desktop (`1440×900`) and Mobile (`390×844`) screenshots in both Light and Dark Mode to verify contrast, alignment, and zero horizontal overflow (`scrollWidth <= innerWidth`).
+1. **Web Frontend**: `cd web && npm run check && npm run build` (must finish with **0 errors, 0 warnings**).
+2. **Backend**: `gofmt -w cmd internal desktop`, `go vet ./cmd/... ./internal/...` (avoid `go vet ./...` at repo root because of `node_modules`), and `go test -count=1 ./cmd/... ./internal/...`.
+3. **Cross-OS Server Compilation**: Verify `GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ./cmd/...`.
+4. **Desktop Proctor Panel**: `cd desktop/frontend && npm run check && npm run build` and `cd desktop && go vet ./... && go test -count=1 ./... && GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ./...`.
+5. **Visual QA**: For any UI change, inspect rendered Desktop (`1440×900`) and Mobile (`390×844`) screenshots in both Light and Dark Mode to verify contrast, alignment, and zero horizontal overflow (`scrollWidth <= innerWidth`).
