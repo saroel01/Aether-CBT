@@ -2,7 +2,7 @@
 
 // Cross-platform release builder for Aether CBT.
 // Builds the SvelteKit static frontend once, embeds it into internal/webui/dist,
-// and cross-compiles standalone single-binary executables for Windows, Linux, and macOS
+// and cross-compiles standalone single-binary executables for Windows and Linux
 // (amd64 and arm64) without requiring PowerShell, bash, or CGO.
 //
 // Usage:
@@ -36,14 +36,12 @@ var defaultTargets = []target{
 	{"windows", "amd64"},
 	{"linux", "amd64"},
 	{"linux", "arm64"},
-	{"darwin", "arm64"},
-	{"darwin", "amd64"},
 }
 
 func main() {
 	version := flag.String("version", "2.0.0", "Release version string")
 	outDir := flag.String("out", "release", "Output directory for release archives")
-	targetList := flag.String("targets", "", "Comma-separated GOOS/GOARCH list (default: win/linux/mac amd64+arm64)")
+	targetList := flag.String("targets", "", "Comma-separated GOOS/GOARCH list (default: windows/amd64,linux/amd64,linux/arm64)")
 	skipWeb := flag.Bool("skip-web", false, "Skip `npm run build` in web/ (use existing web/build)")
 	flag.Parse()
 
