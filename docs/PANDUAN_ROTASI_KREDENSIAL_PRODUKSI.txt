@@ -1,81 +1,83 @@
 ====================================================================
-     PANDUAN SINGKAT ROTASI KREDENSIAL PRODUKSI - AETHER CBT v2
+     PANDUAN SINGKAT ROTASI KREDENSIAL PRODUKSI - AETHER CBT
 ====================================================================
 
-CATATAN PENTING SEBELUM UJIAN NYATA:
-- Aether CBT TIDAK lagi memiliki password bawaan "admin123".
-- Token ujian TIDAK lagi diatur di menu Pengaturan global; token
-  diatur terpisah pada tiap gelombang di "Jadwal dan gelombang".
-- Kartu Peserta (QR) hanya memuat Nomor Peserta, BUKAN token ujian.
-- Selalu buat backup terverifikasi sebelum melakukan perubahan massal.
+PRINSIP UTAMA:
+- Buat backup terverifikasi sebelum melakukan perubahan massal.
+- Sandi Admin & Pengawas minimal 8 karakter; sandi Peserta minimal
+  6 karakter.
+- Token ujian dikelola per gelombang di menu "Jadwal dan gelombang".
+- Kartu Peserta hanya memuat QR Nomor Peserta; token ujian dibagikan
+  oleh Pengawas Ruang saat ujian dimulai.
 
 --------------------------------------------------------------------
 1. BACKUP TERLEBIH DAHULU (WAJIB)
 --------------------------------------------------------------------
-- Via Panel Proktor Desktop:
-  Tab "Pemeliharaan" -> klik "Buat backup lengkap (.tar.gz)".
-- Via CLI server:
+- Lewat Panel Proktor Desktop:
+  Buka tab "Pemeliharaan" -> klik "Buat backup lengkap (.tar.gz)".
+- Lewat CLI server:
   ./aether-cbt backup --db data/cbt_aether.db
   (Windows: .\aether-cbt.exe backup --db data\cbt_aether.db)
 
-JANGAN menyalin file data/cbt_aether.db mentah saat server menyala!
+Jangan menyalin file data/cbt_aether.db secara manual saat server
+sedang menyala.
 
 --------------------------------------------------------------------
-2. ROTASI SANDI ADMIN SEKOLAH (MINIMAL 8 KARAKTER)
+2. GANTI / RESET SANDI ADMIN SEKOLAH (MINIMAL 8 KARAKTER)
 --------------------------------------------------------------------
 Pilih salah satu cara:
 a) Portal Admin:
-   Login ke /admin -> menu "Pengaturan dan akun" -> kartu
+   Masuk ke /admin -> menu "Pengaturan dan akun" -> panel
    "Keamanan akun administrator" -> masukkan sandi lama & baru.
 b) Panel Proktor Desktop:
-   Tab "Pemeliharaan" -> "Akun admin dan reset kata sandi".
-c) CLI darurat (server headless):
+   Tab "Pemeliharaan" -> "Akun admin dan reset kata sandi" ->
+   aktifkan opsi reset jika akun sudah ada -> Simpan.
+c) CLI (server tanpa GUI / lupa sandi):
    ./aether-cbt create-admin --username admin --password "<SANDI_KUAT>" --force
 
-Catatan: Hapus variabel SETUP_ADMIN_PASSWORD dari file .env setelah
+Catatan: Hapus baris SETUP_ADMIN_PASSWORD dari file .env setelah
 akun admin pertama selesai dibuat.
 
 --------------------------------------------------------------------
-3. ROTASI SANDI PENGAWAS RUANG (MINIMAL 8 KARAKTER)
+3. GANTI SANDI PENGAWAS RUANG (MINIMAL 8 KARAKTER)
 --------------------------------------------------------------------
 a) Oleh Admin:
    Buka /admin/rooms ("Ruang dan pengawas") -> ubah ruang -> isi
-   sandi baru (gunakan tombol generator sandi bawaan) -> Simpan.
+   sandi baru (atau klik ikon generator sandi) -> Simpan.
 b) Mandiri oleh Pengawas:
-   Login ke /supervisor -> klik tombol "Ganti sandi" di bilah atas.
+   Masuk ke /supervisor -> klik tombol "Ganti sandi" di bilah atas.
 
-Setiap penggantian sandi otomatis mencabut sesi login lama.
+Setelah sandi diganti, sesi login lama otomatis keluar.
 
 --------------------------------------------------------------------
-4. ROTASI SANDI PESERTA (MINIMAL 6 KARAKTER)
+4. GANTI SANDI PESERTA MASSAL VIA CSV (MINIMAL 6 KARAKTER)
 --------------------------------------------------------------------
 - Buka /admin/students ("Peserta ujian") -> klik "Unduh template CSV".
 - Format kolom:
   no_id,nama_peserta,kelas,ruang,jenis_kelamin,password
-  (Kolom kelas & ruang menerima NAMA kelas/ruang secara langsung.)
-- Isi sandi kuat minimal 6 karakter (sandi contoh "siswa123" ditolak
-  untuk peserta baru).
-- Unggah melalui "Impor CSV". Sesi lama peserta yang sandinya diubah
-  otomatis dicabut.
+  (Isi kolom kelas & ruang dengan nama kelas dan nama ruang.)
+- Isi sandi baru minimal 6 karakter (kosongkan jika sandi lama
+  peserta tersebut ingin dipertahankan).
+- Unggah melalui "Impor CSV".
 
 --------------------------------------------------------------------
-5. ROTASI TOKEN UJIAN PER GELOMBANG (6-7 KARAKTER, TANPA O/0/I/1)
+5. ACAK TOKEN UJIAN PER GELOMBANG (6-7 KARAKTER)
 --------------------------------------------------------------------
 - Buka /admin/exam-sessions ("Jadwal dan gelombang").
 - Klik "Acak token ujian" pada gelombang terkait.
 - Pilih mode (Campuran / Huruf saja / Angka saja) & panjang (6 atau 7).
-- Token baru langsung tersinkron ke Dasbor Admin, Kokpit Pengawas
+- Token baru langsung tampil di Dasbor Admin, Kokpit Pengawas
   (/supervisor), dan tab Ringkasan Panel Proktor Desktop.
 
 --------------------------------------------------------------------
-6. CHECKLIST CEPAT SEBELUM UJIAN DIMULAI
+6. DAFTAR PERIKSA SEBELUM UJIAN DIMULAI
 --------------------------------------------------------------------
 [ ] Backup terverifikasi tersimpan di media eksternal
-[ ] Sandi Admin & Pengawas minimal 8 karakter dan unik
-[ ] Tidak ada data dummy seed (ruang123 / siswa123) di DB produksi
+[ ] Sandi Admin & Pengawas unik minimal 8 karakter
+[ ] Sandi Peserta unik minimal 6 karakter
 [ ] Saklar "Izinkan login peserta baru" aktif di /admin/settings
 [ ] Gelombang aktif memiliki Paket soal, >=1 Kelas, & Token ujian baru
-[ ] Diagnostik "aether-cbt doctor" / tab Pemeliharaan seluruhnya OK
+[ ] Diagnostik sistem (Panel Desktop / aether-cbt doctor) seluruhnya OK
 
 Panduan lengkap: docs/credential-rotation.md
 ====================================================================

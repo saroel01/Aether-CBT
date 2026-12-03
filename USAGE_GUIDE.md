@@ -1,170 +1,159 @@
 # Panduan Penggunaan Aether CBT
 
-Panduan operasional lengkap untuk seluruh pihak yang terlibat dalam pelaksanaan ujian berbasis komputer di sekolah menggunakan **Aether CBT v2**.
+Panduan langkah demi langkah untuk menjalankan ujian berbasis komputer di sekolah bersama seluruh tim: **Proktor Desktop**, **Admin Sekolah**, **Pengawas Ruang**, dan **Peserta**.
 
 ---
 
-## 1. Glosarium Standar
+## 1. Istilah yang Dipakai di Aplikasi
 
-Agar komunikasi di lapangan konsisten antara tim IT, panitia ujian, guru, dan siswa, seluruh antarmuka Aether CBT menggunakan istilah baku berikut:
-
-| Istilah | Makna |
+| Istilah | Arti |
 | :--- | :--- |
-| **Proktor Desktop** | Operator komputer server sekolah yang mengendalikan server, jaringan LAN, firewall, dan backup melalui **Panel Proktor Desktop** (`aether-cbt-proctor`) atau CLI `aether-cbt`. |
-| **Admin Sekolah** | Pengelola data ujian melalui portal web `/admin` (master data, paket soal, penjadwalan gelombang, cetak dokumen, dan rekap hasil). |
-| **Pengawas Ruang** | Petugas yang login dengan akun ruang di `/supervisor` untuk memproyeksikan token ujian dan memantau peserta di ruang ujiannya. |
-| **Peserta** | Siswa yang mengikuti ujian melalui portal `/` atau `/student/login`. |
-| **Paket soal** | Arsip ZIP hasil publikasi HTML5 dari iSpring QuizMaker yang diunggah ke `/admin/soal-packages`. |
-| **Jadwal dan gelombang** | Sesi pelaksanaan ujian (`exam_session`) yang mengikat 1 definisi ujian, rentang waktu mulai–selesai, daftar kelas/ruang peserta, dan 1 **Token ujian** unik. |
-| **Token ujian** | Kode 6–7 karakter (bebas karakter ambigu `O`, `0`, `I`, `1`) yang melekat pada tiap gelombang aktif untuk mengizinkan peserta login dan memulai ujian. |
-| **Terkunci** | Status peserta yang melampaui ambang pelanggaran pindah tab/aplikasi (default 3 kali) hingga dibuka kembali oleh Pengawas Ruang. |
+| **Proktor Desktop** | Petugas komputer server yang menyalakan server, mengatur jaringan LAN/firewall, dan melakukan backup lewat aplikasi **Aether CBT Proctor**. |
+| **Admin Sekolah** | Panitia ujian yang mengelola data sekolah, paket soal, jadwal gelombang, cetak dokumen, serta hasil nilai di portal `/admin`. |
+| **Pengawas Ruang** | Petugas di ruang ujian yang memproyeksikan token ujian dan memantau peserta ruangnya di kokpit `/supervisor`. |
+| **Peserta** | Siswa yang mengikuti ujian melalui browser di HP, tablet, atau komputer lab. |
+| **Paket soal** | File `.zip` hasil publikasi HTML5 dari iSpring QuizMaker yang diunggah ke menu **Paket soal**. |
+| **Jadwal dan gelombang** | Sesi pelaksanaan ujian yang menetapkan mata pelajaran, waktu mulai–selesai, kelas/ruang peserta, dan **Token ujian**. |
+| **Token ujian** | Kode 6–7 karakter milik masing-masing gelombang yang digunakan peserta saat masuk ke ujian. |
+| **Terkunci** | Status peserta yang melampaui batas pelanggaran pindah tab/aplikasi sehingga layar ujian dibekukan sampai dibuka oleh Pengawas Ruang. |
 
 ---
 
-## 2. Alur Peran 1 — Proktor Desktop (Windows 10/11 & Linux)
+## 2. Panduan Proktor Desktop (Komputer Server)
 
-Aplikasi **Panel Proktor Desktop** (`aether-cbt-proctor`) menggantikan kebutuhan terminal manual di komputer server sekolah.
+Gunakan aplikasi **Aether CBT Proctor** (Windows 10/11 atau Linux) di komputer server sekolah.
 
 ### Menyiapkan & Menyalakan Server
-1. Buka aplikasi **Aether CBT Proctor** (hanya satu instance yang diizinkan berjalan sekaligus).
-2. Di tab **Pemeliharaan**:
-   - Jalankan **Diagnostik sistem** (`Doctor`) untuk memastikan folder data, paket soal, dan basis data SQLite WAL sehat.
-   - Jika belum ada akun admin, buat akun Admin pertama di panel **Akun admin dan reset kata sandi** (sandi minimal 8 karakter dan tidak boleh sandi lemah).
-3. Di tab **Pengaturan** (opsional):
-   - Tentukan host bind (default `0.0.0.0` agar dapat diakses seluruh LAN), port (default `3000`, klik **Periksa port** untuk mendeteksi bentrok), folder data/soal, serta opsi **Jalankan otomatis saat komputer menyala** dan **Otomatis nyalakan server saat panel dibuka**.
-4. Di tab **Ringkasan**:
-   - Klik **Mulai server ujian**.
-   - Ikuti **Alur persiapan hingga ujian berjalan (5 tahap)**:
-     1. Server lokal aktif.
-     2. Akun admin sekolah tersedia.
-     3. Koneksi LAN & port firewall terbuka (klik cepat **Buka port** bila masih tertutup).
-     4. Kelengkapan data ujian di Portal Admin (membaca jumlah mapel, kelas, ruang, peserta, paket soal, dan gelombang aktif langsung dari SQLite).
-     5. Bagikan alamat LAN / QR / token ujian dan buka **Portal Pengawas** atau **Portal Peserta**.
-5. Di tab **Jaringan & Klien**:
-   - Uji koneksi ke gateway router (**Uji router**), kelola aturan firewall Windows/Linux (**Buka port** / **Tutup port**), pasang **IP statis** (dengan opsi **Kembalikan ke DHCP** kapan saja), dan pantau **Peserta ujian aktif** serta **Perangkat LAN terhubung**.
-6. Di tab **Log Server**:
-   - Pantau log HTTP/sistem real-time (maksimal 500 baris), filter berdasarkan level (`Error`, `Peringatan`, `HTTP`), atau salin log untuk pelaporan kendala.
+1. Buka aplikasi **Aether CBT Proctor**.
+2. Buka tab **Pemeliharaan**:
+   - Pada bagian **Diagnostik sistem**, pastikan seluruh pemeriksaan berstatus **Baik** (klik **Periksa ulang** jika perlu).
+   - Jika belum ada akun admin, isi formulir **Akun admin dan reset kata sandi** (sandi minimal 8 karakter) lalu klik **Buat akun admin**.
+3. *(Opsional)* Buka tab **Pengaturan** untuk memeriksa port (default `3000`, klik **Periksa port**), memilih folder penyimpanan data/paket soal, serta menyalakan **Jalankan otomatis saat komputer menyala** dan **Otomatis nyalakan server saat panel dibuka**.
+4. Buka tab **Ringkasan**, lalu klik **Mulai server ujian**.
+5. Pantau daftar **Alur persiapan hingga ujian berjalan** (5 tahap):
+   - Server lokal aktif
+   - Akun admin sekolah tersedia
+   - Koneksi LAN & port firewall terbuka (klik tombol **Buka port** bila port masih tertutup)
+   - Kelengkapan data ujian di Portal Admin
+   - Alamat LAN, QR akses, dan token ujian siap dibagikan
+6. Buka tab **Jaringan & Klien** untuk menguji koneksi ke router (**Uji router**), mengatur IP statis komputer server (tersedia tombol **Kembalikan ke DHCP**), atau memantau peserta aktif dan perangkat LAN yang terhubung.
+7. Buka tab **Log Server** bila perlu memeriksa aktivitas atau menyalin log saat terjadi kendala.
 
-> **Backup & Restore Aman**: Gunakan tombol **Buat backup lengkap (.tar.gz)** di tab **Pemeliharaan** (atau perintah `aether-cbt backup` di CLI). Jangan menyalin berkas `data/cbt_aether.db` secara manual saat server masih menyala karena berisiko merusak konsistensi WAL.
+### Backup & Restore Data
+1. Buka tab **Pemeliharaan** → bagian **Backup dan restore arsip (.tar.gz)**.
+2. Klik **Buat backup lengkap (.tar.gz)** untuk menyimpan salinan database dan seluruh paket soal ke lokasi pilihan Anda (aman dijalankan saat server menyala).
+3. Untuk memulihkan cadangan, klik **Pulihkan dari arsip backup** lalu pilih file `.tar.gz` atau `.db`. Server akan dijeda sementara secara otomatis, menyimpan salinan pengaman data saat ini, lalu menyala kembali setelah pemulihan selesai.
+
+> Jangan menyalin file `data/cbt_aether.db` secara manual saat server sedang menyala. Selalu gunakan tombol backup di Panel Desktop atau perintah `aether-cbt backup`.
 
 ---
 
-## 3. Alur Peran 2 — Admin Sekolah (`/admin`)
+## 3. Panduan Admin Sekolah (`/admin`)
 
-Login di `http://<IP-SERVER>:3000/admin`. Dasbor Admin menampilkan **7 langkah persiapan berurutan** dan otomatis berubah menjadi **Kartu Serah Terima (tahap ke-8 / Siap Ujian)** setelah seluruh prasyarat terpenuhi.
+Buka `http://<IP-SERVER>:3000/admin` dan masuk menggunakan akun Admin. Dasbor akan memandu Anda melalui **7 langkah persiapan berurutan** hingga berubah menjadi **Kartu Serah Terima (Siap Ujian)**.
 
-### Susunan Menu Sidebar Admin (5 Grup)
+### Urutan Persiapan di Sidebar Admin
 
-1. **Ringkasan**: `Dasbor` (`/admin`)
-2. **Master data**:
-   - `Mata pelajaran` (`/admin/mapel`)
-   - `Kelas dan kurikulum` (`/admin/classes`)
-   - `Ruang dan pengawas` (`/admin/rooms`)
-   - `Peserta ujian` (`/admin/students`)
-3. **Operasional ujian**:
-   - `Paket soal` (`/admin/soal-packages`)
-   - `Definisi ujian` (`/admin/exams`)
-   - `Jadwal dan gelombang` (`/admin/exam-sessions`)
-4. **Hasil dan penilaian**:
-   - `Hasil ujian` (`/admin/results`)
-   - `Koreksi esai` (`/admin/results/essays`)
-   - `Analisis butir soal` (`/admin/results/analysis`)
-5. **Sistem**:
-   - `Pengaturan dan akun` (`/admin/settings`)
-   - `Manajemen tenant` (`/admin/tenants`, khusus `superadmin`)
+1. **Mata pelajaran** (`/admin/mapel`)
+   - Tambahkan semua mata pelajaran yang akan diujikan beserta kode mapelnya. Anda dapat menambah, mengubah, maupun menghapus data kapan saja.
+2. **Kelas dan kurikulum** (`/admin/classes`)
+   - Buat setiap kelas lengkap dengan **Tingkat** (misalnya `X`, `XI`, `XII`), lalu centang mata pelajaran yang diikuti oleh kelas tersebut.
+3. **Ruang dan pengawas** (`/admin/rooms`)
+   - Buat ruang ujian beserta akun login **Pengawas Ruang** (`username` dan kata sandi minimal 8 karakter).
+   - Dari halaman ini juga Anda dapat langsung mencetak **Daftar hadir** dan **Berita acara** untuk setiap ruang.
+4. **Peserta ujian** (`/admin/students`)
+   - Tambahkan peserta satu per satu, atau impor massal lewat berkas CSV.
 
-### Langkah 1–4: Mengisi Master Data
-1. **Mata pelajaran (`/admin/mapel`)**: Tambahkan daftar mata pelajaran dan kode mapel (CRUD lengkap: tambah, ubah, hapus).
-2. **Kelas dan kurikulum (`/admin/classes`)**: Buat kelas beserta **Tingkat** (misal `X`, `XI`, `XII`), lalu centang mata pelajaran yang diikuti kelas tersebut.
-3. **Ruang dan pengawas (`/admin/rooms`)**: Buat ruang ujian beserta akun **Pengawas Ruang** (`username` dan kata sandi minimal 8 karakter). Di halaman ini tersedia tombol cepat **Daftar hadir** dan **Berita acara** untuk tiap ruang.
-4. **Peserta ujian (`/admin/students`)**: Tambahkan peserta secara manual atau gunakan **Impor CSV**.
+#### Cara Impor Peserta Lewat CSV
+1. Buka menu **Peserta ujian** → klik **Unduh template CSV** (`contoh_impor_peserta.csv`).
+2. Buka berkas template di Microsoft Excel atau LibreOffice Calc, lalu isi data peserta:
+   ```csv
+   no_id,nama_peserta,kelas,ruang,jenis_kelamin,password
+   2026001,Ahmad Fauzi,XII IPA 1,Ruang A,L,Kuat#2026
+   ```
+   - `kelas` dan `ruang`: tuliskan langsung **nama kelas** dan **nama ruang** yang sudah didaftarkan (huruf besar/kecil bebas).
+   - `jenis_kelamin`: isi `L` atau `P`.
+   - `password`: wajib minimal **6 karakter** untuk peserta baru (hindari sandi lemah seperti `siswa123`). Untuk peserta yang sudah terdaftar, kosongkan kolom ini agar sandi lama tetap dipakai; isi sandi baru jika ingin menggantinya.
+   - Format koma (`,`) maupun titik koma (`;`) dari Excel diterima otomatis.
+3. Simpan sebagai CSV, lalu unggah di menu **Peserta ujian** → **Impor CSV**. Jika ada baris yang keliru, daftar kesalahannya ditampilkan per baris dan impor dibatalkan secara utuh agar data tetap bersih.
 
-#### Format Impor CSV Peserta Berbasis Nama
-- Klik **Unduh template CSV** di `/admin/students` (`contoh_impor_peserta.csv`, sudah ber-UTF-8 BOM untuk Microsoft Excel).
-- Kolom yang digunakan:
-  ```csv
-  no_id,nama_peserta,kelas,ruang,jenis_kelamin,password
-  2026001,Ahmad Fauzi,XII IPA 1,Ruang A,L,Kuat#2026
-  ```
-- **Keunggulan impor terbaru**:
-  - Kolom `kelas` dan `ruang` langsung menerima **nama kelas/ruang** yang terdaftar (tidak peka huruf besar/kecil; ID numerik juga tetap diterima).
-  - Pemisah koma (`,`) dan titik koma (`;`, bawaan Excel regional Indonesia) dideteksi otomatis, dan UTF-8 BOM dibersihkan otomatis.
-  - Kolom `jenis_kelamin` diisi `L` atau `P`.
-  - Kolom `password` **wajib minimal 6 karakter** untuk peserta baru (nilai bawaan contoh `"siswa123"` ditolak untuk peserta baru). Untuk peserta yang sudah ada, kosongkan agar sandi lama dipertahankan; jika diisi, sandi diperbarui dan sesi lama peserta dicabut otomatis.
-  - Validasi bersifat **atomik**: jika ada baris yang keliru, seluruh daftar error per baris ditampilkan jelas tanpa merusak data yang sudah ada.
+5. **Paket soal** (`/admin/soal-packages`)
+   - Unggah file `.zip` hasil publikasi HTML5 dari iSpring QuizMaker.
+   - Pastikan status kunci jawaban terdeteksi agar penilaian otomatis berjalan di server. Jika muncul keterangan *"Tanpa kunci — unggah ulang"*, publikasikan ulang paket HTML5 iSpring lalu unggah kembali.
+6. **Definisi ujian** (`/admin/exams`)
+   - Buat definisi ujian dengan memilih **Mata pelajaran**, **Paket soal**, durasi pengerjaan (menit), nilai KKM, serta pengaturan acak soal/jawaban.
+7. **Jadwal dan gelombang** (`/admin/exam-sessions`)
+   - Klik tambah gelombang, pilih **Definisi ujian**, isi nama gelombang serta waktu mulai–selesai, pilih **Kelas** peserta (dan filter **Ruang** bila perlu), lalu tentukan **Token ujian**.
+   - Atur panjang token (**6** atau **7 karakter**) dan mode (**Campuran**, **Huruf saja**, atau **Angka saja**). Sistem otomatis menghindari karakter yang mudah tertukar (`O`, `0`, `I`, `1`).
+   - Ubah status gelombang menjadi **Aktif** (atau **Terjadwal**) setelah paket soal dan minimal satu kelas terpasang.
+   - Kapan saja diperlukan, klik **Acak token ujian** untuk membuat token baru bagi gelombang tersebut.
 
-### Langkah 5–7: Paket Soal, Definisi Ujian, & Jadwal Gelombang
-5. **Paket soal (`/admin/soal-packages`)**: Unggah arsip `.zip` hasil publikasi **HTML5** dari iSpring QuizMaker. Server otomatis mengekstrak kunci jawaban untuk penilaian di sisi server. Jika muncul label *"Tanpa kunci — unggah ulang"*, unggah ulang arsip HTML5 agar penilaian server aktif.
-6. **Definisi ujian (`/admin/exams`)**: Hubungkan **Mata pelajaran** dengan **Paket soal**, lalu atur durasi pengerjaan (menit), nilai KKM, dan opsi acak soal/jawaban. Paket soal tidak dapat dilepas selama ujian memiliki gelombang berstatus `Terjadwal` atau `Aktif`.
-7. **Jadwal dan gelombang (`/admin/exam-sessions`)**:
-   - Buat atau ubah gelombang dalam satu dialog terpadu: pilih Definisi ujian, nama gelombang, waktu mulai–selesai, tautkan minimal 1 **Kelas** (dan opsional filter **Ruang**), serta atur **Token ujian**.
-   - **Token ujian (`TokenField`)**: Panjang **6 atau 7 karakter**, mode **Campuran**, **Huruf saja**, atau **Angka saja**, otomatis menyaring karakter ambigu (`O`, `0`, `I`, `1`).
-   - Gelombang hanya dapat diaktifkan jika definisi ujian sudah memiliki **Paket soal** dan minimal **1 kelas tertaut**.
-   - Gunakan tombol **Acak token ujian** kapan saja bila perlu merotasi token gelombang (`POST /api/admin/exam-sessions/:id/rotate-token`).
-
-### Cetak Dokumen Ujian (Forced Light Mode)
-Semua tampilan cetak otomatis menggunakan hitam-putih kontras tinggi walaupun antarmuka sedang berada di Dark Mode:
-- **Kartu Peserta (`/admin/students/print-cards`)**:
-  - QR pada kartu **hanya memuat tautan nomor peserta (`/?no_id=<no_id>`) tanpa token ujian**, sehingga kartu aman dicetak jauh hari sebelum hari-H.
-  - Kolom kata sandi disediakan sebagai garis tulis tangan (*"Tulis tangan, jangan dicetak"*). Token ujian diambil peserta dari papan **Pengawas Ruang**.
-- **Daftar Hadir (`/admin/rooms/print-attendance?room_id=<id>`)**: Tabel peserta per ruang dengan kolom tanda tangan selang-seling dan blok tanda tangan Pengawas Ruang.
-- **Berita Acara (`/admin/rooms/print-report?room_id=<id>`)**: Otomatis mengisi nama ruang, tanggal Indonesia, jumlah peserta terdaftar, nama **Proktor Utama** (dari `/admin/settings`), serta **mengisi otomatis Mata pelajaran / Gelombang & Waktu pelaksanaan** jika tepat satu gelombang aktif/terjadwal cocok dengan ruang tersebut.
+### Mencetak Dokumen Ujian
+Semua halaman cetak otomatis tampil hitam-putih kontras tinggi untuk kertas A4:
+- **Kartu Peserta**: Buka **Peserta ujian** → klik **Cetak kartu**. QR pada kartu mengisi nomor peserta otomatis saat dipindai, sementara kata sandi ditulis tangan dan **Token ujian** diambil peserta dari papan Pengawas Ruang.
+- **Daftar Hadir**: Buka **Ruang dan pengawas** → klik **Daftar hadir** pada ruang terkait.
+- **Berita Acara**: Buka **Ruang dan pengawas** → klik **Berita acara**. Nama ruang, tanggal, jumlah peserta, nama proktor utama, serta nama gelombang & jadwal terisi otomatis bila ruang tersebut memiliki tepat satu gelombang aktif/terjadwal.
 
 ### Pengaturan Umum & Keamanan Akun (`/admin/settings`)
-- **Konfigurasi umum ujian**: Judul ujian, Nama proktor utama, Teks catatan kaki dokumen, dan saklar **`Izinkan login peserta baru`** (`is_exam_active`). Mematikan saklar ini mencegah login peserta baru sementara peserta yang sedang mengerjakan tetap dapat menyelesaikan dan mengirim jawaban. *(Token ujian tidak diatur di sini — atur langsung di tiap gelombang.)*
-- **Keamanan akun administrator**: Ubah username atau kata sandi admin sendiri (minimal 8 karakter); sesi lama langsung dicabut otomatis.
+- **Konfigurasi umum ujian**: Atur *Judul ujian*, *Nama proktor utama*, dan *Teks catatan kaki dokumen* (tampil pada kartu dan berita acara), serta saklar **Izinkan login peserta baru**. Mematikan saklar ini menahan login peserta baru tanpa mengganggu peserta yang sudah sedang mengerjakan.
+- **Keamanan akun administrator**: Ganti username atau kata sandi akun admin Anda (minimal 8 karakter). Setelah disimpan, Anda akan diminta masuk kembali.
 
-### Hasil Ujian, Koreksi Esai, & Analisis (`/admin/results`)
-- **`/admin/results` (Hasil ujian)**:
-  - Filter berdasarkan **Gelombang**, **Kelas**, **Ruang**, atau cari nama/no. peserta.
-  - **Ekspor terpadu**: Unduh **Rekap nilai** maupun **Lembar jawaban esai** dalam format **Excel (XLSX)**, **PDF**, atau **CSV** sesuai filter aktif.
-  - Klik tautan esai pada baris peserta untuk langsung melompat ke penilaian jawaban esai peserta tersebut.
-  - Panel permanen **Pengiriman gagal** di bagian bawah menampilkan rekaman `submission_failure` (misal pengiriman melewati batas +5 menit *grace period*) agar panitia segera menindaklanjuti.
-- **`/admin/results/essays` (Koreksi esai)**: Filter berdasarkan kelas, mapel, atau `no_id`; masukkan skor esai secara inline (kelipatan `0.5`) — total nilai peserta langsung dihitung ulang di server.
-- **`/admin/results/analysis` (Analisis butir soal)**: Evaluasi tingkat kesukaran dan daya serap per butir soal per paket soal.
+### Mengelola Hasil, Koreksi Esai, & Analisis (`/admin/results`)
+- **Hasil ujian (`/admin/results`)**:
+  - Saring data berdasarkan **Gelombang**, **Kelas**, **Ruang**, atau cari nama/nomor peserta.
+  - Unduh **Rekap nilai** atau **Lembar jawaban esai** dalam format **Excel (XLSX)**, **PDF**, atau **CSV** sesuai filter yang aktif.
+  - Periksa panel **Pengiriman gagal** di bagian bawah halaman bila ada pengiriman yang melewati batas waktu toleransi (+5 menit) atau gagal masuk.
+- **Koreksi esai (`/admin/results/essays`)**:
+  - Klik tautan esai dari baris peserta di **Hasil ujian** atau buka langsung menu **Koreksi esai**.
+  - Masukkan nilai setiap butir esai (kelipatan `0,5`) lalu simpan — skor total peserta langsung diperbarui otomatis.
+- **Analisis butir soal (`/admin/results/analysis`)**:
+  - Pilih paket soal untuk meninjau rata-rata ketepatan, soal kategori sukar, dan soal kategori mudah.
 
 ### Manajemen Tenant (`/admin/tenants`, Khusus Superadmin)
-Superadmin dapat melihat daftar sekolah/tenant, menambahkan tenant baru, dan membuat akun admin awal untuk tenant tersebut langsung dari UI tanpa perlu kueri SQL manual.
+Jika satu server melayani beberapa sekolah, akun **Superadmin** dapat menambahkan sekolah/tenant baru dan membuat akun admin sekolah untuk masing-masing tenant melalui menu **Manajemen tenant**.
 
 ---
 
-## 4. Alur Peran 3 — Pengawas Ruang (`/supervisor`)
+## 4. Panduan Pengawas Ruang (`/supervisor`)
 
-1. Buka `http://<IP-SERVER>:3000/supervisor/login` dan login dengan akun ruang dari Admin (misal `ruang_a`).
-2. Di kokpit `/supervisor`:
-   - **Panel kanan (`Token ujian`)**: Menampilkan nama gelombang aktif, rentang jadwal, **Token ujian**, QR login (`/?token=<TOKEN>`), tombol **Salin token ujian**, dan **Mode proyektor** untuk menampilkan token & QR berukuran besar ke proyektor kelas.
-   - **Pemantauan real-time (refresh otomatis tiap 4 detik)**: 4 ringkasan metrik (`Total peserta`, `Sedang mengerjakan`, `Terkunci`, `Selesai mengumpulkan`), filter status (`Semua`, `Mengerjakan`, `Terkunci`, `Selesai`, `Belum masuk`), progres jawaban, dan hitungan pindah tab.
-   - **Tindakan per peserta**:
-     - **Buka kunci**: Memulihkan peserta berstatus **Terkunci** (akibat pindah tab/aplikasi ≥ 3 kali) tanpa menghilangkan jawaban.
-     - **Kirim paksa (2 mode)**:
-       1. **Kirim dari perangkat peserta yang masih terbuka (`trigger`)**: Mengirim sinyal ke layar peserta (terbaca dalam ≤ 15 detik) agar iSpring otomatis memicu pengiriman jawaban ke server.
-       2. **Tutup sesi — perangkat mati atau hang (`close`)**: Menutup sesi aktif di server secara langsung saat perangkat peserta tidak dapat dihidupkan kembali (jawaban yang belum dikirim klien tidak dapat ditarik).
-     - **Reset**: Menghapus ikatan sesi perangkat agar peserta bisa login ulang di perangkat pengganti.
-   - **Ganti sandi**: Pengawas dapat mengganti sandi ruangnya sendiri dari bilah atas (minimal 8 karakter).
+1. Buka `http://<IP-SERVER>:3000/supervisor/login`, lalu masuk dengan akun ruang dari Admin (misalnya `ruang_a`).
+2. Di kokpit pengawas (`/supervisor`):
+   - **Bagikan token ujian**: Lihat panel kanan (**Token ujian**). Klik **Mode proyektor** untuk menampilkan token dan QR login berukuran besar di layar kelas, atau klik **Salin token ujian**.
+   - **Pantau ruang secara langsung**: Tabel peserta diperbarui otomatis setiap 4 detik. Gunakan filter status (`Semua`, `Mengerjakan`, `Terkunci`, `Selesai`, `Belum masuk`) dan kolom pencarian untuk menemukan peserta tertentu.
+   - **Buka kunci**: Jika peserta berpindah tab/aplikasi mencapai batas (default 3 kali), statusnya menjadi **Terkunci**. Klik **Buka kunci** pada baris peserta tersebut agar ia dapat melanjutkan tanpa kehilangan jawaban.
+   - **Kirim paksa**: Pilih salah satu dari dua mode sesuai kondisi di lapangan:
+     1. **Kirim dari perangkat peserta yang masih terbuka**: Meminta layar peserta yang masih aktif untuk langsung mengirimkan jawabannya (berjalan dalam ≤ 15 detik).
+     2. **Tutup sesi (perangkat mati atau hang)**: Menutup sesi peserta langsung di server bila perangkat tidak bisa dinyalakan kembali.
+   - **Reset**: Gunakan jika peserta harus pindah ke perangkat pengganti agar dapat masuk kembali.
+   - **Ganti sandi**: Klik **Ganti sandi** di bilah atas bila ingin mengganti kata sandi ruang Anda sendiri (minimal 8 karakter).
 
 ---
 
-## 5. Alur Peran 4 — Peserta (`/` atau `/student/login`)
+## 5. Panduan Peserta (`/` atau `/student/login`)
 
-1. Hubungkan HP/tablet/laptop ke Wi-Fi lokal ujian, lalu pindai QR di **Kartu Peserta** (otomatis mengisi nomor peserta) atau QR di papan proyektor Pengawas (otomatis mengisi **Token ujian**).
-2. Lengkapi **Nomor peserta**, **Kata sandi**, dan **Token ujian** dari pengawas, lalu klik **Masuk**.
-3. Pilih gelombang ujian yang tersedia di `/student/select-subject` dan klik **Mulai ujian**.
-4. Saat mengerjakan (`/student/exam`):
-   - Jangan berpindah tab atau membuka aplikasi lain (pelanggaran dihitung dan akan mengunci layar di ambang ke-3).
-   - Timer berjalan berdasarkan waktu server dan menyinkronkan status tiap 15 detik.
-   - Jika jaringan sempat terputus saat menekan tombol selesai/kirim, jawaban disimpan aman di `localStorage` dan otomatis dicoba kirim ulang saat koneksi kembali.
+1. Sambungkan HP, tablet, atau laptop ke Wi-Fi lokal ujian.
+2. Buka alamat server dari proktor (misal `http://192.168.1.10:3000`) atau pindai QR pada **Kartu Peserta** / layar **Pengawas Ruang**.
+3. Lengkapi **Nomor peserta**, **Kata sandi**, dan **Token ujian** dari pengawas, lalu klik **Masuk**.
+4. Pilih gelombang ujian yang muncul, lalu klik **Mulai ujian**.
+5. Selama mengerjakan:
+   - Tetap berada di tab ujian dan hindari membuka aplikasi lain agar akun tidak terkunci.
+   - Perhatikan sisa waktu di bilah atas dan klik tombol **Selesai / Submit** setelah menjawab seluruh soal.
+   - Jika Wi-Fi sempat terputus saat menekan kirim, tetap tunggu di halaman tersebut — aplikasi menyimpan jawaban sementara di browser dan mengirim ulang otomatis saat koneksi tersambung kembali.
 
 ---
 
 ## 6. Menyiapkan Paket Soal di iSpring QuizMaker
 
-1. **Identitas Peserta Otomatis (`sid`)**:
-   - Di iSpring QuizMaker, buka **Introduction** → **User Info**.
-   - Tambahkan field wajib dengan **Variable Name** = `sid` (dapat disembunyikan dari pop-up karena diisi otomatis oleh iframe Aether CBT).
-2. **Pengiriman Hasil ke Server**:
-   - Buka **Properties** → **Reporting**, centang **Send quiz result to server**.
-   - URL tujuan boleh diisi URL placeholder apa pun (misal `http://localhost/submit`): saat paket disajikan, shim Aether CBT secara otomatis mengalihkan pengiriman ke `/api/ispring/webhook` dan menyisipkan `attempt_token` serta identitas tenant/sesi secara aman.
-3. **Publikasi & Unggah**:
-   - Pilih **Publish** → **My Computer** → format **HTML5**, kompres folder hasil terbit menjadi `.zip` (pastikan `index.html` berada di akar atau satu tingkat di dalam ZIP), lalu unggah di menu **Paket soal** (`/admin/soal-packages`).
+Ikuti tiga langkah berikut sebelum mengunggah paket soal ke Aether CBT:
 
-Detail kontrak XML dan seluruh 13 tipe soal iSpring yang didukung tersedia di [docs/ISPRING_RESULT_INTEGRATION.md](docs/ISPRING_RESULT_INTEGRATION.md).
+1. **Tambahkan field Nomor Peserta (`sid`)**:
+   - Di iSpring QuizMaker, buka **Introduction** → **User Info**.
+   - Tambahkan satu kolom wajib dengan **Variable Name** = `sid` (Anda boleh menyembunyikan pop-up form karena Aether CBT mengisi nomor peserta otomatis).
+2. **Aktifkan pengiriman hasil ke server**:
+   - Buka **Properties** → **Reporting**, lalu centang **Send quiz result to server**.
+   - Isi kolom URL dengan alamat placeholder apa saja (misalnya `http://localhost/submit`). Saat soal dijalankan di Aether CBT, pengiriman otomatis diarahkan ke server ujian beserta identitas sesi peserta.
+3. **Publikasikan sebagai HTML5 & kompres ke ZIP**:
+   - Pilih **Publish** → **My Computer** → format **HTML5**.
+   - Kompres folder hasil publikasi menjadi berkas `.zip` (pastikan `index.html` berada di akar atau satu folder di dalam ZIP), lalu unggah melalui menu **Paket soal** di Portal Admin.
+
+Untuk rincian teknis format XML dan tipe soal yang didukung, lihat [docs/ISPRING_RESULT_INTEGRATION.md](docs/ISPRING_RESULT_INTEGRATION.md).

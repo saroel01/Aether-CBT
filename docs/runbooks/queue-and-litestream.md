@@ -201,7 +201,7 @@ Tabel `submission_queue` lama tetap ada di database untuk kompatibilitas upgrade
 4. Mengonversi baris `submission_queue` lama yang berstatus `pending` atau `processing` menjadi file JSON di `pending/`.
 5. Menghapus hanya baris legacy yang berhasil dimigrasi.
 
-Setelah upgrade, pemantauan operasional dilakukan lewat folder queue dan `/api/debug/queue`, bukan lagi lewat SQL `submission_queue`.
+Setelah migrasi selesai, pantau antrean operasional melalui folder `data/queue/` dan endpoint `/api/debug/queue`.
 
 ## Menjalankan Litestream
 

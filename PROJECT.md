@@ -1,6 +1,6 @@
-# Aether CBT — Gambaran Proyek & Sistem Desain (v2)
+# Aether CBT — Gambaran Proyek & Sistem Desain
 
-Dokumen ini merangkum arsitektur produk, prinsip desain antarmuka, dan struktur teknis **Aether CBT v2** yang sedang aktif di repositori. *(Catatan: laporan status historis dan kajian UX pra-perombakan diarsipkan di `docs/archive/`.)*
+Dokumen ini merangkum arsitektur produk, sistem desain antarmuka, dan struktur teknis **Aether CBT**.
 
 ---
 

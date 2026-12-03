@@ -215,6 +215,6 @@ Untuk pemulihan darurat, hentikan service terlebih dahulu lalu jalankan `aether-
     sudo -u www-data /var/www/aether-cbt/aether-cbt create-admin --username admin --password '<sandi-kuat>' --role superadmin --force
     ```
 *   **Resolusi tenant (wildcard subdomain)**: Setelah login, tenant diambil dari klaim JWT. Sebelum login, urutannya `X-Tenant-ID`, `X-Tenant-Slug`, subdomain pertama host (harus sama dengan `tenants.slug`), lalu `DEFAULT_TENANT_ID`; tanpa semua itu request ditolak 400 di produksi. Superadmin dapat membuat tenant baru dan akun admin tenant melalui UI **`/admin/tenants`** (atau API `POST /api/tenants`).
-*   **Token ujian**: Token ujian dikelola per gelombang pada **Jadwal dan gelombang** (`/admin/exam-sessions`, kolom `exam_session.token`), bukan di Pengaturan global.
+*   **Token ujian**: Dikelola per gelombang pada menu **Jadwal dan gelombang** (`/admin/exam-sessions`).
 *   **Rate limit login**: Dihitung per akun + IP (`AUTH_RATE_LIMIT_PER_MIN`, default 10) dan per IP (`AUTH_IP_RATE_LIMIT_PER_MIN`, default 100). Di balik Nginx, `TRUSTED_PROXIES` wajib diisi agar IP klien terbaca.
 *   **Reset data uji beban**: `scripts/reset_queue.go` wajib menyebut tenant: `go run scripts/reset_queue.go -tenant 1`. Hanya baris uji tenant itu yang dihapus.

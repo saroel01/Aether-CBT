@@ -75,7 +75,6 @@ Dokumen ini memaparkan arsitektur aktual backend Go, frontend web SvelteKit/Svel
 1. **Multi-Tenant Resolution (`middleware/tenant.go`)**:
    - Setelah login: klaim `tenant_id` di JWT selalu digunakan.
    - Sebelum login: `X-Tenant-ID` → `X-Tenant-Slug` → subdomain pertama host (kecuali `www`/`api`) → `DEFAULT_TENANT_ID`. Tanpa salah satunya di produksi, request ditolak HTTP `400`.
-   - Tidak ada path-based `/tenant/{slug}` routing.
 2. **JWT & Revokasi Instan**:
    - HS256 dengan validasi metode tanda tangan eksplisit dan `JWT_SECRET` wajib (≥ 32 karakter di produksi, menolak nilai lemah yang dikenal).
    - Klaim `tv` dicocokkan terhadap `token_version` di DB (`users`, `ruang`, `peserta`) pada setiap request terproteksi.
@@ -88,10 +87,10 @@ Dokumen ini memaparkan arsitektur aktual backend Go, frontend web SvelteKit/Svel
 5. **Penyajian Konten Soal & Anti-Cheat**:
    - `POST /api/student/start` memvalidasi `exam_session.token`, jendela jadwal, eligiabilitas kelas/ruang, dan kunci anti-cheat, lalu menerbitkan `attempt_token` + cookie `HttpOnly` `aether_exam` (`content_token`) untuk `GET /api/exam/content/*`.
    - Jika `SEB_REQUIRED_CONFIG_KEY_HASH` disetel, middleware SEB memverifikasi header `X-SafeExamBrowser-ConfigKeyHash` pada rute login & pelaksanaan ujian peserta.
-6. **Sinkronisasi Real-Time (HTTP Polling)**:
+6. **Sinkronisasi Real-Time & Ketahanan Klien**:
    - Kokpit Pengawas: polling `GET /api/supervisor/cockpit` tiap **4 detik** (berhenti sementara saat tab tersembunyi).
-   - Runner Peserta: polling `GET /api/student/remaining-time` tiap **15 detik** (membaca sisa waktu server, status `locked`, dan sinyal `force_submit` dari migrasi `037`).
-   - Tidak memakai SSE, WebSocket, atau Service Worker/IndexedDB (antrean offline klien memakai `localStorage`).
+   - Runner Peserta: polling `GET /api/student/remaining-time` tiap **15 detik** (membaca sisa waktu server, status `locked`, dan sinyal `force_submit`).
+   - Antrean retry offline di sisi klien disimpan pada `localStorage`.
 
 ---
 

@@ -1,78 +1,81 @@
-# Panduan Rotasi Kredensial Produksi Aether CBT
+# Panduan Pengelolaan & Rotasi Kredensial Aether CBT
 
-Dokumen ini adalah prosedur resmi untuk mengamankan dan merotasi seluruh kredensial (Admin Sekolah, Pengawas Ruang, Peserta, **Token ujian** gelombang, serta rahasia server `JWT_SECRET`) sebelum dan sesudah ujian.
-
----
-
-## 1. Prinsip Keamanan Akun di Aether CBT v2
-
-- **Tidak ada akun admin bawaan (`admin123`)**: Migrasi `033_remove_default_admin.sql` menghapus hash default lama. Akun admin pertama dibuat secara eksplisit lewat Panel Proktor Desktop (**Pemeliharaan**), CLI `aether-cbt create-admin`, atau env `SETUP_ADMIN_PASSWORD`.
-- **Revokasi sesi instan (`token_version`)**: Setiap perubahan kata sandi pada akun **Admin**, **Pengawas Ruang**, maupun **Peserta** langsung menaikkan `token_version` di database sehingga seluruh JWT lama otomatis tidak berlaku.
-- **Tidak ada token global di Pengaturan**: **Token ujian** dikelola langsung pada tiap **Jadwal dan gelombang** (`/admin/exam-sessions`, kolom `exam_session.token`), bukan di `/admin/settings`.
-- **Bcrypt ketat (tanpa plaintext)**: Semua kata sandi di-hash dengan bcrypt cost 10. Database lama yang masih berisi sandi plaintext wajib dimigrasi sekali dengan `aether-cbt migrate-passwords`.
+Panduan praktis untuk membuat, mengganti, dan merotasi seluruh kredensial keamanan Aether CBT sebelum dan sesudah periode ujian.
 
 ---
 
-## 2. Daftar Kredensial & Jadwal Rotasi
+## 1. Standar Kredensial
 
-| Kredensial | Panjang Minimum | Tempat Mengubah / Merotasi | Jadwal Rotasi |
+| Kredensial | Syarat Minimum | Tempat Mengatur / Mengganti | Waktu Rotasi Disarankan |
 | :--- | :--- | :--- | :--- |
-| **Akun Admin / Superadmin** | ≥ 8 karakter (tolak sandi lemah) | `/admin/settings` (*Keamanan akun administrator*), Panel Proktor Desktop (**Pemeliharaan**), atau `aether-cbt create-admin --force` | Saat instalasi awal, setiap awal semester, atau saat pergantian panitia |
-| **Akun Pengawas Ruang** | ≥ 8 karakter | Mandiri oleh pengawas di `/supervisor` (**Ganti sandi**) atau oleh Admin di `/admin/rooms` | Sebelum tiap periode ujian (UTS/UAS/Ujian Sekolah) |
-| **Kata Sandi Peserta** | ≥ 6 karakter (`siswa123` ditolak di impor baru) | `/admin/students` (edit satuan atau impor CSV berbasis nama) | Setiap periode ujian baru / cetak kartu baru |
-| **Token Ujian Gelombang** | 6–7 karakter (`mixed`/`letters`/`digits`, tanpa `O/0/I/1`) | `/admin/exam-sessions` (saat buat/edit gelombang atau tombol **Acak token ujian**) | Setiap gelombang / hari ujian, atau segera jika bocor |
-| **`JWT_SECRET`** | ≥ 32 karakter acak (`openssl rand -hex 32`) | File `.env` server (Panel Proktor Desktop membuatnya otomatis di `aether-desktop.json`) | Setiap pergantian tahun ajaran atau saat insiden kebocoran server |
+| **Akun Admin / Superadmin** | Minimal 8 karakter kuat | Portal Admin (`/admin/settings`), Panel Proktor Desktop (**Pemeliharaan**), atau CLI `aether-cbt create-admin` | Saat instalasi awal, awal semester, atau pergantian panitia |
+| **Akun Pengawas Ruang** | Minimal 8 karakter | Mandiri oleh pengawas di `/supervisor` (**Ganti sandi**) atau oleh Admin di `/admin/rooms` | Sebelum setiap periode ujian |
+| **Kata Sandi Peserta** | Minimal 6 karakter | Menu **Peserta ujian** (`/admin/students`) secara satuan atau impor CSV | Sebelum setiap periode ujian / cetak kartu baru |
+| **Token Ujian Gelombang** | 6–7 karakter (bebas `O`, `0`, `I`, `1`) | Menu **Jadwal dan gelombang** (`/admin/exam-sessions`) | Setiap gelombang atau segera bila token bocor |
+| **`JWT_SECRET` Server** | Minimal 32 karakter acak (`openssl rand -hex 32`) | File `.env` server (otomatis dibuat pada Panel Proktor Desktop) | Setiap tahun ajaran atau bila server berpindah tangan |
+
+> Setiap kali kata sandi Admin, Pengawas Ruang, atau Peserta diubah, seluruh sesi login lama milik akun tersebut otomatis keluar demi keamanan.
 
 ---
 
-## 3. Prosedur Rotasi Langkah demi Langkah
+## 2. Langkah Pengelolaan per Peran
 
-### A. Membuat / Mereset Akun Admin Sekolah
-1. **Via Portal Web (`/admin/settings`)**:
-   - Login sebagai Admin → buka **Pengaturan dan akun**.
-   - Pada kartu **Keamanan akun administrator**, isi kata sandi saat ini dan kata sandi baru (minimal 8 karakter), lalu simpan. Sesi lama otomatis keluar.
-2. **Via Panel Proktor Desktop (Windows 10/11 & Linux)**:
-   - Buka tab **Pemeliharaan** → panel **Akun admin dan reset kata sandi**.
-   - Masukkan username, nama lengkap, peran (`admin`/`superadmin`), dan kata sandi baru (minimal 8 karakter), lalu simpan.
-3. **Via CLI `aether-cbt` (Darurat / Server Headless)**:
+### A. Mengganti atau Mereset Sandi Admin Sekolah
+
+1. **Lewat Portal Admin (`/admin/settings`)**:
+   - Masuk ke `/admin` → buka menu **Pengaturan dan akun**.
+   - Pada panel **Keamanan akun administrator**, isi kata sandi saat ini dan kata sandi baru (minimal 8 karakter), lalu simpan.
+2. **Lewat Panel Proktor Desktop**:
+   - Buka tab **Pemeliharaan** → bagian **Akun admin dan reset kata sandi**.
+   - Isi username, nama lengkap, peran (`Admin Sekolah` / `Superadmin`), serta kata sandi baru (minimal 8 karakter).
+   - Aktifkan opsi **Reset kata sandi jika username sudah ada** bila ingin mengganti sandi akun yang sudah terdaftar, lalu klik **Simpan / Reset admin**.
+3. **Lewat CLI (untuk server tanpa GUI / lupa sandi)**:
    ```bash
    ./aether-cbt create-admin --username admin --password '<sandi-kuat-min-8>' --role admin --force
    ```
-   *(Hapus variabel `SETUP_ADMIN_PASSWORD` dari `.env` setelah akun admin pertama berhasil dibuat.)*
+   *(Jika Anda menggunakan variabel `SETUP_ADMIN_PASSWORD` di `.env` saat pertama kali menyalakan server, hapus baris tersebut setelah akun admin selesai dibuat.)*
 
-### B. Rotasi Akun Pengawas Ruang
-- **Oleh Admin**: Buka **Ruang dan pengawas** (`/admin/rooms`) → klik ubah pada ruang terkait → gunakan kolom kata sandi (tersedia tombol generator sandi acak bawaan pada `PasswordField`) → simpan.
-- **Mandiri oleh Pengawas**: Login ke `/supervisor` → klik **Ganti sandi** di bilah atas → masukkan sandi lama & sandi baru (minimal 8 karakter). Pengawas akan otomatis logout untuk login ulang dengan sandi baru.
+### B. Mengganti Sandi Pengawas Ruang
 
-### C. Rotasi Kata Sandi Peserta (Massal via CSV)
-1. Unduh template dari `/admin/students` (**Unduh template CSV**).
-2. Isi kolom `no_id,nama_peserta,kelas,ruang,jenis_kelamin,password` dengan sandi baru minimal 6 karakter per peserta.
-3. Unggah di `/admin/students` (**Impor CSV**). Peserta yang sudah ada akan diperbarui sandinya dan sesi lamanya otomatis dicabut. *(Jika ingin mempertahankan sandi lama peserta tertentu, kosongkan kolom `password` untuk baris tersebut.)*
+- **Oleh Admin**: Buka **Ruang dan pengawas** (`/admin/rooms`) → ubah ruang yang dituju → ketik sandi baru (atau klik ikon generator sandi di kolom input) → simpan.
+- **Mandiri oleh Pengawas**: Masuk ke `/supervisor` → klik **Ganti sandi** di bilah atas → masukkan sandi lama dan sandi baru (minimal 8 karakter) → simpan, lalu masuk kembali.
 
-### D. Rotasi Token Ujian Gelombang
+### C. Mengganti Kata Sandi Peserta Secara Massal (CSV)
+
+1. Buka **Peserta ujian** (`/admin/students`) → klik **Unduh template CSV**.
+2. Isi kolom `no_id,nama_peserta,kelas,ruang,jenis_kelamin,password` dengan sandi baru minimal 6 karakter per peserta. *(Kosongkan kolom `password` pada baris peserta yang sandinya tidak ingin diubah.)*
+3. Unggah berkas di **Peserta ujian** → **Impor CSV**.
+
+### D. Mengacak Token Ujian Gelombang
+
 1. Buka **Jadwal dan gelombang** (`/admin/exam-sessions`).
-2. Pada gelombang aktif/terjadwal, klik **Acak token ujian** (`POST /api/admin/exam-sessions/:id/rotate-token`).
-3. Pilih mode (**Campuran**, **Huruf saja**, atau **Angka saja**) dan panjang (**6** atau **7 karakter**; karakter `O`, `0`, `I`, `1` selalu dikecualikan), lalu konfirmasi.
-4. Token baru langsung tampil di Dasbor Admin (Kartu Serah Terima), Kokpit Pengawas (`/supervisor`), dan tab **Ringkasan** Panel Proktor Desktop.
+2. Klik **Acak token ujian** pada gelombang yang ingin diganti tokennya.
+3. Pilih mode karakter (**Campuran**, **Huruf saja**, atau **Angka saja**) dan panjang (**6** atau **7 karakter**), lalu simpan.
+4. Token baru langsung muncul di Dasbor Admin, Kokpit Pengawas (`/supervisor`), dan tab **Ringkasan** Panel Proktor Desktop.
 
-### E. Membuat Kata Sandi Kuat
-- Di antarmuka web Admin, gunakan tombol generator bawaan langsung di kolom kata sandi (`PasswordField`).
-- Untuk kebutuhan offline di terminal developer/operator:
-  ```bash
-  go run ./cmd/password-generator -count 5 -length 14
-  ```
-- Untuk `JWT_SECRET` server:
-  ```bash
-  openssl rand -hex 32
-  ```
+### E. Membuat Kata Sandi Kuat Secara Offline
+
+Selain tombol generator bawaan di kolom sandi Portal Admin, operator juga dapat menghasilkan daftar sandi acak dari terminal:
+
+```bash
+go run ./cmd/password-generator -count 5 -length 14
+```
+
+Untuk kunci `JWT_SECRET` di file `.env`:
+
+```bash
+openssl rand -hex 32
+```
 
 ---
 
-## 4. Checklist Sebelum Hari-H
+## 3. Daftar Periksa Sebelum Ujian Dimulai
 
-- [ ] Backup database dibuat terlebih dahulu via Panel Desktop atau `./aether-cbt backup`.
-- [ ] Variabel `SETUP_ADMIN_PASSWORD` sudah dihapus dari `.env` setelah admin awal dibuat.
-- [ ] Seluruh akun `ruang_a`/`ruang123` dan `siswa123` (bila pernah menjalankan seed dev) tidak digunakan di produksi.
-- [ ] Setiap gelombang aktif memiliki **Token ujian** unik yang hanya dibagikan di ruang ujian saat hari-H (tidak dicetak di QR kartu peserta).
-- [ ] `aether-cbt doctor` seluruh pemeriksaan berstatus `OK`.
-- [ ] Untuk versi cetak teks polos, lihat [PANDUAN_ROTASI_KREDENSIAL_PRODUKSI.txt](./PANDUAN_ROTASI_KREDENSIAL_PRODUKSI.txt).
+- [ ] Backup database terbaru sudah disimpan lewat Panel Desktop (**Buat backup lengkap (.tar.gz)**) atau `./aether-cbt backup`.
+- [ ] `SETUP_ADMIN_PASSWORD` sudah dihapus dari `.env` setelah admin awal dibuat.
+- [ ] Seluruh akun admin dan pengawas menggunakan kata sandi unik minimal 8 karakter.
+- [ ] Seluruh peserta menggunakan kata sandi minimal 6 karakter (bukan sandi contoh).
+- [ ] Setiap gelombang aktif memiliki **Token ujian** baru yang hanya dibagikan pengawas saat hari-H.
+- [ ] Seluruh pemeriksaan di `./aether-cbt doctor` (atau tab **Pemeliharaan** Panel Desktop) berstatus **Baik** / `OK`.
+
+Versi ringkas siap cetak tersedia di [PANDUAN_ROTASI_KREDENSIAL_PRODUKSI.txt](./PANDUAN_ROTASI_KREDENSIAL_PRODUKSI.txt).

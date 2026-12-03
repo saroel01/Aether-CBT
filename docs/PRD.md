@@ -35,7 +35,7 @@ Aether CBT adalah platform Computer-Based Testing (CBT) mandiri, ringan, dan mul
 ### B. Administrasi & Persiapan Ujian Terpandu
 - Dasbor Admin menampilkan **7 langkah persiapan berurutan** hingga otomatis berganti ke **tahap ke-8 (Kartu Serah Terima / Siap Ujian)** begitu minimal satu gelombang aktif/terjadwal memiliki paket soal dan ≥ 1 kelas tertaut.
 - **Impor CSV Peserta berbasis nama**: Template unduhan UTF-8 BOM (`no_id,nama_peserta,kelas,ruang,jenis_kelamin,password`), resolusi nama kelas/ruang case-insensitive, deteksi `,`/`;`, validasi atomik dengan laporan error per baris.
-- **Token Ujian Tunggal (`exam_session.token`)**: 6–7 karakter, pilihan mode `mixed`/`letters`/`digits`, tanpa karakter ambigu (`O`, `0`, `I`, `1`), dengan rotasi token per gelombang. Tidak ada token global di Pengaturan; Pengaturan hanya memuat saklar portal `is_exam_active` (*Izinkan login peserta baru*).
+- **Token Ujian Per Gelombang (`exam_session.token`)**: 6–7 karakter, pilihan mode `mixed`/`letters`/`digits`, tanpa karakter ambigu (`O`, `0`, `I`, `1`), dengan fitur rotasi token per gelombang. Pengaturan umum memuat judul ujian, nama proktor utama, teks catatan kaki dokumen, dan saklar portal `is_exam_active` (*Izinkan login peserta baru*).
 - **Cetak Dokumen Siap Print (Forced Light Mode)**:
   - Kartu Peserta memuat QR `no_id` **tanpa token ujian** dan kolom tulis tangan sandi.
   - Daftar Hadir dan Berita Acara per ruang (Berita Acara mengisi gelombang & jadwal otomatis jika tepat 1 gelombang aktif/terjadwal cocok dengan ruang).
