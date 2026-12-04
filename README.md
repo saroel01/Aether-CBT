@@ -144,3 +144,14 @@ npm run dev                    # Backend :3000 + Frontend :5173
 - **[docs/UI_Component_Library.md](docs/UI_Component_Library.md)** — Inventaris token desain dan komponen Svelte 5 (Web & Desktop).
 - **[docs/ISPRING_RESULT_INTEGRATION.md](docs/ISPRING_RESULT_INTEGRATION.md)** & **[docs/how-to-get-real-ispring-xml.md](docs/how-to-get-real-ispring-xml.md)** — Kontrak webhook XML iSpring dan pengambilan fixture asli.
 - **[docs/PRD.md](docs/PRD.md)** — Product Requirements Document.
+
+## Lisensi
+
+Kode sumber dan dokumentasi asli Aether CBT yang haknya dimiliki atau telah
+diberikan untuk dilisensikan oleh pengelola proyek tersedia dengan [Lisensi MIT](LICENSE),
+kecuali dinyatakan lain.
+
+Lisensi MIT proyek ini tidak melisensikan ulang dependensi, kode dan aset pihak
+ketiga, paket ekspor iSpring di `contoh_soal/`, atau materi pihak ketiga dalam
+fixture pengujian. Materi tersebut tetap tunduk pada ketentuan pemegang haknya
+masing-masing. Lisensi ini tidak memberikan hak atas merek pihak ketiga.
