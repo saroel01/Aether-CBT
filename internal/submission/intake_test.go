@@ -328,3 +328,96 @@ func TestIntake_WorkerFailurePreservesPayloadAndQuarantineApprovalAudit(t *testi
 		t.Fatalf("expected 1 audit row for quarantine_approve, got %d", auditCount)
 	}
 }
+
+func TestIntake_RecordWebhookSubmission_AttemptStatesAndFailClosed(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "intake_webhook_states.db")
+	database := openMigratedIntakeDB(t, dbPath)
+	defer database.Close()
+	seedBasicIntakeFixture(t, database)
+
+	svc := NewIntakeService(database)
+	now := time.Now().UTC()
+
+	// 1. Locked active attempt -> ErrAttemptLocked.
+	if _, err := database.Exec(`UPDATE cek_login SET locked = 1 WHERE attempt_token = 'tok-intake-1'`); err != nil {
+		t.Fatalf("lock attempt: %v", err)
+	}
+	if _, err := svc.RecordWebhookSubmission(context.Background(), WebhookIntakeRequest{
+		AttemptToken:  "tok-intake-1",
+		NoID:          "2026010",
+		SanitizedNoID: "2026010",
+		ScoreRaw:      "10",
+		MaxScoreRaw:   "30",
+		DetailXML:     testQuizXMLValidA,
+		SubmittedAt:   now,
+	}); !errors.Is(err, ErrAttemptLocked) {
+		t.Fatalf("locked attempt err=%v, want ErrAttemptLocked", err)
+	}
+
+	// 2. Transferred attempt in history -> ErrAttemptSuperseded.
+	if _, err := database.Exec(`DELETE FROM cek_login WHERE attempt_token = 'tok-intake-1'`); err != nil {
+		t.Fatalf("delete cek_login: %v", err)
+	}
+	if _, err := database.Exec(`
+		INSERT INTO cek_login_history (
+			attempt_id, tenant_id, peserta_id, mapel_id, session_id,
+			attempt_token, device_id, lease_epoch, attempt_status, login_time
+		) VALUES ('att-1', 1, 10, 1, 7, 'tok-transferred', 'dev-1', 1, 'transferred', CURRENT_TIMESTAMP)
+	`); err != nil {
+		t.Fatalf("seed transferred history: %v", err)
+	}
+	if _, err := svc.RecordWebhookSubmission(context.Background(), WebhookIntakeRequest{
+		AttemptToken:  "tok-transferred",
+		NoID:          "2026010",
+		SanitizedNoID: "2026010",
+		ScoreRaw:      "10",
+		MaxScoreRaw:   "30",
+		DetailXML:     testQuizXMLValidA,
+		SubmittedAt:   now,
+	}); !errors.Is(err, ErrAttemptSuperseded) {
+		t.Fatalf("transferred attempt err=%v, want ErrAttemptSuperseded", err)
+	}
+
+	// 3. History marked 'submitted' WITHOUT any canonical submission_intake/hasil_tes -> fail-closed ErrAttemptNotFound.
+	if _, err := database.Exec(`
+		INSERT INTO cek_login_history (
+			attempt_id, tenant_id, peserta_id, mapel_id, session_id,
+			attempt_token, device_id, lease_epoch, attempt_status, login_time
+		) VALUES ('att-2', 1, 10, 1, 7, 'tok-orphan-submitted', 'dev-1', 1, 'submitted', CURRENT_TIMESTAMP)
+	`); err != nil {
+		t.Fatalf("seed orphan submitted history: %v", err)
+	}
+	if _, err := svc.RecordWebhookSubmission(context.Background(), WebhookIntakeRequest{
+		AttemptToken:  "tok-orphan-submitted",
+		NoID:          "2026010",
+		SanitizedNoID: "2026010",
+		ScoreRaw:      "10",
+		MaxScoreRaw:   "30",
+		DetailXML:     testQuizXMLValidA,
+		SubmittedAt:   now,
+	}); !errors.Is(err, ErrAttemptNotFound) {
+		t.Fatalf("orphan submitted history err=%v, want ErrAttemptNotFound", err)
+	}
+
+	// 4. Closed without submission -> routes to quarantine (pending_review) without creating accepted row.
+	if _, err := database.Exec(`
+		INSERT INTO cek_login_history (
+			attempt_id, tenant_id, peserta_id, mapel_id, session_id,
+			attempt_token, device_id, lease_epoch, attempt_status, login_time
+		) VALUES ('att-3', 1, 10, 1, 7, 'tok-closed', 'dev-1', 1, 'closed_no_submission', CURRENT_TIMESTAMP)
+	`); err != nil {
+		t.Fatalf("seed closed history: %v", err)
+	}
+	res, err := svc.RecordWebhookSubmission(context.Background(), WebhookIntakeRequest{
+		AttemptToken:  "tok-closed",
+		NoID:          "2026010",
+		SanitizedNoID: "2026010",
+		ScoreRaw:      "10",
+		MaxScoreRaw:   "30",
+		DetailXML:     testQuizXMLValidA,
+		SubmittedAt:   now,
+	})
+	if err != nil || !res.Quarantined || res.Status != IntakeStatusPendingReview {
+		t.Fatalf("closed_no_submission webhook got res=%+v err=%v, want quarantined pending_review", res, err)
+	}
+}

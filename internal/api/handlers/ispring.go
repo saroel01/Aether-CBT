@@ -81,157 +81,42 @@ func ISpringWebhook(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).SendString("Invalid iSpring detailed results XML")
 	}
 
-	// Resolve tenant + peserta + session from the attempt_token alone. The webhook is public and
-	// the client-controlled X-Tenant-ID (held in c.Locals("tenant_id")) is NOT trusted
-	// (review finding H6 / iSpring F3): the attempt_token is crypto-random and globally
-	// unique, so it is the authoritative key for both tenant and session.
-	var resolvedTenantID int
-	var pesertaID int
-	var mapelID sql.NullInt64
-	var sessionID sql.NullInt64
-	var locked bool
-	var attemptID string
-	var closedForReview bool
-	var closedReviewReason string
 	sanitizedNoID := SanitizeFormulaField(noID)
-	err = db.DB.QueryRowContext(c.Context(), `
-		SELECT cl.tenant_id, cl.peserta_id, cl.mapel_id, cl.session_id, COALESCE(cl.locked, 0)
-		  FROM cek_login cl
-		  JOIN peserta p ON cl.peserta_id = p.id AND cl.tenant_id = p.tenant_id
-		 WHERE cl.attempt_token = ? AND (p.no_id = ? OR p.no_id = ?)
-		 LIMIT 1
-	`, attemptToken, noID, sanitizedNoID).Scan(&resolvedTenantID, &pesertaID, &mapelID, &sessionID, &locked)
-	if errors.Is(err, sql.ErrNoRows) {
-		// Check if this attempt_token belongs to an already-archived/submitted/closed attempt.
-		if SubmissionIntake != nil {
-			var histStatus string
-			histErr := db.DB.QueryRowContext(c.Context(), `
-				SELECT h.tenant_id, h.peserta_id, h.mapel_id, h.session_id,
-				       COALESCE(h.attempt_id, ''), COALESCE(h.attempt_status, '')
-				FROM cek_login_history h
-				JOIN peserta p ON h.peserta_id = p.id AND h.tenant_id = p.tenant_id
-				WHERE h.attempt_token = ? AND (p.no_id = ? OR p.no_id = ?)
-				ORDER BY h.id DESC
-				LIMIT 1
-			`, attemptToken, noID, sanitizedNoID).Scan(
-				&resolvedTenantID, &pesertaID, &mapelID, &sessionID, &attemptID, &histStatus,
-			)
-			if histErr == nil {
-				if histStatus == "transferred" || histStatus == "archived_reset" {
-					return c.Status(fiber.StatusForbidden).SendString("attempt token superseded or reset")
-				}
-				closedForReview = histStatus == "closed_no_submission"
-				if closedForReview {
-					closedReviewReason = "submitted after force-close"
-				}
-				// If histStatus == "submitted", fall through to IntakeService idempotency check
-				// so lost-response retries return the original receipt and conflicting payloads 409.
-				err = nil
-			} else if isTableMissingErr(histErr) || errors.Is(histErr, sql.ErrNoRows) {
-				// Also check submission_intake directly for idempotent retries after cek_login cleanup.
-				var intakeTenant, intakePeserta int
-				var intakeMapel, intakeSession sql.NullInt64
-				var intakeAttemptID string
-				inErr := db.DB.QueryRowContext(c.Context(), `
-					SELECT si.tenant_id, si.peserta_id, si.mapel_id, si.session_id, COALESCE(si.attempt_id, '')
-					FROM submission_intake si
-					JOIN peserta p ON si.peserta_id = p.id AND si.tenant_id = p.tenant_id
-					WHERE si.attempt_token = ? AND (p.no_id = ? OR p.no_id = ?)
-					ORDER BY si.id DESC
-					LIMIT 1
-				`, attemptToken, noID, sanitizedNoID).Scan(&intakeTenant, &intakePeserta, &intakeMapel, &intakeSession, &intakeAttemptID)
-				if inErr == nil {
-					resolvedTenantID, pesertaID, mapelID, sessionID, attemptID = intakeTenant, intakePeserta, intakeMapel, intakeSession, intakeAttemptID
-					err = nil
-				} else {
-					return c.Status(fiber.StatusForbidden).SendString("active session not found")
-				}
-			} else {
-				return c.Status(fiber.StatusInternalServerError).SendString("session lookup failed")
-			}
-		} else {
-			return c.Status(fiber.StatusForbidden).SendString("active session not found")
-		}
-	} else if err != nil {
-		return c.Status(fiber.StatusInternalServerError).SendString("session lookup failed")
-	} else {
-		// Best-effort read attempt_id if migration 039 is applied.
-		_ = db.DB.QueryRowContext(c.Context(), `
-			SELECT COALESCE(attempt_id, '') FROM cek_login
-			WHERE tenant_id = ? AND peserta_id = ? AND attempt_token = ?
-			LIMIT 1
-		`, resolvedTenantID, pesertaID, attemptToken).Scan(&attemptID)
-	}
-	if locked {
-		return c.Status(fiber.StatusForbidden).SendString("session is locked")
-	}
-	tenantID = resolvedTenantID // override the header-derived tenant with the authoritative value
-	c.Locals("tenant_id", resolvedTenantID)
-
-	if !mapelID.Valid && sessionID.Valid {
-		_ = db.DB.QueryRowContext(c.Context(), `
-			SELECT e.mapel_id
-			FROM exam_session es
-			JOIN exam e ON es.exam_id = e.id
-			WHERE es.id = ? AND es.tenant_id = ?
-		`, sessionID.Int64, tenantID).Scan(&mapelID)
-	}
-
-	// validasi: session-based key (tenant_noID_sessionID) for new sessions; the legacy
-	// mapel-based key for sessions without a session_id so old results stay reachable
-	// (Requirement 14.2, AD-1). The unique index hasil_tes(tenant_id, validasi) is unchanged.
-	validasi := fmt.Sprintf("%d_%s_%d", tenantID, noID, mapelID.Int64)
-	if sessionID.Valid {
-		validasi = fmt.Sprintf("%d_%s_%d", tenantID, noID, int(sessionID.Int64))
-	}
-
 	submittedAt := time.Now().UTC()
 
-	// P0-B Single-Source-of-Truth durable SQLite intake path.
+	// P0-B / R0-01 Single-Source-of-Truth durable SQLite intake path: attempt state resolution,
+	// grace check, quarantine/accept decision, and canonical receipt persistence execute inside
+	// ONE SQLite BEGIN IMMEDIATE transaction so concurrent ForceClose and webhook submissions
+	// strictly serialize without TOCTOU drift.
 	if SubmissionIntake != nil {
-		quarantine := closedForReview
-		quarantineReason := closedReviewReason
-		if !quarantine {
-			if graceErr := submission.CheckGrace(c.Context(), db.DB, tenantID, attemptToken, submittedAt); graceErr != nil {
-				if errors.Is(graceErr, submission.ErrGraceExceeded) {
-					quarantine = true
-					quarantineReason = graceRejectedMessage
-				} else if !errors.Is(graceErr, sql.ErrNoRows) {
-					// sql.ErrNoRows happens only on idempotent replay after cek_login was cleared;
-					// RecordFinalSubmission will match the existing canonical intake/hasil_tes row.
-					return c.Status(fiber.StatusInternalServerError).SendString("session lookup failed")
-				}
-			}
-		}
-
-		res, intakeErr := SubmissionIntake.RecordFinalSubmission(c.Context(), submission.IntakeRequest{
-			TenantID:         tenantID,
-			PesertaID:        pesertaID,
-			NoID:             noID,
-			SessionID:        sessionID,
-			MapelID:          mapelID,
-			AttemptID:        attemptID,
-			AttemptToken:     attemptToken,
-			Validasi:         validasi,
-			ScoreRaw:         score,
-			MaxScoreRaw:      maxScore,
-			DetailXML:        detailXML,
-			Quarantine:       quarantine,
-			QuarantineReason: quarantineReason,
-			SubmittedAt:      submittedAt,
+		res, intakeErr := SubmissionIntake.RecordWebhookSubmission(c.Context(), submission.WebhookIntakeRequest{
+			AttemptToken:  attemptToken,
+			NoID:          noID,
+			SanitizedNoID: sanitizedNoID,
+			ScoreRaw:      score,
+			MaxScoreRaw:   maxScore,
+			DetailXML:     detailXML,
+			SubmittedAt:   submittedAt,
 		})
 		if intakeErr != nil {
 			switch {
+			case errors.Is(intakeErr, submission.ErrAttemptNotFound):
+				return c.Status(fiber.StatusForbidden).SendString("active session not found")
+			case errors.Is(intakeErr, submission.ErrAttemptLocked):
+				return c.Status(fiber.StatusForbidden).SendString("session is locked")
+			case errors.Is(intakeErr, submission.ErrAttemptSuperseded):
+				return c.Status(fiber.StatusForbidden).SendString("attempt token superseded or reset")
 			case errors.Is(intakeErr, submission.ErrOverwriteRejected):
 				return c.Status(fiber.StatusConflict).SendString("final submission already recorded; overwrite rejected")
 			case errors.Is(intakeErr, submission.ErrQuarantineCapReached):
 				return c.Status(fiber.StatusTooManyRequests).SendString("quarantine submission limit reached for this attempt")
 			default:
-				log.Printf("[WEBHOOK] durable intake error (tenant=%d no_id=%s): %v", tenantID, noID, intakeErr)
+				log.Printf("[WEBHOOK] durable intake error (no_id=%s): %v", noID, intakeErr)
 				return c.Status(fiber.StatusInternalServerError).SendString("Failed to store submission")
 			}
 		}
 
+		c.Locals("tenant_id", res.TenantID)
 		c.Set("X-Aether-Receipt-Id", res.ReceiptID)
 		c.Set("X-Aether-Submission-Status", res.Status)
 		c.Set("X-Aether-Payload-Hash", res.PayloadSHA256)
@@ -283,6 +168,44 @@ func ISpringWebhook(c *fiber.Ctx) error {
 	}
 
 	// Legacy filesystem queue fallback path (preserved for unit tests injecting bare SubmissionQueue).
+	var resolvedTenantID int
+	var pesertaID int
+	var mapelID sql.NullInt64
+	var sessionID sql.NullInt64
+	var locked bool
+	err = db.DB.QueryRowContext(c.Context(), `
+		SELECT cl.tenant_id, cl.peserta_id, cl.mapel_id, cl.session_id, COALESCE(cl.locked, 0)
+		  FROM cek_login cl
+		  JOIN peserta p ON cl.peserta_id = p.id AND cl.tenant_id = p.tenant_id
+		 WHERE cl.attempt_token = ? AND (p.no_id = ? OR p.no_id = ?)
+		 LIMIT 1
+	`, attemptToken, noID, sanitizedNoID).Scan(&resolvedTenantID, &pesertaID, &mapelID, &sessionID, &locked)
+	if errors.Is(err, sql.ErrNoRows) {
+		return c.Status(fiber.StatusForbidden).SendString("active session not found")
+	}
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).SendString("session lookup failed")
+	}
+	if locked {
+		return c.Status(fiber.StatusForbidden).SendString("session is locked")
+	}
+	tenantID = resolvedTenantID // override the header-derived tenant with the authoritative value
+	c.Locals("tenant_id", resolvedTenantID)
+
+	if !mapelID.Valid && sessionID.Valid {
+		_ = db.DB.QueryRowContext(c.Context(), `
+			SELECT e.mapel_id
+			FROM exam_session es
+			JOIN exam e ON es.exam_id = e.id
+			WHERE es.id = ? AND es.tenant_id = ?
+		`, sessionID.Int64, tenantID).Scan(&mapelID)
+	}
+
+	validasi := fmt.Sprintf("%d_%s_%d", tenantID, noID, mapelID.Int64)
+	if sessionID.Valid {
+		validasi = fmt.Sprintf("%d_%s_%d", tenantID, noID, int(sessionID.Int64))
+	}
+
 	if err := submission.CheckGrace(c.Context(), db.DB, tenantID, attemptToken, submittedAt); err != nil {
 		if errors.Is(err, submission.ErrGraceExceeded) {
 			recordGraceRejection(tenantID, noID, validasi, attemptToken, submittedAt)
@@ -314,13 +237,6 @@ func ISpringWebhook(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusInternalServerError).SendString("Failed to queue result")
 	}
 	return c.SendString("Result received successfully")
-}
-
-func isTableMissingErr(err error) bool {
-	if err == nil {
-		return false
-	}
-	return strings.Contains(strings.ToLower(err.Error()), "no such table")
 }
 
 // graceRejectedMessage is the submission_failure.error_message for a webhook refused by

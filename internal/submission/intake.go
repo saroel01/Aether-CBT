@@ -37,7 +37,23 @@ var (
 	ErrIntakeNotFound       = errors.New("submission: intake record not found")
 	ErrIntakeNotReviewable  = errors.New("submission: intake record is not awaiting review")
 	ErrReviewReasonRequired = errors.New("submission: review reason is required")
+	ErrAttemptNotFound      = errors.New("submission: active session not found")
+	ErrAttemptLocked        = errors.New("submission: session is locked")
+	ErrAttemptSuperseded    = errors.New("submission: attempt token superseded or reset")
 )
+
+// WebhookIntakeRequest carries raw webhook identity + validated payload so attempt state
+// resolution, grace check, quarantine/accept decision, and intake persistence execute inside
+// one atomic SQLite transaction (R0-01).
+type WebhookIntakeRequest struct {
+	AttemptToken  string
+	NoID          string
+	SanitizedNoID string
+	ScoreRaw      string
+	MaxScoreRaw   string
+	DetailXML     string
+	SubmittedAt   time.Time
+}
 
 // IntakeRequest carries a validated final submission entering the SQLite durable intake.
 type IntakeRequest struct {
@@ -59,6 +75,7 @@ type IntakeRequest struct {
 
 // IntakeResult is returned synchronously after durable SQLite commit.
 type IntakeResult struct {
+	TenantID         int
 	ReceiptID        string
 	PayloadSHA256    string
 	Status           string
@@ -169,6 +186,172 @@ func generateReceiptID() (string, error) {
 	return "rcpt_" + hex.EncodeToString(b), nil
 }
 
+// RecordWebhookSubmission resolves attempt state (active cek_login, archived cek_login_history,
+// or existing submission_intake), evaluates grace period, decides accept vs quarantine, and
+// commits the canonical submission_intake row inside ONE SQLite transaction. Because SQLite
+// serializes BEGIN IMMEDIATE write transactions, concurrent ForceClose and webhook submissions
+// observe a single total order with zero TOCTOU mismatch (R0-01).
+func (s *IntakeService) RecordWebhookSubmission(ctx context.Context, req WebhookIntakeRequest) (*IntakeResult, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+
+	now := req.SubmittedAt.UTC()
+	if now.IsZero() {
+		now = s.now()
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("webhook intake begin tx: %w", err)
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_ = tx.Rollback()
+		}
+	}()
+
+	var resolvedTenantID, pesertaID int
+	var mapelID, sessionID sql.NullInt64
+	var locked bool
+	var attemptID, attemptStatus string
+	var quarantine bool
+	var quarantineReason string
+	var replayOnly bool
+
+	err = tx.QueryRowContext(ctx, `
+		SELECT cl.tenant_id, cl.peserta_id, cl.mapel_id, cl.session_id,
+		       COALESCE(cl.locked, 0), COALESCE(cl.attempt_id, ''), COALESCE(cl.attempt_status, 'active')
+		FROM cek_login cl
+		JOIN peserta p ON cl.peserta_id = p.id AND cl.tenant_id = p.tenant_id
+		WHERE cl.attempt_token = ? AND (p.no_id = ? OR p.no_id = ?)
+		LIMIT 1
+	`, req.AttemptToken, req.NoID, req.SanitizedNoID).Scan(
+		&resolvedTenantID, &pesertaID, &mapelID, &sessionID, &locked, &attemptID, &attemptStatus,
+	)
+	if err == nil {
+		if locked {
+			return nil, ErrAttemptLocked
+		}
+		switch attemptStatus {
+		case "transferred", "archived_reset":
+			return nil, ErrAttemptSuperseded
+		case "closed_no_submission":
+			quarantine = true
+			quarantineReason = "submitted after force-close"
+		case "submitted":
+			replayOnly = true
+		case "", "active":
+			if graceErr := CheckGrace(ctx, tx, resolvedTenantID, req.AttemptToken, now); graceErr != nil {
+				if errors.Is(graceErr, ErrGraceExceeded) {
+					quarantine = true
+					quarantineReason = "grace period exceeded"
+				} else {
+					return nil, fmt.Errorf("webhook intake grace check: %w", graceErr)
+				}
+			}
+		default:
+			quarantine = true
+			quarantineReason = "submitted after session closed"
+		}
+	} else if errors.Is(err, sql.ErrNoRows) {
+		var histStatus string
+		histErr := tx.QueryRowContext(ctx, `
+			SELECT h.tenant_id, h.peserta_id, h.mapel_id, h.session_id,
+			       COALESCE(h.attempt_id, ''), COALESCE(h.attempt_status, '')
+			FROM cek_login_history h
+			JOIN peserta p ON h.peserta_id = p.id AND h.tenant_id = p.tenant_id
+			WHERE h.attempt_token = ? AND (p.no_id = ? OR p.no_id = ?)
+			ORDER BY h.id DESC
+			LIMIT 1
+		`, req.AttemptToken, req.NoID, req.SanitizedNoID).Scan(
+			&resolvedTenantID, &pesertaID, &mapelID, &sessionID, &attemptID, &histStatus,
+		)
+		if histErr == nil {
+			switch histStatus {
+			case "transferred", "archived_reset":
+				return nil, ErrAttemptSuperseded
+			case "closed_no_submission":
+				quarantine = true
+				quarantineReason = "submitted after force-close"
+			case "submitted":
+				replayOnly = true
+			default:
+				quarantine = true
+				quarantineReason = "submitted after session closed"
+			}
+		} else if errors.Is(histErr, sql.ErrNoRows) || isSQLTableMissingErr(histErr) {
+			var intakeStatus, intakeReason string
+			inErr := tx.QueryRowContext(ctx, `
+				SELECT si.tenant_id, si.peserta_id, si.mapel_id, si.session_id,
+				       COALESCE(si.attempt_id, ''), si.status, COALESCE(si.quarantine_reason, '')
+				FROM submission_intake si
+				JOIN peserta p ON si.peserta_id = p.id AND si.tenant_id = p.tenant_id
+				WHERE si.attempt_token = ? AND (p.no_id = ? OR p.no_id = ?)
+				ORDER BY si.id DESC
+				LIMIT 1
+			`, req.AttemptToken, req.NoID, req.SanitizedNoID).Scan(
+				&resolvedTenantID, &pesertaID, &mapelID, &sessionID, &attemptID, &intakeStatus, &intakeReason,
+			)
+			if inErr != nil {
+				if errors.Is(inErr, sql.ErrNoRows) {
+					return nil, ErrAttemptNotFound
+				}
+				return nil, fmt.Errorf("webhook intake fallback lookup: %w", inErr)
+			}
+			if intakeStatus == IntakeStatusPendingReview || intakeStatus == IntakeStatusRejected {
+				quarantine = true
+				quarantineReason = intakeReason
+			} else {
+				replayOnly = true
+			}
+		} else {
+			return nil, fmt.Errorf("webhook intake history lookup: %w", histErr)
+		}
+	} else {
+		return nil, fmt.Errorf("webhook intake active lookup: %w", err)
+	}
+
+	if !mapelID.Valid && sessionID.Valid {
+		_ = tx.QueryRowContext(ctx, `
+			SELECT e.mapel_id
+			FROM exam_session es
+			JOIN exam e ON es.exam_id = e.id
+			WHERE es.id = ? AND es.tenant_id = ?
+		`, sessionID.Int64, resolvedTenantID).Scan(&mapelID)
+	}
+
+	validasi := fmt.Sprintf("%d_%s_%d", resolvedTenantID, req.NoID, mapelID.Int64)
+	if sessionID.Valid {
+		validasi = fmt.Sprintf("%d_%s_%d", resolvedTenantID, req.NoID, int(sessionID.Int64))
+	}
+
+	res, err := s.recordFinalSubmissionTx(ctx, tx, IntakeRequest{
+		TenantID:         resolvedTenantID,
+		PesertaID:        pesertaID,
+		NoID:             req.NoID,
+		SessionID:        sessionID,
+		MapelID:          mapelID,
+		AttemptID:        attemptID,
+		AttemptToken:     req.AttemptToken,
+		Validasi:         validasi,
+		ScoreRaw:         req.ScoreRaw,
+		MaxScoreRaw:      req.MaxScoreRaw,
+		DetailXML:        req.DetailXML,
+		Quarantine:       quarantine,
+		QuarantineReason: quarantineReason,
+		SubmittedAt:      now,
+	}, now, replayOnly)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("webhook intake commit: %w", err)
+	}
+	committed = true
+	return res, nil
+}
+
 // RecordFinalSubmission persists a final submission (accepted or quarantined pending_review)
 // inside a single SQLite transaction BEFORE returning ACK.
 func (s *IntakeService) RecordFinalSubmission(ctx context.Context, req IntakeRequest) (*IntakeResult, error) {
@@ -179,7 +362,6 @@ func (s *IntakeService) RecordFinalSubmission(ctx context.Context, req IntakeReq
 	if now.IsZero() {
 		now = s.now()
 	}
-	hash := PayloadHash(req.DetailXML)
 
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -192,10 +374,30 @@ func (s *IntakeService) RecordFinalSubmission(ctx context.Context, req IntakeReq
 		}
 	}()
 
+	res, err := s.recordFinalSubmissionTx(ctx, tx, req, now, false)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("intake commit: %w", err)
+	}
+	committed = true
+	return res, nil
+}
+
+func (s *IntakeService) recordFinalSubmissionTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	req IntakeRequest,
+	now time.Time,
+	replayOnly bool,
+) (*IntakeResult, error) {
+	hash := PayloadHash(req.DetailXML)
+
 	// 1. Check canonical final submission in submission_intake first (Single Source of Truth).
 	var existingReceipt, existingHash, existingStatus string
 	var existingSubmittedAt time.Time
-	err = tx.QueryRowContext(ctx, `
+	err := tx.QueryRowContext(ctx, `
 		SELECT receipt_id, payload_sha256, status, submitted_at
 		FROM submission_intake
 		WHERE tenant_id = ? AND validasi = ?
@@ -204,11 +406,8 @@ func (s *IntakeService) RecordFinalSubmission(ctx context.Context, req IntakeReq
 	`, req.TenantID, req.Validasi).Scan(&existingReceipt, &existingHash, &existingStatus, &existingSubmittedAt)
 	if err == nil {
 		if existingHash == hash {
-			if err := tx.Commit(); err != nil {
-				return nil, fmt.Errorf("intake commit idempotent hit: %w", err)
-			}
-			committed = true
 			return &IntakeResult{
+				TenantID:      req.TenantID,
 				ReceiptID:     existingReceipt,
 				PayloadSHA256: existingHash,
 				Status:        existingStatus,
@@ -241,11 +440,8 @@ func (s *IntakeService) RecordFinalSubmission(ctx context.Context, req IntakeReq
 			if receipt == "" {
 				receipt = "legacy_" + hash[:16]
 			}
-			if err := tx.Commit(); err != nil {
-				return nil, fmt.Errorf("intake commit legacy idempotent hit: %w", err)
-			}
-			committed = true
 			return &IntakeResult{
+				TenantID:      req.TenantID,
 				ReceiptID:     receipt,
 				PayloadSHA256: hash,
 				Status:        IntakeStatusGraded,
@@ -259,6 +455,12 @@ func (s *IntakeService) RecordFinalSubmission(ctx context.Context, req IntakeReq
 		return nil, fmt.Errorf("intake lookup hasil_tes: %w", err)
 	}
 
+	// 2.5 Fail-closed guard: a closed/submitted attempt without an active cek_login row must
+	// never silently mint a fresh 'accepted' submission if no canonical record exists.
+	if replayOnly && !req.Quarantine {
+		return nil, ErrAttemptNotFound
+	}
+
 	// 3. Quarantine path (late past grace period OR submitted after force-close).
 	if req.Quarantine {
 		var qReceipt string
@@ -270,11 +472,8 @@ func (s *IntakeService) RecordFinalSubmission(ctx context.Context, req IntakeReq
 			LIMIT 1
 		`, req.TenantID, req.Validasi, hash).Scan(&qReceipt, &qSubmittedAt)
 		if err == nil {
-			if err := tx.Commit(); err != nil {
-				return nil, fmt.Errorf("intake commit quarantine dedup: %w", err)
-			}
-			committed = true
 			return &IntakeResult{
+				TenantID:         req.TenantID,
 				ReceiptID:        qReceipt,
 				PayloadSHA256:    hash,
 				Status:           IntakeStatusPendingReview,
@@ -338,11 +537,8 @@ func (s *IntakeService) RecordFinalSubmission(ctx context.Context, req IntakeReq
 			`, req.TenantID, req.NoID, req.Validasi, req.AttemptToken, reason, now)
 		}
 
-		if err := tx.Commit(); err != nil {
-			return nil, fmt.Errorf("intake commit quarantine: %w", err)
-		}
-		committed = true
 		return &IntakeResult{
+			TenantID:         req.TenantID,
 			ReceiptID:        receiptID,
 			PayloadSHA256:    hash,
 			Status:           IntakeStatusPendingReview,
@@ -372,17 +568,21 @@ func (s *IntakeService) RecordFinalSubmission(ctx context.Context, req IntakeReq
 		return nil, fmt.Errorf("intake insert accepted: %w", err)
 	}
 
-	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("intake commit accepted: %w", err)
-	}
-	committed = true
 	return &IntakeResult{
+		TenantID:      req.TenantID,
 		ReceiptID:     receiptID,
 		PayloadSHA256: hash,
 		Status:        IntakeStatusAccepted,
 		Deduplicated:  false,
 		SubmittedAt:   now,
 	}, nil
+}
+
+func isSQLTableMissingErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	return strings.Contains(strings.ToLower(err.Error()), "no such table")
 }
 
 // RecoverStartup resets any rows left in 'grading' after an unexpected process crash back to 'accepted'.

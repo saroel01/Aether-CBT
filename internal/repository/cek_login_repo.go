@@ -481,21 +481,26 @@ func (r *CekLoginRepository) ForceClose(
 	receiptID := ""
 	subStatus := ""
 
-	if validasi != "" {
-		// Check submission_intake first (Single Source of Truth).
+	attemptTok := ""
+	if cek.AttemptToken != nil {
+		attemptTok = strings.TrimSpace(*cek.AttemptToken)
+	}
+	if validasi != "" || attemptTok != "" {
+		// Check submission_intake first (Single Source of Truth) inside this BEGIN IMMEDIATE tx.
 		var inReceipt, inStatus string
 		inErr := tx.QueryRow(`
 			SELECT receipt_id, status
 			FROM submission_intake
-			WHERE tenant_id = ? AND validasi = ?
+			WHERE tenant_id = ?
+			  AND ((? != '' AND validasi = ?) OR (? != '' AND attempt_token = ?))
 			  AND status IN ('accepted', 'grading', 'graded', 'approved')
 			LIMIT 1
-		`, tenantID, validasi).Scan(&inReceipt, &inStatus)
+		`, tenantID, validasi, validasi, attemptTok, attemptTok).Scan(&inReceipt, &inStatus)
 		if inErr == nil {
 			hasServerSubmission = true
 			receiptID = inReceipt
 			subStatus = inStatus
-		} else {
+		} else if validasi != "" {
 			var htStatus string
 			var htReceipt sql.NullString
 			if htErr := tx.QueryRow(`
