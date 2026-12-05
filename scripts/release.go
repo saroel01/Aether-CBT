@@ -180,6 +180,9 @@ func packageZip(dstZip, binPath, binName string) error {
 	if _, err := os.Stat(".env.example"); err == nil {
 		_ = addFileToZip(zw, ".env.example", ".env.example")
 	}
+	if _, err := os.Stat("LICENSE"); err == nil {
+		_ = addFileToZip(zw, "LICENSE", "LICENSE")
+	}
 	return zw.Close()
 }
 
@@ -222,6 +225,9 @@ func packageTarGz(dstTar, binPath, binName string) error {
 	}
 	if _, err := os.Stat(".env.example"); err == nil {
 		_ = addFileToTar(tw, ".env.example", ".env.example", 0o644)
+	}
+	if _, err := os.Stat("LICENSE"); err == nil {
+		_ = addFileToTar(tw, "LICENSE", "LICENSE", 0o644)
 	}
 	if err := tw.Close(); err != nil {
 		gw.Close()

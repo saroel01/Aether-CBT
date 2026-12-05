@@ -1,10 +1,11 @@
 //go:build ignore
 
-// Cross-platform desktop builder for Aether CBT Proctor (Wails v2).
+// Cross-platform desktop builder & release packager for Aether CBT Proctor (Wails v2).
 // Builds web/ (student/supervisor/admin portal), stages web/build into internal/webui/dist
-// for single-binary `-tags embedweb` embedding, and runs `wails build` for Linux
+// for single-binary `-tags embedweb` embedding, runs `wails build` for Linux
 // (`webkit2_41,embedweb`, optional `.deb` package) and/or Windows 10/11
-// (`windows/amd64`, `-tags embedweb`, optional `-nsis`).
+// (`windows/amd64`, `-tags embedweb`, optional `-nsis`), and packages complete distribution
+// archives + SHA256SUMS-desktop.txt into release/.
 //
 // Usage:
 //
@@ -12,6 +13,9 @@
 package main
 
 import (
+	"archive/zip"
+	"crypto/sha256"
+	"encoding/hex"
 	"flag"
 	"fmt"
 	"io"
@@ -21,6 +25,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 )
 
 func main() {
@@ -28,11 +33,13 @@ func main() {
 	targetsFlag := flag.String("targets", "linux,windows", "Comma-separated desktop targets: linux,windows")
 	withNSIS := flag.Bool("nsis", true, "Build Windows NSIS installer when building windows target")
 	withDeb := flag.Bool("deb", true, "Build Debian/Ubuntu .deb package when building linux target")
+	withPackage := flag.Bool("package", true, "Package release archives & SHA256SUMS-desktop.txt into -out dir")
+	outDir := flag.String("out", "release", "Output directory for packaged release archives")
 	skipWeb := flag.Bool("skip-web", false, "Skip `npm run build` in web/ (use existing web/build)")
 	flag.Parse()
 
 	if !*skipWeb {
-		fmt.Println("[1/3] Building Aether CBT web portal (web/)...")
+		fmt.Println("[1/4] Building Aether CBT web portal (web/)...")
 		cmd := exec.Command("npm", "run", "build")
 		cmd.Dir = "web"
 		cmd.Stdout = os.Stdout
@@ -47,7 +54,7 @@ func main() {
 	}
 
 	stageDir := filepath.Join("internal", "webui", "dist")
-	fmt.Println("[2/3] Staging web/build into internal/webui/dist...")
+	fmt.Println("[2/4] Staging web/build into internal/webui/dist...")
 	_ = os.RemoveAll(stageDir)
 	if err := copyDir(filepath.Join("web", "build"), stageDir); err != nil {
 		fatalf("stage web assets: %v", err)
@@ -66,7 +73,8 @@ func main() {
 
 	ldflags := fmt.Sprintf("-X main.AppVersion=%s", *version)
 
-	fmt.Println("[3/3] Building Wails v2 desktop binaries...")
+	var builtLinux, builtWindows bool
+	fmt.Println("[3/4] Building Wails v2 desktop binaries...")
 	for _, raw := range strings.Split(*targetsFlag, ",") {
 		target := strings.ToLower(strings.TrimSpace(raw))
 		switch target {
@@ -78,6 +86,7 @@ func main() {
 			if *withDeb {
 				buildDebPackage(*version, runtime.GOARCH)
 			}
+			builtLinux = true
 		case "windows":
 			args := []string{"build", "-platform", "windows/amd64", "-tags", "embedweb", "-ldflags", ldflags}
 			if *withNSIS {
@@ -85,12 +94,91 @@ func main() {
 			}
 			fmt.Printf("  -> windows/amd64 (tags: embedweb, nsis=%v)\n", *withNSIS)
 			runWails(wailsBin, args, []string{"GOOS=windows", "GOARCH=amd64", "CGO_ENABLED=0"})
+			builtWindows = true
 		default:
 			fatalf("unknown target %q (supported: linux, windows)", target)
 		}
 	}
 
-	fmt.Println("Desktop build complete! Artifacts in desktop/build/bin/")
+	if !*withPackage {
+		fmt.Println("Desktop build complete! Artifacts in desktop/build/bin/")
+		return
+	}
+
+	fmt.Printf("[4/4] Packaging desktop release bundles into %s/...\n", *outDir)
+	if err := os.MkdirAll(*outDir, 0o755); err != nil {
+		fatalf("create out dir %s: %v", *outDir, err)
+	}
+
+	// Build reusable sample iSpring quiz zip from contoh_soal/ if present.
+	tmpSampleDir, err := os.MkdirTemp("", "aether-cbt-sample-*")
+	if err != nil {
+		fatalf("create sample temp dir: %v", err)
+	}
+	defer os.RemoveAll(tmpSampleDir)
+
+	sampleQuizZip := ""
+	sampleQuizSrc := filepath.Join("contoh_soal", "INFORMATIKA X (W) (Published)")
+	if info, err := os.Stat(sampleQuizSrc); err == nil && info.IsDir() {
+		sampleQuizZip = filepath.Join(tmpSampleDir, "contoh-paket-soal-informatika-x.zip")
+		if err := zipDirFlat(sampleQuizSrc, sampleQuizZip); err != nil {
+			fatalf("build sample quiz zip: %v", err)
+		}
+	}
+
+	var releaseArtifacts []string
+
+	if builtWindows {
+		winZip := filepath.Join(*outDir, fmt.Sprintf("aether-cbt-proctor-%s-windows-amd64.zip", *version))
+		if err := packageDesktopZip(winZip, "aether-cbt-proctor-windows-amd64", *version, "windows", *withNSIS, false, sampleQuizZip); err != nil {
+			fatalf("package windows zip: %v", err)
+		}
+		fmt.Printf("  -> Packaged %s\n", winZip)
+		releaseArtifacts = append(releaseArtifacts, winZip)
+	}
+
+	if builtLinux {
+		debArch := debianArch(runtime.GOARCH)
+		linuxZip := filepath.Join(*outDir, fmt.Sprintf("aether-cbt-proctor-%s-linux-%s.zip", *version, debArch))
+		if err := packageDesktopZip(linuxZip, fmt.Sprintf("aether-cbt-proctor-linux-%s", debArch), *version, "linux", false, *withDeb, sampleQuizZip); err != nil {
+			fatalf("package linux zip: %v", err)
+		}
+		fmt.Printf("  -> Packaged %s\n", linuxZip)
+		releaseArtifacts = append(releaseArtifacts, linuxZip)
+
+		if *withDeb {
+			debName := fmt.Sprintf("aether-cbt-proctor_%s_%s.deb", *version, debArch)
+			debSrc := filepath.Join("desktop", "build", "bin", debName)
+			debDst := filepath.Join(*outDir, debName)
+			if err := copyFile(debSrc, debDst, 0o644); err != nil {
+				fatalf("copy .deb into %s: %v", *outDir, err)
+			}
+			fmt.Printf("  -> Packaged %s\n", debDst)
+			releaseArtifacts = append(releaseArtifacts, debDst)
+		}
+	}
+
+	var sumLines []string
+	for _, artifact := range releaseArtifacts {
+		sum, err := fileSHA256(artifact)
+		if err != nil {
+			fatalf("sha256 %s: %v", artifact, err)
+		}
+		sumLines = append(sumLines, fmt.Sprintf("%s  %s", sum, filepath.Base(artifact)))
+	}
+	sumPath := filepath.Join(*outDir, "SHA256SUMS-desktop.txt")
+	if err := os.WriteFile(sumPath, []byte(strings.Join(sumLines, "\n")+"\n"), 0o644); err != nil {
+		fatalf("write %s: %v", sumPath, err)
+	}
+	fmt.Printf("  -> Wrote %s\n", sumPath)
+	fmt.Printf("Desktop release complete! Artifacts in %s/\n", *outDir)
+}
+
+func debianArch(goarch string) string {
+	if goarch == "386" {
+		return "i386"
+	}
+	return goarch
 }
 
 func buildDebPackage(version, goarch string) {
@@ -99,11 +187,7 @@ func buildDebPackage(version, goarch string) {
 		fatalf("dpkg-deb not found in PATH (install dpkg or pass -deb=false): %v", err)
 	}
 
-	debArch := goarch
-	if debArch == "386" {
-		debArch = "i386"
-	}
-
+	debArch := debianArch(goarch)
 	binSrc := filepath.Join("desktop", "build", "bin", "aether-cbt-proctor")
 	iconSrc := filepath.Join("desktop", "build", "appicon.png")
 	binInfo, err := os.Stat(binSrc)
@@ -200,6 +284,285 @@ exit 0
 		fatalf("dpkg-deb build failed: %v", err)
 	}
 	fmt.Printf("  -> Built Debian package: %s\n", debOut)
+}
+
+func packageDesktopZip(dstZip, rootFolder, version, targetOS string, includeNSIS, includeDeb bool, sampleQuizZip string) error {
+	out, err := os.Create(dstZip)
+	if err != nil {
+		return err
+	}
+	defer out.Close()
+
+	zw := zip.NewWriter(out)
+	addPath := func(srcPath, relName string, mode os.FileMode) error {
+		return addFileToZip(zw, srcPath, rootFolder+"/"+relName, mode)
+	}
+	addBytes := func(data []byte, relName string, mode os.FileMode) error {
+		return addBytesToZip(zw, data, rootFolder+"/"+relName, mode)
+	}
+
+	if targetOS == "windows" {
+		if err := addPath(filepath.Join("desktop", "build", "bin", "aether-cbt-proctor.exe"), "aether-cbt-proctor.exe", 0o755); err != nil {
+			zw.Close()
+			return err
+		}
+		if includeNSIS {
+			nsisName := "Aether CBT Proctor-amd64-installer.exe"
+			if err := addPath(filepath.Join("desktop", "build", "bin", nsisName), nsisName, 0o755); err != nil {
+				zw.Close()
+				return err
+			}
+		}
+		if err := addBytes([]byte(renderWindowsReadme(version)), "BACA_DULU.txt", 0o644); err != nil {
+			zw.Close()
+			return err
+		}
+	} else {
+		debArch := debianArch(runtime.GOARCH)
+		if includeDeb {
+			debName := fmt.Sprintf("aether-cbt-proctor_%s_%s.deb", version, debArch)
+			if err := addPath(filepath.Join("desktop", "build", "bin", debName), debName, 0o644); err != nil {
+				zw.Close()
+				return err
+			}
+		}
+		if err := addPath(filepath.Join("desktop", "build", "bin", "aether-cbt-proctor"), "aether-cbt-proctor", 0o755); err != nil {
+			zw.Close()
+			return err
+		}
+		if err := addBytes([]byte(renderLinuxReadme(version, debArch)), "BACA_DULU.txt", 0o644); err != nil {
+			zw.Close()
+			return err
+		}
+	}
+
+	if _, err := os.Stat("LICENSE"); err == nil {
+		if err := addPath("LICENSE", "LICENSE", 0o644); err != nil {
+			zw.Close()
+			return err
+		}
+	}
+	if sampleQuizZip != "" {
+		if err := addPath(sampleQuizZip, "contoh-paket-soal-informatika-x.zip", 0o644); err != nil {
+			zw.Close()
+			return err
+		}
+	}
+	if err := addBytes([]byte(sampleStudentsCSV()), "contoh-peserta.csv", 0o644); err != nil {
+		zw.Close()
+		return err
+	}
+
+	guides := []struct {
+		src  string
+		name string
+	}{
+		{"USAGE_GUIDE.md", "panduan/USAGE_GUIDE.md"},
+		{"PANDUAN_SETUP_SERVER_DAN_JARINGAN.md", "panduan/PANDUAN_SETUP_SERVER_DAN_JARINGAN.md"},
+		{filepath.Join("docs", "LAB_TEST_GUIDE.md"), "panduan/LAB_TEST_GUIDE.md"},
+		{filepath.Join("docs", "LAB_TEST_CHECKLIST.md"), "panduan/LAB_TEST_CHECKLIST.md"},
+	}
+	for _, g := range guides {
+		if _, err := os.Stat(g.src); err == nil {
+			if err := addPath(g.src, g.name, 0o644); err != nil {
+				zw.Close()
+				return err
+			}
+		}
+	}
+
+	return zw.Close()
+}
+
+func renderWindowsReadme(version string) string {
+	return strings.ReplaceAll(fmt.Sprintf(`====================================================================
+     AETHER CBT PROCTOR %s — PAKET UJI COBA WINDOWS (AMD64)
+====================================================================
+
+ISI PAKET:
+1. Aether CBT Proctor-amd64-installer.exe
+   -> Installer Windows 10/11 (disarankan; otomatis cek WebView2).
+2. aether-cbt-proctor.exe
+   -> Versi portable (langsung klik dua kali tanpa instalasi).
+3. contoh-paket-soal-informatika-x.zip
+   -> Contoh paket soal HTML5 iSpring siap unggah di Portal Admin.
+4. contoh-peserta.csv
+   -> Contoh berkas CSV peserta siap impor (buat kelas "X IPA 1" &
+      ruang "Ruang A" terlebih dahulu).
+5. panduan/
+   -> Panduan lengkap pengguna, setup jaringan LAN, dan checklist uji.
+6. LICENSE
+   -> Lisensi MIT untuk kode asli Aether CBT.
+
+LANGKAH CEPAT MEMULAI (TERMASUK SETEL PASSWORD ADMIN):
+1. Jalankan aplikasi "Aether CBT Proctor".
+   (Jika muncul peringatan Windows SmartScreen, klik "More info" ->
+   "Run anyway" karena biner uji coba belum di-code-sign.)
+2. Buka tab "Pemeliharaan" -> panel "Akun admin dan reset kata sandi":
+   - Isi Username (misal: admin), Nama lengkap, dan Kata sandi baru
+     minimal 8 karakter kuat.
+   - Klik "Buat akun admin".
+   (Langkah ini tidak memerlukan file .env atau terminal.)
+3. Buka tab "Ringkasan" -> klik "Mulai server ujian".
+4. Jika diakses dari HP/laptop lain di Wi-Fi/LAN yang sama:
+   - Buka tab "Jaringan & Klien" -> klik "Jalankan sebagai Admin (UAC)"
+     bila diminta -> klik "Buka port 3000".
+5. Klik tombol "Buka Portal Admin" (atau buka http://localhost:3000/admin),
+   masuk dengan akun admin dari langkah 2, lalu ikuti 7 langkah panduan
+   di Dasbor hingga kartu Siap Ujian muncul.
+
+CATATAN DATA & UPGRADE:
+- Konfigurasi & database tersimpan otomatis di folder AppData user
+  (%%AppData%%\AetherCBT\). Anda dapat mengganti lokasi folder data
+  kapan saja melalui tab "Pengaturan".
+- Jika melakukan upgrade dari versi lama sebelum memindahkan arsip
+  backup antar mesin, pastikan antrean file lama sudah kosong terlebih
+  dahulu (status antrean pending=0, processing=0).
+====================================================================
+`, version), "\n", "\r\n")
+}
+
+func renderLinuxReadme(version, debArch string) string {
+	return fmt.Sprintf(`====================================================================
+      AETHER CBT PROCTOR %s — PAKET UJI COBA LINUX (%s)
+====================================================================
+
+ISI PAKET:
+1. aether-cbt-proctor_%s_%s.deb
+   -> Paket installer Debian/Ubuntu (disarankan; memasang pintasan
+      menu aplikasi, ikon, dan mengecek dependensi GTK/WebKitGTK).
+2. aether-cbt-proctor
+   -> Versi portable tanpa instalasi (Ubuntu 24.04+ / Debian 13+).
+3. contoh-paket-soal-informatika-x.zip
+   -> Contoh paket soal HTML5 iSpring siap unggah di Portal Admin.
+4. contoh-peserta.csv
+   -> Contoh berkas CSV peserta siap impor (buat kelas "X IPA 1" &
+      ruang "Ruang A" terlebih dahulu).
+5. panduan/
+   -> Panduan lengkap pengguna, setup jaringan LAN, dan checklist uji.
+6. LICENSE
+   -> Lisensi MIT untuk kode asli Aether CBT.
+
+CARA INSTALASI (.deb — DISARANKAN):
+  sudo apt install ./aether-cbt-proctor_%s_%s.deb
+  # Lalu buka "Aether CBT Proctor" dari menu aplikasi atau jalankan:
+  aether-cbt-proctor
+
+ATAU JALANKAN VERSI PORTABLE:
+  chmod +x ./aether-cbt-proctor
+  ./aether-cbt-proctor
+
+LANGKAH CEPAT MEMULAI (TERMASUK SETEL PASSWORD ADMIN):
+1. Buka aplikasi "Aether CBT Proctor".
+2. Buka tab "Pemeliharaan" -> panel "Akun admin dan reset kata sandi":
+   - Isi Username (misal: admin), Nama lengkap, dan Kata sandi baru
+     minimal 8 karakter kuat.
+   - Klik "Buat akun admin".
+3. Buka tab "Ringkasan" -> klik "Mulai server ujian".
+4. Jika diakses dari HP/laptop lain di Wi-Fi/LAN yang sama:
+   - Buka tab "Jaringan & Klien" -> klik "Buka port 3000" (pkexec
+     atau salin perintah ufw/firewalld).
+5. Klik "Buka Portal Admin" (http://localhost:3000/admin), masuk
+   dengan akun admin dari langkah 2, lalu ikuti 7 langkah di Dasbor.
+
+CATATAN DATA & UPGRADE:
+- Konfigurasi & database tersimpan otomatis di ~/.config/AetherCBT/.
+  Anda dapat mengubah lokasi folder data melalui tab "Pengaturan".
+- Jika melakukan upgrade dari versi lama sebelum memindahkan arsip
+  backup antar mesin, pastikan antrean file lama sudah kosong terlebih
+  dahulu (status antrean pending=0, processing=0).
+====================================================================
+`, version, strings.ToUpper(debArch), version, debArch, version, debArch)
+}
+
+func sampleStudentsCSV() string {
+	return "\xef\xbb\xbf" +
+		"no_id,nama_peserta,kelas,ruang,jenis_kelamin,password\r\n" +
+		"2026001,Ahmad Fauzi,X IPA 1,Ruang A,L,UjiCoba#01\r\n" +
+		"2026002,Siti Nurhaliza,X IPA 1,Ruang A,P,UjiCoba#02\r\n" +
+		"2026003,Budi Santoso,X IPA 1,Ruang A,L,UjiCoba#03\r\n" +
+		"2026004,Dewi Lestari,X IPA 1,Ruang A,P,UjiCoba#04\r\n" +
+		"2026005,Rizki Ramadhan,X IPA 1,Ruang A,L,UjiCoba#05\r\n"
+}
+
+func zipDirFlat(srcDir, dstZip string) error {
+	out, err := os.Create(dstZip)
+	if err != nil {
+		return err
+	}
+	defer out.Close()
+	zw := zip.NewWriter(out)
+	err = filepath.WalkDir(srcDir, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if d.IsDir() {
+			return nil
+		}
+		rel, err := filepath.Rel(srcDir, path)
+		if err != nil {
+			return err
+		}
+		return addFileToZip(zw, path, filepath.ToSlash(rel), 0o644)
+	})
+	if err != nil {
+		zw.Close()
+		return err
+	}
+	return zw.Close()
+}
+
+func addFileToZip(zw *zip.Writer, srcPath, archiveName string, mode os.FileMode) error {
+	info, err := os.Stat(srcPath)
+	if err != nil {
+		return err
+	}
+	hdr, err := zip.FileInfoHeader(info)
+	if err != nil {
+		return err
+	}
+	hdr.Name = archiveName
+	hdr.Method = zip.Deflate
+	hdr.SetMode(mode)
+	w, err := zw.CreateHeader(hdr)
+	if err != nil {
+		return err
+	}
+	in, err := os.Open(srcPath)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	_, err = io.Copy(w, in)
+	return err
+}
+
+func addBytesToZip(zw *zip.Writer, data []byte, archiveName string, mode os.FileMode) error {
+	hdr := &zip.FileHeader{
+		Name:     archiveName,
+		Method:   zip.Deflate,
+		Modified: time.Now(),
+	}
+	hdr.SetMode(mode)
+	w, err := zw.CreateHeader(hdr)
+	if err != nil {
+		return err
+	}
+	_, err = w.Write(data)
+	return err
+}
+
+func fileSHA256(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 func runWails(bin string, args []string, extraEnv []string) {
