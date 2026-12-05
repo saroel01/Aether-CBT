@@ -31,9 +31,11 @@ func RecordInfraction(c *fiber.Ctx) error {
 	role := c.Locals("role").(string)
 
 	var req struct {
-		PesertaID int `json:"peserta_id"`
-		SessionID int `json:"session_id"`
-		MapelID   int `json:"mapel_id"` // legacy path
+		PesertaID    int    `json:"peserta_id"`
+		SessionID    int    `json:"session_id"`
+		MapelID      int    `json:"mapel_id"` // legacy path
+		AttemptToken string `json:"attempt_token"`
+		DeviceID     string `json:"device_id"`
 	}
 
 	if err := c.BodyParser(&req); err != nil {
@@ -60,6 +62,12 @@ func RecordInfraction(c *fiber.Ctx) error {
 
 	if req.SessionID > 0 {
 		cekRepo := repository.NewCekLoginRepository(db.DB)
+		if req.DeviceID == "" {
+			req.DeviceID = c.Get("X-Aether-Device-Id")
+		}
+		if err := cekRepo.ValidateActiveLease(tenantID, req.PesertaID, req.SessionID, req.AttemptToken, req.DeviceID); errors.Is(err, repository.ErrAttemptSuperseded) {
+			return utils.ErrorResponse(c, fiber.StatusConflict, "Sesi perangkat ini telah dipindahkan ke perangkat lain atau ditutup")
+		}
 		count, err := cekRepo.IncrementInfraction(tenantID, req.PesertaID, req.SessionID)
 		if err != nil {
 			if errors.Is(err, repository.ErrNotFound) {
@@ -112,11 +120,13 @@ func UpdateStudentProgress(c *fiber.Ctx) error {
 	tenantID := c.Locals("tenant_id").(int)
 
 	var req struct {
-		PesertaID      int `json:"peserta_id"`
-		SessionID      int `json:"session_id"`
-		MapelID        int `json:"mapel_id"` // legacy path
-		AnsweredCount  int `json:"answered_count"`
-		TotalQuestions int `json:"total_questions"`
+		PesertaID      int    `json:"peserta_id"`
+		SessionID      int    `json:"session_id"`
+		MapelID        int    `json:"mapel_id"` // legacy path
+		AttemptToken   string `json:"attempt_token"`
+		DeviceID       string `json:"device_id"`
+		AnsweredCount  int    `json:"answered_count"`
+		TotalQuestions int    `json:"total_questions"`
 	}
 
 	if err := c.BodyParser(&req); err != nil {
@@ -135,6 +145,12 @@ func UpdateStudentProgress(c *fiber.Ctx) error {
 
 	if req.SessionID > 0 {
 		cekRepo := repository.NewCekLoginRepository(db.DB)
+		if req.DeviceID == "" {
+			req.DeviceID = c.Get("X-Aether-Device-Id")
+		}
+		if err := cekRepo.ValidateActiveLease(tenantID, req.PesertaID, req.SessionID, req.AttemptToken, req.DeviceID); errors.Is(err, repository.ErrAttemptSuperseded) {
+			return utils.ErrorResponse(c, fiber.StatusConflict, "Sesi perangkat ini telah dipindahkan ke perangkat lain atau ditutup")
+		}
 		// A server-locked session is refused: the student may not continue (Property 11).
 		if locked, _ := cekRepo.IsLocked(tenantID, req.PesertaID, req.SessionID); locked {
 			return utils.ErrorResponse(c, fiber.StatusForbidden, "Session is locked; progress not recorded")

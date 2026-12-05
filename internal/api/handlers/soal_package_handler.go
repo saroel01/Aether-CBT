@@ -90,15 +90,17 @@ func UploadSoalPackage(c *fiber.Ctx) error {
 	}
 	checksum := res.Checksum
 	pkg, err := repository.NewSoalPackageRepository(db.DB).Create(tenantID, repository.SoalPackageInput{
-		Nama:            nama,
-		PackageUUID:     res.PackageUUID,
-		EntryPath:       res.EntryPath,
-		IspringVersion:  res.IspringVersion,
-		TotalSize:       res.TotalSize,
-		Checksum:        &checksum,
-		UploadedBy:      &uploadedBy,
-		AnswerKeyJSON:   res.AnswerKeyJSON,
-		AnswerKeyStatus: res.AnswerKeyStatus,
+		Nama:               nama,
+		PackageUUID:        res.PackageUUID,
+		EntryPath:          res.EntryPath,
+		IspringVersion:     res.IspringVersion,
+		TotalSize:          res.TotalSize,
+		Checksum:           &checksum,
+		UploadedBy:         &uploadedBy,
+		AnswerKeyJSON:      res.AnswerKeyJSON,
+		AnswerKeyStatus:    res.AnswerKeyStatus,
+		ClientKeyExposure:  res.ClientKeyExposure,
+		GradingSummaryJSON: res.GradingSummaryJSON,
 	})
 	if err != nil {
 		// Best-effort cleanup of orphaned files if metadata insert fails (Property 3).

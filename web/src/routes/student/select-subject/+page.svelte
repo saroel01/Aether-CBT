@@ -60,12 +60,15 @@
 				body: {
 					peserta_id: user.id,
 					session_id: sess.id,
-					token: authState.examToken
+					token: authState.examToken,
+					device_id: authState.getDeviceId()
 				}
 			});
 			authState.setAttempt({
 				sessionId: res.data.session_id,
+				attemptId: res.data.attempt_id,
 				attemptToken: res.data.attempt_token,
+				leaseEpoch: res.data.lease_epoch,
 				examLabel: sessionTitle(sess),
 				pesertaId: user.id,
 				pesertaNoId: user.no_id ?? ''

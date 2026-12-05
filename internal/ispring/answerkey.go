@@ -207,6 +207,42 @@ func buildKeyQuestion(sm map[string]any) (q KeyQuestion, scored bool, known bool
 	return q, true, known
 }
 
+// KeySummary describes server-side grading coverage for a package, independent of whether
+// the package embeds answer keys in client-side HTML5 files.
+type KeySummary struct {
+	TotalQuestions      int      `json:"total_questions"`
+	ServerGradableCount int      `json:"server_gradable_count"`
+	ClientFallbackCount int      `json:"client_fallback_count"`
+	EssayCount          int      `json:"essay_count"`
+	NonGradableTypes    []string `json:"non_gradable_types,omitempty"`
+}
+
+// SummarizeKey produces a transparent breakdown of server-gradable vs client-fallback/essay
+// questions from an extracted AnswerKey.
+func SummarizeKey(key *AnswerKey) KeySummary {
+	if key == nil {
+		return KeySummary{}
+	}
+	summary := KeySummary{TotalQuestions: len(key.Questions)}
+	nonGradableSeen := map[string]bool{}
+	for _, q := range key.Questions {
+		if q.Gradable {
+			summary.ServerGradableCount++
+			continue
+		}
+		summary.ClientFallbackCount++
+		if strings.EqualFold(q.Type, "Essay") || strings.EqualFold(q.Type, "essayQuestion") {
+			summary.EssayCount++
+		}
+		if q.Type != "" && !nonGradableSeen[q.Type] {
+			nonGradableSeen[q.Type] = true
+			summary.NonGradableTypes = append(summary.NonGradableTypes, q.Type)
+		}
+	}
+	sort.Strings(summary.NonGradableTypes)
+	return summary
+}
+
 // NormalizeText is the comparison form of an answer text: lowercase with collapsed
 // whitespace (D2: options are shuffled, so grading matches by text, not index).
 func NormalizeText(s string) string {

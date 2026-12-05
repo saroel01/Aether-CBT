@@ -3,6 +3,7 @@ package handlers
 import (
 	"database/sql"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
@@ -380,6 +381,7 @@ func ForceSubmitStudentSession(c *fiber.Ctx) error {
 		PesertaID int    `json:"peserta_id"`
 		SessionID int    `json:"session_id"`
 		Mode      string `json:"mode"`
+		Reason    string `json:"reason"`
 	}
 	if err := c.BodyParser(&req); err != nil {
 		return utils.ErrorResponse(c, fiber.StatusBadRequest, "Invalid request body")
@@ -396,22 +398,28 @@ func ForceSubmitStudentSession(c *fiber.Ctx) error {
 		mode = "trigger"
 	}
 	if mode == "close" {
-		var execErr error
-		if req.SessionID > 0 {
-			_, execErr = db.DB.Exec(
-				`DELETE FROM cek_login WHERE peserta_id = ? AND tenant_id = ? AND session_id = ?`,
-				req.PesertaID, tenantID, req.SessionID,
-			)
-		} else {
-			_, execErr = db.DB.Exec(
-				`DELETE FROM cek_login WHERE peserta_id = ? AND tenant_id = ?`,
-				req.PesertaID, tenantID,
-			)
-		}
-		if execErr != nil {
+		actorID, _ := c.Locals("user_id").(int)
+		res, closeErr := repository.NewCekLoginRepository(db.DB).ForceClose(
+			tenantID, req.PesertaID, req.SessionID, actorID, role, req.Reason,
+		)
+		if closeErr != nil {
+			if errors.Is(closeErr, repository.ErrNotFound) {
+				return utils.ErrorResponse(c, fiber.StatusNotFound, "No active session found")
+			}
 			return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to close student session")
 		}
-		return utils.SuccessResponse(c, fiber.Map{"mode": "close"}, "Student session closed")
+		msg := "Sesi ditutup tanpa jawaban tersimpan di server (paket iSpring belum mengirim hasil)"
+		if res.HasServerSubmission {
+			msg = "Sesi ditutup dengan jawaban yang sudah diterima server"
+		}
+		return utils.SuccessResponse(c, fiber.Map{
+			"mode":                  "close",
+			"attempt_id":            res.AttemptID,
+			"has_server_submission": res.HasServerSubmission,
+			"receipt_id":            res.ReceiptID,
+			"submission_status":     res.SubmissionStatus,
+			"closed_status":         res.ClosedStatus,
+		}, msg)
 	}
 
 	if err := repository.NewCekLoginRepository(db.DB).SetForceSubmit(tenantID, req.PesertaID, req.SessionID); err != nil {
@@ -497,21 +505,78 @@ func AssertSupervisorOwnsPeserta(c *fiber.Ctx, pesertaID int, sessionID int) err
 	return nil
 }
 
-// ResetStudentSession resets a student's session. When session_id is provided it targets ONLY
-// that session (clearing its server lock by removing the row), leaving any other active
-// session intact; otherwise it falls back to resetting all of the peserta's active sessions
-// (Requirement 10.4, 11.3).
-func ResetStudentSession(c *fiber.Ctx) error {
+// TransferStudentDevice explicitly transfers an active attempt to a new device,
+// invalidating the old device's attempt_token and content_token immediately while preserving
+// attempt history and audit logs.
+func TransferStudentDevice(c *fiber.Ctx) error {
 	tenantID := c.Locals("tenant_id").(int)
 	role := c.Locals("role").(string)
+	actorID, _ := c.Locals("user_id").(int)
 
 	if role != "supervisor" && role != "admin" {
 		return utils.ErrorResponse(c, fiber.StatusForbidden, "Unauthorized access")
 	}
 
 	var req struct {
-		PesertaID int `json:"peserta_id"`
-		SessionID int `json:"session_id"`
+		PesertaID int    `json:"peserta_id"`
+		SessionID int    `json:"session_id"`
+		Reason    string `json:"reason"`
+	}
+	if err := c.BodyParser(&req); err != nil {
+		return utils.ErrorResponse(c, fiber.StatusBadRequest, "Invalid request body")
+	}
+	if req.PesertaID <= 0 {
+		return utils.ErrorResponse(c, fiber.StatusBadRequest, "Invalid student ID")
+	}
+	if strings.TrimSpace(req.Reason) == "" {
+		return utils.ErrorResponse(c, fiber.StatusBadRequest, "Alasan transfer perangkat wajib diisi")
+	}
+	if err := AssertSupervisorOwnsPeserta(c, req.PesertaID, req.SessionID); err != nil {
+		return utils.ErrorResponse(c, fiber.StatusForbidden, err.Error())
+	}
+
+	newAttemptToken, err := utils.GenerateSecureToken(32)
+	if err != nil {
+		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to generate transfer attempt token")
+	}
+	newContentToken, err := utils.GenerateSecureToken(32)
+	if err != nil {
+		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to generate transfer content token")
+	}
+
+	res, err := repository.NewCekLoginRepository(db.DB).TransferDevice(
+		tenantID, req.PesertaID, req.SessionID, actorID, role, req.Reason, newAttemptToken, newContentToken,
+	)
+	if err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			return utils.ErrorResponse(c, fiber.StatusNotFound, "No active session found to transfer")
+		}
+		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to transfer student device")
+	}
+
+	return utils.SuccessResponse(c, fiber.Map{
+		"attempt_id":      res.AttemptID,
+		"new_lease_epoch": res.NewLeaseEpoch,
+		"old_device_id":   res.OldDeviceID,
+	}, "Transfer perangkat diaktifkan. Perangkat lama telah dicabut; peserta dapat masuk dari perangkat baru.")
+}
+
+// ResetStudentSession resets a student's session by archiving the active attempt to
+// cek_login_history before removing the active row so a fresh attempt can start with
+// history preserved (Requirement 10.4, 11.3, P0-C).
+func ResetStudentSession(c *fiber.Ctx) error {
+	tenantID := c.Locals("tenant_id").(int)
+	role := c.Locals("role").(string)
+	actorID, _ := c.Locals("user_id").(int)
+
+	if role != "supervisor" && role != "admin" {
+		return utils.ErrorResponse(c, fiber.StatusForbidden, "Unauthorized access")
+	}
+
+	var req struct {
+		PesertaID int    `json:"peserta_id"`
+		SessionID int    `json:"session_id"`
+		Reason    string `json:"reason"`
 	}
 	if err := c.BodyParser(&req); err != nil {
 		return utils.ErrorResponse(c, fiber.StatusBadRequest, "Invalid request body")
@@ -525,27 +590,12 @@ func ResetStudentSession(c *fiber.Ctx) error {
 		return utils.ErrorResponse(c, fiber.StatusForbidden, err.Error())
 	}
 
-	var (
-		execErr error
-		message = "Student session reset successful"
-	)
-	if req.SessionID > 0 {
-		// Unlock is implicit: removing the cek_login row clears its lock so the student can
-		// restart that session (Requirement 10.4).
-		_, execErr = db.DB.Exec(
-			`DELETE FROM cek_login WHERE peserta_id = ? AND tenant_id = ? AND session_id = ?`,
-			req.PesertaID, tenantID, req.SessionID,
-		)
-	} else {
-		_, execErr = db.DB.Exec(
-			`DELETE FROM cek_login WHERE peserta_id = ? AND tenant_id = ?`,
-			req.PesertaID, tenantID,
-		)
-	}
-	if execErr != nil {
+	if err := repository.NewCekLoginRepository(db.DB).ArchiveAndReset(
+		tenantID, req.PesertaID, req.SessionID, actorID, role, req.Reason,
+	); err != nil {
 		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to reset student session")
 	}
-	return utils.SuccessResponse(c, nil, message)
+	return utils.SuccessResponse(c, nil, "Student session reset successful")
 }
 
 // UnlockStudentSession clears a student's server-enforced lock without deleting their session.

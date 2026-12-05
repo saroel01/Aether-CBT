@@ -41,7 +41,7 @@ func DefaultPoolConfig() PoolConfig {
 // "file:", discards the query string entirely and opens the bare filename — which is why every
 // pragma was silently ignored for the whole life of the project (codebase-bug-sweep clause 1.1).
 // The "file:" prefix added by DSN is therefore load-bearing, not decorative.
-const pragmaQuery = "_pragma=journal_mode(WAL)&_pragma=foreign_keys(on)&_pragma=busy_timeout(5000)"
+const pragmaQuery = "_pragma=journal_mode(WAL)&_pragma=foreign_keys(on)&_pragma=busy_timeout(5000)&_txlock=immediate"
 
 // requiredPragmas is the post-connection expectation matching pragmaQuery, and the single
 // source of truth for verifyPragmas. journal_mode is compared case-insensitively because

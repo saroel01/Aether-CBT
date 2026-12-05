@@ -2,6 +2,21 @@ package models
 
 import "time"
 
+const (
+	ClientKeyExposureEmbeddedInPackage = "embedded_in_package"
+	ClientKeyExposureServerOnly        = "server_only"
+	ClientKeyExposureUnknown           = "unknown"
+)
+
+// PackageGradingSummary summarizes server grading authority independently from key secrecy.
+type PackageGradingSummary struct {
+	TotalQuestions      int      `json:"total_questions"`
+	ServerGradableCount int      `json:"server_gradable_count"`
+	ClientFallbackCount int      `json:"client_fallback_count"`
+	EssayCount          int      `json:"essay_count"`
+	NonGradableTypes    []string `json:"non_gradable_types,omitempty"`
+}
+
 // SoalPackage is the metadata record for an uploaded iSpring HTML5 quiz package. The
 // package files live on disk under data/soal/{tenant_slug}/{package_uuid}/ (Requirement 3.6).
 type SoalPackage struct {
@@ -14,10 +29,14 @@ type SoalPackage struct {
 	TotalSize      int64   `json:"total_size"`
 	Checksum       *string `json:"checksum,omitempty"` // sha256 of the uploaded archive (audit/dedup)
 	UploadedBy     *int    `json:"uploaded_by,omitempty"`
-	// AnswerKeyStatus is full|partial|none (audit C1, D1). The key itself (soal_package.answer_key)
-	// is deliberately not part of this model so it can never be serialized to a client.
-	AnswerKeyStatus string     `json:"answer_key_status"`
-	CreatedAt       time.Time  `json:"created_at"`
-	UpdatedAt       time.Time  `json:"updated_at"`
-	DeletedAt       *time.Time `json:"deleted_at,omitempty"`
+	// AnswerKeyStatus is full|partial|none (server grading capability only; NOT proof of key secrecy).
+	// The key itself (soal_package.answer_key) is never serialized to clients.
+	AnswerKeyStatus string `json:"answer_key_status"`
+	// ClientKeyExposure explicitly states whether the package sends keys to the participant device
+	// (embedded_in_package for legacy iSpring HTML5 packages vs server_only for future native packages).
+	ClientKeyExposure string                 `json:"client_key_exposure"`
+	GradingSummary    *PackageGradingSummary `json:"grading_summary,omitempty"`
+	CreatedAt         time.Time              `json:"created_at"`
+	UpdatedAt         time.Time              `json:"updated_at"`
+	DeletedAt         *time.Time             `json:"deleted_at,omitempty"`
 }

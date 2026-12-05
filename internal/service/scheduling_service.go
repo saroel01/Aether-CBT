@@ -16,6 +16,7 @@ import (
 type SchedulingService struct {
 	sessions *repository.ExamSessionRepository
 	exams    *repository.ExamRepository
+	packages *repository.SoalPackageRepository
 	now      func() time.Time
 }
 
@@ -26,6 +27,12 @@ type Option func(*SchedulingService)
 // the time-dependent rules deterministic.
 func WithClock(now func() time.Time) Option {
 	return func(s *SchedulingService) { s.now = now }
+}
+
+// WithPackages attaches a SoalPackageRepository so scheduling can enforce session-level
+// client key exposure policies before activating or scheduling a session (P1-A).
+func WithPackages(packages *repository.SoalPackageRepository) Option {
+	return func(s *SchedulingService) { s.packages = packages }
 }
 
 // NewSchedulingService builds a service over the given repositories.
@@ -137,6 +144,15 @@ func (s *SchedulingService) validatePackageForStatus(tenantID int, in repository
 	}
 	if exam.SoalPackageID == nil {
 		return ErrPackageRequired
+	}
+	if s.packages != nil && in.KeyExposurePolicy == models.KeyExposurePolicyForbidClientKey {
+		pkg, err := s.packages.GetByID(tenantID, *exam.SoalPackageID)
+		if err != nil {
+			return err
+		}
+		if pkg.ClientKeyExposure != models.ClientKeyExposureServerOnly {
+			return ErrClientKeyExposureForbidden
+		}
 	}
 	return nil
 }

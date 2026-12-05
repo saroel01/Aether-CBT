@@ -20,22 +20,29 @@ func newSchedulingService() *service.SchedulingService {
 	return service.NewSchedulingService(
 		repository.NewExamSessionRepository(db.DB),
 		repository.NewExamRepository(db.DB),
+		service.WithPackages(repository.NewSoalPackageRepository(db.DB)),
 	)
 }
 
 type examSessionDetail struct {
 	models.ExamSession
-	ExamNama       string   `json:"exam_nama"`
-	HasPackage     bool     `json:"has_package"`
-	KelasIDs       []int    `json:"kelas_ids"`
-	RuangIDs       []int    `json:"ruang_ids"`
-	KelasNames     []string `json:"kelas_names"`
-	RuangNames     []string `json:"ruang_names"`
-	BlockingReason string   `json:"blocking_reason"`
+	ExamNama          string                        `json:"exam_nama"`
+	HasPackage        bool                          `json:"has_package"`
+	AnswerKeyStatus   string                        `json:"answer_key_status,omitempty"`
+	ClientKeyExposure string                        `json:"client_key_exposure,omitempty"`
+	GradingSummary    *models.PackageGradingSummary `json:"grading_summary,omitempty"`
+	PolicyUnspecified bool                          `json:"policy_unspecified"`
+	PackageWarnings   []string                      `json:"package_warnings,omitempty"`
+	KelasIDs          []int                         `json:"kelas_ids"`
+	RuangIDs          []int                         `json:"ruang_ids"`
+	KelasNames        []string                      `json:"kelas_names"`
+	RuangNames        []string                      `json:"ruang_names"`
+	BlockingReason    string                        `json:"blocking_reason"`
 }
 
 func buildSessionDetails(tenantID int, sessions []models.ExamSession) []examSessionDetail {
 	examRepo := repository.NewExamRepository(db.DB)
+	pkgRepo := repository.NewSoalPackageRepository(db.DB)
 	sessRepo := repository.NewExamSessionRepository(db.DB)
 
 	classNameByID := map[int]string{}
@@ -66,8 +73,29 @@ func buildSessionDetails(tenantID int, sessions []models.ExamSession) []examSess
 	for _, s := range sessions {
 		examNama := ""
 		hasPackage := false
+		answerKeyStatus := ""
+		clientKeyExposure := ""
+		var gradingSummary *models.PackageGradingSummary
+		var warnings []string
+
 		if ex, err := examRepo.GetByID(tenantID, s.ExamID); err == nil && ex != nil {
 			hasPackage = ex.SoalPackageID != nil
+			if ex.SoalPackageID != nil {
+				if pkg, pErr := pkgRepo.GetByID(tenantID, *ex.SoalPackageID); pErr == nil && pkg != nil {
+					answerKeyStatus = pkg.AnswerKeyStatus
+					clientKeyExposure = pkg.ClientKeyExposure
+					gradingSummary = pkg.GradingSummary
+					if pkg.ClientKeyExposure != models.ClientKeyExposureServerOnly {
+						warnings = append(warnings, "Paket iSpring legacy menyematkan kunci jawaban di berkas yang dikirim ke perangkat peserta (status kunci lengkap bukan bukti kunci rahasia).")
+					}
+					switch pkg.AnswerKeyStatus {
+					case "partial":
+						warnings = append(warnings, "Penilaian server hanya mencakup sebagian soal; sisanya memakai skor laporan klien atau koreksi esai.")
+					case "none", "":
+						warnings = append(warnings, "Server tidak memiliki kunci penilaian otomatis; nilai berasal dari laporan klien.")
+					}
+				}
+			}
 			if ex.Nama != nil && strings.TrimSpace(*ex.Nama) != "" {
 				examNama = strings.TrimSpace(*ex.Nama)
 			} else {
@@ -79,6 +107,11 @@ func buildSessionDetails(tenantID int, sessions []models.ExamSession) []examSess
 					examNama = mapelNama
 				}
 			}
+		}
+
+		policyUnspecified := s.KeyExposurePolicy == "" || s.KeyExposurePolicy == models.KeyExposurePolicyUnspecified
+		if policyUnspecified {
+			warnings = append(warnings, "Kebijakan kerahasiaan kunci sesi belum ditetapkan oleh sekolah.")
 		}
 
 		kelasIDs, err := sessRepo.GetLinkedClassIDs(tenantID, s.ID)
@@ -110,17 +143,24 @@ func buildSessionDetails(tenantID int, sessions []models.ExamSession) []examSess
 			blocking = "Paket soal belum menempel pada definisi ujian"
 		case len(kelasIDs) == 0:
 			blocking = "Belum ada kelas yang ditautkan ke gelombang ini"
+		case s.KeyExposurePolicy == models.KeyExposurePolicyForbidClientKey && clientKeyExposure != models.ClientKeyExposureServerOnly:
+			blocking = "Kebijakan sesi melarang kunci dikirim ke peserta, sedangkan paket iSpring legacy menyematkan kunci pada klien"
 		}
 
 		out = append(out, examSessionDetail{
-			ExamSession:    s,
-			ExamNama:       examNama,
-			HasPackage:     hasPackage,
-			KelasIDs:       kelasIDs,
-			RuangIDs:       ruangIDs,
-			KelasNames:     kelasNames,
-			RuangNames:     ruangNames,
-			BlockingReason: blocking,
+			ExamSession:       s,
+			ExamNama:          examNama,
+			HasPackage:        hasPackage,
+			AnswerKeyStatus:   answerKeyStatus,
+			ClientKeyExposure: clientKeyExposure,
+			GradingSummary:    gradingSummary,
+			PolicyUnspecified: policyUnspecified,
+			PackageWarnings:   warnings,
+			KelasIDs:          kelasIDs,
+			RuangIDs:          ruangIDs,
+			KelasNames:        kelasNames,
+			RuangNames:        ruangNames,
+			BlockingReason:    blocking,
 		})
 	}
 	return out
@@ -370,14 +410,15 @@ type sessionRequestPayload struct {
 // readSessionPayload parses the session body including optional kelas_ids/ruang_ids.
 func readSessionPayload(c *fiber.Ctx) (sessionRequestPayload, bool) {
 	var req struct {
-		ExamID       int     `json:"exam_id"`
-		Nama         *string `json:"nama"`
-		WaktuMulai   string  `json:"waktu_mulai"`
-		WaktuSelesai string  `json:"waktu_selesai"`
-		Token        string  `json:"token"`
-		Status       string  `json:"status"`
-		KelasIDs     *[]int  `json:"kelas_ids"`
-		RuangIDs     *[]int  `json:"ruang_ids"`
+		ExamID            int     `json:"exam_id"`
+		Nama              *string `json:"nama"`
+		WaktuMulai        string  `json:"waktu_mulai"`
+		WaktuSelesai      string  `json:"waktu_selesai"`
+		Token             string  `json:"token"`
+		Status            string  `json:"status"`
+		KeyExposurePolicy string  `json:"key_exposure_policy"`
+		KelasIDs          *[]int  `json:"kelas_ids"`
+		RuangIDs          *[]int  `json:"ruang_ids"`
 	}
 	if err := c.BodyParser(&req); err != nil {
 		return sessionRequestPayload{}, false
@@ -392,12 +433,13 @@ func readSessionPayload(c *fiber.Ctx) (sessionRequestPayload, bool) {
 	}
 	out := sessionRequestPayload{
 		Input: repository.SessionInput{
-			ExamID:       req.ExamID,
-			Nama:         req.Nama,
-			WaktuMulai:   mulai,
-			WaktuSelesai: selesai,
-			Token:        strings.ToUpper(strings.TrimSpace(req.Token)),
-			Status:       req.Status,
+			ExamID:            req.ExamID,
+			Nama:              req.Nama,
+			WaktuMulai:        mulai,
+			WaktuSelesai:      selesai,
+			Token:             strings.ToUpper(strings.TrimSpace(req.Token)),
+			Status:            req.Status,
+			KeyExposurePolicy: req.KeyExposurePolicy,
 		},
 	}
 	if req.KelasIDs != nil {
@@ -422,6 +464,8 @@ func mapScheduleError(c *fiber.Ctx, err error) error {
 		return utils.ErrorResponse(c, fiber.StatusBadRequest, "Link a soal package to the exam before scheduling or activating")
 	case errors.Is(err, service.ErrClassesRequired):
 		return utils.ErrorResponse(c, fiber.StatusBadRequest, "Link at least one class before activating the session")
+	case errors.Is(err, service.ErrClientKeyExposureForbidden):
+		return utils.ErrorResponse(c, fiber.StatusBadRequest, "Kebijakan sesi melarang kunci jawaban dikirim ke perangkat peserta; paket iSpring legacy menyematkan kunci pada berkas klien")
 	case errors.Is(err, repository.ErrNotFound):
 		return utils.ErrorResponse(c, fiber.StatusNotFound, "Exam session not found")
 	}

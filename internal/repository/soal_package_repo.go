@@ -2,6 +2,7 @@ package repository
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 
 	"github.com/saroel01/aether-cbt/internal/models"
@@ -21,8 +22,10 @@ type SoalPackageInput struct {
 	// AnswerKeyJSON is the serialized ispring.AnswerKey (audit C1, D1); empty stores NULL.
 	// It is written here but never read back into models.SoalPackage, so it cannot leak to
 	// clients through package listings.
-	AnswerKeyJSON   string `json:"-"`
-	AnswerKeyStatus string // full|partial|none; defaults to "none" when empty
+	AnswerKeyJSON      string `json:"-"`
+	AnswerKeyStatus    string // full|partial|none; defaults to "none" when empty
+	ClientKeyExposure  string // embedded_in_package|server_only|unknown; defaults to embedded_in_package
+	GradingSummaryJSON string
 }
 
 // SoalPackageRepository manages metadata for uploaded iSpring packages. The package
@@ -37,16 +40,17 @@ func NewSoalPackageRepository(db *sql.DB) *SoalPackageRepository {
 	return &SoalPackageRepository{db: db}
 }
 
-const soalPackageColumns = `id, tenant_id, nama, package_uuid, entry_path, ispring_version, total_size, checksum, uploaded_by, answer_key_status, created_at, updated_at, deleted_at`
+const soalPackageColumns = `id, tenant_id, nama, package_uuid, entry_path, ispring_version, total_size, checksum, uploaded_by, answer_key_status, COALESCE(client_key_exposure, 'embedded_in_package'), grading_summary_json, created_at, updated_at, deleted_at`
 
 func scanSoalPackage(s scanner) (*models.SoalPackage, error) {
 	p := &models.SoalPackage{}
-	var ispringVersion, checksum sql.NullString
+	var ispringVersion, checksum, summaryRaw sql.NullString
 	var uploadedBy sql.NullInt64
 	var deletedAt sql.NullTime
 	if err := s.Scan(
 		&p.ID, &p.TenantID, &p.Nama, &p.PackageUUID, &p.EntryPath,
 		&ispringVersion, &p.TotalSize, &checksum, &uploadedBy, &p.AnswerKeyStatus,
+		&p.ClientKeyExposure, &summaryRaw,
 		&p.CreatedAt, &p.UpdatedAt, &deletedAt,
 	); err != nil {
 		return nil, err
@@ -55,6 +59,12 @@ func scanSoalPackage(s scanner) (*models.SoalPackage, error) {
 	p.Checksum = nullString(checksum)
 	p.UploadedBy = nullInt(uploadedBy)
 	p.DeletedAt = nullTime(deletedAt)
+	if summaryRaw.Valid && summaryRaw.String != "" {
+		var gs models.PackageGradingSummary
+		if err := json.Unmarshal([]byte(summaryRaw.String), &gs); err == nil {
+			p.GradingSummary = &gs
+		}
+	}
 	return p, nil
 }
 
@@ -68,14 +78,22 @@ func (r *SoalPackageRepository) Create(tenantID int, in SoalPackageInput) (*mode
 	if keyStatus == "" {
 		keyStatus = "none"
 	}
+	keyExposure := in.ClientKeyExposure
+	if keyExposure == "" {
+		keyExposure = models.ClientKeyExposureEmbeddedInPackage
+	}
 	var answerKey any // NULL when no key was extracted
 	if in.AnswerKeyJSON != "" {
 		answerKey = in.AnswerKeyJSON
 	}
+	var summaryJSON any
+	if in.GradingSummaryJSON != "" {
+		summaryJSON = in.GradingSummaryJSON
+	}
 	res, err := r.db.Exec(`
-		INSERT INTO soal_package (tenant_id, nama, package_uuid, entry_path, ispring_version, total_size, checksum, uploaded_by, answer_key, answer_key_status)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, tenantID, in.Nama, in.PackageUUID, entryPath, in.IspringVersion, in.TotalSize, in.Checksum, in.UploadedBy, answerKey, keyStatus)
+		INSERT INTO soal_package (tenant_id, nama, package_uuid, entry_path, ispring_version, total_size, checksum, uploaded_by, answer_key, answer_key_status, client_key_exposure, grading_summary_json)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, tenantID, in.Nama, in.PackageUUID, entryPath, in.IspringVersion, in.TotalSize, in.Checksum, in.UploadedBy, answerKey, keyStatus, keyExposure, summaryJSON)
 	if err != nil {
 		return nil, err
 	}

@@ -8,7 +8,9 @@
 		type Exam,
 		type ExamRoom,
 		type ExamSession,
-		type SessionStatus
+		type KeyExposurePolicy,
+		type SessionStatus,
+		type SoalPackage
 	} from '#lib/types/api.js';
 	import { copyText, generateSessionToken, type ExamTokenMode } from '#lib/utils/clipboard.js';
 	import { getErrorMessage } from '#lib/utils/errors.js';
@@ -28,6 +30,7 @@
 	let loading = $state(true);
 	let sessions = $state<ExamSession[]>([]);
 	let exams = $state<Exam[]>([]);
+	let packages = $state<SoalPackage[]>([]);
 	let classes = $state<ClassRoom[]>([]);
 	let rooms = $state<ExamRoom[]>([]);
 
@@ -39,6 +42,7 @@
 	let formEnd = $state('');
 	let formToken = $state('');
 	let formStatus = $state<SessionStatus>('terjadwal');
+	let formKeyPolicy = $state<KeyExposurePolicy>('unspecified');
 	let formClassIds = $state<Set<number>>(new Set());
 	let formRoomIds = $state<Set<number>>(new Set());
 	let saving = $state(false);
@@ -70,10 +74,25 @@
 	let deleting = $state(false);
 
 	const examMap = $derived(new Map(exams.map((e) => [e.id, e])));
+	const packageMap = $derived(new Map(packages.map((p) => [p.id, p])));
 
 	const selectedExam = $derived(examMap.get(formExamId) ?? null);
+	const selectedPackage = $derived(
+		selectedExam?.soal_package_id ? (packageMap.get(selectedExam.soal_package_id) ?? null) : null
+	);
 	const selectedExamHasPackage = $derived(Boolean(selectedExam?.soal_package_id));
-	const canActivateForm = $derived(selectedExamHasPackage && formClassIds.size > 0);
+	const selectedPolicyBlocked = $derived(
+		formKeyPolicy === 'forbid_client_key' &&
+			Boolean(selectedPackage) &&
+			selectedPackage?.client_key_exposure !== 'server_only'
+	);
+	const canActivateForm = $derived(selectedExamHasPackage && formClassIds.size > 0 && !selectedPolicyBlocked);
+
+	const keyPolicyOptions: ReadonlyArray<SelectOption<KeyExposurePolicy>> = [
+		{ value: 'unspecified', label: 'Belum ditetapkan (tampilkan peringatan)' },
+		{ value: 'allow_legacy_embedded', label: 'Izinkan paket iSpring legacy (kunci di paket klien)' },
+		{ value: 'forbid_client_key', label: 'Larang kunci dikirim ke perangkat peserta' }
+	];
 
 	const examOptions = $derived<ReadonlyArray<SelectOption<number>>>([
 		{ value: 0, label: 'Pilih definisi ujian' },
@@ -120,14 +139,16 @@
 	async function loadAll(): Promise<void> {
 		loading = true;
 		try {
-			const [sRes, eRes, cRes, rRes] = await Promise.all([
+			const [sRes, eRes, pRes, cRes, rRes] = await Promise.all([
 				apiRequest<ExamSession[]>('/admin/exam-sessions'),
 				apiRequest<Exam[]>('/admin/exams'),
+				apiRequest<SoalPackage[]>('/admin/soal-packages'),
 				apiRequest<ClassRoom[]>('/classes'),
 				apiRequest<ExamRoom[]>('/rooms')
 			]);
 			sessions = Array.isArray(sRes.data) ? sRes.data : [];
 			exams = Array.isArray(eRes.data) ? eRes.data : [];
+			packages = Array.isArray(pRes.data) ? pRes.data : [];
 			classes = Array.isArray(cRes.data) ? cRes.data : [];
 			rooms = Array.isArray(rRes.data) ? rRes.data : [];
 		} catch (err: unknown) {
@@ -148,6 +169,7 @@
 		formEnd = toLocalDateTimeInput(later.toISOString());
 		formToken = generateSessionToken();
 		formStatus = 'terjadwal';
+		formKeyPolicy = 'unspecified';
 		formClassIds = new Set();
 		formRoomIds = new Set();
 		showModal = true;
@@ -161,6 +183,7 @@
 		formEnd = toLocalDateTimeInput(s.waktu_selesai);
 		formToken = s.token;
 		formStatus = s.status;
+		formKeyPolicy = s.key_exposure_policy ?? 'unspecified';
 		formClassIds = new Set(s.kelas_ids ?? []);
 		formRoomIds = new Set(s.ruang_ids ?? []);
 		showModal = true;
@@ -205,6 +228,7 @@
 				waktu_selesai: localInputToRFC3339(formEnd),
 				token: formToken.trim().toUpperCase(),
 				status: targetStatus,
+				key_exposure_policy: formKeyPolicy,
 				kelas_ids: Array.from(formClassIds),
 				ruang_ids: Array.from(formRoomIds)
 			};
@@ -376,7 +400,22 @@
 										{/if}
 									</div>
 									{#if s.blocking_reason}
-										<p class="t-sm mt-1 text-[var(--status-warning)]">{s.blocking_reason}</p>
+										<p class="t-sm mt-1 text-[var(--status-danger)]">{s.blocking_reason}</p>
+									{/if}
+									{#if (s.package_warnings?.length ?? 0) > 0}
+										<div class="mt-1.5 flex flex-wrap items-center gap-1.5">
+											{#if s.client_key_exposure && s.client_key_exposure !== 'server_only'}
+												<StatusBadge tone="warning">Kunci di paket klien (legacy)</StatusBadge>
+											{/if}
+											{#if s.answer_key_status === 'partial'}
+												<StatusBadge tone="warning">Penilaian sebagian klien</StatusBadge>
+											{:else if s.answer_key_status === 'none'}
+												<StatusBadge tone="warning">Nilai dari klien</StatusBadge>
+											{/if}
+											{#if s.policy_unspecified}
+												<StatusBadge tone="neutral">Kebijakan kunci belum ditetapkan</StatusBadge>
+											{/if}
+										</div>
 									{/if}
 								</td>
 								<td class="t-dense tabular px-4 py-3 text-[var(--text-secondary)]">
@@ -440,6 +479,40 @@
 		{#if formExamId > 0 && !selectedExamHasPackage}
 			<p class="t-sm rounded-lg border border-[var(--status-warning)]/35 bg-[var(--status-warning-soft)] px-3.5 py-2.5 text-[var(--status-warning)]">
 				Ujian ini belum menempel pada paket soal sehingga hanya dapat disimpan sebagai Draf.
+			</p>
+		{:else if selectedPackage}
+			<div class="flex flex-col gap-1.5 rounded-lg border border-[var(--border-default)] bg-[var(--bg-subtle)] px-3.5 py-3">
+				<div class="flex flex-wrap items-center gap-2">
+					<StatusBadge tone={selectedPackage.answer_key_status === 'full' ? 'success' : selectedPackage.answer_key_status === 'partial' ? 'warning' : 'neutral'}>
+						{selectedPackage.answer_key_status === 'full'
+							? 'Penilaian server penuh'
+							: selectedPackage.answer_key_status === 'partial'
+								? 'Penilaian server sebagian'
+								: 'Nilai dari laporan klien'}
+					</StatusBadge>
+					<StatusBadge tone={selectedPackage.client_key_exposure === 'server_only' ? 'success' : 'warning'}>
+						{selectedPackage.client_key_exposure === 'server_only'
+							? 'Kunci khusus server'
+							: 'Kunci di paket klien (iSpring legacy)'}
+					</StatusBadge>
+				</div>
+				{#if selectedPackage.client_key_exposure !== 'server_only'}
+					<p class="t-dense text-[var(--text-secondary)]">
+						Paket iSpring HTML5 legacy menyematkan kunci pada berkas yang dimuat perangkat peserta; status penilaian server penuh tidak berarti kunci rahasia.
+					</p>
+				{/if}
+			</div>
+		{/if}
+
+		<Select label="Kebijakan kerahasiaan kunci sesi" options={keyPolicyOptions} bind:value={formKeyPolicy} />
+
+		{#if selectedPolicyBlocked}
+			<p class="t-sm rounded-lg border border-[var(--status-danger)]/40 bg-[var(--status-danger-soft)] px-3.5 py-2.5 text-[var(--status-danger)]">
+				Aktivasi ditolak: kebijakan sesi melarang kunci dikirim ke perangkat peserta, sedangkan paket iSpring legacy menyematkan kunci pada berkas klien.
+			</p>
+		{:else if formKeyPolicy === 'unspecified'}
+			<p class="t-dense text-[var(--text-muted)]">
+				Kebijakan kerahasiaan kunci belum ditetapkan secara eksplisit; sesi tetap diizinkan dengan catatan peringatan di daftar gelombang.
 			</p>
 		{/if}
 

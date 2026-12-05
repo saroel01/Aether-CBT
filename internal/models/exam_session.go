@@ -11,19 +11,27 @@ const (
 	SessionStatusDibatalkan = "dibatalkan"
 )
 
+// ExamSession key exposure policies (P1-A). Default 'unspecified' preserves existing sessions.
+const (
+	KeyExposurePolicyUnspecified     = "unspecified"
+	KeyExposurePolicyAllowLegacy     = "allow_legacy_embedded"
+	KeyExposurePolicyForbidClientKey = "forbid_client_key"
+)
+
 // ExamSession is a scheduled wave of an Exam: a time window [WaktuMulai, WaktuSelesai],
 // a unique per-session Token, and the set of classes/rooms whose participants are
 // eligible (Requirement 4.1).
 type ExamSession struct {
-	ID           int        `json:"id"`
-	TenantID     int        `json:"tenant_id"`
-	ExamID       int        `json:"exam_id"`
-	Nama         *string    `json:"nama,omitempty"`
-	WaktuMulai   time.Time  `json:"waktu_mulai"`
-	WaktuSelesai time.Time  `json:"waktu_selesai"`
-	Token        string     `json:"token"`
-	Status       string     `json:"status"`
-	CreatedAt    time.Time  `json:"created_at"`
-	UpdatedAt    time.Time  `json:"updated_at"`
-	DeletedAt    *time.Time `json:"deleted_at,omitempty"`
+	ID                int        `json:"id"`
+	TenantID          int        `json:"tenant_id"`
+	ExamID            int        `json:"exam_id"`
+	Nama              *string    `json:"nama,omitempty"`
+	WaktuMulai        time.Time  `json:"waktu_mulai"`
+	WaktuSelesai      time.Time  `json:"waktu_selesai"`
+	Token             string     `json:"token"`
+	Status            string     `json:"status"`
+	KeyExposurePolicy string     `json:"key_exposure_policy"`
+	CreatedAt         time.Time  `json:"created_at"`
+	UpdatedAt         time.Time  `json:"updated_at"`
+	DeletedAt         *time.Time `json:"deleted_at,omitempty"`
 }

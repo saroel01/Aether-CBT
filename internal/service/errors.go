@@ -18,3 +18,7 @@ var ErrPackageRequired = errors.New("service: exam must have a linked soal packa
 
 // ErrClassesRequired is returned when activating a session that has no linked classes.
 var ErrClassesRequired = errors.New("service: link at least one class before activating the session")
+
+// ErrClientKeyExposureForbidden is returned when a session's key_exposure_policy forbids
+// sending keys to participant devices, but the linked package embeds keys in client assets.
+var ErrClientKeyExposureForbidden = errors.New("service: session policy forbids client-embedded answer keys")

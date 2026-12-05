@@ -59,25 +59,46 @@ func resolveCaseInsensitive(packageDir, relPath string) (string, bool) {
 	return cur, true
 }
 
-// ServeContent streams the resolved file to w without loading it fully into memory
-// (Requirement 8.6, 13.3). A missing file surfaces as an os.PathError for the caller to
-// map to HTTP 404.
-func ServeContent(w io.Writer, packageDir, relPath string) error {
+// OpenAsset resolves relPath safely inside packageDir (with case-insensitive fallback on
+// Linux for Windows-authored iSpring packages) and returns the opened regular file and its
+// FileInfo. Callers own closing the returned file.
+func OpenAsset(packageDir, relPath string) (*os.File, os.FileInfo, error) {
 	target, err := ResolvePath(packageDir, relPath)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	f, err := os.Open(target)
 	if err != nil {
 		if os.IsNotExist(err) {
 			if alt, ok := resolveCaseInsensitive(packageDir, relPath); ok {
 				if altFile, altErr := os.Open(alt); altErr == nil {
-					defer altFile.Close()
-					_, copyErr := io.Copy(w, altFile)
-					return copyErr
+					f = altFile
+					err = nil
 				}
 			}
 		}
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	info, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return nil, nil, err
+	}
+	if info.IsDir() {
+		_ = f.Close()
+		return nil, nil, &os.PathError{Op: "open", Path: relPath, Err: os.ErrNotExist}
+	}
+	return f, info, nil
+}
+
+// ServeContent streams the resolved file to w without loading it fully into memory
+// (Requirement 8.6, 13.3). A missing file surfaces as an os.PathError for the caller to
+// map to HTTP 404.
+func ServeContent(w io.Writer, packageDir, relPath string) error {
+	f, _, err := OpenAsset(packageDir, relPath)
+	if err != nil {
 		return err
 	}
 	defer f.Close()

@@ -2,6 +2,7 @@ import type { AuthUser, UserRole } from '#lib/types/api.js';
 
 const SESSION_KEY = 'aether_session_v2';
 const ATTEMPT_KEY = 'aether_exam_attempt_v2';
+const DEVICE_ID_KEY = 'aether_device_id_v1';
 
 export interface StoredSession {
 	token: string;
@@ -11,7 +12,9 @@ export interface StoredSession {
 
 export interface StoredAttempt {
 	sessionId: number;
+	attemptId?: string;
 	attemptToken: string;
+	leaseEpoch?: number;
 	examLabel: string;
 	pesertaId: number;
 	pesertaNoId: string;
@@ -85,6 +88,28 @@ class AuthState {
 				// Ignore storage errors.
 			}
 		}
+	}
+
+	getDeviceId(): string {
+		if (typeof window === 'undefined') return '';
+		try {
+			const existing = localStorage.getItem(DEVICE_ID_KEY);
+			if (existing && existing.trim().length >= 8) {
+				return existing.trim();
+			}
+		} catch {
+			// Fall through to ephemeral ID if storage is blocked.
+		}
+		const generated =
+			typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+				? `dev_${crypto.randomUUID()}`
+				: `dev_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 12)}`;
+		try {
+			localStorage.setItem(DEVICE_ID_KEY, generated);
+		} catch {
+			// Ignore storage errors.
+		}
+		return generated;
 	}
 
 	setAttempt(attempt: StoredAttempt): void {

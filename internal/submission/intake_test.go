@@ -1,0 +1,330 @@
+package submission
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/saroel01/aether-cbt/internal/db"
+)
+
+const testQuizXMLValidA = `<?xml version="1.0" encoding="UTF-8"?>
+<quizReport version="1">
+  <questions>
+    <multipleChoiceQuestion id="q1" evaluationEnabled="true" maxPoints="10" awardedPoints="10" status="correct">
+      <direction><text>2 + 2 = ?</text></direction>
+      <answers correctAnswerIndex="0" userAnswerIndex="0">
+        <answer><text>4</text></answer>
+        <answer><text>5</text></answer>
+      </answers>
+    </multipleChoiceQuestion>
+    <essayQuestion id="q2" evaluationEnabled="false" maxPoints="20" awardedPoints="0" status="answered">
+      <direction><text>Jelaskan fotosintesis.</text></direction>
+      <userAnswer>Proses tumbuhan membuat makanan.</userAnswer>
+    </essayQuestion>
+  </questions>
+</quizReport>`
+
+const testQuizXMLValidB = `<?xml version="1.0" encoding="UTF-8"?>
+<quizReport version="1">
+  <questions>
+    <multipleChoiceQuestion id="q1" evaluationEnabled="true" maxPoints="10" awardedPoints="0" status="incorrect">
+      <direction><text>2 + 2 = ?</text></direction>
+      <answers correctAnswerIndex="0" userAnswerIndex="1">
+        <answer><text>4</text></answer>
+        <answer><text>5</text></answer>
+      </answers>
+    </multipleChoiceQuestion>
+    <essayQuestion id="q2" evaluationEnabled="false" maxPoints="20" awardedPoints="0" status="answered">
+      <direction><text>Jelaskan fotosintesis.</text></direction>
+      <userAnswer>Jawaban berbeda.</userAnswer>
+    </essayQuestion>
+  </questions>
+</quizReport>`
+
+func openMigratedIntakeDB(t *testing.T, dbPath string) *sql.DB {
+	t.Helper()
+	database, err := sql.Open("sqlite", db.DSN(dbPath))
+	if err != nil {
+		t.Fatalf("open sqlite %s: %v", dbPath, err)
+	}
+	database.SetMaxOpenConns(10)
+	if err := db.VerifyPragmas(database); err != nil {
+		database.Close()
+		t.Fatalf("verify pragmas: %v", err)
+	}
+	if err := db.RunMigrations(database, ""); err != nil {
+		database.Close()
+		t.Fatalf("run migrations: %v", err)
+	}
+	return database
+}
+
+func seedBasicIntakeFixture(t *testing.T, database *sql.DB) {
+	t.Helper()
+	stmts := []string{
+		`INSERT OR IGNORE INTO tenants (id, slug, name) VALUES (1, 'default', 'Sekolah Uji')`,
+		`INSERT OR IGNORE INTO kelas (id, tenant_id, nama_kelas) VALUES (1, 1, 'XII IPA 1')`,
+		`INSERT OR IGNORE INTO ruang (id, tenant_id, nama_ruang, username, password_hash) VALUES (1, 1, 'Ruang 1', 'ruang1', 'hash')`,
+		`INSERT OR IGNORE INTO mapel (id, tenant_id, nama_mapel, kode_mapel, durasi_menit) VALUES (1, 1, 'Biologi', 'BIO', 60)`,
+		`INSERT OR IGNORE INTO exam (id, tenant_id, mapel_id, nama, durasi_menit) VALUES (1, 1, 1, 'UAS Biologi', 60)`,
+		`INSERT OR IGNORE INTO exam_session (id, tenant_id, exam_id, nama, waktu_mulai, waktu_selesai, token, status) VALUES (7, 1, 1, 'Gelombang 1', datetime('now', '-10 minutes'), datetime('now', '+60 minutes'), 'ABCDEF', 'aktif')`,
+		`INSERT OR IGNORE INTO peserta (id, tenant_id, no_id, password, nama_peserta, kelas_id, ruang_id) VALUES (10, 1, '2026010', 'hash', 'Siti Aminah', 1, 1)`,
+		`INSERT OR IGNORE INTO cek_login (tenant_id, peserta_id, mapel_id, session_id, attempt_token, login_time) VALUES (1, 10, 1, 7, 'tok-intake-1', CURRENT_TIMESTAMP)`,
+	}
+	for _, s := range stmts {
+		if _, err := database.Exec(s); err != nil {
+			t.Fatalf("seed stmt %q: %v", s, err)
+		}
+	}
+}
+
+func TestIntake_IdempotentRetryAndConcurrentFinalSubmissions(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "intake_idempotent.db")
+	database := openMigratedIntakeDB(t, dbPath)
+	defer database.Close()
+	seedBasicIntakeFixture(t, database)
+
+	svc := NewIntakeService(database)
+	req := IntakeRequest{
+		TenantID:     1,
+		PesertaID:    10,
+		NoID:         "2026010",
+		SessionID:    sql.NullInt64{Int64: 7, Valid: true},
+		MapelID:      sql.NullInt64{Int64: 1, Valid: true},
+		AttemptToken: "tok-intake-1",
+		Validasi:     "1_2026010_7",
+		ScoreRaw:     "10",
+		MaxScoreRaw:  "30",
+		DetailXML:    testQuizXMLValidA,
+		SubmittedAt:  time.Now().UTC(),
+	}
+
+	// Simulate two concurrent final submissions arriving simultaneously.
+	const workers = 6
+	results := make([]*IntakeResult, workers)
+	errs := make([]error, workers)
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for i := 0; i < workers; i++ {
+		go func(idx int) {
+			defer wg.Done()
+			results[idx], errs[idx] = svc.RecordFinalSubmission(context.Background(), req)
+		}(i)
+	}
+	wg.Wait()
+
+	firstReceipt := ""
+	firstHash := PayloadHash(testQuizXMLValidA)
+	for i := 0; i < workers; i++ {
+		if errs[i] != nil {
+			t.Fatalf("worker %d failed: %v", i, errs[i])
+		}
+		if results[i].PayloadSHA256 != firstHash {
+			t.Fatalf("worker %d hash=%q want %q", i, results[i].PayloadSHA256, firstHash)
+		}
+		if firstReceipt == "" {
+			firstReceipt = results[i].ReceiptID
+		} else if results[i].ReceiptID != firstReceipt {
+			t.Fatalf("worker %d receipt=%q want identical %q", i, results[i].ReceiptID, firstReceipt)
+		}
+	}
+
+	// Drain worker to grade into hasil_tes.
+	batch, err := svc.ClaimBatch(context.Background(), 10)
+	if err != nil || len(batch) != 1 {
+		t.Fatalf("ClaimBatch len=%d err=%v, want 1", len(batch), err)
+	}
+	if err := svc.ProcessClaimedBatch(context.Background(), batch); err != nil {
+		t.Fatalf("ProcessClaimedBatch: %v", err)
+	}
+
+	// Simulate manual teacher essay grade stored in hasil_tes_detail and hasil_tes.
+	if _, err := database.Exec(`UPDATE hasil_tes SET skor = 28.0 WHERE tenant_id = 1 AND validasi = '1_2026010_7'`); err != nil {
+		t.Fatalf("simulate teacher essay grade: %v", err)
+	}
+
+	// Lost response retry with IDENTICAL payload must return the exact same receipt and graded status.
+	replayRes, err := svc.RecordFinalSubmission(context.Background(), req)
+	if err != nil {
+		t.Fatalf("identical replay failed: %v", err)
+	}
+	if replayRes.ReceiptID != firstReceipt || !replayRes.Deduplicated || replayRes.Status != IntakeStatusGraded {
+		t.Fatalf("replay got %+v, want receipt=%s deduplicated=true status=graded", replayRes, firstReceipt)
+	}
+
+	// Conflicting DIFFERENT payload after finalization MUST be rejected and preserve essay score.
+	conflictReq := req
+	conflictReq.DetailXML = testQuizXMLValidB
+	conflictReq.ScoreRaw = "0"
+	_, err = svc.RecordFinalSubmission(context.Background(), conflictReq)
+	if !errors.Is(err, ErrOverwriteRejected) {
+		t.Fatalf("conflicting payload err=%v, want ErrOverwriteRejected", err)
+	}
+
+	var score float64
+	var storedReceipt, storedHash string
+	if err := database.QueryRow(`SELECT skor, receipt_id, payload_sha256 FROM hasil_tes WHERE tenant_id = 1 AND validasi = '1_2026010_7'`).
+		Scan(&score, &storedReceipt, &storedHash); err != nil {
+		t.Fatalf("query hasil_tes: %v", err)
+	}
+	if score != 28.0 {
+		t.Fatalf("teacher essay grade overwritten: skor=%.2f want 28.00", score)
+	}
+	if storedReceipt != firstReceipt || storedHash != firstHash {
+		t.Fatalf("stored receipt/hash=(%s,%s) want (%s,%s)", storedReceipt, storedHash, firstReceipt, firstHash)
+	}
+}
+
+func TestIntake_ProcessCrashAfterACKAndReopenRecovery(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "intake_crash.db")
+	db1 := openMigratedIntakeDB(t, dbPath)
+	seedBasicIntakeFixture(t, db1)
+
+	svc1 := NewIntakeService(db1)
+	ack, err := svc1.RecordFinalSubmission(context.Background(), IntakeRequest{
+		TenantID:     1,
+		PesertaID:    10,
+		NoID:         "2026010",
+		SessionID:    sql.NullInt64{Int64: 7, Valid: true},
+		MapelID:      sql.NullInt64{Int64: 1, Valid: true},
+		AttemptToken: "tok-intake-1",
+		Validasi:     "1_2026010_7",
+		ScoreRaw:     "10",
+		MaxScoreRaw:  "30",
+		DetailXML:    testQuizXMLValidA,
+		SubmittedAt:  time.Now().UTC(),
+	})
+	if err != nil {
+		t.Fatalf("RecordFinalSubmission: %v", err)
+	}
+
+	// Simulate worker claiming the row into 'grading' and then the server process dying before commit.
+	claimed, err := svc1.ClaimBatch(context.Background(), 5)
+	if err != nil || len(claimed) != 1 || claimed[0].Status != IntakeStatusGrading {
+		t.Fatalf("ClaimBatch: len=%d err=%v", len(claimed), err)
+	}
+	_ = db1.Close()
+
+	// Reopen DB on disk as a fresh server process: RecoverStartup must promote 'grading' -> 'accepted'.
+	db2 := openMigratedIntakeDB(t, dbPath)
+	defer db2.Close()
+
+	svc2 := NewIntakeService(db2)
+	recovered, err := svc2.RecoverStartup(context.Background())
+	if err != nil || recovered != 1 {
+		t.Fatalf("RecoverStartup recovered=%d err=%v, want 1", recovered, err)
+	}
+
+	batch, err := svc2.ClaimBatch(context.Background(), 5)
+	if err != nil || len(batch) != 1 {
+		t.Fatalf("ClaimBatch after restart: len=%d err=%v", len(batch), err)
+	}
+	if err := svc2.ProcessClaimedBatch(context.Background(), batch); err != nil {
+		t.Fatalf("ProcessClaimedBatch after restart: %v", err)
+	}
+
+	var status, receipt, hash string
+	var score float64
+	if err := db2.QueryRow(`SELECT status, receipt_id, payload_sha256, skor FROM hasil_tes WHERE tenant_id = 1 AND validasi = '1_2026010_7'`).
+		Scan(&status, &receipt, &hash, &score); err != nil {
+		t.Fatalf("query hasil_tes after restart: %v", err)
+	}
+	if status != "submitted" || receipt != ack.ReceiptID || hash != ack.PayloadSHA256 || score != 10.0 {
+		t.Fatalf("post-recovery hasil_tes = (status=%s receipt=%s hash=%s score=%.2f), want submitted/%s/%s/10.00",
+			status, receipt, hash, score, ack.ReceiptID, ack.PayloadSHA256)
+	}
+}
+
+func TestIntake_WorkerFailurePreservesPayloadAndQuarantineApprovalAudit(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "intake_fail_quarantine.db")
+	database := openMigratedIntakeDB(t, dbPath)
+	defer database.Close()
+	seedBasicIntakeFixture(t, database)
+
+	svc := NewIntakeService(database)
+
+	// 1. Corrupt XML in intake fails grading permanently without deleting detail_xml.
+	badRes, err := svc.RecordFinalSubmission(context.Background(), IntakeRequest{
+		TenantID:     1,
+		PesertaID:    10,
+		NoID:         "2026010",
+		SessionID:    sql.NullInt64{Int64: 99, Valid: true},
+		MapelID:      sql.NullInt64{Int64: 1, Valid: true},
+		AttemptToken: "tok-bad",
+		Validasi:     "1_2026010_99",
+		ScoreRaw:     "10",
+		MaxScoreRaw:  "10",
+		DetailXML:    "<not-valid-quizReport>",
+		SubmittedAt:  time.Now().UTC(),
+	})
+	if err != nil {
+		t.Fatalf("RecordFinalSubmission bad xml: %v", err)
+	}
+	batch, err := svc.ClaimBatch(context.Background(), 5)
+	if err != nil || len(batch) != 1 {
+		t.Fatalf("ClaimBatch: %d %v", len(batch), err)
+	}
+	if err := svc.ProcessClaimedBatch(context.Background(), batch); err != nil {
+		t.Fatalf("ProcessClaimedBatch should isolate job error: %v", err)
+	}
+	failedRec, err := svc.GetByReceipt(context.Background(), 1, badRes.ReceiptID)
+	if err != nil {
+		t.Fatalf("GetByReceipt failed: %v", err)
+	}
+	if failedRec.Status != IntakeStatusFailed || failedRec.DetailXML != "<not-valid-quizReport>" {
+		t.Fatalf("expected status=failed with detail_xml preserved, got status=%s len(xml)=%d", failedRec.Status, len(failedRec.DetailXML))
+	}
+
+	// 2. Quarantined late submission -> must NOT appear in hasil_tes until approved with audit reason.
+	qRes, err := svc.RecordFinalSubmission(context.Background(), IntakeRequest{
+		TenantID:         1,
+		PesertaID:        10,
+		NoID:             "2026010",
+		SessionID:        sql.NullInt64{Int64: 7, Valid: true},
+		MapelID:          sql.NullInt64{Int64: 1, Valid: true},
+		AttemptToken:     "tok-intake-1",
+		Validasi:         "1_2026010_7",
+		ScoreRaw:         "10",
+		MaxScoreRaw:      "30",
+		DetailXML:        testQuizXMLValidA,
+		Quarantine:       true,
+		QuarantineReason: "grace period exceeded",
+		SubmittedAt:      time.Now().UTC(),
+	})
+	if err != nil || !qRes.Quarantined || qRes.Status != IntakeStatusPendingReview {
+		t.Fatalf("quarantine intake got %+v err=%v", qRes, err)
+	}
+
+	var hasilCount int
+	_ = database.QueryRow(`SELECT COUNT(*) FROM hasil_tes WHERE tenant_id = 1 AND validasi = '1_2026010_7'`).Scan(&hasilCount)
+	if hasilCount != 0 {
+		t.Fatalf("quarantined submission must not become final score before review, got %d rows", hasilCount)
+	}
+
+	// Missing reason must be refused.
+	if _, err := svc.DecideQuarantined(context.Background(), 1, qRes.ReceiptID, "approve", 5, "supervisor", "   "); !errors.Is(err, ErrReviewReasonRequired) {
+		t.Fatalf("empty reason err=%v, want ErrReviewReasonRequired", err)
+	}
+
+	// Approve with valid reason grades into hasil_tes and writes submission_review_audit.
+	approved, err := svc.DecideQuarantined(context.Background(), 1, qRes.ReceiptID, "approve", 5, "supervisor", "Wi-Fi ruang 1 terputus 6 menit, dikonfirmasi pengawas")
+	if err != nil || approved.Status != IntakeStatusApproved {
+		t.Fatalf("DecideQuarantined approve got %+v err=%v", approved, err)
+	}
+
+	_ = database.QueryRow(`SELECT COUNT(*) FROM hasil_tes WHERE tenant_id = 1 AND validasi = '1_2026010_7' AND receipt_id = ?`, qRes.ReceiptID).Scan(&hasilCount)
+	if hasilCount != 1 {
+		t.Fatalf("approved quarantine must create 1 hasil_tes row with matching receipt_id, got %d", hasilCount)
+	}
+
+	var auditCount int
+	_ = database.QueryRow(`SELECT COUNT(*) FROM submission_review_audit WHERE tenant_id = 1 AND entity_id = ? AND action = 'quarantine_approve'`, qRes.ReceiptID).Scan(&auditCount)
+	if auditCount != 1 {
+		t.Fatalf("expected 1 audit row for quarantine_approve, got %d", auditCount)
+	}
+}

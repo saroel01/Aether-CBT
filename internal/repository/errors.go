@@ -15,3 +15,11 @@ var ErrConflict = errors.New("repository: conflicting state")
 // mapel or soal package) that does not exist in the caller's tenant. Handlers map this
 // to HTTP 400 with a validation message (Requirements 2.2, 2.3).
 var ErrInvalidReference = errors.New("repository: referenced entity not found in tenant")
+
+// ErrDeviceConflict is returned when a second device tries to start/enter an exam session
+// that is already actively leased to another device without an explicit supervisor transfer.
+var ErrDeviceConflict = errors.New("repository: active attempt belongs to another device")
+
+// ErrAttemptSuperseded is returned when a request presents an attempt_token or device_id
+// that no longer owns the active lease (for example after an explicit device transfer).
+var ErrAttemptSuperseded = errors.New("repository: attempt lease superseded or closed")

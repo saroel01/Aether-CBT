@@ -1,0 +1,816 @@
+package main
+
+import (
+	"bytes"
+	"crypto/rand"
+	"database/sql"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	_ "modernc.org/sqlite"
+
+	"github.com/saroel01/aether-cbt/internal/db"
+	"github.com/saroel01/aether-cbt/internal/ispring"
+	"github.com/saroel01/aether-cbt/internal/utils"
+)
+
+var (
+	flagServerBin = flag.String("server-bin", "", "Path to compiled aether-cbt server binary for lan-readiness crash/restart test")
+	flagReportOut = flag.String("report-out", "", "Optional markdown path to write lan-readiness results")
+)
+
+type lanEndpointStats struct {
+	Name   string
+	Count  int
+	Errors int
+	P50    time.Duration
+	P95    time.Duration
+	P99    time.Duration
+	Max    time.Duration
+}
+
+type lanMetrics struct {
+	mu      sync.Mutex
+	samples map[string][]time.Duration
+	errors  map[string]int
+}
+
+func newLanMetrics() *lanMetrics {
+	return &lanMetrics{
+		samples: make(map[string][]time.Duration),
+		errors:  make(map[string]int),
+	}
+}
+
+func (m *lanMetrics) add(name string, d time.Duration, ok bool) {
+	m.mu.Lock()
+	m.samples[name] = append(m.samples[name], d)
+	if !ok {
+		m.errors[name]++
+	}
+	m.mu.Unlock()
+}
+
+func (m *lanMetrics) summarize(order []string) []lanEndpointStats {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]lanEndpointStats, 0, len(order))
+	for _, name := range order {
+		s := append([]time.Duration(nil), m.samples[name]...)
+		if len(s) == 0 {
+			continue
+		}
+		sort.Slice(s, func(i, j int) bool { return s[i] < s[j] })
+		pct := func(p float64) time.Duration {
+			idx := int(float64(len(s)-1) * p)
+			if idx < 0 {
+				idx = 0
+			}
+			if idx >= len(s) {
+				idx = len(s) - 1
+			}
+			return s[idx]
+		}
+		out = append(out, lanEndpointStats{
+			Name:   name,
+			Count:  len(s),
+			Errors: m.errors[name],
+			P50:    pct(0.50),
+			P95:    pct(0.95),
+			P99:    pct(0.99),
+			Max:    s[len(s)-1],
+		})
+	}
+	return out
+}
+
+type lanAttemptExpectation struct {
+	PesertaID    int
+	NoID         string
+	DeviceID     string
+	JWTToken     string
+	ContentToken string
+	AttemptToken string
+	ReceiptID    string
+	PayloadHash  string
+	ACKed        bool
+}
+
+func pickFreePort() (int, error) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return 0, err
+	}
+	defer ln.Close()
+	return ln.Addr().(*net.TCPAddr).Port, nil
+}
+
+func buildMockISpringHTMLWithKey() (string, string) {
+	playerData := map[string]any{
+		"d": map[string]any{
+			"sl": map[string]any{
+				"g": []any{
+					map[string]any{
+						"T": "Bagian 1",
+						"s": map[string]any{"st": "allQuestions"},
+						"S": []any{
+							map[string]any{
+								"i":  "q1",
+								"tp": "MultipleChoice",
+								"D":  map[string]any{"d": []any{"Ibu kota Indonesia?"}},
+								"s":  map[string]any{"e": map[string]any{"t": "byQuestion", "pt": 10.0}},
+								"C": map[string]any{
+									"chs": []any{
+										map[string]any{"t": map[string]any{"d": []any{"Jakarta"}}, "c": true},
+										map[string]any{"t": map[string]any{"d": []any{"Bandung"}}, "c": false},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+	rawJSON, _ := json.Marshal(playerData)
+	b64 := base64.StdEncoding.EncodeToString(rawJSON)
+	html := `<!doctype html><html><head><title>Load Test</title></head><body><script>var data = "` + b64 + `";</script></body></html>`
+	key, _ := ispring.ExtractAnswerKey([]byte(html))
+	keyJSON, _ := json.Marshal(key)
+	return html, string(keyJSON)
+}
+
+func runLanReadinessScenario(concurrency int) error {
+	if concurrency <= 0 {
+		concurrency = 350
+	}
+	workDir, err := os.MkdirTemp("", "aether-lan-readiness-*")
+	if err != nil {
+		return fmt.Errorf("mkdirtemp: %w", err)
+	}
+	defer os.RemoveAll(workDir)
+
+	serverBin := strings.TrimSpace(*flagServerBin)
+	if serverBin == "" {
+		serverBin = filepath.Join(workDir, "aether-cbt-server")
+		fmt.Printf("  Building server binary at %s...\n", serverBin)
+		buildCmd := exec.Command("go", "build", "-o", serverBin, "./cmd/server")
+		buildCmd.Stdout = os.Stdout
+		buildCmd.Stderr = os.Stderr
+		if err := buildCmd.Run(); err != nil {
+			return fmt.Errorf("build server binary: %w", err)
+		}
+	}
+
+	port, err := pickFreePort()
+	if err != nil {
+		return fmt.Errorf("pick free port: %w", err)
+	}
+	baseURL := fmt.Sprintf("http://127.0.0.1:%d", port)
+	dbPath := filepath.Join(workDir, "data", "cbt_aether.db")
+	queueDir := filepath.Join(workDir, "data", "queue")
+	soalDir := filepath.Join(workDir, "data", "soal")
+	if err := os.MkdirAll(filepath.Join(soalDir, "default", "pkg-load-1", "data"), 0o755); err != nil {
+		return err
+	}
+
+	indexHTML, keyJSON := buildMockISpringHTMLWithKey()
+	if err := os.WriteFile(filepath.Join(soalDir, "default", "pkg-load-1", "index.html"), []byte(indexHTML), 0o644); err != nil {
+		return err
+	}
+	mediaBytes := make([]byte, 64*1024)
+	_, _ = rand.Read(mediaBytes)
+	if err := os.WriteFile(filepath.Join(soalDir, "default", "pkg-load-1", "data", "listening.mp3"), mediaBytes, 0o644); err != nil {
+		return err
+	}
+
+	jwtSecret := "loadtest-secret-key-at-least-32-chars-0123456789"
+	startServer := func() (*exec.Cmd, error) {
+		cmd := exec.Command(serverBin)
+		cmd.Dir = workDir
+		cmd.Env = append(os.Environ(),
+			fmt.Sprintf("PORT=%d", port),
+			"HOST=127.0.0.1",
+			"APP_ENV=development",
+			"JWT_SECRET="+jwtSecret,
+			"DATABASE_PATH="+dbPath,
+			"QUEUE_DIR="+queueDir,
+			"AUTH_RATE_LIMIT_PER_MIN=100000",
+			"AUTH_IP_RATE_LIMIT_PER_MIN=100000",
+			"WEBHOOK_RATE_LIMIT_PER_MIN=100000",
+			"QUEUE_BATCH_SIZE=20",
+			"QUEUE_BATCH_TIMEOUT_MS=50",
+		)
+		var outBuf bytes.Buffer
+		cmd.Stdout = &outBuf
+		cmd.Stderr = &outBuf
+		if err := cmd.Start(); err != nil {
+			return nil, err
+		}
+		deadline := time.Now().Add(15 * time.Second)
+		hc := &http.Client{Timeout: 1 * time.Second}
+		for time.Now().Before(deadline) {
+			resp, err := hc.Get(baseURL + "/api/health")
+			if err == nil {
+				_ = resp.Body.Close()
+				if resp.StatusCode == http.StatusOK {
+					return cmd, nil
+				}
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		_ = cmd.Process.Kill()
+		return nil, fmt.Errorf("server failed health check: %s", outBuf.String())
+	}
+
+	// 1. Boot once so migrations run, then seed N students + rooms + active session.
+	srvCmd, err := startServer()
+	if err != nil {
+		return fmt.Errorf("initial server start: %w", err)
+	}
+	defer func() {
+		if srvCmd != nil && srvCmd.Process != nil {
+			_ = srvCmd.Process.Kill()
+			_, _ = srvCmd.Process.Wait()
+		}
+	}()
+
+	seedDB, err := sql.Open("sqlite", db.DSN(dbPath))
+	if err != nil {
+		return fmt.Errorf("open seed db: %w", err)
+	}
+	seedDB.SetMaxOpenConns(1)
+
+	pwHash, err := utils.HashPassword("siswa123")
+	if err != nil {
+		seedDB.Close()
+		return err
+	}
+	adminHash, err := utils.HashPassword("adminpass123")
+	if err != nil {
+		seedDB.Close()
+		return err
+	}
+
+	numRooms := (concurrency + 34) / 35
+	if numRooms < 1 {
+		numRooms = 1
+	}
+	now := time.Now().UTC()
+	tx, err := seedDB.Begin()
+	if err != nil {
+		seedDB.Close()
+		return err
+	}
+	_, _ = tx.Exec(`INSERT OR IGNORE INTO tenants (id, slug, name) VALUES (1, 'default', 'Sekolah Load Test')`)
+	_, _ = tx.Exec(`INSERT OR REPLACE INTO users (id, tenant_id, username, password_hash, full_name, role, is_active) VALUES (900, 1, 'ltadmin', ?, 'Load Admin', 'admin', 1)`, adminHash)
+	_, _ = tx.Exec(`INSERT OR IGNORE INTO kelas (id, tenant_id, nama_kelas) VALUES (1, 1, 'XII-LT')`)
+	_, _ = tx.Exec(`INSERT OR IGNORE INTO mapel (id, tenant_id, nama_mapel, kode_mapel, durasi_menit) VALUES (1, 1, 'Informatika', 'INF', 90)`)
+	_, _ = tx.Exec(`INSERT OR REPLACE INTO soal_package (id, tenant_id, nama, package_uuid, entry_path, total_size, answer_key, answer_key_status, client_key_exposure) VALUES (1, 1, 'Paket LT', 'pkg-load-1', 'index.html', 65536, ?, 'full', 'embedded_in_package')`, keyJSON)
+	_, _ = tx.Exec(`INSERT OR REPLACE INTO exam (id, tenant_id, mapel_id, soal_package_id, nama, durasi_menit) VALUES (1, 1, 1, 1, 'Ujian LAN Readiness', 90)`)
+	_, _ = tx.Exec(`INSERT OR REPLACE INTO exam_session (id, tenant_id, exam_id, nama, waktu_mulai, waktu_selesai, token, status, key_exposure_policy) VALUES (1, 1, 1, 'Gelombang LT', ?, ?, 'LAN350', 'aktif', 'allow_legacy_embedded')`,
+		now.Add(-10*time.Minute).Format("2006-01-02 15:04:05"),
+		now.Add(90*time.Minute).Format("2006-01-02 15:04:05"),
+	)
+	_, _ = tx.Exec(`INSERT OR IGNORE INTO exam_session_kelas (session_id, kelas_id) VALUES (1, 1)`)
+	_, _ = tx.Exec(`UPDATE settings SET is_exam_active = 1 WHERE tenant_id = 1`)
+
+	for r := 1; r <= numRooms; r++ {
+		_, err = tx.Exec(`INSERT OR REPLACE INTO ruang (id, tenant_id, nama_ruang, username, password_hash) VALUES (?, 1, ?, ?, ?)`,
+			r, fmt.Sprintf("Ruang %d", r), fmt.Sprintf("ruang%d", r), pwHash)
+		if err != nil {
+			_ = tx.Rollback()
+			seedDB.Close()
+			return fmt.Errorf("seed ruang %d: %w", r, err)
+		}
+		_, _ = tx.Exec(`INSERT OR IGNORE INTO exam_session_ruang (session_id, ruang_id) VALUES (1, ?)`, r)
+	}
+
+	students := make([]lanAttemptExpectation, concurrency)
+	for i := 0; i < concurrency; i++ {
+		noID := fmt.Sprintf("LT%04d", i+1)
+		ruangID := (i % numRooms) + 1
+		res, err := tx.Exec(`INSERT INTO peserta (tenant_id, no_id, password, nama_peserta, kelas_id, ruang_id) VALUES (1, ?, ?, ?, 1, ?)`,
+			noID, pwHash, fmt.Sprintf("Peserta %04d", i+1), ruangID)
+		if err != nil {
+			_ = tx.Rollback()
+			seedDB.Close()
+			return fmt.Errorf("seed peserta %d: %w", i, err)
+		}
+		pid, _ := res.LastInsertId()
+		students[i] = lanAttemptExpectation{
+			PesertaID: int(pid),
+			NoID:      noID,
+			DeviceID:  fmt.Sprintf("dev-lt-%04d", i+1),
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		seedDB.Close()
+		return fmt.Errorf("commit seed: %w", err)
+	}
+	seedDB.Close()
+
+	httpClient := &http.Client{
+		Timeout: 15 * time.Second,
+		Transport: &http.Transport{
+			MaxIdleConns:        concurrency + numRooms + 32,
+			MaxIdleConnsPerHost: concurrency + numRooms + 32,
+			MaxConnsPerHost:     concurrency + numRooms + 32,
+		},
+	}
+
+	metrics := newLanMetrics()
+
+	// Admin login for queue status checks.
+	adminToken, err := loginAdminToken(httpClient, baseURL, "ltadmin", "adminpass123")
+	if err != nil {
+		return fmt.Errorf("admin login: %w", err)
+	}
+
+	// Supervisor logins.
+	supTokens := make([]string, numRooms)
+	for r := 0; r < numRooms; r++ {
+		tok, err := loginSupervisorToken(httpClient, baseURL, fmt.Sprintf("ruang%d", r+1), "siswa123")
+		if err != nil {
+			return fmt.Errorf("supervisor %d login: %w", r+1, err)
+		}
+		supTokens[r] = tok
+	}
+
+	fmt.Printf("  [Phase 1] %d concurrent student logins + start + HTML/Range media download...\n", concurrency)
+	// Bound bcrypt CPU parallelism to realistic arrival waves (32 concurrent login workers) while
+	// keeping all N students completing login + start + download simultaneously.
+	loginSem := make(chan struct{}, 32)
+	var wg sync.WaitGroup
+	wg.Add(concurrency)
+	for i := 0; i < concurrency; i++ {
+		go func(idx int) {
+			defer wg.Done()
+			st := &students[idx]
+
+			loginSem <- struct{}{}
+			t0 := time.Now()
+			jwtTok, ok := doStudentLogin(httpClient, baseURL, st.NoID, "siswa123", "LAN350")
+			metrics.add("student_login", time.Since(t0), ok)
+			<-loginSem
+			if !ok {
+				return
+			}
+			st.JWTToken = jwtTok
+
+			t1 := time.Now()
+			attTok, contentTok, okStart := doStudentStart(httpClient, baseURL, st.JWTToken, st.PesertaID, 1, "LAN350", st.DeviceID)
+			metrics.add("student_start", time.Since(t1), okStart)
+			if !okStart {
+				return
+			}
+			st.AttemptToken = attTok
+			st.ContentToken = contentTok
+
+			t2 := time.Now()
+			okHTML := doContentGet(httpClient, baseURL+"/api/exam/content/index.html", st.ContentToken, "", http.StatusOK)
+			metrics.add("content_html", time.Since(t2), okHTML)
+
+			t3 := time.Now()
+			okRange := doContentGet(httpClient, baseURL+"/api/exam/content/data/listening.mp3", st.ContentToken, "bytes=0-16383", http.StatusPartialContent)
+			metrics.add("media_range_206", time.Since(t3), okRange)
+		}(i)
+	}
+	wg.Wait()
+
+	fmt.Printf("  [Phase 2] Concurrent polling (%d students + %d supervisors) + 30%% mass reconnect wave...\n", concurrency, numRooms)
+	var pollWG sync.WaitGroup
+	// Supervisor cockpit polls (3 rounds across all rooms).
+	for r := 0; r < numRooms; r++ {
+		pollWG.Add(1)
+		go func(roomIdx int) {
+			defer pollWG.Done()
+			for round := 0; round < 3; round++ {
+				t0 := time.Now()
+				ok := doSupervisorCockpit(httpClient, baseURL, supTokens[roomIdx])
+				metrics.add("supervisor_cockpit", time.Since(t0), ok)
+				time.Sleep(300 * time.Millisecond)
+			}
+		}(r)
+	}
+	// Student remaining-time polls + 30% same-device reconnect burst.
+	reconnectCutoff := (concurrency * 30) / 100
+	for i := 0; i < concurrency; i++ {
+		pollWG.Add(1)
+		go func(idx int) {
+			defer pollWG.Done()
+			st := &students[idx]
+			if st.JWTToken == "" || st.AttemptToken == "" {
+				return
+			}
+			t0 := time.Now()
+			ok := doRemainingTime(httpClient, baseURL, st.JWTToken, st.PesertaID, 1, st.AttemptToken, st.DeviceID)
+			metrics.add("student_poll", time.Since(t0), ok)
+
+			if idx < reconnectCutoff {
+				t1 := time.Now()
+				resumedTok, _, okRes := doStudentStart(httpClient, baseURL, st.JWTToken, st.PesertaID, 1, "LAN350", st.DeviceID)
+				metrics.add("reconnect_resume", time.Since(t1), okRes && resumedTok == st.AttemptToken)
+			}
+		}(i)
+	}
+	pollWG.Wait()
+
+	fmt.Printf("  [Phase 3] %d concurrent final submissions + duplicate/conflict checks + SIGKILL restart mid-drain...\n", concurrency)
+	validXML := `<?xml version="1.0" encoding="UTF-8"?><quizReport version="1"><questions><multipleChoiceQuestion id="q1" evaluationEnabled="true" maxPoints="10" awardedPoints="10" status="correct"><direction><text>Ibu kota Indonesia?</text></direction><answers correctAnswerIndex="0" userAnswerIndex="0"><answer><text>Jakarta</text></answer><answer><text>Bandung</text></answer></answers></multipleChoiceQuestion></questions></quizReport>`
+	conflictXML := `<?xml version="1.0" encoding="UTF-8"?><quizReport version="1"><questions><multipleChoiceQuestion id="q1" evaluationEnabled="true" maxPoints="10" awardedPoints="0" status="incorrect"><direction><text>Ibu kota Indonesia?</text></direction><answers correctAnswerIndex="0" userAnswerIndex="1"><answer><text>Jakarta</text></answer><answer><text>Bandung</text></answer></answers></multipleChoiceQuestion></questions></quizReport>`
+
+	var ackedCount int64
+	var dupOKCount int64
+	var conflictRejectedCount int64
+	var subWG sync.WaitGroup
+	subWG.Add(concurrency)
+	for i := 0; i < concurrency; i++ {
+		go func(idx int) {
+			defer subWG.Done()
+			st := &students[idx]
+			if st.AttemptToken == "" {
+				return
+			}
+			t0 := time.Now()
+			code, receipt, hash := doWebhookV2(httpClient, baseURL, st.NoID, st.AttemptToken, "10", "10", validXML)
+			ok := code == http.StatusOK && receipt != "" && hash != ""
+			metrics.add("final_submit", time.Since(t0), ok)
+			if ok {
+				st.ReceiptID = receipt
+				st.PayloadHash = hash
+				st.ACKed = true
+				atomic.AddInt64(&ackedCount, 1)
+			}
+
+			// 10% identical retry (must return exact same receipt_id).
+			if ok && idx%10 == 0 {
+				t1 := time.Now()
+				dCode, dReceipt, dHash := doWebhookV2(httpClient, baseURL, st.NoID, st.AttemptToken, "10", "10", validXML)
+				dOK := dCode == http.StatusOK && dReceipt == receipt && dHash == hash
+				metrics.add("idempotent_retry", time.Since(t1), dOK)
+				if dOK {
+					atomic.AddInt64(&dupOKCount, 1)
+				}
+			}
+
+			// 5% conflicting overwrite attempt (must return 409).
+			if ok && idx%20 == 1 {
+				t2 := time.Now()
+				cCode, _, _ := doWebhookV2(httpClient, baseURL, st.NoID, st.AttemptToken, "0", "10", conflictXML)
+				cOK := cCode == http.StatusConflict
+				metrics.add("conflict_overwrite_409", time.Since(t2), cOK)
+				if cOK {
+					atomic.AddInt64(&conflictRejectedCount, 1)
+				}
+			}
+		}(i)
+	}
+	subWG.Wait()
+
+	// Capture WAL size right after peak burst and kill server process immediately (SIGKILL).
+	peakWALBytes := statFileSize(dbPath + "-wal")
+	if err := srvCmd.Process.Kill(); err != nil {
+		return fmt.Errorf("kill server for crash test: %w", err)
+	}
+	_, _ = srvCmd.Process.Wait()
+	srvCmd = nil
+
+	// Restart server against the exact same SQLite DB & queue dir, then measure drain time.
+	restartStart := time.Now()
+	srvCmd, err = startServer()
+	if err != nil {
+		return fmt.Errorf("restart server after SIGKILL: %w", err)
+	}
+
+	drainStart := time.Now()
+	var finalPending, finalProcessing, finalFailed, finalDone int
+	drainDeadline := time.Now().Add(90 * time.Second)
+	for time.Now().Before(drainDeadline) {
+		p, pr, f, d, qErr := fetchDebugQueue(httpClient, baseURL, adminToken)
+		if qErr == nil {
+			finalPending, finalProcessing, finalFailed, finalDone = p, pr, f, d
+			if walNow := statFileSize(dbPath + "-wal"); walNow > peakWALBytes {
+				peakWALBytes = walNow
+			}
+			if p == 0 && pr == 0 && d >= int(ackedCount) {
+				break
+			}
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+	drainDuration := time.Since(drainStart)
+	restartTotal := time.Since(restartStart)
+
+	// Stop server cleanly before final SQLite audit.
+	_ = srvCmd.Process.Kill()
+	_, _ = srvCmd.Process.Wait()
+	srvCmd = nil
+
+	// Phase 4: Strict per-attempt reconciliation directly on SQLite.
+	auditDB, err := sql.Open("sqlite", db.DSN(dbPath))
+	if err != nil {
+		return fmt.Errorf("open audit db: %w", err)
+	}
+	defer auditDB.Close()
+
+	var totalHasil, distinctValidasi, failedIntake int
+	_ = auditDB.QueryRow(`SELECT COUNT(*), COUNT(DISTINCT validasi) FROM hasil_tes WHERE tenant_id = 1`).Scan(&totalHasil, &distinctValidasi)
+	_ = auditDB.QueryRow(`SELECT COUNT(*) FROM submission_intake WHERE tenant_id = 1 AND status = 'failed'`).Scan(&failedIntake)
+
+	missingACK := 0
+	hashMismatch := 0
+	scoreMismatch := 0
+	for _, st := range students {
+		if !st.ACKed {
+			continue
+		}
+		validasi := fmt.Sprintf("1_%s_1", st.NoID)
+		var storedReceipt, storedHash, storedSource, storedStatus string
+		var storedScore float64
+		err := auditDB.QueryRow(`
+			SELECT COALESCE(receipt_id, ''), COALESCE(payload_sha256, ''), score_source, status, skor
+			FROM hasil_tes WHERE tenant_id = 1 AND validasi = ?
+		`, validasi).Scan(&storedReceipt, &storedHash, &storedSource, &storedStatus, &storedScore)
+		if err != nil {
+			missingACK++
+			continue
+		}
+		if storedReceipt != st.ReceiptID || storedHash != st.PayloadHash {
+			hashMismatch++
+		}
+		if storedStatus != "submitted" || storedSource != "server" || storedScore != 10.0 {
+			scoreMismatch++
+		}
+	}
+
+	duplicateRows := totalHasil - distinctValidasi
+	summary := metrics.summarize([]string{
+		"student_login", "student_start", "content_html", "media_range_206",
+		"supervisor_cockpit", "student_poll", "reconnect_resume",
+		"final_submit", "idempotent_retry", "conflict_overwrite_409",
+	})
+
+	var report strings.Builder
+	fmt.Fprintf(&report, "## LAN Readiness Benchmark (Localhost Server — N=%d, Rooms=%d)\n\n", concurrency, numRooms)
+	fmt.Fprintf(&report, "> Catatan: Pengukuran ini adalah **benchmark server localhost** (bukan gladi Wi-Fi fisik multi-perangkat). Autosave per butir tidak disimulasikan karena belum menjadi fitur produksi.\n\n")
+	fmt.Fprintf(&report, "- **Timestamp UTC**: %s\n", time.Now().UTC().Format(time.RFC3339))
+	fmt.Fprintf(&report, "- **ACKed final submissions**: %d / %d\n", ackedCount, concurrency)
+	fmt.Fprintf(&report, "- **Identical retry verified**: %d\n", dupOKCount)
+	fmt.Fprintf(&report, "- **Conflicting overwrite rejected (409)**: %d\n", conflictRejectedCount)
+	fmt.Fprintf(&report, "- **Post-SIGKILL restart + drain**: restart+drain=%v, drain=%v (pending=%d processing=%d failed=%d done=%d)\n",
+		restartTotal.Round(time.Millisecond), drainDuration.Round(time.Millisecond), finalPending, finalProcessing, finalFailed, finalDone)
+	fmt.Fprintf(&report, "- **Peak SQLite WAL size**: %.2f MB\n", float64(peakWALBytes)/(1024*1024))
+	fmt.Fprintf(&report, "- **Per-attempt reconciliation**: lost_acked=%d, duplicate_rows=%d, receipt_or_hash_mismatch=%d, score_or_source_mismatch=%d, failed_intake=%d\n\n",
+		missingACK, duplicateRows, hashMismatch, scoreMismatch, failedIntake)
+	fmt.Fprintf(&report, "| Endpoint | Count | Errors | P50 | P95 | P99 | Max |\n")
+	fmt.Fprintf(&report, "|---|---:|---:|---:|---:|---:|---:|\n")
+	for _, s := range summary {
+		fmt.Fprintf(&report, "| `%s` | %d | %d | %v | %v | %v | %v |\n",
+			s.Name, s.Count, s.Errors,
+			s.P50.Round(time.Millisecond), s.P95.Round(time.Millisecond),
+			s.P99.Round(time.Millisecond), s.Max.Round(time.Millisecond))
+	}
+
+	fmt.Println("\n" + report.String())
+	if outPath := strings.TrimSpace(*flagReportOut); outPath != "" {
+		f, err := os.OpenFile(outPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+		if err != nil {
+			return fmt.Errorf("write report %s: %w", outPath, err)
+		}
+		_, _ = f.WriteString(report.String() + "\n")
+		_ = f.Close()
+	}
+
+	if int(ackedCount) != concurrency || missingACK > 0 || duplicateRows > 0 || hashMismatch > 0 || scoreMismatch > 0 || failedIntake > 0 {
+		return fmt.Errorf("reconciliation failed: acked=%d/%d lost=%d dup=%d hash_err=%d score_err=%d failed=%d",
+			ackedCount, concurrency, missingACK, duplicateRows, hashMismatch, scoreMismatch, failedIntake)
+	}
+	return nil
+}
+
+func statFileSize(path string) int64 {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return 0
+	}
+	return fi.Size()
+}
+
+func loginAdminToken(c *http.Client, baseURL, username, password string) (string, error) {
+	body, _ := json.Marshal(map[string]string{"username": username, "password": password})
+	req, _ := http.NewRequest(http.MethodPost, baseURL+"/api/auth/login", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Tenant-ID", "1")
+	resp, err := c.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("status=%d body=%s", resp.StatusCode, string(raw))
+	}
+	var parsed struct {
+		Data struct {
+			Token string `json:"token"`
+		} `json:"data"`
+	}
+	_ = json.Unmarshal(raw, &parsed)
+	return parsed.Data.Token, nil
+}
+
+func loginSupervisorToken(c *http.Client, baseURL, username, password string) (string, error) {
+	body, _ := json.Marshal(map[string]string{"username": username, "password": password})
+	req, _ := http.NewRequest(http.MethodPost, baseURL+"/api/auth/supervisor-login", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Tenant-ID", "1")
+	resp, err := c.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("status=%d body=%s", resp.StatusCode, string(raw))
+	}
+	var parsed struct {
+		Data struct {
+			Token string `json:"token"`
+		} `json:"data"`
+	}
+	_ = json.Unmarshal(raw, &parsed)
+	return parsed.Data.Token, nil
+}
+
+func doStudentLogin(c *http.Client, baseURL, noID, password, token string) (string, bool) {
+	body, _ := json.Marshal(map[string]string{"no_id": noID, "password": password, "token": token})
+	req, _ := http.NewRequest(http.MethodPost, baseURL+"/api/auth/student-login", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Tenant-ID", "1")
+	resp, err := c.Do(req)
+	if err != nil {
+		return "", false
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK {
+		return "", false
+	}
+	var parsed struct {
+		Data struct {
+			Token string `json:"token"`
+		} `json:"data"`
+	}
+	_ = json.Unmarshal(raw, &parsed)
+	return parsed.Data.Token, parsed.Data.Token != ""
+}
+
+func doStudentStart(c *http.Client, baseURL, jwtTok string, pesertaID, sessionID int, examToken, deviceID string) (string, string, bool) {
+	body, _ := json.Marshal(map[string]any{
+		"peserta_id": pesertaID,
+		"session_id": sessionID,
+		"token":      examToken,
+		"device_id":  deviceID,
+	})
+	req, _ := http.NewRequest(http.MethodPost, baseURL+"/api/student/start", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+jwtTok)
+	req.Header.Set("X-Tenant-ID", "1")
+	resp, err := c.Do(req)
+	if err != nil {
+		return "", "", false
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK {
+		return "", "", false
+	}
+	var parsed struct {
+		Data struct {
+			AttemptToken string `json:"attempt_token"`
+		} `json:"data"`
+	}
+	_ = json.Unmarshal(raw, &parsed)
+	contentTok := ""
+	for _, ck := range resp.Cookies() {
+		if ck.Name == "aether_exam" {
+			contentTok = ck.Value
+		}
+	}
+	return parsed.Data.AttemptToken, contentTok, parsed.Data.AttemptToken != "" && contentTok != ""
+}
+
+func doContentGet(c *http.Client, targetURL, contentTok, rangeHdr string, wantStatus int) bool {
+	req, _ := http.NewRequest(http.MethodGet, targetURL, nil)
+	req.Header.Set("Cookie", "aether_exam="+contentTok)
+	if rangeHdr != "" {
+		req.Header.Set("Range", rangeHdr)
+	}
+	resp, err := c.Do(req)
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, resp.Body)
+	return resp.StatusCode == wantStatus
+}
+
+func doSupervisorCockpit(c *http.Client, baseURL, supTok string) bool {
+	req, _ := http.NewRequest(http.MethodGet, baseURL+"/api/supervisor/cockpit", nil)
+	req.Header.Set("Authorization", "Bearer "+supTok)
+	req.Header.Set("X-Tenant-ID", "1")
+	resp, err := c.Do(req)
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, resp.Body)
+	return resp.StatusCode == http.StatusOK
+}
+
+func doRemainingTime(c *http.Client, baseURL, jwtTok string, pesertaID, sessionID int, attemptToken, deviceID string) bool {
+	u := fmt.Sprintf("%s/api/student/remaining-time?peserta_id=%d&session_id=%d&attempt_token=%s&device_id=%s",
+		baseURL, pesertaID, sessionID, attemptToken, deviceID)
+	req, _ := http.NewRequest(http.MethodGet, u, nil)
+	req.Header.Set("Authorization", "Bearer "+jwtTok)
+	req.Header.Set("X-Tenant-ID", "1")
+	resp, err := c.Do(req)
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, resp.Body)
+	return resp.StatusCode == http.StatusOK
+}
+
+func doWebhookV2(c *http.Client, baseURL, noID, attemptToken, sp, tp, xml string) (int, string, string) {
+	form := fmt.Sprintf("sid=%s&sp=%s&tp=%s&attempt_token=%s&dr=%s",
+		noID, sp, tp, attemptToken, hexEncodeSafeForm(xml))
+	req, _ := http.NewRequest(http.MethodPost, baseURL+"/api/ispring/webhook", strings.NewReader(form))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("X-Aether-Client-Protocol", "2")
+	resp, err := c.Do(req)
+	if err != nil {
+		return 0, "", ""
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, resp.Body)
+	return resp.StatusCode, resp.Header.Get("X-Aether-Receipt-Id"), resp.Header.Get("X-Aether-Payload-Hash")
+}
+
+func hexEncodeSafeForm(s string) string {
+	// URL-encode XML safely for application/x-www-form-urlencoded.
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~' {
+			b.WriteByte(c)
+		} else {
+			b.WriteString("%")
+			b.WriteString(strings.ToUpper(hex.EncodeToString([]byte{c})))
+		}
+	}
+	return b.String()
+}
+
+func fetchDebugQueue(c *http.Client, baseURL, adminTok string) (pending, processing, failed, done int, err error) {
+	req, _ := http.NewRequest(http.MethodGet, baseURL+"/api/debug/queue", nil)
+	req.Header.Set("Authorization", "Bearer "+adminTok)
+	req.Header.Set("X-Tenant-ID", "1")
+	resp, err := c.Do(req)
+	if err != nil {
+		return 0, 0, 0, 0, err
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK {
+		return 0, 0, 0, 0, fmt.Errorf("status %d", resp.StatusCode)
+	}
+	var parsed struct {
+		Data struct {
+			PendingCount    int `json:"pending_count"`
+			ProcessingCount int `json:"processing_count"`
+			FailedCount     int `json:"failed_count"`
+			DoneCount       int `json:"done_count"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		return 0, 0, 0, 0, err
+	}
+	return parsed.Data.PendingCount, parsed.Data.ProcessingCount, parsed.Data.FailedCount, parsed.Data.DoneCount, nil
+}

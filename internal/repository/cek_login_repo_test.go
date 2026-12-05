@@ -24,7 +24,7 @@ func TestCekLoginRepository_StartIsIdempotentBySession(t *testing.T) {
 	if err := repo.Start(1, 1, 1, "attempt-1"); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
-	// Restarting the same session updates the token without creating a duplicate row.
+	// Restarting the same session resumes without silently overwriting the active attempt_token.
 	if err := repo.Start(1, 1, 1, "attempt-2"); err != nil {
 		t.Fatalf("Start (restart): %v", err)
 	}
@@ -33,8 +33,8 @@ func TestCekLoginRepository_StartIsIdempotentBySession(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetBySession: %v", err)
 	}
-	if got.AttemptToken == nil || *got.AttemptToken != "attempt-2" {
-		t.Errorf("AttemptToken = %v, want attempt-2", got.AttemptToken)
+	if got.AttemptToken == nil || *got.AttemptToken != "attempt-1" {
+		t.Errorf("AttemptToken = %v, want attempt-1 (must not silently overwrite)", got.AttemptToken)
 	}
 	if got.SessionID == nil || *got.SessionID != 1 {
 		t.Errorf("SessionID = %v, want 1", got.SessionID)

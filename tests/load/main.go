@@ -22,6 +22,16 @@ var (
 func main() {
 	flag.Parse()
 
+	if *flagScenario == "lan-readiness" {
+		printBanner()
+		if err := runLanReadinessScenario(*flagConcurrency); err != nil {
+			fmt.Printf("LAN READINESS FAILED: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Println("LAN READINESS PASSED.")
+		return
+	}
+
 	printBanner()
 
 	client := NewLoadClient(*flagBaseURL, *flagTenantID)

@@ -2,6 +2,17 @@
 	import { onDestroy, onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { apiRequest, apiUrl } from '#lib/api/client.js';
+	import {
+		clearPendingSubmission,
+		loadPendingSubmission,
+		parseWebhookResponseMeta,
+		savePendingSubmission,
+		shouldAutoRetry,
+		shouldClearPendingOnExit,
+		updatePendingSubmissionState,
+		type ClientSubmissionState,
+		type SubmissionScope
+	} from '#lib/exam/pendingSubmission.js';
 	import { authState } from '#lib/stores/auth.svelte.js';
 	import { toastState } from '#lib/stores/toast.svelte.js';
 	import { deadlineFromServerRemaining, formatHMS, makeCountdown, type Countdown } from '#lib/timer.js';
@@ -12,11 +23,11 @@
 	import Modal from '#lib/components/ui/Modal.svelte';
 	import ThemeToggle from '#lib/components/ui/ThemeToggle.svelte';
 
-	const PENDING_SUBMISSION_KEY = 'aether_pending_submission_v2';
-	const OFFLINE_INFRACTIONS_KEY = 'aether_offline_infractions_v2';
+	const OFFLINE_INFRACTIONS_PREFIX = 'aether_offline_infractions_v3';
 	const INFRACTION_DEBOUNCE_MS = 1800;
 	const IFRAME_LOAD_TIMEOUT_MS = 10_000;
 
+	let tenantId = $state(1);
 	let pesertaId = $state(0);
 	let pesertaNoId = $state('');
 	let sessionId = $state(0);
@@ -39,6 +50,9 @@
 	let showConfirmExit = $state(false);
 	let showResultModal = $state(false);
 	let lateRejected = $state(false);
+	let quarantinedReview = $state(false);
+	let sessionSuperseded = $state(false);
+	let supersededMessage = $state('');
 	let lastInfractionAt = 0;
 
 	// Network & zero-data-loss retry state
@@ -47,6 +61,11 @@
 	let showReconnectedBanner = $state(false);
 	let submissionPending = $state(false);
 	let pendingPayload = $state<string | null>(null);
+	let submissionState = $state<ClientSubmissionState>('local_only');
+	let submissionReceiptId = $state('');
+	let submissionErrorDetail = $state('');
+	let localSaveFailed = $state(false);
+	let localSaveError = $state('');
 	let retryCount = $state(0);
 	let isSubmitting = $state(false);
 
@@ -176,80 +195,190 @@
 		}
 	}
 
-	// ---- Zero-Data-Loss Submission Queue ----
-	function savePendingPayload(rawPayload: string): void {
-		if (!rawPayload) return;
-		const params = new URLSearchParams(rawPayload);
-		if (attemptToken && !params.get('attempt_token')) params.set('attempt_token', attemptToken);
-		if (pesertaNoId && !params.get('sid')) params.set('sid', pesertaNoId);
-		const normalized = params.toString();
-		pendingPayload = normalized;
-		try {
-			localStorage.setItem(
-				PENDING_SUBMISSION_KEY,
-				JSON.stringify({
-					body: normalized,
-					attempt_token: attemptToken,
-					saved_at: Date.now()
-				})
-			);
-		} catch {
-			// Ignore storage quota errors.
-		}
+	function currentScope(): SubmissionScope {
+		return {
+			tenantId,
+			pesertaId,
+			pesertaNoId,
+			sessionId,
+			attemptToken
+		};
 	}
 
-	function markLateRejected(): void {
+	function offlineInfractionsKey(): string {
+		return `${OFFLINE_INFRACTIONS_PREFIX}:${tenantId}:${pesertaId}:${sessionId}:${attemptToken}`;
+	}
+
+	// ---- Zero-Data-Loss Submission Queue ----
+	function savePendingPayload(
+		rawPayload: string,
+		state: ClientSubmissionState = 'local_only',
+		meta?: { receiptId?: string; payloadHash?: string; lastHttpStatus?: number; lastError?: string }
+	): boolean {
+		if (!rawPayload) return false;
+		const storage = typeof window !== 'undefined' ? window.localStorage : null;
+		const res = savePendingSubmission(storage, currentScope(), rawPayload, {
+			state,
+			...meta
+		});
+		pendingPayload = res.record.body;
+		submissionState = res.record.state;
+		if (res.record.receiptId) submissionReceiptId = res.record.receiptId;
+		if (!res.ok) {
+			localSaveFailed = true;
+			localSaveError = res.error ?? 'Gagal menulis cadangan jawaban ke penyimpanan lokal perangkat.';
+			return false;
+		}
+		localSaveFailed = false;
+		localSaveError = '';
+		return true;
+	}
+
+	function markPermanentRejected(reason?: string, incomingPayload?: string, httpStatus = 409): void {
 		if (retryTimer) {
 			clearTimeout(retryTimer);
 			retryTimer = null;
 		}
-		try {
-			localStorage.removeItem(PENDING_SUBMISSION_KEY);
-		} catch {
-			// Ignore.
+		const payloadToKeep = incomingPayload || pendingPayload || '';
+		if (payloadToKeep) {
+			const storage = typeof window !== 'undefined' ? window.localStorage : null;
+			const saved = updatePendingSubmissionState(storage, currentScope(), payloadToKeep, {
+				state: 'rejected_permanent',
+				lastHttpStatus: httpStatus,
+				lastError: reason || 'Pengiriman ditolak server (melewati batas waktu atau sesi ditutup).'
+			});
+			pendingPayload = saved.record.body;
+			if (!saved.ok) {
+				localSaveFailed = true;
+				localSaveError = saved.error ?? 'Penyimpanan lokal perangkat gagal menyimpan cadangan jawaban.';
+			} else {
+				localSaveFailed = false;
+				localSaveError = '';
+			}
 		}
-		pendingPayload = null;
+		submissionState = 'rejected_permanent';
+		submissionErrorDetail =
+			reason || 'Server menolak pengiriman otomatis karena melampaui batas toleransi waktu atau sesi telah ditutup.';
 		submissionPending = false;
 		isSubmitting = false;
 		lateRejected = true;
+		quarantinedReview = false;
+	}
+
+	function markQuarantinedForReview(
+		receiptId: string,
+		payloadHash?: string,
+		incomingPayload?: string,
+		detailMessage?: string
+	): void {
+		if (retryTimer) {
+			clearTimeout(retryTimer);
+			retryTimer = null;
+		}
+		const payloadToKeep = incomingPayload || pendingPayload || '';
+		if (payloadToKeep) {
+			savePendingPayload(payloadToKeep, 'pending_review', {
+				receiptId,
+				payloadHash,
+				lastHttpStatus: 202,
+				lastError: detailMessage
+			});
+		}
+		submissionState = 'pending_review';
+		if (receiptId) submissionReceiptId = receiptId;
+		submissionErrorDetail =
+			detailMessage ||
+			'Kiriman terlambat diterima dalam antrean pemeriksaan pengawas dan belum menjadi nilai final.';
+		submissionPending = false;
+		isSubmitting = false;
+		lateRejected = false;
+		quarantinedReview = true;
+	}
+
+	function markAcceptedOrGraded(
+		state: 'accepted' | 'graded',
+		receiptId?: string,
+		payloadHash?: string
+	): void {
+		if (retryTimer) {
+			clearTimeout(retryTimer);
+			retryTimer = null;
+		}
+		const storage = typeof window !== 'undefined' ? window.localStorage : null;
+		clearPendingSubmission(storage, currentScope());
+		pendingPayload = null;
+		submissionPending = false;
+		isSubmitting = false;
+		lateRejected = false;
+		quarantinedReview = false;
+		localSaveFailed = false;
+		localSaveError = '';
+		submissionState = state;
+		if (receiptId) submissionReceiptId = receiptId;
+		if (payloadHash) {
+			// Receipt verified by server hash.
+		}
+		submitted = true;
+		showConfirmExit = false;
+		showResultModal = true;
+	}
+
+	async function copyBackupPayload(): Promise<void> {
+		if (!pendingPayload) return;
+		try {
+			await navigator.clipboard.writeText(pendingPayload);
+			toastState.success('Salinan cadangan jawaban disalin ke clipboard. Tunjukkan ke pengawas ruang.');
+		} catch {
+			toastState.warning('Gagal menyalin otomatis. Jangan tutup halaman ini dan panggil pengawas ruang.');
+		}
 	}
 
 	async function retrySubmission(): Promise<void> {
-		if (isSubmitting || !pendingPayload || submitted || lateRejected) return;
+		if (isSubmitting || !pendingPayload || submitted || !shouldAutoRetry(submissionState)) return;
 		isSubmitting = true;
 		retryCount++;
 
 		try {
 			const res = await fetch(apiUrl('/ispring/webhook'), {
 				method: 'POST',
-				headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+				headers: {
+					'Content-Type': 'application/x-www-form-urlencoded',
+					'X-Aether-Client-Protocol': '2'
+				},
 				body: pendingPayload
 			});
+			const text = await res.text().catch(() => '');
+			const meta = parseWebhookResponseMeta(res.status, res.headers, text);
+
+			if (res.status === 202 || meta.submissionStatus === 'pending_review') {
+				markQuarantinedForReview(meta.receiptId ?? '', meta.payloadHash, pendingPayload, meta.message);
+				return;
+			}
 
 			if (res.ok) {
-				try {
-					localStorage.removeItem(PENDING_SUBMISSION_KEY);
-				} catch {
-					// Ignore.
-				}
-				pendingPayload = null;
-				submissionPending = false;
-				submitted = true;
-				showResultModal = true;
-				toastState.success('Jawaban ujian berhasil disimpan di server.');
+				const finalState = meta.submissionStatus === 'graded' ? 'graded' : 'accepted';
+				markAcceptedOrGraded(finalState, meta.receiptId, meta.payloadHash);
+				toastState.success(
+					finalState === 'graded'
+						? 'Jawaban ujian telah diterima dan dinilai oleh server.'
+						: 'Jawaban ujian diterima server dan sedang diproses penilaian.'
+				);
 				return;
 			}
 
 			if (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429) {
-				const text = await res.text().catch(() => '');
-				if (res.status === 409 && text.toLowerCase().includes('grace period exceeded')) {
-					markLateRejected();
+				if (res.status === 409) {
+					markPermanentRejected(meta.message || text || 'grace period exceeded', pendingPayload, 409);
 					return;
 				}
 				if (res.status === 403 && text.toLowerCase().includes('locked')) {
 					locked = true;
 					submissionPending = false;
 					startLockPolling();
+					return;
+				}
+				if (res.status === 403 || res.status === 400) {
+					markPermanentRejected(meta.message || text || `HTTP ${res.status}`, pendingPayload, res.status);
 					return;
 				}
 			}
@@ -264,6 +393,7 @@
 	}
 
 	function scheduleNextRetry(): void {
+		if (!shouldAutoRetry(submissionState)) return;
 		if (retryTimer) clearTimeout(retryTimer);
 		const delayMs = Math.min(30_000, 2000 * Math.pow(1.5, Math.min(retryCount, 8)));
 		retryTimer = setTimeout(() => {
@@ -272,25 +402,41 @@
 	}
 
 	function restorePendingSubmission(): void {
-		try {
-			const raw = localStorage.getItem(PENDING_SUBMISSION_KEY);
-			if (!raw) return;
-			const parsed = JSON.parse(raw) as { body?: string; attempt_token?: string };
-			if (parsed.body && (!attemptToken || parsed.attempt_token === attemptToken)) {
-				pendingPayload = parsed.body;
-				submissionPending = true;
-				void retrySubmission();
-			}
-		} catch {
-			// Ignore corrupt storage.
+		const storage = typeof window !== 'undefined' ? window.localStorage : null;
+		const restored = loadPendingSubmission(storage, currentScope());
+		if (restored.error) {
+			localSaveFailed = true;
+			localSaveError = restored.error;
+		}
+		if (!restored.record) return;
+
+		pendingPayload = restored.record.body;
+		submissionState = restored.record.state;
+		submissionReceiptId = restored.record.receiptId ?? '';
+		submissionErrorDetail = restored.record.lastError ?? '';
+
+		if (restored.record.state === 'rejected_permanent') {
+			lateRejected = true;
+			submissionPending = false;
+			return;
+		}
+		if (restored.record.state === 'pending_review') {
+			quarantinedReview = true;
+			submissionPending = false;
+			return;
+		}
+		if (restored.record.state === 'local_only') {
+			submissionPending = true;
+			void retrySubmission();
 		}
 	}
 
 	// ---- Anti-Cheat & Offline Infraction Queue ----
 	function queueOfflineInfraction(): void {
 		try {
-			const current = Number(localStorage.getItem(OFFLINE_INFRACTIONS_KEY) || '0');
-			localStorage.setItem(OFFLINE_INFRACTIONS_KEY, String(current + 1));
+			const key = offlineInfractionsKey();
+			const current = Number(localStorage.getItem(key) || '0');
+			localStorage.setItem(key, String(current + 1));
 		} catch {
 			// Ignore.
 		}
@@ -298,15 +444,16 @@
 
 	async function flushOfflineInfractions(): Promise<void> {
 		if (!isOnline || submitted || locked || !sessionId || !pesertaId) return;
+		const key = offlineInfractionsKey();
 		let pending = 0;
 		try {
-			pending = Number(localStorage.getItem(OFFLINE_INFRACTIONS_KEY) || '0');
+			pending = Number(localStorage.getItem(key) || '0');
 		} catch {
 			return;
 		}
 		if (pending <= 0) return;
 		try {
-			localStorage.removeItem(OFFLINE_INFRACTIONS_KEY);
+			localStorage.removeItem(key);
 		} catch {
 			// Ignore.
 		}
@@ -320,7 +467,12 @@
 		try {
 			const res = await apiRequest<InfractionData>('/student/infraction', {
 				method: 'POST',
-				body: { peserta_id: pesertaId, session_id: sessionId }
+				body: {
+					peserta_id: pesertaId,
+					session_id: sessionId,
+					attempt_token: attemptToken,
+					device_id: authState.getDeviceId()
+				}
 			});
 			tabSwitchCount = res.data.infraction_count;
 			if (res.data.locked) {
@@ -328,9 +480,26 @@
 				showCheatModal = false;
 				startLockPolling();
 			}
-		} catch {
+		} catch (err: unknown) {
+			if (isConflictSuperseded(err)) {
+				markSessionSuperseded(err);
+				return;
+			}
 			queueOfflineInfraction();
 		}
+	}
+
+	function isConflictSuperseded(err: unknown): boolean {
+		return typeof err === 'object' && err !== null && 'status' in err && (err as { status?: number }).status === 409;
+	}
+
+	function markSessionSuperseded(err: unknown): void {
+		clearAllTimers();
+		sessionSuperseded = true;
+		supersededMessage =
+			err instanceof Error && err.message
+				? err.message
+				: 'Sesi ujian pada perangkat ini telah dipindahkan ke perangkat lain atau ditutup oleh pengawas.';
 	}
 
 	function recordInfraction(): void {
@@ -410,11 +579,15 @@
 	}
 
 	async function syncRemainingTime(): Promise<void> {
-		if (!sessionId || !pesertaId || submitted) return;
+		if (!sessionId || !pesertaId || submitted || sessionSuperseded) return;
 		try {
-			const res = await apiRequest<RemainingTimeData>(
-				`/student/remaining-time?peserta_id=${pesertaId}&session_id=${sessionId}`
-			);
+			const q = new URLSearchParams({
+				peserta_id: String(pesertaId),
+				session_id: String(sessionId),
+				attempt_token: attemptToken,
+				device_id: authState.getDeviceId()
+			});
+			const res = await apiRequest<RemainingTimeData>(`/student/remaining-time?${q.toString()}`);
 			const data = res.data;
 			remainingSeconds = data.remaining_seconds;
 			countdown = makeCountdown(deadlineFromServerRemaining(data.remaining_seconds));
@@ -432,7 +605,10 @@
 			if (data.force_submit || data.remaining_seconds <= 0) {
 				triggerForceSubmit();
 			}
-		} catch {
+		} catch (err: unknown) {
+			if (isConflictSuperseded(err)) {
+				markSessionSuperseded(err);
+			}
 			// Ignore transient network errors; health check handles offline banner.
 		}
 	}
@@ -468,7 +644,7 @@
 						showReconnectedBanner = false;
 					}, 4000);
 					void flushOfflineInfractions();
-					if (submissionPending && pendingPayload) {
+					if (submissionPending && pendingPayload && shouldAutoRetry(submissionState)) {
 						void retrySubmission();
 					}
 				}
@@ -487,7 +663,12 @@
 			aether?: boolean;
 			type?: string;
 			ok?: boolean;
+			quarantined?: boolean;
 			status?: number;
+			receiptId?: string;
+			submissionStatus?: string;
+			payloadHash?: string;
+			error?: string;
 			payload?: string;
 			answered?: number;
 			total?: number;
@@ -495,25 +676,38 @@
 		if (!data || data.aether !== true) return;
 
 		if (data.type === 'aether_result') {
+			if (data.status === 202 || data.quarantined || data.submissionStatus === 'pending_review') {
+				markQuarantinedForReview(
+					data.receiptId ?? '',
+					data.payloadHash,
+					data.payload,
+					data.error
+				);
+				return;
+			}
 			if (data.ok) {
-				try {
-					localStorage.removeItem(PENDING_SUBMISSION_KEY);
-				} catch {
-					// Ignore.
-				}
-				pendingPayload = null;
-				submissionPending = false;
-				submitted = true;
-				showConfirmExit = false;
-				showResultModal = true;
+				const finalState = data.submissionStatus === 'graded' ? 'graded' : 'accepted';
+				markAcceptedOrGraded(finalState, data.receiptId, data.payloadHash);
 				return;
 			}
 			if (data.status === 409) {
-				markLateRejected();
+				markPermanentRejected(data.error, data.payload, 409);
+				return;
+			}
+			if (data.status === 403 && (data.error ?? '').toLowerCase().includes('locked')) {
+				if (data.payload) {
+					savePendingPayload(data.payload, 'local_only', { lastHttpStatus: 403, lastError: data.error });
+				}
+				locked = true;
+				submissionPending = false;
+				startLockPolling();
 				return;
 			}
 			if (data.payload) {
-				savePendingPayload(data.payload);
+				savePendingPayload(data.payload, 'local_only', {
+					lastHttpStatus: data.status,
+					lastError: data.error
+				});
 				submissionPending = true;
 				void retrySubmission();
 			} else {
@@ -527,7 +721,7 @@
 	}
 
 	async function flushProgress(): Promise<void> {
-		if (!latestProgress || submitted || locked || !isOnline || !sessionId) return;
+		if (!latestProgress || submitted || locked || sessionSuperseded || !isOnline || !sessionId) return;
 		const key = `${latestProgress.answered}/${latestProgress.total}`;
 		if (key === lastSentProgress) return;
 		lastSentProgress = key;
@@ -537,11 +731,17 @@
 				body: {
 					peserta_id: pesertaId,
 					session_id: sessionId,
+					attempt_token: attemptToken,
+					device_id: authState.getDeviceId(),
 					answered_count: latestProgress.answered,
 					total_questions: latestProgress.total
 				}
 			});
-		} catch {
+		} catch (err: unknown) {
+			if (isConflictSuperseded(err)) {
+				markSessionSuperseded(err);
+				return;
+			}
 			lastSentProgress = '';
 		}
 	}
@@ -552,10 +752,13 @@
 	}
 
 	async function handleFinishAndExit(): Promise<void> {
-		authState.clearAttempt();
+		const storage = typeof window !== 'undefined' ? window.localStorage : null;
+		if (shouldClearPendingOnExit(submissionState)) {
+			clearPendingSubmission(storage, currentScope());
+			authState.clearAttempt();
+		}
 		try {
-			localStorage.removeItem(PENDING_SUBMISSION_KEY);
-			localStorage.removeItem(OFFLINE_INFRACTIONS_KEY);
+			localStorage.removeItem(offlineInfractionsKey());
 		} catch {
 			// Ignore.
 		}
@@ -571,6 +774,7 @@
 			void goto('/student/select-subject', { replaceState: true });
 			return;
 		}
+		tenantId = authState.tenantId;
 		pesertaId = authState.attempt.pesertaId;
 		pesertaNoId = authState.attempt.pesertaNoId;
 		sessionId = authState.attempt.sessionId;
@@ -812,32 +1016,116 @@
 </Modal>
 
 <!-- Pending Offline Submission Retry Overlay -->
-<Modal open={submissionPending && !submitted && !lateRejected} title="Menyinkronkan jawaban ke server" size="sm" closeOnBackdrop={false}>
-	<p class="t-body text-[var(--text-secondary)]">
-		Jawaban Anda aman tersimpan di perangkat ini dan sedang dikirim ulang secara otomatis (percobaan ke-<span class="tabular font-semibold">{retryCount}</span>). Jangan tutup halaman ini sebelum selesai.
-	</p>
+<Modal open={submissionPending && !submitted && !lateRejected && !quarantinedReview} title="Menyinkronkan jawaban ke server" size="sm" closeOnBackdrop={false}>
+	<div class="flex flex-col gap-3">
+		{#if localSaveFailed}
+			<div class="rounded-lg border border-[var(--status-danger)]/40 bg-[var(--status-danger-soft)] px-3 py-2.5">
+				<p class="t-sm font-semibold text-[var(--status-danger)]">Gagal menyimpan cadangan di perangkat</p>
+				<p class="t-dense mt-1 text-[var(--text-secondary)]">
+					{localSaveError || 'Penyimpanan lokal peramban gagal ditulis.'} Jangan tutup atau muat ulang halaman ini sebelum server mengonfirmasi penerimaan atau pengawas membantu Anda.
+				</p>
+			</div>
+		{:else}
+			<p class="t-body text-[var(--text-secondary)]">
+				Status: <span class="font-semibold text-[var(--text-primary)]">Tersimpan di perangkat, belum diterima server</span>. Sistem sedang mengirim ulang otomatis (percobaan ke-<span class="tabular font-semibold">{retryCount}</span>). Jangan tutup halaman ini sebelum selesai.
+			</p>
+		{/if}
+	</div>
 	{#snippet footer()}
+		{#if pendingPayload}
+			<Button variant="secondary" onclick={() => void copyBackupPayload()}>
+				Salin cadangan
+			</Button>
+		{/if}
 		<Button variant="primary" loading={isSubmitting} onclick={() => void retrySubmission()}>
 			Coba kirim sekarang
 		</Button>
 	{/snippet}
 </Modal>
 
-<!-- Late Rejection (409 Grace Exceeded) Modal -->
-<Modal open={lateRejected} title="Batas waktu pengiriman telah berakhir" size="sm" closeOnBackdrop={false}>
+<!-- Late / Permanent Rejection (409) Modal: preserves local payload, never claims server acceptance -->
+<Modal open={lateRejected} title={localSaveFailed ? 'Gagal menyimpan cadangan dan belum diterima server' : 'Tersimpan di perangkat, belum diterima server'} size="sm" closeOnBackdrop={false}>
+	<div class="flex flex-col gap-3">
+		{#if localSaveFailed}
+			<div class="rounded-lg border border-[var(--status-danger)]/40 bg-[var(--status-danger-soft)] px-3 py-2.5">
+				<p class="t-sm font-semibold text-[var(--status-danger)]">Penyimpanan lokal perangkat gagal</p>
+				<p class="t-dense mt-1 text-[var(--text-secondary)]">
+					{localSaveError || 'Browser tidak dapat menyimpan salinan ke localStorage.'} Jangan tutup halaman ini dan segera panggil pengawas ruang.
+				</p>
+			</div>
+		{:else}
+			<div class="rounded-lg border border-[var(--status-warning)]/40 bg-[var(--status-warning-soft)] px-3 py-2.5">
+				<p class="t-sm font-semibold text-[var(--status-warning)]">Tersimpan di perangkat, belum diterima server</p>
+				<p class="t-dense mt-1 text-[var(--text-secondary)]">
+					Pengiriman otomatis dihentikan karena penolakan permanen dari server ({submissionErrorDetail || 'melewati batas toleransi waktu'}). Salinan jawaban Anda tetap dipertahankan di perangkat ini untuk pemulihan.
+				</p>
+			</div>
+		{/if}
+		<p class="t-body text-[var(--text-secondary)]">
+			Tetap berada di tempat duduk dan segera hubungi pengawas ruang. Jangan hapus data peramban sampai pengawas selesai mencatat pemeriksaan.
+		</p>
+	</div>
+	{#snippet footer()}
+		{#if pendingPayload}
+			<Button variant="secondary" onclick={() => void copyBackupPayload()}>
+				Salin cadangan
+			</Button>
+		{/if}
+		<Button variant="primary" onclick={handleFinishAndExit}>Kembali ke daftar sesi</Button>
+	{/snippet}
+</Modal>
+
+<!-- Quarantined Late Submission (202 Pending Review) Modal -->
+<Modal open={quarantinedReview} title="Menunggu pemeriksaan pengawas" size="sm" closeOnBackdrop={false}>
+	<div class="flex flex-col gap-3">
+		<div class="rounded-lg border border-[var(--status-warning)]/40 bg-[var(--status-warning-soft)] px-3 py-2.5">
+			<p class="t-sm font-semibold text-[var(--status-warning)]">Status: Menunggu pemeriksaan pengawas (belum dinilai)</p>
+			{#if submissionReceiptId}
+				<p class="t-dense tabular mt-1 text-[var(--text-secondary)]">
+					Kode tanda terima: <span class="font-semibold text-[var(--text-primary)]">{submissionReceiptId}</span>
+				</p>
+			{/if}
+		</div>
+		<p class="t-body text-[var(--text-secondary)]">
+			{submissionErrorDetail || 'Kiriman Anda diterima dalam antrean pemeriksaan karena melewati batas waktu atau sesi telah ditutup. Jawaban belum menjadi nilai final sebelum diputuskan oleh pengawas ruang atau admin.'}
+		</p>
+	</div>
+	{#snippet footer()}
+		{#if pendingPayload}
+			<Button variant="secondary" onclick={() => void copyBackupPayload()}>
+				Salin cadangan
+			</Button>
+		{/if}
+		<Button variant="primary" onclick={handleFinishAndExit}>Kembali ke daftar sesi</Button>
+	{/snippet}
+</Modal>
+
+<!-- Session Superseded / Transferred Modal -->
+<Modal open={sessionSuperseded} title="Sesi pada perangkat ini tidak lagi aktif" size="sm" closeOnBackdrop={false}>
 	<p class="t-body text-[var(--text-secondary)]">
-		Server menolak pengiriman karena melampaui batas toleransi waktu sesi ujian. Kejadian ini telah dicatat pada layar pengawas ruang. Silakan lapor ke pengawas ruang Anda.
+		{supersededMessage || 'Sesi ujian Anda telah dipindahkan ke perangkat lain atau ditutup oleh pengawas ruang. Perangkat ini tidak dapat lagi memperbarui jawaban.'}
 	</p>
 	{#snippet footer()}
 		<Button variant="primary" onclick={handleFinishAndExit}>Kembali ke daftar sesi</Button>
 	{/snippet}
 </Modal>
 
-<!-- Submission Success Modal -->
-<Modal open={showResultModal} title="Jawaban ujian berhasil tersimpan" size="sm" closeOnBackdrop={false}>
-	<p class="t-body text-[var(--text-secondary)]">
-		Terima kasih. Seluruh jawaban Anda telah diterima dan dicatat dengan aman oleh server Aether CBT.
-	</p>
+<!-- Submission Accepted / Graded Modal -->
+<Modal open={showResultModal} title={submissionState === 'graded' ? 'Jawaban ujian sudah dinilai' : 'Jawaban ujian diterima server'} size="sm" closeOnBackdrop={false}>
+	<div class="flex flex-col gap-3">
+		<p class="t-body text-[var(--text-secondary)]">
+			{#if submissionState === 'graded'}
+				Seluruh jawaban Anda telah diterima dan selesai dinilai oleh server Aether CBT.
+			{:else}
+				Seluruh jawaban Anda telah diterima dengan aman oleh server dan sedang dalam antrean penilaian otomatis.
+			{/if}
+		</p>
+		{#if submissionReceiptId}
+			<p class="t-dense tabular rounded-lg border border-[var(--border-default)] bg-[var(--bg-subtle)] px-3 py-2 text-[var(--text-secondary)]">
+				Kode tanda terima server: <span class="font-semibold text-[var(--text-primary)]">{submissionReceiptId}</span>
+			</p>
+		{/if}
+	</div>
 	{#snippet footer()}
 		<Button variant="primary" onclick={handleFinishAndExit}>Selesai dan keluar sesi</Button>
 	{/snippet}

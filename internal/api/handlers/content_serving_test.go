@@ -383,3 +383,134 @@ func snippet(s string) string {
 	}
 	return s
 }
+
+func TestServeExamContent_MediaHTTPRange(t *testing.T) {
+	app, database, dir, cleanup := newContentTestAppReal(t)
+	defer cleanup()
+	seedContentGraph(t, database, defaultTenant1Seed("ct-range"))
+	writePackage(t, dir, "default", "uuid-10", "INDEX-HTML")
+
+	mediaPayload := []byte("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ") // 36 bytes
+	mediaDir := filepath.Join(dir, "default", "uuid-10", "data")
+	if err := os.MkdirAll(mediaDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(mediaDir, "listening.mp3"), mediaPayload, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(mediaDir, "empty.mp3"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(mediaDir, "script.js"), []byte("console.log('hi');"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Normal 200 without Range header -> Accept-Ranges: bytes, Cache-Control: no-store, full body.
+	req200 := httptest.NewRequest("GET", "/api/exam/content/data/listening.mp3", nil)
+	req200.Header.Set("Cookie", "aether_exam=ct-range")
+	resp200, err := app.Test(req200, -1)
+	if err != nil {
+		t.Fatalf("200 request: %v", err)
+	}
+	body200, _ := io.ReadAll(resp200.Body)
+	if resp200.StatusCode != http.StatusOK || string(body200) != string(mediaPayload) {
+		t.Fatalf("200 got status=%d body=%q", resp200.StatusCode, string(body200))
+	}
+	if resp200.Header.Get("Accept-Ranges") != "bytes" || resp200.Header.Get("Cache-Control") != "no-store" {
+		t.Fatalf("expected Accept-Ranges=bytes and Cache-Control=no-store, got %q / %q",
+			resp200.Header.Get("Accept-Ranges"), resp200.Header.Get("Cache-Control"))
+	}
+
+	// 2. 206 Partial Content for explicit, open-ended, and suffix byte ranges.
+	rangeCases := []struct {
+		name      string
+		rangeHdr  string
+		wantRange string
+		wantBody  string
+	}{
+		{"bounded prefix", "bytes=0-9", "bytes 0-9/36", "0123456789"},
+		{"open-ended tail", "bytes=30-", "bytes 30-35/36", "UVWXYZ"},
+		{"suffix range", "bytes=-6", "bytes 30-35/36", "UVWXYZ"},
+		{"clamped end past EOF", "bytes=32-999", "bytes 32-35/36", "WXYZ"},
+	}
+	for _, tc := range rangeCases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest("GET", "/api/exam/content/data/listening.mp3", nil)
+			req.Header.Set("Cookie", "aether_exam=ct-range")
+			req.Header.Set("Range", tc.rangeHdr)
+			resp, err := app.Test(req, -1)
+			if err != nil {
+				t.Fatalf("app.Test: %v", err)
+			}
+			gotBody, _ := io.ReadAll(resp.Body)
+			if resp.StatusCode != http.StatusPartialContent {
+				t.Fatalf("status=%d, want 206", resp.StatusCode)
+			}
+			if got := resp.Header.Get("Content-Range"); got != tc.wantRange {
+				t.Fatalf("Content-Range=%q, want %q", got, tc.wantRange)
+			}
+			if resp.Header.Get("Cache-Control") != "no-store" {
+				t.Fatalf("Cache-Control=%q, want no-store", resp.Header.Get("Cache-Control"))
+			}
+			if string(gotBody) != tc.wantBody {
+				t.Fatalf("body=%q, want %q", string(gotBody), tc.wantBody)
+			}
+		})
+	}
+
+	// 3. 416 Range Not Satisfiable for out-of-bounds, inverted, malformed, and empty file.
+	badRanges := []struct {
+		name      string
+		path      string
+		rangeHdr  string
+		wantRange string
+	}{
+		{"start past EOF", "/api/exam/content/data/listening.mp3", "bytes=36-40", "bytes */36"},
+		{"inverted", "/api/exam/content/data/listening.mp3", "bytes=20-10", "bytes */36"},
+		{"malformed", "/api/exam/content/data/listening.mp3", "bytes=abc-def", "bytes */36"},
+		{"empty media", "/api/exam/content/data/empty.mp3", "bytes=0-0", "bytes */0"},
+	}
+	for _, tc := range badRanges {
+		t.Run("416_"+tc.name, func(t *testing.T) {
+			req := httptest.NewRequest("GET", tc.path, nil)
+			req.Header.Set("Cookie", "aether_exam=ct-range")
+			req.Header.Set("Range", tc.rangeHdr)
+			resp, err := app.Test(req, -1)
+			if err != nil {
+				t.Fatalf("app.Test: %v", err)
+			}
+			if resp.StatusCode != http.StatusRequestedRangeNotSatisfiable {
+				t.Fatalf("status=%d, want 416", resp.StatusCode)
+			}
+			if got := resp.Header.Get("Content-Range"); got != tc.wantRange {
+				t.Fatalf("Content-Range=%q, want %q", got, tc.wantRange)
+			}
+		})
+	}
+
+	// 4. Unauthorized request with Range header MUST still be rejected with 401.
+	reqUnauth := httptest.NewRequest("GET", "/api/exam/content/data/listening.mp3", nil)
+	reqUnauth.Header.Set("Range", "bytes=0-9")
+	respUnauth, _ := app.Test(reqUnauth, -1)
+	if respUnauth.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauthorized media range status=%d, want 401", respUnauth.StatusCode)
+	}
+
+	// 5. Non-media asset ignores Range (remains 200) and entry HTML still injects shim untouched.
+	reqJS := httptest.NewRequest("GET", "/api/exam/content/data/script.js", nil)
+	reqJS.Header.Set("Cookie", "aether_exam=ct-range")
+	reqJS.Header.Set("Range", "bytes=0-5")
+	respJS, _ := app.Test(reqJS, -1)
+	if respJS.StatusCode != http.StatusOK {
+		t.Fatalf("non-media asset with Range status=%d, want 200", respJS.StatusCode)
+	}
+
+	reqHTML := httptest.NewRequest("GET", "/api/exam/content/index.html", nil)
+	reqHTML.Header.Set("Cookie", "aether_exam=ct-range")
+	reqHTML.Header.Set("Range", "bytes=0-10")
+	respHTML, _ := app.Test(reqHTML, -1)
+	htmlBody, _ := io.ReadAll(respHTML.Body)
+	if respHTML.StatusCode != http.StatusOK || !strings.Contains(string(htmlBody), "__AETHER__") {
+		t.Fatalf("entry HTML with Range status=%d or missing shim", respHTML.StatusCode)
+	}
+}

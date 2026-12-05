@@ -35,8 +35,10 @@ type StoreResult struct {
 	Checksum       string  // sha256 hex of the uploaded archive (audit/dedup)
 	// AnswerKeyJSON is the serialized ispring.AnswerKey extracted from index.html ("" when
 	// none); AnswerKeyStatus is full|partial|none (audit C1, D1). Server-only data.
-	AnswerKeyJSON   string
-	AnswerKeyStatus string
+	AnswerKeyJSON      string
+	AnswerKeyStatus    string
+	ClientKeyExposure  string // embedded_in_package for HTML5 iSpring packages
+	GradingSummaryJSON string
 }
 
 // Extraction errors. Handlers map them to the HTTP statuses described in the design's
@@ -106,35 +108,42 @@ func Store(r io.Reader, baseDir string, opts StoreOptions) (*StoreResult, error)
 		return nil, err
 	}
 
-	keyJSON, keyStatus := extractAnswerKey(destDir)
+	keyJSON, keyStatus, summaryJSON := extractAnswerKey(destDir)
 	return &StoreResult{
-		PackageUUID:     packageUUID,
-		EntryPath:       "index.html",
-		IspringVersion:  version,
-		TotalSize:       int64(len(archiveBytes)),
-		Checksum:        checksum,
-		AnswerKeyJSON:   keyJSON,
-		AnswerKeyStatus: keyStatus,
+		PackageUUID:        packageUUID,
+		EntryPath:          "index.html",
+		IspringVersion:     version,
+		TotalSize:          int64(len(archiveBytes)),
+		Checksum:           checksum,
+		AnswerKeyJSON:      keyJSON,
+		AnswerKeyStatus:    keyStatus,
+		ClientKeyExposure:  "embedded_in_package",
+		GradingSummaryJSON: summaryJSON,
 	}, nil
 }
 
 // extractAnswerKey reads the extracted index.html and serializes its iSpring answer key
-// (audit C1, D1). Extraction is best-effort: any failure yields ("", "none") and never fails
+// (audit C1, D1). Extraction is best-effort: any failure yields ("", "none", "") and never fails
 // the upload, so packages without player data still upload and are scored client-side.
-func extractAnswerKey(destDir string) (string, string) {
+func extractAnswerKey(destDir string) (string, string, string) {
 	html, err := os.ReadFile(filepath.Join(destDir, "index.html"))
 	if err != nil {
-		return "", ispring.AnswerKeyNone
+		return "", ispring.AnswerKeyNone, ""
 	}
 	key, err := ispring.ExtractAnswerKey(html)
-	if err != nil || key.Status == ispring.AnswerKeyNone {
-		return "", ispring.AnswerKeyNone
+	if err != nil {
+		return "", ispring.AnswerKeyNone, ""
+	}
+	summary := ispring.SummarizeKey(key)
+	summaryRaw, _ := json.Marshal(summary)
+	if key.Status == ispring.AnswerKeyNone {
+		return "", ispring.AnswerKeyNone, string(summaryRaw)
 	}
 	raw, err := json.Marshal(key)
 	if err != nil {
-		return "", ispring.AnswerKeyNone
+		return "", ispring.AnswerKeyNone, string(summaryRaw)
 	}
-	return string(raw), key.Status
+	return string(raw), key.Status, string(summaryRaw)
 }
 
 // entryName returns the archive entry name with backslashes normalised to forward

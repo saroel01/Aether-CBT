@@ -128,9 +128,13 @@ func StartExamSession(c *fiber.Ctx) error {
 		PesertaID int    `json:"peserta_id"`
 		SessionID int    `json:"session_id"`
 		Token     string `json:"token"`
+		DeviceID  string `json:"device_id"`
 	}
 	if err := c.BodyParser(&req); err != nil {
 		return utils.ErrorResponse(c, fiber.StatusBadRequest, "Invalid request body")
+	}
+	if req.DeviceID == "" {
+		req.DeviceID = strings.TrimSpace(c.Get("X-Aether-Device-Id"))
 	}
 	if req.PesertaID <= 0 {
 		return utils.ErrorResponse(c, fiber.StatusBadRequest, "Invalid student ID")
@@ -144,6 +148,10 @@ func StartExamSession(c *fiber.Ctx) error {
 	attemptToken, err := utils.GenerateSecureToken(32)
 	if err != nil {
 		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to create exam attempt token")
+	}
+	attemptID, err := utils.GenerateSecureToken(16)
+	if err != nil {
+		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to create exam attempt id")
 	}
 
 	cekRepo := repository.NewCekLoginRepository(db.DB)
@@ -212,7 +220,14 @@ func StartExamSession(c *fiber.Ctx) error {
 		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to verify soal package")
 	}
 
-	if err := cekRepo.Start(tenantID, req.PesertaID, req.SessionID, attemptToken); err != nil {
+	startRes, err := cekRepo.StartOrResume(tenantID, req.PesertaID, req.SessionID, req.DeviceID, "att_"+attemptID, attemptToken)
+	if err != nil {
+		if errors.Is(err, repository.ErrDeviceConflict) {
+			return utils.ErrorResponse(c, fiber.StatusConflict, "Sesi ujian sedang aktif di perangkat lain. Hubungi pengawas ruang untuk transfer perangkat.")
+		}
+		if errors.Is(err, repository.ErrAttemptSuperseded) {
+			return utils.ErrorResponse(c, fiber.StatusForbidden, "Sesi ujian ini sudah ditutup atau digantikan.")
+		}
 		if errors.Is(err, repository.ErrConflict) {
 			return utils.ErrorResponse(c, fiber.StatusConflict, "You already have an active exam session; submit or have it reset first")
 		}
@@ -225,8 +240,12 @@ func StartExamSession(c *fiber.Ctx) error {
 		setContentCookie(c, contentToken)
 	}
 	return utils.SuccessResponse(c, fiber.Map{
-		"attempt_token": attemptToken,
-		"session_id":    req.SessionID,
+		"attempt_id":       startRes.AttemptID,
+		"attempt_token":    startRes.AttemptToken,
+		"lease_epoch":      startRes.LeaseEpoch,
+		"resumed":          startRes.Resumed,
+		"claimed_transfer": startRes.ClaimedTransfer,
+		"session_id":       req.SessionID,
 	}, "Exam session registered successfully")
 }
 
@@ -250,6 +269,16 @@ func GetRemainingTime(c *fiber.Ctx) error {
 
 	if sessionID > 0 {
 		cekRepo := repository.NewCekLoginRepository(db.DB)
+		attemptToken := strings.TrimSpace(c.Query("attempt_token"))
+		deviceID := strings.TrimSpace(c.Query("device_id"))
+		if deviceID == "" {
+			deviceID = strings.TrimSpace(c.Get("X-Aether-Device-Id"))
+		}
+		if attemptToken != "" || deviceID != "" {
+			if leaseErr := cekRepo.ValidateActiveLease(tenantID, pesertaID, sessionID, attemptToken, deviceID); errors.Is(leaseErr, repository.ErrAttemptSuperseded) {
+				return utils.ErrorResponse(c, fiber.StatusConflict, "Sesi perangkat ini telah dipindahkan ke perangkat lain atau ditutup oleh pengawas")
+			}
+		}
 		cek, err := cekRepo.GetBySession(tenantID, pesertaID, sessionID)
 		if err != nil {
 			if errors.Is(err, repository.ErrNotFound) {

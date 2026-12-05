@@ -147,6 +147,19 @@
 		return 'neutral';
 	}
 
+	function scoreSourceLabel(source?: string | null): string {
+		if (source === 'server') return 'Server';
+		if (source === 'mixed') return 'Campuran (perlu tinjau)';
+		if (source === 'unmatched') return 'Kunci tidak cocok';
+		return 'Dilaporkan klien';
+	}
+
+	function scoreSourceTone(source?: string | null): 'success' | 'warning' | 'danger' | 'neutral' {
+		if (source === 'server') return 'success';
+		if (source === 'unmatched') return 'danger';
+		return 'warning';
+	}
+
 	onMount(() => {
 		void loadInitial();
 	});
@@ -273,6 +286,7 @@
 							<th class="t-sm px-4 py-2.5 font-medium">Kelas &amp; ruang</th>
 							<th class="t-sm px-4 py-2.5 font-medium">Ujian / gelombang</th>
 							<th class="t-sm px-4 py-2.5 text-right font-medium">Skor</th>
+							<th class="t-sm px-4 py-2.5 font-medium">Sumber nilai</th>
 							<th class="t-sm px-4 py-2.5 font-medium">Status</th>
 							<th class="t-sm px-4 py-2.5 font-medium">Waktu kirim</th>
 							<th class="t-sm px-5 py-2.5 text-right font-medium">Esai</th>
@@ -296,6 +310,11 @@
 								</td>
 								<td class="t-dense tabular px-4 py-2.5 text-right font-semibold text-[var(--text-primary)]">
 									{row.skor.toFixed(1)}{#if row.skor_maks > 0} <span class="font-normal text-[var(--text-muted)]">/ {row.skor_maks.toFixed(1)}</span>{/if}
+								</td>
+								<td class="px-4 py-2.5">
+									<StatusBadge tone={scoreSourceTone(row.score_source)}>
+										{scoreSourceLabel(row.score_source)}
+									</StatusBadge>
 								</td>
 								<td class="px-4 py-2.5">
 									<StatusBadge tone={statusTone(row.status)}>

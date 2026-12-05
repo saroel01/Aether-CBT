@@ -102,6 +102,16 @@ export interface Subject {
 }
 
 export type AnswerKeyStatus = 'full' | 'partial' | 'none';
+export type ClientKeyExposure = 'embedded_in_package' | 'server_only' | 'unknown';
+export type KeyExposurePolicy = 'unspecified' | 'allow_legacy_embedded' | 'forbid_client_key';
+
+export interface PackageGradingSummary {
+	total_questions: number;
+	server_gradable_count: number;
+	client_fallback_count: number;
+	essay_count: number;
+	non_gradable_types?: string[];
+}
 
 export interface SoalPackage {
 	id: number;
@@ -113,6 +123,8 @@ export interface SoalPackage {
 	total_size: number;
 	checksum?: string | null;
 	answer_key_status?: AnswerKeyStatus;
+	client_key_exposure?: ClientKeyExposure;
+	grading_summary?: PackageGradingSummary | null;
 	created_at: string;
 }
 
@@ -149,6 +161,12 @@ export interface ExamSession {
 	waktu_selesai: string;
 	token: string;
 	status: SessionStatus;
+	key_exposure_policy?: KeyExposurePolicy;
+	policy_unspecified?: boolean;
+	answer_key_status?: AnswerKeyStatus;
+	client_key_exposure?: ClientKeyExposure;
+	grading_summary?: PackageGradingSummary | null;
+	package_warnings?: string[];
 	effective_status?: string;
 	enterable?: boolean;
 	exam_nama?: string;
@@ -242,6 +260,23 @@ export interface SubmissionFailure {
 	created_at: string;
 }
 
+export interface SubmissionReviewItem {
+	receipt_id: string;
+	peserta_id: number;
+	no_id: string;
+	nama?: string | null;
+	session_id?: number | null;
+	status: 'pending_review' | 'failed' | 'approved' | 'rejected' | 'accepted' | 'grading' | 'graded';
+	quarantine_reason: string;
+	last_error?: string;
+	payload_sha256: string;
+	submitted_at: string;
+	reviewed_by_role?: string;
+	review_reason?: string;
+	reviewed_at?: string | null;
+	retention_until?: string | null;
+}
+
 export interface ExamSettings {
 	exam_title: string;
 	proctor_name: string;
@@ -257,8 +292,21 @@ export interface ActiveExamInfo {
 }
 
 export interface StartSessionData {
+	attempt_id?: string;
 	attempt_token: string;
+	lease_epoch?: number;
+	resumed?: boolean;
+	claimed_transfer?: boolean;
 	session_id: number;
+}
+
+export interface ForceSubmitResponseData {
+	mode: 'trigger' | 'close';
+	attempt_id?: string;
+	has_server_submission?: boolean;
+	receipt_id?: string;
+	submission_status?: string;
+	closed_status?: string;
 }
 
 export interface RemainingTimeData {

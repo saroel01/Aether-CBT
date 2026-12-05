@@ -2,6 +2,8 @@ package handlers
 
 import (
 	"errors"
+	"fmt"
+	"io"
 	"io/fs"
 	"mime"
 	"os"
@@ -83,7 +85,13 @@ func ServeExamContent(c *fiber.Ctx) error {
 		return nil
 	}
 
-	// Asset: ServeContent resolves the path (traversal -> ErrPathTraversal -> 400) and
+	// Media asset: support RFC 9110 HTTP Range (200/206/416) after full authorization and
+	// path containment checks while keeping Cache-Control: no-store intact (P1-B).
+	if isRangeMediaAsset(rel) {
+		return serveAuthorizedMediaWithRange(c, packageDir, rel)
+	}
+
+	// Non-media asset: ServeContent resolves the path (traversal -> ErrPathTraversal -> 400) and
 	// streams the file (missing -> os.PathError -> 404); mapServeError maps both. One
 	// resolve, one open - the handler does not duplicate that work (Requirement 8.6).
 	c.Set("Content-Type", contentTypeFor(rel))
@@ -91,6 +99,105 @@ func ServeExamContent(c *fiber.Ctx) error {
 		return mapServeError(c, err)
 	}
 	return nil
+}
+
+func isRangeMediaAsset(relPath string) bool {
+	switch strings.ToLower(filepath.Ext(relPath)) {
+	case ".mp3", ".mp4", ".m4a", ".m4v", ".webm", ".ogg", ".oga", ".ogv", ".wav", ".aac", ".flac", ".mov":
+		return true
+	default:
+		return false
+	}
+}
+
+func serveAuthorizedMediaWithRange(c *fiber.Ctx, packageDir, rel string) error {
+	f, info, err := soalpkg.OpenAsset(packageDir, rel)
+	if err != nil {
+		return mapServeError(c, err)
+	}
+	defer f.Close()
+
+	size := info.Size()
+	c.Set("Content-Type", contentTypeFor(rel))
+	c.Set("Accept-Ranges", "bytes")
+	c.Set("Cache-Control", "no-store")
+
+	rangeHeader := strings.TrimSpace(c.Get("Range"))
+	if rangeHeader == "" {
+		c.Set("Content-Length", strconv.FormatInt(size, 10))
+		c.Status(fiber.StatusOK)
+		_, copyErr := io.Copy(c.Context().Response.BodyWriter(), f)
+		return copyErr
+	}
+
+	start, end, ok := parseSingleByteRange(rangeHeader, size)
+	if !ok {
+		c.Set("Content-Range", fmt.Sprintf("bytes */%d", size))
+		return c.SendStatus(fiber.StatusRequestedRangeNotSatisfiable)
+	}
+
+	if _, err := f.Seek(start, io.SeekStart); err != nil {
+		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to seek media asset")
+	}
+	length := end - start + 1
+	c.Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, size))
+	c.Set("Content-Length", strconv.FormatInt(length, 10))
+	c.Status(fiber.StatusPartialContent)
+	_, copyErr := io.Copy(c.Context().Response.BodyWriter(), io.LimitReader(f, length))
+	return copyErr
+}
+
+// parseSingleByteRange parses a single RFC 9110 byte range ("bytes=start-end", "bytes=start-",
+// or "bytes=-suffix") against a resource of total bytes size.
+func parseSingleByteRange(header string, size int64) (start, end int64, ok bool) {
+	if size <= 0 {
+		return 0, 0, false
+	}
+	const prefix = "bytes="
+	if len(header) <= len(prefix) || !strings.EqualFold(header[:len(prefix)], prefix) {
+		return 0, 0, false
+	}
+	spec := strings.TrimSpace(header[len(prefix):])
+	if spec == "" || strings.Contains(spec, ",") {
+		return 0, 0, false
+	}
+	dash := strings.IndexByte(spec, '-')
+	if dash < 0 {
+		return 0, 0, false
+	}
+	startStr := strings.TrimSpace(spec[:dash])
+	endStr := strings.TrimSpace(spec[dash+1:])
+
+	if startStr == "" {
+		// Suffix range: bytes=-N
+		if endStr == "" {
+			return 0, 0, false
+		}
+		suffix, err := strconv.ParseInt(endStr, 10, 64)
+		if err != nil || suffix <= 0 {
+			return 0, 0, false
+		}
+		if suffix >= size {
+			return 0, size - 1, true
+		}
+		return size - suffix, size - 1, true
+	}
+
+	s, err := strconv.ParseInt(startStr, 10, 64)
+	if err != nil || s < 0 || s >= size {
+		return 0, 0, false
+	}
+	if endStr == "" {
+		return s, size - 1, true
+	}
+	e, err := strconv.ParseInt(endStr, 10, 64)
+	if err != nil || e < s {
+		return 0, 0, false
+	}
+	if e >= size {
+		e = size - 1
+	}
+	return s, e, true
 }
 
 // contentTypeFor returns the MIME type for a package asset. Common iSpring asset types are
@@ -132,10 +239,24 @@ func contentTypeFor(relPath string) string {
 		return "application/vnd.ms-fontobject"
 	case ".mp3":
 		return "audio/mpeg"
-	case ".mp4":
+	case ".m4a":
+		return "audio/mp4"
+	case ".mp4", ".m4v":
 		return "video/mp4"
 	case ".webm":
 		return "video/webm"
+	case ".ogg", ".oga":
+		return "audio/ogg"
+	case ".ogv":
+		return "video/ogg"
+	case ".wav":
+		return "audio/wav"
+	case ".aac":
+		return "audio/aac"
+	case ".flac":
+		return "audio/flac"
+	case ".mov":
+		return "video/quicktime"
 	case ".pdf":
 		return "application/pdf"
 	case ".txt":

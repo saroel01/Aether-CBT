@@ -101,6 +101,7 @@ type Engine struct {
 	app            *fiber.App
 	subQueue       *submission.FilesystemQueue
 	worker         *submission.Worker
+	intakeWorker   *submission.IntakeWorker
 	workerCancel   context.CancelFunc
 	wg             sync.WaitGroup
 	tracker        *ClientTracker
@@ -281,9 +282,28 @@ func (e *Engine) Start(ctx context.Context, opts Options) error {
 	)
 	handlers.SetSubmissionQueue(subQueue)
 
+	retentionDays := getEnvInt("SUBMISSION_QUARANTINE_RETENTION_DAYS", submission.DefaultQuarantineRetentionDays)
+	intakeSvc := submission.NewIntakeService(db.DB, submission.IntakeConfig{
+		MaxRetries:      getEnvInt("QUEUE_MAX_RETRIES", 5),
+		RetentionWindow: time.Duration(retentionDays) * 24 * time.Hour,
+	})
+	if recovered, err := intakeSvc.RecoverStartup(workerCtx); err != nil {
+		workerCancel()
+		return failStart(fmt.Errorf("recover durable submission intake: %w", err))
+	} else if recovered > 0 {
+		e.emitLog("warn", "queue", fmt.Sprintf("Memulihkan %d kiriman ujian tertunda pasca restart server", recovered))
+	}
+	intakeWorker := submission.NewIntakeWorker(
+		intakeSvc,
+		getEnvInt("QUEUE_BATCH_SIZE", 5),
+		time.Duration(getEnvInt("QUEUE_BATCH_TIMEOUT_MS", 100))*time.Millisecond,
+	)
+	handlers.SetSubmissionIntake(intakeSvc, intakeWorker.Notify)
+
 	e.tracker.Reset()
 	app, err := buildFiberApp(cfg, actualPort, subQueue, opts, e.tracker, e.emitLog)
 	if err != nil {
+		handlers.SetSubmissionIntake(nil, nil)
 		workerCancel()
 		return failStart(err)
 	}
@@ -297,6 +317,7 @@ func (e *Engine) Start(ctx context.Context, opts Options) error {
 	e.app = app
 	e.subQueue = subQueue
 	e.worker = worker
+	e.intakeWorker = intakeWorker
 	e.workerCancel = workerCancel
 	e.boundPort = actualPort
 	e.listenAddr = ln.Addr().String()
@@ -305,10 +326,14 @@ func (e *Engine) Start(ctx context.Context, opts Options) error {
 	e.lastError = ""
 	e.mu.Unlock()
 
-	e.wg.Add(1)
+	e.wg.Add(2)
 	go func() {
 		defer e.wg.Done()
 		worker.Run(workerCtx)
+	}()
+	go func() {
+		defer e.wg.Done()
+		intakeWorker.Run(workerCtx)
 	}()
 
 	listenReady := make(chan struct{})
@@ -385,10 +410,12 @@ func (e *Engine) Stop(ctx context.Context) error {
 	e.state = StateStopping
 	app := e.app
 	worker := e.worker
+	intakeWorker := e.intakeWorker
 	workerCancel := e.workerCancel
 	subQueue := e.subQueue
 	e.app = nil
 	e.worker = nil
+	e.intakeWorker = nil
 	e.workerCancel = nil
 	e.subQueue = nil
 	e.mu.Unlock()
@@ -411,6 +438,10 @@ func (e *Engine) Stop(ctx context.Context) error {
 	if worker != nil {
 		worker.Stop()
 	}
+	if intakeWorker != nil {
+		intakeWorker.Stop()
+	}
+	handlers.SetSubmissionIntake(nil, nil)
 	if subQueue != nil {
 		if err := subQueue.Close(); err != nil {
 			errs = append(errs, fmt.Errorf("close submission queue: %w", err))
@@ -724,8 +755,11 @@ func buildFiberApp(
 	protected.Get("/supervisor/settings", supervisorOnly, handlers.GetSupervisorSettings)
 	protected.Post("/supervisor/reset", supervisorOnly, handlers.ResetStudentSession)
 	protected.Post("/supervisor/unlock", supervisorOnly, handlers.UnlockStudentSession)
+	protected.Post("/supervisor/transfer-device", supervisorOnly, handlers.TransferStudentDevice)
 	protected.Post("/supervisor/force-submit", supervisorOnly, handlers.ForceSubmitStudentSession)
 	protected.Get("/supervisor/submission-failures", supervisorOnly, handlers.GetSubmissionFailures)
+	protected.Get("/supervisor/submission-reviews", supervisorOnly, handlers.ListSubmissionReviews)
+	protected.Post("/supervisor/submission-reviews/:receipt_id/decision", supervisorOnly, handlers.DecideSubmissionReview)
 
 	protected.Get("/debug/queue", adminOnly, handlers.GetQueueStatus(subQueue))
 
@@ -735,6 +769,7 @@ func buildFiberApp(
 	protected.Get("/student/mapels", authenticatedExamUsers, handlers.GetAvailableMapels)
 	protected.Post("/student/start", sebGuard, studentOnly, handlers.StartExamSession)
 	protected.Get("/student/my-sessions", sebGuard, studentOnly, handlers.MySessions)
+	protected.Get("/student/submission-status", sebGuard, studentOnly, handlers.GetStudentSubmissionStatus)
 	protected.Post("/student/infraction", authenticatedExamUsers, handlers.RecordInfraction)
 	protected.Post("/student/progress", sebGuard, studentOnly, handlers.UpdateStudentProgress)
 	protected.Get("/student/remaining-time", authenticatedExamUsers, handlers.GetRemainingTime)

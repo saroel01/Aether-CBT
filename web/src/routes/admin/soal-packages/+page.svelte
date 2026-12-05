@@ -2,7 +2,7 @@
 	import { onMount } from 'svelte';
 	import { apiRequest, apiUploadWithProgress } from '#lib/api/client.js';
 	import { toastState } from '#lib/stores/toast.svelte.js';
-	import type { AnswerKeyStatus, SoalPackage } from '#lib/types/api.js';
+	import type { AnswerKeyStatus, ClientKeyExposure, SoalPackage } from '#lib/types/api.js';
 	import { getErrorMessage } from '#lib/utils/errors.js';
 	import { formatBytes, formatDateTime } from '#lib/utils/format.js';
 	import Button from '#lib/components/ui/Button.svelte';
@@ -26,15 +26,25 @@
 	let deleting = $state(false);
 
 	function keyLabel(status?: AnswerKeyStatus): string {
-		if (status === 'full') return 'Kunci lengkap';
-		if (status === 'partial') return 'Kunci sebagian';
-		return 'Tanpa kunci';
+		if (status === 'full') return 'Nilai server penuh';
+		if (status === 'partial') return 'Sebagian dari klien';
+		return 'Dilaporkan klien';
 	}
 
 	function keyTone(status?: AnswerKeyStatus): StatusTone {
 		if (status === 'full') return 'success';
 		if (status === 'partial') return 'warning';
 		return 'neutral';
+	}
+
+	function exposureLabel(exposure?: ClientKeyExposure): string {
+		if (exposure === 'server_only') return 'Kunci khusus server';
+		return 'Kunci di paket klien (legacy)';
+	}
+
+	function exposureTone(exposure?: ClientKeyExposure): StatusTone {
+		if (exposure === 'server_only') return 'success';
+		return 'warning';
 	}
 
 	async function loadPackages(): Promise<void> {
@@ -200,6 +210,7 @@
 							<th class="t-sm px-4 py-2.5 font-medium">Versi paket</th>
 							<th class="t-sm px-4 py-2.5 font-medium">Ukuran</th>
 							<th class="t-sm px-4 py-2.5 font-medium">Penilaian server</th>
+							<th class="t-sm px-4 py-2.5 font-medium">Kerahasiaan kunci</th>
 							<th class="t-sm px-4 py-2.5 font-medium">Diunggah</th>
 							<th class="t-sm px-5 py-2.5 text-right font-medium">Tindakan</th>
 						</tr>
@@ -212,6 +223,9 @@
 								<td class="t-dense tabular px-4 py-2.5 text-[var(--text-secondary)]">{formatBytes(pkg.total_size)}</td>
 								<td class="px-4 py-2.5">
 									<StatusBadge tone={keyTone(pkg.answer_key_status)}>{keyLabel(pkg.answer_key_status)}</StatusBadge>
+								</td>
+								<td class="px-4 py-2.5">
+									<StatusBadge tone={exposureTone(pkg.client_key_exposure)}>{exposureLabel(pkg.client_key_exposure)}</StatusBadge>
 								</td>
 								<td class="t-dense tabular px-4 py-2.5 text-[var(--text-muted)]">{formatDateTime(pkg.created_at)}</td>
 								<td class="px-5 py-2.5 text-right">

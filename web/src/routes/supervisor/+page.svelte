@@ -5,6 +5,7 @@
 	import { authState } from '#lib/stores/auth.svelte.js';
 	import { toastState } from '#lib/stores/toast.svelte.js';
 	import type {
+		ForceSubmitResponseData,
 		LiveStudentStatus,
 		RoomSessionSummary,
 		StudentLiveState,
@@ -19,6 +20,7 @@
 	import ConfirmDialog from '#lib/components/ui/ConfirmDialog.svelte';
 	import EmptyState from '#lib/components/ui/EmptyState.svelte';
 	import Icon from '#lib/components/ui/Icon.svelte';
+	import Input from '#lib/components/ui/Input.svelte';
 	import Modal from '#lib/components/ui/Modal.svelte';
 	import PasswordField from '#lib/components/ui/PasswordField.svelte';
 	import SegmentedControl, { type SegmentOption } from '#lib/components/ui/SegmentedControl.svelte';
@@ -50,6 +52,8 @@
 	} | null>(null);
 	let forceSubmitTarget = $state<LiveStudentStatus | null>(null);
 	let forceSubmitMode = $state<'trigger' | 'close'>('trigger');
+	let transferTarget = $state<LiveStudentStatus | null>(null);
+	let transferReason = $state('');
 	let actionLoading = $state(false);
 	let failuresBanner = $state<SubmissionFailuresBanner | null>(null);
 
@@ -181,12 +185,47 @@
 			toastState.success(
 				type === 'unlock'
 					? `Kunci sesi ${student.nama_peserta} telah dibuka.`
-					: `Sesi perangkat lain milik ${student.nama_peserta} telah dihapus.`
+					: `Sesi ${student.nama_peserta} telah direset (riwayat lama diarsipkan).`
 			);
 			confirmAction = null;
 			await fetchLiveRoom(false);
 		} catch (err: unknown) {
 			toastState.error(getErrorMessage(err, 'Gagal menjalankan aksi pengawas.', 'supervisor'));
+		} finally {
+			actionLoading = false;
+		}
+	}
+
+	function openTransfer(student: LiveStudentStatus): void {
+		transferTarget = student;
+		transferReason = '';
+	}
+
+	async function executeTransferDevice(): Promise<void> {
+		if (!transferTarget) return;
+		const reason = transferReason.trim();
+		if (!reason) {
+			toastState.error('Alasan transfer perangkat wajib diisi.');
+			return;
+		}
+		actionLoading = true;
+		try {
+			await apiRequest('/supervisor/transfer-device', {
+				method: 'POST',
+				body: {
+					peserta_id: transferTarget.id,
+					session_id: transferTarget.session_id ?? selectedSessionId,
+					reason
+				}
+			});
+			toastState.success(
+				`Transfer perangkat diaktifkan untuk ${transferTarget.nama_peserta}. Perangkat lama telah dicabut.`
+			);
+			transferTarget = null;
+			transferReason = '';
+			await fetchLiveRoom(false);
+		} catch (err: unknown) {
+			toastState.error(getErrorMessage(err, 'Gagal memproses transfer perangkat.', 'supervisor'));
 		} finally {
 			actionLoading = false;
 		}
@@ -201,7 +240,7 @@
 		if (!forceSubmitTarget) return;
 		actionLoading = true;
 		try {
-			await apiRequest('/supervisor/force-submit', {
+			const res = await apiRequest<ForceSubmitResponseData>('/supervisor/force-submit', {
 				method: 'POST',
 				body: {
 					peserta_id: forceSubmitTarget.id,
@@ -209,11 +248,17 @@
 					mode: forceSubmitMode
 				}
 			});
-			toastState.success(
-				forceSubmitMode === 'trigger'
-					? `Perintah kirim paksa dikirim ke layar ujian ${forceSubmitTarget.nama_peserta}.`
-					: `Sesi aktif ${forceSubmitTarget.nama_peserta} telah ditutup.`
-			);
+			if (forceSubmitMode === 'trigger') {
+				toastState.success(`Perintah kirim paksa dikirim ke layar ujian ${forceSubmitTarget.nama_peserta}.`);
+			} else if (res.data?.has_server_submission) {
+				toastState.success(
+					`Sesi ${forceSubmitTarget.nama_peserta} ditutup — jawaban sudah diterima server (${res.data.receipt_id || 'tersimpan'}).`
+				);
+			} else {
+				toastState.warning(
+					`Sesi ${forceSubmitTarget.nama_peserta} ditutup tanpa jawaban tersimpan di server (paket iSpring belum mengirim hasil).`
+				);
+			}
 			forceSubmitTarget = null;
 			await fetchLiveRoom(false);
 		} catch (err: unknown) {
@@ -470,6 +515,13 @@
 														<Button
 															variant="secondary"
 															size="sm"
+															onclick={() => openTransfer(s)}
+														>
+															Transfer perangkat
+														</Button>
+														<Button
+															variant="secondary"
+															size="sm"
 															onclick={() => openForceSubmit(s)}
 														>
 															Kirim paksa
@@ -623,14 +675,38 @@
 	{/snippet}
 </Modal>
 
+<!-- Transfer Device Modal -->
+<Modal open={transferTarget !== null} onclose={() => (transferTarget = null)} title="Transfer perangkat peserta" size="sm">
+	{#if transferTarget}
+		<div class="flex flex-col gap-3">
+			<p class="t-body text-[var(--text-secondary)]">
+				Perangkat lama milik <strong class="text-[var(--text-primary)]">{transferTarget.nama_peserta}</strong> ({transferTarget.no_id}) akan langsung dicabut sehingga tidak dapat memperbarui attempt aktif, lalu peserta dapat masuk dari perangkat baru.
+			</p>
+			<Input
+				id="transfer-reason"
+				label="Alasan transfer (wajib dicatat di audit)"
+				placeholder="Mis. HP peserta mati / pindah ke PC cadangan"
+				bind:value={transferReason}
+				required
+			/>
+		</div>
+	{/if}
+	{#snippet footer()}
+		<Button variant="secondary" onclick={() => (transferTarget = null)} disabled={actionLoading}>Batal</Button>
+		<Button variant="primary" loading={actionLoading} onclick={() => void executeTransferDevice()}>
+			Aktifkan transfer
+		</Button>
+	{/snippet}
+</Modal>
+
 <!-- Unlock / Reset Confirmation -->
 <ConfirmDialog
 	open={confirmAction !== null}
-	title={confirmAction?.type === 'unlock' ? 'Buka kunci sesi peserta?' : 'Pindahkan ke perangkat lain?'}
+	title={confirmAction?.type === 'unlock' ? 'Buka kunci sesi peserta?' : 'Reset attempt peserta?'}
 	message={confirmAction?.type === 'unlock'
 		? `Peserta ${confirmAction.student.nama_peserta} akan diizinkan melanjutkan ujian kembali.`
-		: `Sesi perangkat lain milik ${confirmAction?.student.nama_peserta ?? ''} akan dihapus agar peserta dapat masuk ulang dari perangkat baru.`}
-	confirmLabel={confirmAction?.type === 'unlock' ? 'Buka kunci' : 'Hapus sesi perangkat'}
+		: `Attempt aktif milik ${confirmAction?.student.nama_peserta ?? ''} akan diarsipkan ke riwayat agar peserta dapat memulai attempt baru. Untuk sekadar pindah perangkat tanpa reset waktu, gunakan Transfer perangkat.`}
+	confirmLabel={confirmAction?.type === 'unlock' ? 'Buka kunci' : 'Arsipkan & reset'}
 	variant={confirmAction?.type === 'unlock' ? 'warning' : 'danger'}
 	loading={actionLoading}
 	onconfirm={executeConfirmAction}

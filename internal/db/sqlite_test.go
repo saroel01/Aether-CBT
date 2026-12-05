@@ -2,10 +2,12 @@ package db
 
 import (
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 
 	_ "modernc.org/sqlite"
@@ -268,5 +270,49 @@ func TestVerifyPragmasAcceptsAConnectionOpenedThroughDSN(t *testing.T) {
 
 	if err := VerifyPragmas(database); err != nil {
 		t.Errorf("VerifyPragmas rejected a connection opened with DSN(): %v", err)
+	}
+}
+
+// TestConnect_ConcurrentReadThenWriteTxNoSQLiteBusy verifies that _txlock=immediate prevents
+// immediate SQLITE_BUSY errors when many goroutines begin a transaction, read a row, and then
+// upgrade to a write (the exact pattern used by StartOrResume and submission intake).
+func TestConnect_ConcurrentReadThenWriteTxNoSQLiteBusy(t *testing.T) {
+	databasePath := filepath.Join(t.TempDir(), "concurrent_tx.db")
+	database := connectForTest(t, databasePath)
+
+	if _, err := database.Exec(`CREATE TABLE kv (k TEXT PRIMARY KEY, v INTEGER NOT NULL)`); err != nil {
+		t.Fatalf("create table: %v", err)
+	}
+
+	const workers = 40
+	var wg sync.WaitGroup
+	errCh := make(chan error, workers)
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			tx, err := database.Begin()
+			if err != nil {
+				errCh <- fmt.Errorf("worker %d begin: %w", id, err)
+				return
+			}
+			var existing int
+			_ = tx.QueryRow(`SELECT v FROM kv WHERE k = ?`, fmt.Sprintf("k-%d", id)).Scan(&existing)
+			if _, err := tx.Exec(`INSERT INTO kv (k, v) VALUES (?, ?)`, fmt.Sprintf("k-%d", id), id); err != nil {
+				_ = tx.Rollback()
+				errCh <- fmt.Errorf("worker %d insert: %w", id, err)
+				return
+			}
+			if err := tx.Commit(); err != nil {
+				errCh <- fmt.Errorf("worker %d commit: %w", id, err)
+				return
+			}
+		}(i)
+	}
+	wg.Wait()
+	close(errCh)
+
+	for err := range errCh {
+		t.Error(err)
 	}
 }
