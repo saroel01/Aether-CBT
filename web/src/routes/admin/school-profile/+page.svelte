@@ -3,7 +3,7 @@
  import {authState} from '#lib/stores/auth.svelte.js';
  import {beforeNavigate} from '$app/navigation';
  import { apiRequest } from '#lib/api/client.js';
- import type {SchoolIdentity,SchoolImage,SchoolProfile} from '#lib/api/school.js';
+ import { SCHOOL_TIMEZONES, normalizeSchoolTimezone, type SchoolIdentity, type SchoolImage, type SchoolProfile } from '#lib/api/school.js';
  import { getErrorMessage } from '#lib/utils/errors.js';
  import { toastState } from '#lib/stores/toast.svelte.js';
  import LoadIssue from '#lib/components/admin/LoadIssue.svelte';
@@ -17,7 +17,7 @@
  import Spinner from '#lib/components/ui/Spinner.svelte';
 
  const root='/admin/school-profile';
- const empty:SchoolIdentity={version:0,name:'',address:'',principal_id:0,principal_name:'',deputy_id:0,deputy_name:''};
+ const empty:SchoolIdentity={version:0,name:'',address:'',timezone:'Asia/Jakarta',principal_id:0,principal_name:'',deputy_id:0,deputy_name:''};
  const labels:Record<SchoolImage,string>={logo:'Logo sekolah',principal:'Tanda tangan kepala sekolah',deputy:'Tanda tangan wakil kepala sekolah',stamp:'Stempel sekolah'};
  const slots=Object.keys(labels) as SchoolImage[];
  let saved=$state<SchoolProfile>();
@@ -44,7 +44,9 @@
  function setProfile(p:SchoolProfile){
   saved=p;
   const {name,address,principal_id,principal_name,deputy_id,deputy_name,version}=p;
-  form={name,address,principal_id,principal_name,deputy_id,deputy_name,version};
+  const timezone=normalizeSchoolTimezone(p.timezone);
+  saved={...p,timezone};
+  form={name,address,timezone,principal_id,principal_name,deputy_id,deputy_name,version};
   for (const id of ['principal','deputy'] as const){
    const teacher=p.teachers?.find(t=>t.id===(id==='principal'?p.principal_id:p.deputy_id));
    if(id==='principal'&&principal_id){form.principal_id=teacher?.id??0;form.principal_name=teacher?.name??''}
@@ -110,6 +112,7 @@
    <h2>Identitas sekolah</h2>
    <Input label="Nama sekolah" required maxlength={140} bind:value={form.name} disabled={busy}/>
    <Input label="Alamat" maxlength={240} bind:value={form.address} disabled={busy}/>
+   <Select label="Zona waktu resmi sekolah" options={SCHOOL_TIMEZONES.map(z=>({value:z.value,label:z.label}))} bind:value={form.timezone} disabled={busy}/>
    <h2 class="border-t border-[var(--border-default)] pt-5">Penanda tangan jadwal</h2>
    {#if saved.outdated}<p class="note" role="alert">Data guru berubah. Periksa kembali kedua nama sebelum menyimpan.</p>{/if}
    {#if options.length>1}

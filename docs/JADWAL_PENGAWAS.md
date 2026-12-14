@@ -2,8 +2,8 @@
 
 ## Sebelum ujian: admin sekolah
 
-1. Di **Pelaksanaan → Jadwal pengawas → Akun guru**, buat satu akun pribadi per guru. Gunakan kata sandi sementara yang unik dan sampaikan langsung kepada guru melalui jalur sekolah yang tepercaya.
-2. Siapkan kelas, ujian, ruang, dan gelombang. Di **Jadwal pengawas**, pilih gelombang lalu isi dua guru berbeda untuk setiap ruang. Jika gelombang tidak membatasi ruang, periksa semua ruang yang terisi peserta dari kelas gelombang tersebut.
+1. Di **Pelaksanaan → Jadwal pengawas → Akun guru**, buat satu akun pribadi per guru dan isi **Kode pengawas** (2–4 huruf kapital/angka, unik per sekolah) untuk ditampilkan pada jadwal cetak resmi. Gunakan kata sandi sementara yang unik dan sampaikan langsung kepada guru melalui jalur sekolah yang tepercaya.
+2. Siapkan kelas, ujian, ruang, dan gelombang. Di **Jadwal pengawas**, pilih gelombang lalu isi dua guru berbeda untuk setiap ruang. Admin juga dapat memakai **Usulkan draf** untuk menghitung usulan pasangan pada slot yang masih kosong (pratinjau baca-saja, tidak menimpa penugasan terkunci, dan tidak otomatis terbit). Jika gelombang tidak membatasi ruang, periksa semua ruang yang terisi peserta dari kelas gelombang tersebut.
 3. Simpan draf bila belum lengkap. Pilih **Terbitkan jadwal** ketika semua ruang sudah memiliki pasangan pengawas dan tidak ada bentrok. Ini menerbitkan penugasan di akun guru, bukan membuka ujian untuk peserta.
 4. Bila ada pengganti yang benar-benar bertugas, ubah penugasan di gelombang yang masih berjalan, cantumkan alasannya, lalu terbitkan perubahan. Periksa ulang penugasan setelah mengubah waktu, kelas atau ruang ujian. Jangan memakai PDF jadwal lama untuk roster yang sudah berubah.
 
@@ -25,7 +25,7 @@ Admin dapat mengunduh PDF yang sudah diterima dari **Pelaksanaan → Dokumen uji
 ## Cetak jadwal resmi
 
 1. Isi **Data sekolah → Profil sekolah**. Periksa nama sekolah serta nama Kepala Sekolah dan Wakil Kepala Sekolah Bidang Kesiswaan. Pengunggahan logo, tanda tangan pejabat, dan stempel hanya dilakukan oleh admin yang berwenang mengelola aset sekolah.
-2. Dari **Jadwal pengawas**, buka **Cetak jadwal pengawas**. Pilih rentang tanggal dan zona waktu yang sesuai. Jadwal mengelompokkan tanggal; baca ruang pada baris dan gelombang pada kolom. Jika jadwal bersambung, kepala tabel dicetak kembali.
+2. Dari **Jadwal pengawas**, buka **Cetak jadwal pengawas**. Pilih rentang tanggal dan zona waktu (atau kosongkan tanggal untuk seluruh ujian terbit). Jadwal menampilkan waktu/sesi pada baris dan **RUANG UJIAN** pada kolom (terbagi menjadi panel ruang jika jumlah ruang banyak), lengkap dengan kolom **Piket** opsional serta legenda **Kode → Nama Pengawas**. Jika jadwal bersambung, kepala tabel dicetak kembali.
 3. Gunakan PDF tanpa tanda tangan untuk pengesahan manual. Sertakan tanda tangan dan stempel yang tersimpan hanya setelah diberi wewenang untuk menerbitkan jadwal tersebut. Periksa pratinjau, lalu unduh PDF atau cetak A4 mendatar.
 
 Aset pengesahan jadwal tidak dipakai sebagai pengganti tanda tangan pengawas pada daftar hadir atau berita acara. Simpan unduhan resmi dan cadangan basis data di tempat yang hanya dapat diakses petugas berwenang.

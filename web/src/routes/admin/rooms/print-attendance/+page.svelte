@@ -66,35 +66,34 @@
 			{:else if errorMsg}
 				<p class="t-body text-[var(--status-danger)]">{errorMsg}</p>
 			{:else}
-				<header class="border-b-2 border-black pb-3 text-center">
-					<h2 class="text-base font-bold text-black">DAFTAR HADIR PESERTA UJIAN</h2>
-					<p class="text-sm font-medium text-gray-800">{settings?.exam_title || 'Ujian Sekolah'}</p>
-					<p class="mt-1 text-xs text-gray-700">Ruang: {roomName} | Jumlah peserta: {students.length}</p>
+				<header class="border-b-2 border-slate-800 pb-3 text-center">
+					<h2 class="text-base font-bold tracking-wide text-slate-900">DAFTAR HADIR PESERTA UJIAN</h2>
+					<p class="mt-0.5 text-sm font-medium text-slate-700">{settings?.exam_title || 'Ujian Sekolah'}</p>
+					<p class="mt-1 text-xs text-slate-600">Ruang: <strong class="text-slate-900">{roomName}</strong> · Terdaftar: <strong class="text-slate-900">{students.length}</strong> peserta</p>
 				</header>
 
 				<table class="mt-4 w-full table-fixed border-collapse text-left text-xs">
 					<thead>
-						<tr class="bg-gray-100">
-							<th class="w-[10mm] border border-black px-2 py-2 text-center font-semibold">No</th>
-							<th class="w-[23mm] border border-black px-2 py-2 font-semibold">No. peserta</th>
-							<th class="border border-black px-2 py-2 font-semibold">Nama peserta</th>
-							<th class="w-[17mm] border border-black px-2 py-2 font-semibold">Kelas</th>
-							<th class="w-[36mm] border border-black px-2 py-2 text-center font-semibold">Tanda tangan</th>
-       <th class="w-[36mm] border border-black px-2 py-2 text-center font-semibold">Tanda tangan</th>
+						<tr class="bg-slate-100 text-slate-900">
+							<th class="w-[9mm] border border-slate-400 px-1.5 py-2 text-center font-semibold">No.</th>
+							<th class="w-[26mm] border border-slate-400 px-2 py-2 font-semibold">No. peserta</th>
+							<th class="border border-slate-400 px-2 py-2 font-semibold">Nama peserta</th>
+							<th class="w-[20mm] border border-slate-400 px-2 py-2 font-semibold">Kelas</th>
+							<th colspan="2" class="w-[66mm] border border-slate-400 px-2 py-2 text-center font-semibold">Tanda tangan</th>
 						</tr>
 					</thead>
 					<tbody>
 						{#each students as s, idx (s.id)}
 							<tr>
-								<td class="tabular border border-black px-2 py-2.5 text-center">{idx + 1}</td>
-								<td class="tabular border border-black px-2 py-2.5">{s.no_id}</td>
-								<td class="border border-black px-2 py-2.5 font-medium">{s.nama_peserta}</td>
-								<td class="border border-black px-2 py-2.5">{classMap.get(s.kelas_id) ?? '-'}</td>
-        {#each [0,1] as col}
-          <td class:unused={idx % 2 !== col} class="signature-cell tabular border border-black px-2 text-[10px] text-gray-700">
-            {#if idx % 2 === col}{idx + 1}.{/if}
-          </td>
-        {/each}
+								<td class="tabular border border-slate-400 px-1.5 py-2 text-center">{idx + 1}</td>
+								<td class="tabular border border-slate-400 px-2 py-2">{s.no_id}</td>
+								<td class="border border-slate-400 px-2 py-2 font-medium text-slate-900">{s.nama_peserta}</td>
+								<td class="border border-slate-400 px-2 py-2">{classMap.get(s.kelas_id) ?? '-'}</td>
+								{#each [0, 1] as col}
+									<td class:unused={idx % 2 !== col} class="signature-cell tabular w-[33mm] border border-slate-400 px-2 text-[10px] text-slate-600">
+										{#if idx % 2 === col}{idx + 1}.{/if}
+									</td>
+								{/each}
 							</tr>
 						{/each}
 					</tbody>

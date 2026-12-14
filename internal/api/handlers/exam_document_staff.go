@@ -53,15 +53,17 @@ func (s documentScope) checkWave(q documentDB, session int) error {
 }
 
 func (s documentScope) loadProfile(q documentDB, d *documentSnapshot) error {
-	err := q.QueryRow(`SELECT COALESCE(address,''),logo_png FROM school_profiles WHERE tenant_id=?`, s.tenant).Scan(&d.Address, &d.logo)
+	err := q.QueryRow(`SELECT COALESCE(address,''),COALESCE(NULLIF(timezone,''),'Asia/Jakarta'),logo_png FROM school_profiles WHERE tenant_id=?`, s.tenant).Scan(&d.Address, &d.Timezone, &d.logo)
 	if errors.Is(err, sql.ErrNoRows) {
 		d.Address = ""
+		d.Timezone = "Asia/Jakarta"
 		d.LogoHash = ""
 		return nil
 	}
 	if err != nil {
 		return err
 	}
+	_, d.Timezone, _ = schoolLocation(d.Timezone)
 	d.LogoHash = ""
 	if len(d.logo) > 0 {
 		d.LogoHash = fmt.Sprintf("%x", sha256.Sum256(d.logo))
@@ -136,6 +138,7 @@ func servePaperForm(c *fiber.Ctx, kind, filename string) error {
 	if err = s.loadProfile(db.DB, &d); err != nil {
 		return docFailure(c)
 	}
+	d.Schedule = documentScheduleIn(d.Start, d.End, d.Timezone)
 	if !printableDocument(d) {
 		return snapshotError(c, errDocumentText)
 	}
@@ -154,7 +157,7 @@ func servePaperForm(c *fiber.Ctx, kind, filename string) error {
 
 func (s documentScope) paperBase(q documentDB, w documentWave, kind string) (documentSnapshot, error) {
 	d := documentSnapshot{documentWave: w, Kind: kind, paper: true}
-	d.Schedule = documentSchedule(d.Start, d.End)
+	d.Schedule = documentScheduleIn(d.Start, d.End, d.Timezone)
 	roster, err := s.roster(q, w.SessionID)
 	d.Students = roster
 	return d, err

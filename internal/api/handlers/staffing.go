@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -28,6 +29,8 @@ type staffRoom struct {
 	Second          int       `json:"teacher2_id"`
 	Name1           string    `json:"teacher1_name"`
 	Name2           string    `json:"teacher2_name"`
+	Code1           string    `json:"teacher1_code"`
+	Code2           string    `json:"teacher2_code"`
 	State           string    `json:"state"`
 	Stale           bool      `json:"stale"`
 	Inactive        bool      `json:"inactive"`
@@ -46,6 +49,7 @@ type staffDB interface {
 func readStaffing(q staffDB, tenant, session, teacher int) ([]staffRoom, error) {
 	sqlText := `SELECT coalesce(i.id,0),w.session_id,w.room_id,w.room_name,w.exam_name,w.wave,w.subject,w.start_at,w.end_at,w.status,
  coalesce(i.teacher1_id,0),coalesce(i.teacher2_id,0),coalesce(i.teacher1_name,''),coalesce(i.teacher2_name,''),
+ coalesce(i.teacher1_code,''),coalesce(i.teacher2_code,''),
  coalesce(i.state,''), i.id IS NOT NULL AND (i.class_ids<>w.class_ids OR i.room_ids<>w.room_ids OR i.start_at<>w.start_at
  OR i.end_at<>w.end_at OR i.exam_id<>w.exam_id OR w.status='draft' AND i.state='published'),
  (i.teacher1_id IS NOT NULL AND t1.id IS NULL) OR (i.teacher2_id IS NOT NULL AND t2.id IS NULL),
@@ -68,7 +72,7 @@ func readStaffing(q staffDB, tenant, session, teacher int) ([]staffRoom, error) 
 	list := []staffRoom{}
 	for rows.Next() {
 		var r staffRoom
-		if err = rows.Scan(&r.ID, &r.Session, &r.Room, &r.RoomName, &r.Exam, &r.Wave, &r.Subject, &r.Start, &r.End, &r.Status, &r.First, &r.Second, &r.Name1, &r.Name2, &r.State, &r.Stale, &r.Inactive, &r.Reason, &r.examID, &r.classes, &r.rooms, &r.PublishedBefore); err != nil {
+		if err = rows.Scan(&r.ID, &r.Session, &r.Room, &r.RoomName, &r.Exam, &r.Wave, &r.Subject, &r.Start, &r.End, &r.Status, &r.First, &r.Second, &r.Name1, &r.Name2, &r.Code1, &r.Code2, &r.State, &r.Stale, &r.Inactive, &r.Reason, &r.examID, &r.classes, &r.rooms, &r.PublishedBefore); err != nil {
 			return nil, err
 		}
 		if teacher != 0 {
@@ -83,7 +87,28 @@ func readStaffing(q staffDB, tenant, session, teacher int) ([]staffRoom, error) 
 		}
 		list = append(list, r)
 	}
-	return list, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	// Keep room order naturally sorted (1, 2, ..., 10) across staffing forms,
+	// Jadwal Saya, and printed schedule PDFs.
+	sort.SliceStable(list, func(i, j int) bool {
+		a, b := list[i], list[j]
+		if !a.Start.Equal(b.Start) {
+			return a.Start.Before(b.Start)
+		}
+		if a.Session != b.Session {
+			return a.Session < b.Session
+		}
+		if schoolRoomLess(a.RoomName, b.RoomName) {
+			return true
+		}
+		if schoolRoomLess(b.RoomName, a.RoomName) {
+			return false
+		}
+		return a.Room < b.Room
+	})
+	return list, nil
 }
 
 func MySchedule(c *fiber.Ctx) error {
@@ -173,6 +198,7 @@ func SaveStaffing(c *fiber.Ctx) error {
 		return conflict("Jadwal sudah terbit. Simpan sebagai perubahan jadwal.")
 	}
 	names := map[int]string{}
+	codes := map[int]string{}
 	keep := map[int]bool{}
 	for _, r := range rooms {
 		pair, ok := choices[r.Room]
@@ -192,14 +218,15 @@ func SaveStaffing(c *fiber.Ctx) error {
 			if n, used := names[who]; used {
 				return conflict(n + " sudah bertugas di gelombang ini.")
 			}
-			var name string
-			if err := tx.QueryRow("SELECT name FROM teacher_account WHERE tenant_id=? AND id=? AND active=1 AND deleted_at IS NULL", tenant, who).Scan(&name); err != nil {
+			var name, code string
+			if err := tx.QueryRow("SELECT name,coalesce(code,'') FROM teacher_account WHERE tenant_id=? AND id=? AND active=1 AND deleted_at IS NULL", tenant, who).Scan(&name, &code); err != nil {
 				if err == sql.ErrNoRows {
 					return bad("Pilih guru yang aktif di sekolah ini.")
 				}
 				return staffError(c)
 			}
 			names[who] = name
+			codes[who] = code
 		}
 	}
 	if published > len(keep) && in.Reason == "" {
@@ -234,6 +261,31 @@ func SaveStaffing(c *fiber.Ctx) error {
 			return staffError(c)
 		}
 		conflicts.Close()
+		piketConflicts, err := tx.Query(`SELECT coalesce(p.teacher1_id,0),coalesce(p.teacher2_id,0),s.waktu_mulai,s.waktu_selesai
+   FROM invigilation_piket p JOIN exam_session s ON s.id=p.session_id AND s.tenant_id=p.tenant_id
+   WHERE p.tenant_id=? AND s.deleted_at IS NULL AND s.status<>'selesai'`, tenant)
+		if err != nil {
+			return staffError(c)
+		}
+		defer piketConflicts.Close()
+		for piketConflicts.Next() {
+			var a, b int
+			var start, end time.Time
+			if piketConflicts.Scan(&a, &b, &start, &end) != nil {
+				return staffError(c)
+			}
+			if start.Before(w.End) && w.Start.Before(end) {
+				for _, who := range []int{a, b} {
+					if n, ok := names[who]; ok {
+						return conflict(fmt.Sprintf("%s sudah bertugas piket pada jam yang sama.", n))
+					}
+				}
+			}
+		}
+		if piketConflicts.Err() != nil {
+			return staffError(c)
+		}
+		piketConflicts.Close()
 	}
 	// Retain unchanged published room IDs so a substitution in one room never
 	// revokes another room's document or open browser tab.
@@ -267,15 +319,27 @@ func SaveStaffing(c *fiber.Ctx) error {
 	}
 	for _, r := range rooms {
 		if keep[r.ID] {
+			// Allow filling a previously missing code snapshot without revoking the
+			// active assignment ID or mutating an already-snapshotted non-empty code.
+			if r.Code1 == "" && codes[r.First] != "" {
+				if _, err := tx.Exec("UPDATE invigilation SET teacher1_code=? WHERE id=? AND teacher1_code=''", codes[r.First], r.ID); err != nil {
+					return staffError(c)
+				}
+			}
+			if r.Code2 == "" && codes[r.Second] != "" {
+				if _, err := tx.Exec("UPDATE invigilation SET teacher2_code=? WHERE id=? AND teacher2_code=''", codes[r.Second], r.ID); err != nil {
+					return staffError(c)
+				}
+			}
 			continue
 		}
 		pair := choices[r.Room]
 		// Copy the stored times verbatim. Drivers can change offsets on a time.Time round-trip.
 		res, err := tx.Exec(`INSERT INTO invigilation(tenant_id,session_id,room_id,exam_id,start_at,end_at,class_ids,room_ids,
-  room_name,exam_name,subject,wave,teacher1_id,teacher2_id,teacher1_name,teacher2_name,state,reason,created_by)
+  room_name,exam_name,subject,wave,teacher1_id,teacher2_id,teacher1_name,teacher2_name,teacher1_code,teacher2_code,state,reason,created_by)
   SELECT tenant_id,session_id,room_id,exam_id,start_at,end_at,class_ids,room_ids,room_name,exam_name,subject,wave,
-  NULLIF(?,0),NULLIF(?,0),?,?,?,?,? FROM staffing_wave WHERE tenant_id=? AND session_id=? AND room_id=?`,
-			pair.First, pair.Second, names[pair.First], names[pair.Second], state, in.Reason, actor, tenant, in.Session, r.Room)
+  NULLIF(?,0),NULLIF(?,0),?,?,?,?,?,?,? FROM staffing_wave WHERE tenant_id=? AND session_id=? AND room_id=?`,
+			pair.First, pair.Second, names[pair.First], names[pair.Second], codes[pair.First], codes[pair.Second], state, in.Reason, actor, tenant, in.Session, r.Room)
 		if err != nil {
 			return staffError(c)
 		}

@@ -25,6 +25,7 @@ func RegisterStaffingRoutes(api fiber.Router, admin fiber.Handler) {
 	api.Put("/admin/teachers/:id", admin, SaveTeacher)
 	api.Get("/admin/staffing", admin, AdminStaffing)
 	api.Put("/admin/staffing", admin, SaveStaffing)
+	api.Post("/admin/staffing/suggest", admin, SuggestStaffing)
 	api.Get("/teacher/schedule", middleware.RequireRoles("teacher"), MySchedule)
 }
 
@@ -61,13 +62,14 @@ type teacherAccount struct {
 	ID       int    `json:"id"`
 	Username string `json:"username"`
 	Name     string `json:"name"`
+	Code     string `json:"code"`
 	Active   bool   `json:"active"`
 	Version  int    `json:"version"`
 }
 
 func ListTeachers(c *fiber.Ctx) error {
 	c.Set("Cache-Control", "private, no-store")
-	rows, err := db.DB.Query("SELECT id,username,name,active,token_version FROM teacher_account WHERE tenant_id=? AND deleted_at IS NULL ORDER BY name COLLATE NOCASE,username", c.Locals("tenant_id"))
+	rows, err := db.DB.Query("SELECT id,username,name,coalesce(code,''),active,token_version FROM teacher_account WHERE tenant_id=? AND deleted_at IS NULL ORDER BY name COLLATE NOCASE,username", c.Locals("tenant_id"))
 	if err != nil {
 		return staffError(c)
 	}
@@ -75,7 +77,7 @@ func ListTeachers(c *fiber.Ctx) error {
 	ts := []teacherAccount{}
 	for rows.Next() {
 		var t teacherAccount
-		if rows.Scan(&t.ID, &t.Username, &t.Name, &t.Active, &t.Version) != nil {
+		if rows.Scan(&t.ID, &t.Username, &t.Name, &t.Code, &t.Active, &t.Version) != nil {
 			return staffError(c)
 		}
 		ts = append(ts, t)
@@ -87,11 +89,21 @@ func ListTeachers(c *fiber.Ctx) error {
 }
 
 var teacherLoginPattern = regexp.MustCompile("^[a-zA-Z0-9][a-zA-Z0-9@._+-]{1,79}$")
+var teacherCodePattern = regexp.MustCompile("^[A-Z0-9]{2,4}$")
+
+func normalizeTeacherCode(raw string) (string, bool) {
+	code := strings.ToUpper(strings.TrimSpace(raw))
+	if code == "" {
+		return "", true
+	}
+	return code, teacherCodePattern.MatchString(code)
+}
 
 func SaveTeacher(c *fiber.Ctx) error {
 	var in struct {
 		Name     string `json:"name"`
 		Username string `json:"username"`
+		Code     string `json:"code"`
 		Password string `json:"password"`
 		Active   *bool  `json:"active"`
 		Version  int    `json:"version"`
@@ -101,6 +113,10 @@ func SaveTeacher(c *fiber.Ctx) error {
 	}
 	in.Name = strings.TrimSpace(in.Name)
 	in.Username = strings.TrimSpace(in.Username)
+	code, ok := normalizeTeacherCode(in.Code)
+	if !ok {
+		return utils.ErrorResponse(c, 400, "Kode pengawas harus 2–4 huruf kapital atau angka tanpa spasi.")
+	}
 	if !teacherLoginPattern.MatchString(in.Username) || in.Name == "" || utf8.RuneCountInString(in.Name) > 120 || strings.IndexFunc(in.Name, unicode.IsControl) >= 0 {
 		return utils.ErrorResponse(c, 400, "Periksa nama guru dan nama pengguna (2–80 karakter tanpa spasi).")
 	}
@@ -120,22 +136,51 @@ func SaveTeacher(c *fiber.Ctx) error {
 	tenant := c.Locals("tenant_id").(int)
 	staffLock.Lock()
 	defer staffLock.Unlock()
+	id, _ := c.ParamsInt("id")
+	if !creating && (id <= 0 || in.Active == nil) {
+		return utils.ErrorResponse(c, 400, "Pilih guru dan status akunnya.")
+	}
+	if code != "" {
+		var exists bool
+		excludeID := 0
+		if !creating {
+			excludeID = id
+		}
+		if err := db.DB.QueryRow(`SELECT EXISTS(
+ SELECT 1 FROM teacher_account
+ WHERE tenant_id=? AND code=? COLLATE NOCASE AND id<>? AND deleted_at IS NULL
+ UNION ALL
+ SELECT 1 FROM invigilation
+ WHERE tenant_id=? AND state IN ('published','replaced')
+ AND ((teacher1_code=? COLLATE NOCASE AND coalesce(teacher1_id,0)<>?)
+   OR (teacher2_code=? COLLATE NOCASE AND coalesce(teacher2_id,0)<>?))
+ UNION ALL
+ SELECT 1 FROM invigilation_piket
+ WHERE tenant_id=?
+ AND ((teacher1_code=? COLLATE NOCASE AND coalesce(teacher1_id,0)<>?)
+   OR (teacher2_code=? COLLATE NOCASE AND coalesce(teacher2_id,0)<>?))
+)`, tenant, code, excludeID, tenant, code, excludeID, code, excludeID, tenant, code, excludeID, code, excludeID).Scan(&exists); err != nil {
+			return staffError(c)
+		}
+		if exists {
+			return utils.ErrorResponse(c, 409, "Kode pengawas sudah dipakai oleh guru lain (termasuk pada riwayat jadwal terbit) di sekolah ini.")
+		}
+	}
 	var res sql.Result
 	var err error
-	id, _ := c.ParamsInt("id")
 	if creating {
-		res, err = db.DB.Exec(`INSERT INTO teacher_account(tenant_id,name,username,password_hash,active)
-  SELECT id,?,?,?,? FROM tenants WHERE id=? AND is_active=1 AND deleted_at IS NULL`, in.Name, in.Username, hash, active, tenant)
+		res, err = db.DB.Exec(`INSERT INTO teacher_account(tenant_id,name,username,code,password_hash,active)
+  SELECT id,?,?,?,?,? FROM tenants WHERE id=? AND is_active=1 AND deleted_at IS NULL`, in.Name, in.Username, code, hash, active, tenant)
 	} else {
-		if id <= 0 || in.Active == nil {
-			return utils.ErrorResponse(c, 400, "Pilih guru dan status akunnya.")
-		}
-		res, err = db.DB.Exec(`UPDATE teacher_account SET name=?, username=?, active=?,
+		res, err = db.DB.Exec(`UPDATE teacher_account SET name=?, username=?, code=?, active=?,
  password_hash=COALESCE(NULLIF(?,''),password_hash),updated_at=CURRENT_TIMESTAMP,token_version=token_version+1
- WHERE id=? AND tenant_id=? AND token_version=? AND deleted_at IS NULL`, in.Name, in.Username, active, hash, id, tenant, in.Version)
+ WHERE id=? AND tenant_id=? AND token_version=? AND deleted_at IS NULL`, in.Name, in.Username, code, active, hash, id, tenant, in.Version)
 	}
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE constraint") {
+			if strings.Contains(strings.ToLower(err.Error()), "code") {
+				return utils.ErrorResponse(c, 409, "Kode pengawas sudah dipakai oleh guru lain di sekolah ini.")
+			}
 			return utils.ErrorResponse(c, 409, "Nama pengguna sudah terdaftar.")
 		}
 		return staffError(c)
@@ -147,5 +192,5 @@ func SaveTeacher(c *fiber.Ctx) error {
 		key, _ := res.LastInsertId()
 		id = int(key)
 	}
-	return utils.SuccessResponse(c, fiber.Map{"id": id}, "Akun guru tersimpan.")
+	return utils.SuccessResponse(c, fiber.Map{"id": id, "code": code}, "Akun guru tersimpan.")
 }

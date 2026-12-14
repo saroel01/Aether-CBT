@@ -11,6 +11,7 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/gofiber/fiber/v2"
@@ -26,6 +27,7 @@ func RegisterSchoolRoutes(protected fiber.Router, adminOnly fiber.Handler) {
 	protected.Post(profile+"/:slot", adminOnly, schoolAccess, schoolSettings)
 	protected.Delete(profile+"/:slot", adminOnly, schoolAccess, schoolSettings)
 	protected.Get(schedule, adminOnly, schoolAccess, schoolSchedule)
+	protected.Put(schedule+"/piket", adminOnly, schoolAccess, saveSchoolPiket)
 	protected.Get(schedule+"/pdf", adminOnly, schoolAccess, schoolSchedule)
 	protected.Post(schedule+"/pdf", adminOnly, schoolAccess, schoolSchedule)
 }
@@ -51,10 +53,47 @@ type schoolIdentity struct {
 	Version       int    `json:"version"`
 	Name          string `json:"name"`
 	Address       string `json:"address"`
+	Timezone      string `json:"timezone"`
 	PrincipalID   int    `json:"principal_id"`
 	PrincipalName string `json:"principal_name"`
 	DeputyID      int    `json:"deputy_id"`
 	DeputyName    string `json:"deputy_name"`
+}
+
+func normalizeSchoolTimezone(raw string) (string, bool) {
+	tz := strings.TrimSpace(raw)
+	if tz == "" {
+		return "Asia/Jakarta", true
+	}
+	switch tz {
+	case "Asia/Jakarta", "Asia/Makassar", "Asia/Jayapura":
+		return tz, true
+	default:
+		return "", false
+	}
+}
+
+func schoolLocation(tz string) (*time.Location, string, string) {
+	switch strings.TrimSpace(tz) {
+	case "Asia/Makassar":
+		loc, err := time.LoadLocation("Asia/Makassar")
+		if err != nil {
+			loc = time.FixedZone("WITA", 8*3600)
+		}
+		return loc, "Asia/Makassar", "WITA"
+	case "Asia/Jayapura":
+		loc, err := time.LoadLocation("Asia/Jayapura")
+		if err != nil {
+			loc = time.FixedZone("WIT", 9*3600)
+		}
+		return loc, "Asia/Jayapura", "WIT"
+	default:
+		loc, err := time.LoadLocation("Asia/Jakarta")
+		if err != nil {
+			loc = time.FixedZone("WIB", 7*3600)
+		}
+		return loc, "Asia/Jakarta", "WIB"
+	}
 }
 
 // The four BLOBs have no standalone download routes. Signed images are
@@ -73,7 +112,7 @@ func (p schoolProfile) ready() bool {
 
 func readSchool(tx *sql.Tx, tenant int, teachers bool) (schoolProfile, error) {
 	var p schoolProfile
-	err := tx.QueryRow(`SELECT t.name,coalesce(p.version,0),coalesce(p.address,''),
+	err := tx.QueryRow(`SELECT t.name,coalesce(p.version,0),coalesce(p.address,''),coalesce(nullif(p.timezone,''),'Asia/Jakarta'),
  coalesce(p.principal_id,0),coalesce(p.principal_name,''),coalesce(p.deputy_id,0),coalesce(p.deputy_name,''),
  p.logo_png,p.principal_png,p.deputy_png,p.stamp_png,
  (p.principal_id IS NOT NULL AND (a.id IS NULL OR a.name<>p.principal_name)) OR
@@ -81,7 +120,7 @@ func readSchool(tx *sql.Tx, tenant int, teachers bool) (schoolProfile, error) {
  FROM tenants t LEFT JOIN school_profiles p ON p.tenant_id=t.id
  LEFT JOIN teacher_account a ON a.tenant_id=t.id AND a.id=p.principal_id AND a.active=1 AND a.deleted_at IS NULL
  LEFT JOIN teacher_account b ON b.tenant_id=t.id AND b.id=p.deputy_id AND b.active=1 AND b.deleted_at IS NULL
- WHERE t.id=? AND t.deleted_at IS NULL AND t.is_active=1`, tenant).Scan(&p.Name, &p.Version, &p.Address, &p.PrincipalID, &p.PrincipalName, &p.DeputyID, &p.DeputyName, &p.Logo, &p.Principal, &p.Deputy, &p.Stamp, &p.Outdated)
+ WHERE t.id=? AND t.deleted_at IS NULL AND t.is_active=1`, tenant).Scan(&p.Name, &p.Version, &p.Address, &p.Timezone, &p.PrincipalID, &p.PrincipalName, &p.DeputyID, &p.DeputyName, &p.Logo, &p.Principal, &p.Deputy, &p.Stamp, &p.Outdated)
 	if err != nil {
 		return p, err
 	}
@@ -211,6 +250,11 @@ func schoolSettings(c *fiber.Ctx) error {
 		in.Address = strings.TrimSpace(in.Address)
 		in.PrincipalName = strings.TrimSpace(in.PrincipalName)
 		in.DeputyName = strings.TrimSpace(in.DeputyName)
+		tz, ok := normalizeSchoolTimezone(in.Timezone)
+		if !ok {
+			return utils.ErrorResponse(c, 422, "Pilih zona waktu resmi sekolah (WIB, WITA, atau WIT).")
+		}
+		in.Timezone = tz
 		if !schoolName(in.Name, 140) || strings.EqualFold(in.Name, "Default School") || !validDocumentText(in.Address, 240, false) || !schoolPrintable(in.Address) {
 			return utils.ErrorResponse(c, 422, "Periksa nama dan alamat sekolah.")
 		}
@@ -280,12 +324,12 @@ func schoolSettings(c *fiber.Ctx) error {
 			p.Stamp = raw
 		}
 	}
-	result, err := tx.Exec(`INSERT INTO school_profiles(tenant_id,version,address,principal_id,principal_name,deputy_id,deputy_name,logo_png,principal_png,deputy_png,stamp_png)
- VALUES(?,?,?,nullif(?,0),?,nullif(?,0),?,?,?,?,?)
- ON CONFLICT(tenant_id) DO UPDATE SET version=excluded.version,address=excluded.address,principal_id=excluded.principal_id,
+	result, err := tx.Exec(`INSERT INTO school_profiles(tenant_id,version,address,timezone,principal_id,principal_name,deputy_id,deputy_name,logo_png,principal_png,deputy_png,stamp_png)
+ VALUES(?,?,?,?,nullif(?,0),?,nullif(?,0),?,?,?,?,?)
+ ON CONFLICT(tenant_id) DO UPDATE SET version=excluded.version,address=excluded.address,timezone=excluded.timezone,principal_id=excluded.principal_id,
  principal_name=excluded.principal_name,deputy_id=excluded.deputy_id,deputy_name=excluded.deputy_name,logo_png=excluded.logo_png,
  principal_png=excluded.principal_png,deputy_png=excluded.deputy_png,stamp_png=excluded.stamp_png
- WHERE school_profiles.version=?`, tenant, version+1, p.Address, p.PrincipalID, p.PrincipalName, p.DeputyID, p.DeputyName, p.Logo, p.Principal, p.Deputy, p.Stamp, version)
+ WHERE school_profiles.version=?`, tenant, version+1, p.Address, p.Timezone, p.PrincipalID, p.PrincipalName, p.DeputyID, p.DeputyName, p.Logo, p.Principal, p.Deputy, p.Stamp, version)
 	if err != nil {
 		return schoolFailure(c)
 	}

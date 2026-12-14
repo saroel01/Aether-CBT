@@ -2,6 +2,7 @@ export interface Teacher {
  id: number;
  username: string;
  name: string;
+ code: string;
  active: boolean;
  version: number;
 }
@@ -21,6 +22,8 @@ export interface Duty {
  teacher2_id: number;
  teacher1_name: string;
  teacher2_name: string;
+ teacher1_code: string;
+ teacher2_code: string;
  state: 'draft' | 'published' | '';
  stale: boolean;
  inactive: boolean;
@@ -28,7 +31,59 @@ export interface Duty {
  scope?: string;
  published_before?: boolean;
 }
+
 export interface Timetable { rooms: Duty[]; now: string }
+
+export interface SuggestConflict {
+ room_id: number;
+ room_name: string;
+ slot?: number;
+ teacher_id?: number;
+ teacher_name?: string;
+ message: string;
+}
+
+export interface SuggestedRoom {
+ room_id: number;
+ room_name: string;
+ locked: boolean;
+ locked1?: boolean;
+ locked2?: boolean;
+ teacher1_id: number;
+ teacher1_name: string;
+ teacher1_code: string;
+ teacher2_id: number;
+ teacher2_name: string;
+ teacher2_code: string;
+ proposed: boolean;
+ reason?: string;
+ conflicts?: string[];
+}
+
+export interface SuggestSummary {
+ rooms_total: number;
+ rooms_locked: number;
+ rooms_proposed: number;
+ rooms_unfilled: number;
+ rooms_with_conflict: number;
+ slots_needed: number;
+ slots_filled: number;
+ teachers_active: number;
+ teachers_available: number;
+ teachers_locked_wave: number;
+ teachers_busy_overlap: number;
+ teachers_busy_piket: number;
+ teachers_unavailable: number;
+}
+
+export interface SuggestResponse {
+ session_id: number;
+ feasible: boolean;
+ summary: SuggestSummary;
+ rooms: SuggestedRoom[];
+ conflicts?: SuggestConflict[];
+ limitations: string[];
+}
 
 const day = new Intl.DateTimeFormat('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
 const hour = new Intl.DateTimeFormat('id-ID', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });

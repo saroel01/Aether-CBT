@@ -42,6 +42,7 @@ type documentInput struct {
 
 type documentSnapshot struct {
 	Address         string `json:"address,omitempty"`
+	Timezone        string `json:"timezone,omitempty"`
 	LogoHash        string `json:"logo_hash,omitempty"`
 	logo            []byte
 	paper           bool
@@ -177,7 +178,6 @@ func (s documentScope) snapshot(q documentDB, in documentInput) (documentSnapsho
 	if in.Kind == "attendance" {
 		d.documentWave = waves[0]
 		d.Ended = false // Ending the wave does not invalidate a reviewed roll call.
-		d.Schedule = documentSchedule(d.Start, d.End)
 		d.Students, err = s.roster(q, in.SessionID)
 		if err != nil {
 			return d, err
@@ -233,6 +233,9 @@ func (s documentScope) snapshot(q documentDB, in documentInput) (documentSnapsho
 	}
 	if err = s.loadProfile(q, &d); err != nil {
 		return d, err
+	}
+	if in.Kind == "attendance" {
+		d.Schedule = documentScheduleIn(d.Start, d.End, d.Timezone)
 	}
 	d.Version = base + 1
 	if !printableDocument(d) {
