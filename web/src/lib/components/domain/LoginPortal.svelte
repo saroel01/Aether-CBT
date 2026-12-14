@@ -1,5 +1,5 @@
 <script module lang="ts">
-	export type LoginPortalRole = 'student' | 'supervisor' | 'admin';
+	export type LoginPortalRole = 'student' | 'teacher' | 'supervisor' | 'admin';
 </script>
 
 <script lang="ts">
@@ -15,7 +15,7 @@
 	import Button from '#lib/components/ui/Button.svelte';
 	import Icon from '#lib/components/ui/Icon.svelte';
 	import Input from '#lib/components/ui/Input.svelte';
-	import SegmentedControl, { type SegmentOption } from '#lib/components/ui/SegmentedControl.svelte';
+	import type { SegmentOption } from '#lib/components/ui/SegmentedControl.svelte';
 	import ThemeToggle from '#lib/components/ui/ThemeToggle.svelte';
 
 	interface Props {
@@ -49,7 +49,8 @@
 
 	const roleOptions: ReadonlyArray<SegmentOption<LoginPortalRole>> = [
 		{ value: 'student', label: 'Peserta' },
-		{ value: 'supervisor', label: 'Pengawas' },
+		{ value: 'teacher', label: 'Guru' },
+		{ value: 'supervisor', label: 'Ruang' },
 		{ value: 'admin', label: 'Admin' }
 	];
 
@@ -57,22 +58,23 @@
 		activeRole === 'student'
 			? 'Masuk ruang ujian'
 			: activeRole === 'supervisor'
-				? 'Masuk pengawas ruang'
-				: 'Masuk administrator'
+				? 'Masuk dengan akun ruang'
+				: activeRole === 'teacher' ? 'Masuk sebagai guru' : 'Masuk sebagai admin'
 	);
 
 	function handleRoleSwitch(next: LoginPortalRole): void {
 		activeRole = next;
+		supUsername = supPassword = '';
 		errorMsg = '';
 		showPassword = false;
 		if (typeof window !== 'undefined') {
 			const targetPath =
-				next === 'student' ? '/student/login' : next === 'supervisor' ? '/supervisor/login' : '/admin';
+				next === 'student' ? '/student/login' : next === 'teacher' ? '/teacher/login' : next === 'supervisor' ? '/supervisor/login' : '/admin';
 			const currentPath = window.location.pathname;
 			if (
 				(currentPath === '/' ||
 					currentPath === '/student/login' ||
-					currentPath === '/supervisor/login' ||
+					currentPath === '/supervisor/login' || currentPath === '/teacher/login' ||
 					currentPath === '/admin') &&
 				currentPath !== targetPath
 			) {
@@ -119,7 +121,6 @@
 				},
 				cleanToken
 			);
-			toastState.success('Berhasil masuk. Memuat daftar sesi ujian.');
 			await goto('/student/select-subject');
 		} catch (err: unknown) {
 			errorMsg = getErrorMessage(err, 'Nomor peserta, kata sandi, atau token ujian tidak valid.', 'student_login');
@@ -130,12 +131,21 @@
 
 	async function submitSupervisor(): Promise<void> {
 		if (!supUsername.trim() || !supPassword) {
-			errorMsg = 'Username dan kata sandi ruang wajib diisi.';
+			errorMsg = 'Nama pengguna dan kata sandi wajib diisi.';
 			return;
 		}
 		loading = true;
 		errorMsg = '';
 		try {
+			if (activeRole === 'teacher') {
+				const res = await apiRequest<AdminLoginData>('/auth/teacher-login', {
+					method: 'POST', raw401: true,
+					body: { username: supUsername.trim(), password: supPassword }
+				});
+				authState.setSession(res.data.token, res.data.user);
+				await goto('/teacher');
+				return;
+			}
 			const res = await apiRequest<SupervisorLoginData>('/auth/supervisor-login', {
 				method: 'POST',
 				raw401: true,
@@ -149,7 +159,6 @@
 				ruang_id: res.data.ruang_id,
 				room_name: res.data.room_name
 			});
-			toastState.success(`Masuk sebagai pengawas ${res.data.room_name}.`);
 			await goto('/supervisor');
 		} catch (err: unknown) {
 			errorMsg = getErrorMessage(err, 'Nama pengguna atau kata sandi pengawas salah.', 'staff_login');
@@ -193,8 +202,9 @@
 
 	async function handleSubmit(e: SubmitEvent): Promise<void> {
 		e.preventDefault();
+		if (loading) return;
 		if (activeRole === 'student') await submitStudent();
-		else if (activeRole === 'supervisor') await submitSupervisor();
+		else if (activeRole === 'supervisor' || activeRole === 'teacher') await submitSupervisor();
 		else await submitAdmin();
 	}
 
@@ -202,201 +212,220 @@
 		const params = new URLSearchParams(window.location.search);
 		const qToken = params.get('token');
 		const qNoId = params.get('no_id');
-		const qPass = params.get('password');
 
-		if (qToken || qNoId || qPass) {
+		if (qToken || qNoId) {
 			activeRole = 'student';
 			if (qToken) studentToken = qToken.toUpperCase();
 			if (qNoId) studentNoId = qNoId;
-			if (qPass) studentPassword = qPass;
-
-			if (qToken && qNoId && qPass) {
-				void submitStudent();
-			} else {
-				toastState.info('Data kartu QR telah diisi otomatis.');
-			}
 		}
 	});
 </script>
 
-<div class="relative flex min-h-dvh flex-col text-[var(--text-primary)]">
-	<AetherStageCanvas />
-
-	<!-- Borderless single-line top bar bleeding to y=0 -->
-	<header class="relative z-20">
-		<div class="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-5 sm:px-8">
-			<a href="/" class="no-underline">
-				<BrandMark />
-			</a>
-			<ThemeToggle iconOnly />
+<main class="portal">
+	<div class="panel">
+		<div class="art">
+			<AetherStageCanvas />
+			<a class="relative inline-flex" href="/"><BrandMark /></a>
 		</div>
-	</header>
-
-	<!-- Login-first focal centerpiece -->
-	<main class="relative z-10 mx-auto flex w-full max-w-[440px] flex-1 flex-col justify-center px-5 py-10">
-		<div
-			class="rounded-2xl border border-[var(--border-default)] bg-[var(--bg-glass)] p-6 shadow-[var(--shadow-elevated)] backdrop-blur-xl sm:p-8"
-		>
-			<div class="flex flex-col items-center text-center">
-				<h1 class="font-display text-[28px] leading-tight font-extrabold tracking-[-0.03em] text-[var(--text-primary)]">
-					{headingText}
-				</h1>
-				<div class="mt-5">
-					<SegmentedControl
-						options={roleOptions}
-						value={activeRole}
-						onchange={handleRoleSwitch}
-						ariaLabel="Pilih peran masuk"
-					/>
-				</div>
-			</div>
-
-			{#if errorMsg}
-				<div
-					role="alert"
-					class="mt-5 flex items-start gap-2.5 rounded-xl border border-[var(--status-danger)]/35 bg-[var(--status-danger-soft)] px-3.5 py-3 text-[var(--status-danger)]"
-				>
-					<Icon name="alert" size={16} class="mt-0.5 shrink-0" />
-					<p class="t-sm">{errorMsg}</p>
-				</div>
-			{/if}
-
-			<form onsubmit={handleSubmit} class="mt-6 flex flex-col gap-4">
-				{#if activeRole === 'student'}
-					<Input
-						label="Nomor peserta"
-						bind:value={studentNoId}
-						placeholder="Contoh: 2024001"
-						autocomplete="username"
-						required
-					/>
-
-					<div class="flex flex-col gap-1.5">
-						<label for="portal-student-pw" class="t-sm font-medium text-[var(--text-secondary)]">Kata sandi</label>
-						<div class="relative">
-							<input
-								id="portal-student-pw"
-								type={showPassword ? 'text' : 'password'}
-								bind:value={studentPassword}
-								placeholder="Masukkan kata sandi"
-								autocomplete="current-password"
-								required
-								class="ui-transition t-body h-11 w-full rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] pr-10 pl-3.5 text-[var(--text-primary)] placeholder:text-[var(--text-muted)] hover:border-[var(--border-strong)] focus:border-[var(--accent)]"
-							/>
-							<button
-								type="button"
-								onclick={() => (showPassword = !showPassword)}
-								aria-label={showPassword ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'}
-								class="ui-transition absolute top-1/2 right-2.5 inline-flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
-							>
-								<Icon name={showPassword ? 'eye-off' : 'eye'} size={16} />
-							</button>
-						</div>
-					</div>
-
-					<div class="flex flex-col gap-1.5">
-						<label for="portal-student-token" class="t-sm font-medium text-[var(--text-secondary)]">Token ujian</label>
-						<input
-							id="portal-student-token"
-							type="text"
-							value={studentToken}
-							oninput={handleStudentTokenInput}
-							maxlength={32}
-							placeholder="Contoh: K7M4P9"
-							autocomplete="off"
-							required
-							class="ui-transition t-body tabular h-11 w-full rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] px-3.5 font-semibold tracking-[0.2em] text-[var(--text-primary)] uppercase placeholder:font-normal placeholder:tracking-normal placeholder:normal-case placeholder:text-[var(--text-muted)] hover:border-[var(--border-strong)] focus:border-[var(--accent)]"
-						/>
-					</div>
-
-					<p class="t-sm text-[var(--text-secondary)]">
-						Nomor peserta dan kata sandi ada di kartu ujian; token ujian ada di papan pengawas.
-					</p>
-
-					<div class="pt-1">
-						<Button type="submit" variant="primary" size="lg" fullWidth {loading}>
-							<span>Masuk ujian</span>
-							<Icon name="arrow-right" size={17} />
-						</Button>
-					</div>
-				{:else if activeRole === 'supervisor'}
-					<Input
-						label="Username ruang"
-						bind:value={supUsername}
-						placeholder="Contoh: ruang_a"
-						autocomplete="username"
-						required
-					/>
-
-					<div class="flex flex-col gap-1.5">
-						<label for="portal-sup-pw" class="t-sm font-medium text-[var(--text-secondary)]">Kata sandi</label>
-						<div class="relative">
-							<input
-								id="portal-sup-pw"
-								type={showPassword ? 'text' : 'password'}
-								bind:value={supPassword}
-								placeholder="Masukkan kata sandi ruang"
-								autocomplete="current-password"
-								required
-								class="ui-transition t-body h-11 w-full rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] pr-10 pl-3.5 text-[var(--text-primary)] placeholder:text-[var(--text-muted)] hover:border-[var(--border-strong)] focus:border-[var(--accent)]"
-							/>
-							<button
-								type="button"
-								onclick={() => (showPassword = !showPassword)}
-								aria-label={showPassword ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'}
-								class="ui-transition absolute top-1/2 right-2.5 inline-flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
-							>
-								<Icon name={showPassword ? 'eye-off' : 'eye'} size={16} />
-							</button>
-						</div>
-					</div>
-
-					<div class="pt-2">
-						<Button type="submit" variant="primary" size="lg" fullWidth {loading}>
-							<span>Buka ruang pantau</span>
-							<Icon name="arrow-right" size={17} />
-						</Button>
-					</div>
-				{:else}
-					<Input
-						label="Nama pengguna"
-						bind:value={adminUsername}
-						placeholder="admin"
-						autocomplete="username"
-						required
-					/>
-
-					<div class="flex flex-col gap-1.5">
-						<label for="portal-admin-pw" class="t-sm font-medium text-[var(--text-secondary)]">Kata sandi</label>
-						<div class="relative">
-							<input
-								id="portal-admin-pw"
-								type={showPassword ? 'text' : 'password'}
-								bind:value={adminPassword}
-								placeholder="Masukkan kata sandi"
-								autocomplete="current-password"
-								required
-								class="ui-transition t-body h-11 w-full rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] pr-10 pl-3.5 text-[var(--text-primary)] placeholder:text-[var(--text-muted)] hover:border-[var(--border-strong)] focus:border-[var(--accent)]"
-							/>
-							<button
-								type="button"
-								onclick={() => (showPassword = !showPassword)}
-								aria-label={showPassword ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'}
-								class="ui-transition absolute top-1/2 right-2.5 inline-flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
-							>
-								<Icon name={showPassword ? 'eye-off' : 'eye'} size={16} />
-							</button>
-						</div>
-					</div>
-
-					<div class="pt-2">
-						<Button type="submit" variant="primary" size="lg" fullWidth {loading}>
-							<span>Masuk dasbor</span>
-							<Icon name="arrow-right" size={17} />
-						</Button>
+		<div class="portal-body">
+			<header class="flex items-center justify-between gap-2">
+				<a class="wordmark" href="/"><BrandMark size="sm" /></a>
+				<ThemeToggle iconOnly />
+			</header>
+			<div class="my-auto py-6">
+				<h1 class="t-section">{headingText}</h1>
+				<fieldset class="mt-5 grid grid-cols-4 border-b border-[var(--border-default)]" disabled={loading}>
+					<legend class="sr-only">Pilih peran masuk</legend>
+					{#each roleOptions as role}
+						<label class="cursor-pointer">
+							<input type="radio" name="role" class="peer sr-only" checked={activeRole === role.value} onchange={() => handleRoleSwitch(role.value)} />
+							<span class="t-sm block border-b-2 border-transparent py-2.5 text-center font-medium text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] peer-checked:border-[var(--accent)] peer-checked:text-[var(--accent)] peer-focus-visible:outline-2 peer-focus-visible:outline-[var(--accent)]">
+								{role.label}
+							</span>
+						</label>
+					{/each}
+				</fieldset>
+				{#if errorMsg}
+					<div
+						role="alert"
+						class="mt-5 flex items-start gap-2.5 rounded-xl border border-[var(--status-danger)]/35 bg-[var(--status-danger-soft)] px-3.5 py-3 text-[var(--status-danger)]"
+					>
+						<Icon name="alert" size={16} class="mt-0.5 shrink-0" />
+						<p class="t-sm">{errorMsg}</p>
 					</div>
 				{/if}
-			</form>
+
+				<form onsubmit={handleSubmit} class="mt-5 flex flex-col gap-4" aria-busy={loading}>
+					{#if activeRole === 'student'}
+						<Input
+							label="Nomor peserta"
+							bind:value={studentNoId}
+							placeholder="Contoh: 2024001"
+							autocomplete="username"
+							required
+						/>
+
+						<div class="flex flex-col gap-1.5">
+							<label for="portal-student-pw" class="t-sm font-medium text-[var(--text-secondary)]">Kata sandi</label>
+							<div class="relative">
+								<input
+									id="portal-student-pw"
+									type={showPassword ? 'text' : 'password'}
+									bind:value={studentPassword}
+									placeholder="Masukkan kata sandi"
+									autocomplete="current-password"
+									required
+									class="ui-transition t-body h-11 w-full rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] pr-12 pl-3.5 text-[var(--text-primary)] placeholder:text-[var(--text-muted)] hover:border-[var(--border-strong)] focus:border-[var(--accent)]"
+								/>
+								<button
+									type="button"
+									onclick={() => (showPassword = !showPassword)}
+									aria-label={showPassword ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'}
+									class="ui-transition absolute top-1/2 right-1 inline-flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+								>
+									<Icon name={showPassword ? 'eye-off' : 'eye'} size={16} />
+								</button>
+							</div>
+						</div>
+
+						<div class="flex flex-col gap-1.5">
+							<label for="portal-student-token" class="t-sm font-medium text-[var(--text-secondary)]">Token ujian</label>
+							<input
+								id="portal-student-token"
+								type="text"
+								value={studentToken}
+								oninput={handleStudentTokenInput}
+								maxlength={32}
+								placeholder="Contoh: K7M4P9"
+								autocomplete="off"
+								required
+								class="ui-transition t-body tabular h-11 w-full rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] px-3.5 font-semibold tracking-[0.2em] text-[var(--text-primary)] uppercase placeholder:font-normal placeholder:tracking-normal placeholder:normal-case placeholder:text-[var(--text-muted)] hover:border-[var(--border-strong)] focus:border-[var(--accent)]"
+							/>
+						</div>
+
+						<p class="t-sm text-[var(--text-secondary)]">
+							Gunakan token dari pengawas ruang.
+						</p>
+
+						<div class="pt-1">
+							<Button type="submit" variant="primary" size="lg" fullWidth {loading}>
+								<span>Masuk ujian</span>
+								<Icon name="arrow-right" size={17} />
+							</Button>
+						</div>
+					{:else if activeRole === 'supervisor' || activeRole === 'teacher'}
+						<Input
+							label={activeRole === 'teacher' ? 'Nama pengguna guru' : 'Nama pengguna ruang'}
+							bind:value={supUsername}
+							placeholder={activeRole === 'teacher' ? 'Nama pengguna' : 'Contoh: ruang_a'}
+							autocomplete="username"
+							required
+						/>
+
+						<div class="flex flex-col gap-1.5">
+							<label for="portal-sup-pw" class="t-sm font-medium text-[var(--text-secondary)]">Kata sandi</label>
+							<div class="relative">
+								<input
+									id="portal-sup-pw"
+									type={showPassword ? 'text' : 'password'}
+									bind:value={supPassword}
+									placeholder="Masukkan kata sandi"
+									autocomplete="current-password"
+									required
+									class="ui-transition t-body h-11 w-full rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] pr-12 pl-3.5 text-[var(--text-primary)] placeholder:text-[var(--text-muted)] hover:border-[var(--border-strong)] focus:border-[var(--accent)]"
+								/>
+								<button
+									type="button"
+									onclick={() => (showPassword = !showPassword)}
+									aria-label={showPassword ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'}
+									class="ui-transition absolute top-1/2 right-1 inline-flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+								>
+									<Icon name={showPassword ? 'eye-off' : 'eye'} size={16} />
+								</button>
+							</div>
+						</div>
+
+						<div class="pt-2">
+							<Button type="submit" variant="primary" size="lg" fullWidth {loading}>
+								<span>{activeRole === 'teacher' ? 'Masuk sebagai guru' : 'Buka ruang pantau'}</span>
+								<Icon name="arrow-right" size={17} />
+							</Button>
+						</div>
+					{:else}
+						<Input
+							label="Nama pengguna"
+							bind:value={adminUsername}
+							placeholder="admin"
+							autocomplete="username"
+							required
+						/>
+
+						<div class="flex flex-col gap-1.5">
+							<label for="portal-admin-pw" class="t-sm font-medium text-[var(--text-secondary)]">Kata sandi</label>
+							<div class="relative">
+								<input
+									id="portal-admin-pw"
+									type={showPassword ? 'text' : 'password'}
+									bind:value={adminPassword}
+									placeholder="Masukkan kata sandi"
+									autocomplete="current-password"
+									required
+									class="ui-transition t-body h-11 w-full rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] pr-12 pl-3.5 text-[var(--text-primary)] placeholder:text-[var(--text-muted)] hover:border-[var(--border-strong)] focus:border-[var(--accent)]"
+								/>
+								<button
+									type="button"
+									onclick={() => (showPassword = !showPassword)}
+									aria-label={showPassword ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'}
+									class="ui-transition absolute top-1/2 right-1 inline-flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+								>
+									<Icon name={showPassword ? 'eye-off' : 'eye'} size={16} />
+								</button>
+							</div>
+						</div>
+
+						<div class="pt-2">
+							<Button type="submit" variant="primary" size="lg" fullWidth {loading}>
+								<span>Masuk dasbor</span>
+								<Icon name="arrow-right" size={17} />
+							</Button>
+						</div>
+					{/if}
+				</form>
+			</div>
 		</div>
-	</main>
-</div>
+	</div>
+</main>
+
+<style>
+	.portal { display: grid; place-items: center; min-height: 100dvh; padding: clamp(1rem, 4vw, 3rem); }
+	.panel {
+		display: grid;
+		grid-template-columns: 46% minmax(0, 1fr);
+		background: var(--bg-surface);
+		width: min(100%, 61rem);
+		border-radius: 1.25rem;
+		border: 1px solid var(--border-default);
+		box-shadow: var(--shadow-card);
+		overflow: hidden;
+	}
+	.art { position: relative; padding: 2.25rem; --text-primary: white; --accent: #a9ecdc; --accent-fg: #103755; }
+	.portal-body { display: flex; flex-direction: column; min-height: 38rem; padding: 1.5rem clamp(2rem, 5vw, 4rem); overflow-wrap: anywhere; }
+	.portal-body :global(input) { font-size: 1rem; border-radius: .5rem; }
+	.wordmark { display: none; }
+	@media (min-width: 51.01rem) { header { justify-content: flex-end; } }
+	@media (max-width: 51rem) {
+		.panel { max-width: 28rem; grid-template-columns: minmax(0, 1fr); }
+		.art { padding: 0; height: min(55vw, 15rem); }
+		.art a { display: none; }
+		.wordmark { display: inline-flex; }
+		.portal-body { min-height: 0; padding: 1rem 1.5rem .25rem; }
+	}
+	@media (max-width: 32rem) {
+		.portal { display: block; background: var(--bg-surface); padding: 0; }
+		.panel { border: none; border-radius: 0; box-shadow: none; max-width: 100%; }
+		.portal-body { padding-inline: clamp(.875rem, 5vw, 1.5rem); }
+	}
+	@media (max-width: 51rem) and (max-height: 44rem) {
+		.art { display: none; }
+	}
+</style>

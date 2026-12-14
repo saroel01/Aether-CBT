@@ -6,11 +6,20 @@ Aether CBT adalah platform ujian berbasis komputer mandiri yang dirancang untuk 
 
 ---
 
+## Atlas: alur ujian dari persiapan sampai hasil
+
+- **Admin** menyiapkan data sekolah, paket soal dan jadwal, kemudian menangani hasil, koreksi esai, dan ekspor. Filter peserta dan sesi tetap terbawa ke rincian terkait.
+- **Pengawas** melihat status ruang dan bisa menayangkan token ujian. Tindakan yang mengubah sesi peserta tetap memerlukan konfirmasi.
+- **Peserta** memasukkan kata sandi sendiri, termasuk ketika kode QR sudah mengisi nomor peserta atau token. Layar ujian membedakan status tersimpan, pengiriman yang belum dikonfirmasi, dan koneksi terputus.
+- **Proktor desktop** memantau kesiapan pelaksanaan, perangkat, cadangan, dan log tanpa perlu berpindah ke portal admin untuk mengelola server.
+
+Lihat [panduan verifikasi Atlas](docs/atlas-review.md) untuk cara menjalankan tes dan menyiapkan uji coba sebelum ujian sekolah.
+
 ## Empat Peran Utama
 
 | Peran | Antarmuka | Tanggung Jawab |
 | :--- | :--- | :--- |
-| **Proktor Desktop** | Aplikasi Desktop `aether-cbt-proctor` (Windows 10/11 & Linux) | Menyalakan/menghentikan server lokal, memeriksa kesiapan 5 tahap, mengatur IP statis & firewall LAN, membuat/mereset akun admin, memantau perangkat LAN, serta backup/restore arsip `.tar.gz`. |
+| **Proktor Desktop** | Aplikasi Desktop `aether-cbt-proctor` (Windows 10/11 & Linux) | Menyalakan/menghentikan server lokal, memeriksa kesiapan 5 tahap, mengatur IP statis & firewall LAN, membuat/mereset akun admin, memantau perangkat LAN, serta mencadangkan dan memulihkan database dan paket soal (arsip Desktop, tanpa antrean berkas). |
 | **Admin Sekolah** | Portal Web `/admin` | Menyiapkan master data (`Mata pelajaran` → `Kelas dan kurikulum` → `Ruang dan pengawas` → `Peserta ujian`), mengunggah `Paket soal` iSpring HTML5, menyusun `Definisi ujian` dan `Jadwal dan gelombang`, mencetak kartu QR/daftar hadir/berita acara, serta mengelola hasil & ekspor di `/admin/results`. |
 | **Pengawas Ruang** | Kokpit Pengawas `/supervisor` | Memproyeksikan **Token ujian** dan QR login di layar ruang, memantau progres & pelanggaran pindah tab peserta secara real-time, membuka kunci peserta **Terkunci**, melakukan **Reset**, dan **Kirim paksa** 2 mode. |
 | **Peserta** | Portal Peserta `/` atau `/student/login` | Memindai QR kartu peserta (mengisi nomor peserta otomatis) atau mengetik nomor peserta, memasukkan kata sandi & **Token ujian** dari pengawas, lalu mengerjakan ujian iSpring dengan perlindungan anti-cheat dan antrean pengiriman tahan putus koneksi. |
@@ -21,7 +30,7 @@ Aether CBT adalah platform ujian berbasis komputer mandiri yang dirancang untuk 
 
 - **Panel Proktor Desktop (Wails v2, Windows 10/11 & Linux)**:
   - Menjalankan mesin server Go secara *in-process* (tanpa sidecar) dengan pengunci *single-instance*.
-  - 5 tab operasional: **Ringkasan** (status server, QR LAN, token gelombang aktif, checklist kesiapan 5 tahap), **Jaringan & Klien** (uji router, buka/tutup port firewall, konfigurator IP statis/DHCP, monitor peserta & perangkat LAN), **Pengaturan** (host, port + cek konflik, folder data/soal, autostart OS, tema Light/Dark/System), **Pemeliharaan** (`Diagnostik sistem`, manajemen akun admin, backup/restore `.tar.gz`), dan **Log Server** real-time.
+  - 5 tab operasional: **Ringkasan** (status server, QR LAN, token gelombang aktif, checklist kesiapan 5 tahap), **Jaringan & Klien** (uji router, buka/tutup port firewall, konfigurator IP statis/DHCP, monitor peserta & perangkat LAN), **Pengaturan** (host, port + cek konflik, folder data/soal, autostart OS, tema Light/Dark/System), **Pemeliharaan** (`Diagnostik sistem`, manajemen akun admin, arsip database dan paket soal), dan **Log Server** real-time.
 - **Token Ujian Per Gelombang & Saklar Portal**:
   - Setiap **Jadwal dan gelombang** memiliki **Token ujian** sendiri sepanjang **6–7 karakter** (mode `Campuran`, `Huruf saja`, atau `Angka saja`) yang bebas karakter ambigu (`O`, `0`, `I`, `1`).
   - Pengaturan umum (`/admin/settings`) menyediakan saklar **`Izinkan login peserta baru`** untuk membuka atau menahan login peserta baru tanpa mengganggu peserta yang sedang mengerjakan.
@@ -29,11 +38,13 @@ Aether CBT adalah platform ujian berbasis komputer mandiri yang dirancang untuk 
   - Dasbor menampilkan **7 langkah persiapan berurutan** dan beralih ke **Kartu Serah Terima (Siap Ujian)** setelah minimal satu gelombang aktif/terjadwal memiliki paket soal dan kelas tertaut.
   - CRUD penuh untuk mata pelajaran, kelas & kurikulum, ruang & pengawas, serta peserta ujian — lengkap dengan **impor CSV berbasis nama** (kolom `kelas` dan `ruang` menerima nama langsung, mendukung pemisah `,`/`;`, template unduhan, dan laporan error per baris secara atomik).
   - Cetak **Kartu Peserta** (QR mengisi nomor peserta otomatis; token diambil dari pengawas), **Daftar Hadir**, dan **Berita Acara** (pengisian otomatis gelombang & jadwal ruang) dengan mode cetak kontras tinggi.
+- **[Jadwal pengawas dan akun guru](docs/JADWAL_PENGAWAS.md)**: admin menugaskan dua guru per ruang dan gelombang. Guru membuka jadwal dan ruang dari akun pribadi; jadwal resmi dapat dicetak dengan pengesahan sekolah.
+- **[Dokumen ujian](docs/DOKUMEN_PENGAWAS.md)**: pengawas mengisi dan menandatangani daftar hadir dan berita acara di perangkatnya. Admin dapat memeriksa penerimaan per ruang dan gelombang, lalu mengunduh PDF.
 - **Kokpit Pengawas & Kirim Paksa 2 Mode**:
   - Pemantauan ruang real-time (refresh 4 detik di pengawas, sinkronisasi 15 detik di peserta) dengan **Mode proyektor**, **Buka kunci**, **Reset**, dan **Kirim paksa** 2 mode (*kirim dari perangkat peserta yang masih terbuka* atau *tutup sesi saat perangkat mati/hang*).
 - **Integrasi iSpring QuizMaker & Penilaian Server**:
   - Unggah arsip ZIP HTML5 iSpring di `/admin/soal-packages`; server mengekstrak kunci jawaban otomatis untuk penilaian di sisi server (`score_source`: `server`, `mixed`, `client`, `unmatched`) serta menyuntikkan shim pengiriman ke `POST /api/ispring/webhook` dengan validasi `attempt_token` dan jendela toleransi (+5 menit).
-  - Antrean pengiriman berbasis filesystem (`data/queue/`) dengan batch worker SQLite WAL dan pencatatan kegagalan permanen di `submission_failure`.
+  - Kiriman baru yang diterima tersimpan di SQLite sebelum diproses. Penerimaan server dan nilai akhir adalah dua status berbeda. Antrean berkas `data/queue/` tetap didukung untuk kompatibilitas dengan data lama dan tetap perlu dicadangkan.
 - **Halaman Hasil Terpadu (`/admin/results`)**:
   - Filter berdasarkan gelombang, kelas, ruang, atau pencarian peserta; ekspor **Rekap nilai** dan **Lembar jawaban esai** dalam format **Excel (XLSX)**, **PDF**, dan **CSV**; panel pengiriman gagal; serta subhalaman **Koreksi esai** (`/admin/results/essays`) dan **Analisis butir soal** (`/admin/results/analysis`).
 - **Multi-Tenant & Keamanan Produksi**:
@@ -45,7 +56,7 @@ Aether CBT adalah platform ujian berbasis komputer mandiri yang dirancang untuk 
 ## Tech Stack
 
 - **Backend & Ops**: Go `1.26` (`CGO_ENABLED=0`), Fiber `v2`, pure-Go SQLite 3 (`modernc.org/sqlite`, WAL mode + `PRAGMA foreign_keys = ON`)
-- **Web Frontend (`web/`)**: SvelteKit `3`, Svelte `5` (Runes & Snippets), TypeScript `6` (`strict: true`), Tailwind CSS `v4`, Vite `8`, Three.js
+- **Web Frontend (`web/`)**: SvelteKit `3`, Svelte `5` (Runes & Snippets), TypeScript `6` (`strict: true`), Tailwind CSS `v4`, Vite `8`
 - **Desktop Proctor Panel (`desktop/`)**: Wails `v2` (Go + Svelte 5 + TypeScript + Tailwind CSS v4), target Windows 10/11 (WebView2) dan Linux (WebKitGTK 4.1)
 - **Ekspor & Cetak**: `excelize/v2` (XLSX), `gofpdf` (PDF), `skip2/go-qrcode` (QR PNG)
 
@@ -106,7 +117,7 @@ aether-cbt/
      ```bash
      ./aether-cbt serve --port 3000
      ```
-   - Subperintah bawaan lain: `backup`, `restore`, `migrate-passwords`, `doctor`, `version`, `help`.
+   - `create-admin` tanpa opsi peran membuat admin sekolah. Gunakan `--role superadmin` hanya untuk pengelolaan beberapa sekolah/tenant. Untuk data lama, lakukan [cadangan dan uji pemulihan pra-migrasi](DEPLOYMENT_LINUX_VPS.md#pembaruan-pertama-dari-instalasi-lama) sebelum menjalankan biner baru.
 
 ### B. Untuk Pengembang (Developer Mode)
 
@@ -117,6 +128,12 @@ cp .env.example .env           # Isi JWT_SECRET & SETUP_ADMIN_PASSWORD
 npm install && (cd web && npm install)
 npm run dev                    # Backend :3000 + Frontend :5173
 ```
+
+### Cadangan
+
+- **Panel Proktor Desktop**: arsip `.tar.gz` berisi database dan paket soal, tanpa antrean berkas.
+- **CLI `backup` / `restore`**: SQLite saja. Tidak menyertakan paket soal atau folder antrean.
+- **CLI `backup-instance` / `restore-instance`**: database, paket soal, dan antrean berkas dalam format tersendiri. Hentikan semua proses penulis sebelum mencadangkan; pulihkan ke direktori baru. Berlaku untuk tata letak data yang didukung. Rinciannya ada di [panduan cadangan](docs/backup-restore.md).
 
 ---
 
@@ -130,7 +147,7 @@ npm run dev                    # Backend :3000 + Frontend :5173
 - **[docs/credential-rotation.md](docs/credential-rotation.md)** & **[docs/PANDUAN_ROTASI_KREDENSIAL_PRODUKSI.txt](docs/PANDUAN_ROTASI_KREDENSIAL_PRODUKSI.txt)** — Panduan pengelolaan & rotasi kata sandi serta token gelombang.
 
 ### Deployment & Pengujian
-- **[DEPLOYMENT_LINUX_VPS.md](DEPLOYMENT_LINUX_VPS.md)** — Deployment di VPS Linux + systemd + Nginx + cron backup.
+- **[DEPLOYMENT_LINUX_VPS.md](DEPLOYMENT_LINUX_VPS.md)** — Deployment satu VPS Linux dengan Docker Compose/Nginx atau systemd, cadangan offline, dan pemulihan.
 - **[DEPLOYMENT_COOLIFY.md](DEPLOYMENT_COOLIFY.md)** — Deployment kontainer Docker / Coolify.
 - **[docs/production-readiness.md](docs/production-readiness.md)** — Checklist kesiapan produksi & keamanan.
 - **[docs/LAB_TEST_GUIDE.md](docs/LAB_TEST_GUIDE.md)** & **[docs/LAB_TEST_CHECKLIST.md](docs/LAB_TEST_CHECKLIST.md)** — Panduan dan daftar periksa uji coba lab sekolah.

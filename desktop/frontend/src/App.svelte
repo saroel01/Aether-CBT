@@ -1,5 +1,7 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
+	import { serverLabels, examChecks } from './lib/utils/readiness';
+	import ConfirmDialog from './lib/components/ConfirmDialog.svelte';
 	import BrandMark from './lib/components/BrandMark.svelte';
 	import Icon, { type IconName } from './lib/components/Icon.svelte';
 	import ThemeToggle from './lib/components/ThemeToggle.svelte';
@@ -34,10 +36,10 @@
 
 	const navItems: ReadonlyArray<NavItem> = [
 		{ id: 'dashboard', label: 'Ringkasan', icon: 'server' },
-		{ id: 'network', label: 'Jaringan & Klien', icon: 'globe' },
+		{ id: 'network', label: 'Jaringan & peserta', icon: 'globe' },
 		{ id: 'settings', label: 'Pengaturan', icon: 'settings' },
 		{ id: 'maintenance', label: 'Pemeliharaan', icon: 'wrench' },
-		{ id: 'logs', label: 'Log Server', icon: 'terminal' }
+		{ id: 'logs', label: 'Log server', icon: 'terminal' }
 	];
 
 	let runtimeConnected = $state(isWailsRuntime());
@@ -81,110 +83,115 @@
 	let logs = $state<LogEntry[]>([]);
 	let unreadErrorLogs = $state(0);
 
-	const readyStepsCount = $derived.by(() => {
-		let count = 0;
-		const running = status.state === 'running';
-		if (running) count++;
-		if (adminStatus?.hasAdmin) count++;
-		const lanReady =
-			(network?.interfaces.length ?? 0) > 0 &&
-			Boolean(
-				network &&
-					((!network.firewall.active && !network.firewall.needsElevation) ||
-						network.firewall.ruleExists)
-			);
-		if (lanReady) count++;
-		const missingPkg = readiness?.sessionsMissingPackage ?? 0;
-		const missingCls = readiness?.sessionsMissingClasses ?? 0;
-		const readyActive = readiness?.readyActiveCount ?? readiness?.activeCount ?? 0;
-		const dataReady = Boolean(
-			readiness &&
-				readiness.databaseExists &&
-				readiness.studentCount > 0 &&
-				readiness.soalPackageCount > 0 &&
-				readiness.examCount > 0 &&
-				(readiness.activeCount > 0 || readiness.scheduledCount > 0) &&
-				missingPkg === 0 &&
-				missingCls === 0
-		);
-		if (dataReady) count++;
-		if (running && lanReady && dataReady && readyActive > 0) count++;
-		return count;
-	});
+	const checks = $derived(examChecks(status, network, adminStatus, readiness));
+	let workspace = $state<HTMLElement>();
+	let pendingTab = $state<NavTab | null>(null);
+	let settingsDirty = $state(false);
+	let startupError = $state('');
+	let clientError = $state(false);
+	let themeBusy = $state(false);
+	let statusVersion = 0;
+	let networkVersion = 0;
+	let clientVersion = 0;
+	let dataVersion = 0;
 
 	async function loadAll(): Promise<void> {
 		runtimeConnected = isWailsRuntime();
-		if (!runtimeConnected) {
-			initialLoading = false;
-			return;
-		}
+		startupError = '';
+		initialLoading = true;
 		try {
-			const [st, cfg, net, auto, doc, adm, ready, cli, logList] = await Promise.all([
-				desktopApi.getServerStatus(),
-				desktopApi.getConfig(),
-				desktopApi.getNetworkOverview(),
-				desktopApi.getAutostartStatus(),
-				desktopApi.runDoctor(),
-				desktopApi.getAdminStatus(),
-				desktopApi.getExamReadiness(),
-				desktopApi.getConnectedClients(),
-				desktopApi.getLogs()
-			]);
-			status = st;
+			if (!runtimeConnected) return;
+			const cfg = await desktopApi.getConfig();
 			config = cfg;
-			if (cfg.theme === 'light' || cfg.theme === 'dark' || cfg.theme === 'system') {
-				themeState.set(cfg.theme);
+			themeState.set(cfg.theme);
+			await refreshStatus();
+			const results = await Promise.allSettled([
+				refreshNetwork(), refreshClients(), refreshMaintenance(),
+				desktopApi.getAutostartStatus().then(value => { autostart = value; }),
+				desktopApi.getLogs().then(list => {
+					const known = new Set(list.map(entry => entry.id));
+					logs = [...list, ...logs.filter(item => !known.has(item.id))].slice(-500);
+				})
+			]);
+			for (const result of results) {
+				if (result.status === 'rejected') reportFailure(result.reason);
 			}
-			network = net;
-			autostart = auto;
-			doctorChecks = doc;
-			adminStatus = adm;
-			readiness = ready;
-			clients = cli;
-			logs = logList;
 		} catch (err) {
-			toastState.error(getErrorMessage(err, 'Gagal memuat data nyata dari layanan desktop.'));
+			startupError = getErrorMessage(err, 'Tidak dapat membaca pengaturan dan status server.');
 		} finally {
 			initialLoading = false;
 		}
 	}
 
-	async function refreshNetwork(): Promise<void> {
-		if (!isWailsRuntime()) return;
-		network = await desktopApi.getNetworkOverview();
+	function reportFailure(err: unknown) {
+		toastState.error(getErrorMessage(err, 'Pembaruan gagal. Periksa kembali status.'));
 	}
 
-	async function refreshClients(): Promise<void> {
-		if (!isWailsRuntime()) return;
-		clients = await desktopApi.getConnectedClients();
+	async function refreshStatus() {
+		const version = ++statusVersion;
+		const next = await desktopApi.getServerStatus();
+		if (version === statusVersion) status = next;
 	}
 
-	async function refreshMaintenance(): Promise<void> {
-		if (!isWailsRuntime()) return;
-		const [doc, adm, ready] = await Promise.all([
-			desktopApi.runDoctor(),
-			desktopApi.getAdminStatus(),
-			desktopApi.getExamReadiness()
-		]);
-		doctorChecks = doc;
-		adminStatus = adm;
-		readiness = ready;
+	async function refreshNetwork() {
+		const version = ++networkVersion;
+		try {
+			const next = await desktopApi.getNetworkOverview();
+			if (version === networkVersion) network = next;
+		} catch (error) {
+			if (version === networkVersion) network = null;
+			throw error;
+		}
 	}
 
-	async function refreshReadinessAndStatus(): Promise<void> {
-		if (!isWailsRuntime()) return;
-		const [st, net, adm, ready, cli] = await Promise.all([
-			desktopApi.getServerStatus(),
-			desktopApi.getNetworkOverview(),
-			desktopApi.getAdminStatus(),
-			desktopApi.getExamReadiness(),
-			desktopApi.getConnectedClients()
-		]);
-		status = st;
-		network = net;
-		adminStatus = adm;
-		readiness = ready;
-		clients = cli;
+	async function refreshClients() {
+		const version = ++clientVersion;
+		try {
+			const next = await desktopApi.getConnectedClients();
+			if (version === clientVersion) {
+				clients = next;
+				clientError = false;
+			}
+		} catch {
+			if (version === clientVersion) clientError = true;
+		}
+	}
+
+	async function refreshData() {
+		const version = ++dataVersion;
+		const [adm, ready] = await Promise.allSettled([desktopApi.getAdminStatus(), desktopApi.getExamReadiness()]);
+		if (version !== dataVersion) return;
+		adminStatus = adm.status === 'fulfilled' ? adm.value : null;
+		readiness = ready.status === 'fulfilled' ? ready.value : null;
+		if (adm.status === 'rejected') throw adm.reason;
+		if (ready.status === 'rejected') throw ready.reason;
+	}
+
+	async function refreshMaintenance() {
+		await Promise.all([refreshData(), desktopApi.runDoctor().then(doc => { doctorChecks = doc; },
+			err => { doctorChecks = []; throw err; })]);
+	}
+
+	async function refreshReadinessAndStatus() {
+		await Promise.all([refreshStatus(), refreshNetwork(), refreshData(), refreshClients()]);
+	}
+
+	async function saveTheme(pref: PublicConfig['theme']) {
+		if (themeBusy || busyAction) {
+			themeState.set(config.theme);
+			return;
+		}
+		themeBusy = true;
+		try {
+			const { host, port, dataDir, soalDir, autoStartServer } = config;
+			const saved = await desktopApi.saveConfig({ host, port, dataDir, soalDir, autoStartServer, theme: pref });
+			config.theme = saved.theme;
+		} catch (err) {
+			themeState.set(config.theme);
+			reportFailure(err);
+		} finally {
+			themeBusy = false;
+		}
 	}
 
 	async function handleStart(): Promise<void> {
@@ -192,9 +199,9 @@
 		try {
 			status = await desktopApi.startServer();
 			toastState.success(`Server Aether CBT aktif pada port ${status.port}.`);
-			await Promise.all([refreshNetwork(), refreshClients(), refreshMaintenance()]);
+			await Promise.all([refreshNetwork(), refreshClients(), refreshMaintenance()]).catch(reportFailure);
 		} catch (err) {
-			status = await desktopApi.getServerStatus();
+			await refreshStatus().catch(reportFailure);
 			toastState.error(getErrorMessage(err, 'Gagal menyalakan server.'));
 		} finally {
 			busyAction = '';
@@ -219,7 +226,7 @@
 		try {
 			status = await desktopApi.restartServer();
 			toastState.success(`Server berhasil dimulai ulang pada port ${status.port}.`);
-			await Promise.all([refreshNetwork(), refreshClients(), refreshMaintenance()]);
+			await Promise.all([refreshNetwork(), refreshClients(), refreshMaintenance()]).catch(reportFailure);
 		} catch (err) {
 			toastState.error(getErrorMessage(err, 'Gagal memulai ulang server.'));
 		} finally {
@@ -230,32 +237,46 @@
 	async function handleConfigSaved(next: PublicConfig, restartNow: boolean): Promise<void> {
 		config = next;
 		toastState.success('Pengaturan berhasil disimpan.');
-		await refreshReadinessAndStatus();
+		await refreshReadinessAndStatus().catch(reportFailure);
 		if (restartNow) {
 			await handleRestart();
 		}
 	}
 
 	async function handleClearLogs(): Promise<void> {
-		await desktopApi.clearLogs();
-		logs = [];
+		const lastId = logs[logs.length - 1]?.id ?? 0;
+		try {
+			await desktopApi.clearLogs();
+		} catch (err) {
+			reportFailure(err);
+			return;
+		}
+		logs = logs.filter(entry => entry.id > lastId);
 		unreadErrorLogs = 0;
 		toastState.success('Daftar log dibersihkan.');
 	}
 
 	function selectTab(tab: NavTab): void {
+		if (settingsDirty && activeTab === 'settings' && tab !== 'settings') {
+			pendingTab = tab;
+			return;
+		}
 		activeTab = tab;
+		void tick().then(() => {
+			workspace?.scrollTo(0, 0);
+			workspace?.focus({ preventScroll: true });
+		});
 		mobileMenuOpen = false;
 		if (tab === 'logs') {
 			unreadErrorLogs = 0;
 		}
 		if (!isWailsRuntime()) return;
 		if (tab === 'dashboard') {
-			void refreshReadinessAndStatus();
+			void refreshReadinessAndStatus().catch(reportFailure);
 		} else if (tab === 'network') {
-			void Promise.all([refreshNetwork(), refreshClients()]);
+			void Promise.all([refreshNetwork(), refreshClients()]).catch(reportFailure);
 		} else if (tab === 'maintenance') {
-			void refreshMaintenance();
+			void refreshMaintenance().catch(reportFailure);
 		}
 	}
 
@@ -271,13 +292,14 @@
 		});
 
 		const offStatus = desktopApi.onServerStatus((nextStatus) => {
+			statusVersion++;
 			status = nextStatus;
 		});
 
 		// Refresh real SQLite readiness whenever proctor switches back from Portal Admin browser.
 		const onWindowFocus = () => {
-			if (isWailsRuntime()) {
-				void refreshReadinessAndStatus();
+			if (isWailsRuntime() && !initialLoading && !startupError) {
+				void refreshReadinessAndStatus().catch(reportFailure);
 			}
 		};
 		window.addEventListener('focus', onWindowFocus);
@@ -297,39 +319,24 @@
 	});
 </script>
 
-{#if !initialLoading && !runtimeConnected}
-	<!-- Honest runtime guard: never show fake mockup data when opened outside Wails desktop -->
-	<div class="flex min-h-screen items-center justify-center bg-[var(--bg-canvas)] p-6 text-[var(--text-primary)]">
-		<div class="w-full max-w-lg rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-7 shadow-[var(--shadow-card)]">
+{#if initialLoading || !runtimeConnected || startupError}
+	<div class="grid min-h-screen place-items-center p-5">
+		<section class="panel w-full max-w-lg p-6">
 			<BrandMark />
-			<h1 class="mt-5 font-display text-[22px] font-bold tracking-[-0.02em] text-[var(--text-primary)]">
-				Buka melalui aplikasi desktop Aether CBT Proctor
-			</h1>
-			<p class="mt-2 t-body text-[var(--text-secondary)]">
-				Halaman ini tidak menggunakan data simulasi atau mockup. Seluruh kontrol server, database SQLite, jaringan LAN, dan firewall hanya aktif ketika dijalankan di dalam aplikasi desktop native.
-			</p>
-			<div class="mt-5 flex flex-col gap-3 rounded-xl border border-[var(--border-default)] bg-[var(--bg-subtle)] p-4 t-sm text-[var(--text-primary)]">
-				<div>
-					<div class="font-semibold">Linux</div>
-					<div class="mt-0.5 tabular text-[var(--text-secondary)]">./desktop/build/bin/aether-cbt-proctor</div>
-				</div>
-				<div>
-					<div class="font-semibold">Windows 10/11</div>
-					<div class="mt-0.5 tabular text-[var(--text-secondary)]">aether-cbt-proctor.exe (atau Aether CBT Proctor-amd64-installer.exe)</div>
-				</div>
-				<div>
-					<div class="font-semibold">Mode pengembangan live (terhubung ke backend Go nyata)</div>
-					<div class="mt-0.5 tabular text-[var(--text-secondary)]">cd desktop && wails dev -tags webkit2_41</div>
-				</div>
-			</div>
-			<div class="mt-5 flex items-center justify-between">
-				<span class="t-sm text-[var(--text-muted)]">Tema tampilan</span>
-				<ThemeToggle />
-			</div>
-		</div>
+			{#if initialLoading}
+				<p role="status" class="mt-5">Membaca pengaturan dan status server…</p>
+			{:else if startupError}
+				<p role="alert" class="my-5 text-[var(--status-danger)]">{startupError}</p>
+				<button type="button" class="text-link" onclick={loadAll}>Coba lagi</button>
+			{:else}
+				<h1 class="mt-5 text-xl font-bold">Buka aplikasi Aether CBT Proctor</h1>
+				<p class="mt-2 text-[var(--text-secondary)]">Kontrol server hanya tersedia di aplikasi desktop untuk Windows atau Linux.</p>
+				<div class="mt-5"><ThemeToggle /></div>
+			{/if}
+		</section>
 	</div>
 {:else}
-	<div class="flex min-h-screen w-full bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+	<div class="flex h-screen w-full overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
 		<!-- Mobile top header -->
 		<div
 			class="fixed inset-x-0 top-0 z-40 flex h-14 items-center justify-between border-b border-[var(--border-default)] bg-[var(--bg-surface)] px-4 md:hidden"
@@ -365,7 +372,7 @@
 
 		<!-- Sidebar -->
 		<aside
-			class="ui-transition fixed inset-y-0 left-0 z-50 flex w-64 shrink-0 flex-col justify-between overflow-hidden border-r border-[var(--border-default)] bg-[var(--bg-surface)] p-4 md:static md:visible md:translate-x-0 {mobileMenuOpen
+			class="ui-transition fixed inset-y-0 left-0 z-50 flex w-56 shrink-0 flex-col justify-between gap-6 overflow-y-auto border-r border-[var(--border-default)] bg-[var(--bg-surface)] p-4 md:static md:visible md:translate-x-0 {mobileMenuOpen
 				? 'visible translate-x-0'
 				: 'invisible -translate-x-full'}"
 		>
@@ -384,10 +391,10 @@
 									? 'bg-[var(--status-danger)]'
 									: 'bg-[var(--text-muted)]'}"
 						></span>
-						{status.state === 'running' ? `Aktif :${status.port}` : 'Server berhenti'}
+						{status.state === 'running' ? `Aktif :${status.port}` : serverLabels[status.state]}
 					</span>
 					<span class="t-dense tabular text-[var(--text-muted)]">
-						{readyStepsCount}/5 siap
+						{checks.count}/5
 					</span>
 				</div>
 
@@ -396,9 +403,10 @@
 						{@const active = activeTab === item.id}
 						<button
 							type="button"
+							aria-current={active ? 'page' : undefined}
 							onclick={() => selectTab(item.id)}
-							class="ui-transition flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left t-body font-medium {active
-								? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+							class="ui-transition flex w-full items-center justify-between rounded-lg px-3 py-3 text-left text-[14px] font-medium {active
+								? 'bg-[var(--accent)] text-[var(--accent-fg)]'
 								: 'text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]'}"
 						>
 							<span class="inline-flex items-center gap-3">
@@ -419,23 +427,7 @@
 			</div>
 
 			<div class="flex flex-col gap-3 border-t border-[var(--border-default)] pt-4">
-				<ThemeToggle
-					fullWidth
-					onSelect={(pref) => {
-						config = { ...config, theme: pref };
-						if (isWailsRuntime()) {
-							void desktopApi.saveConfig({
-								host: config.host,
-								port: config.port,
-								dataDir: config.dataDir,
-								soalDir: config.soalDir,
-								autoStartServer: config.autoStartServer,
-								theme: pref
-							});
-						}
-					}}
-				/>
-
+				<ThemeToggle fullWidth iconOnly onSelect={saveTheme} />
 				<div class="flex items-center justify-between px-1 t-dense tabular text-[var(--text-muted)]">
 					<span>v{status.appVersion || '2.0.0'}</span>
 					<span>
@@ -444,7 +436,7 @@
 						{:else if network?.privilege.os === 'windows'}
 							Mode standar
 						{:else}
-							Linux lokal
+							{network ? 'Linux lokal' : 'Akses tidak diketahui'}
 						{/if}
 					</span>
 				</div>
@@ -452,8 +444,8 @@
 		</aside>
 
 		<!-- Main Workspace Content -->
-		<main class="min-w-0 flex-1 overflow-y-auto pt-14 md:pt-0">
-			<div class="mx-auto max-w-5xl p-5 sm:p-7">
+		<main bind:this={workspace} tabindex="-1" class="min-w-0 flex-1 overflow-y-auto pt-14 outline-none md:pt-0">
+			<div class="mx-auto max-w-[1180px] p-4 sm:p-6 xl:p-8">
 				{#if activeTab === 'dashboard'}
 					<DashboardView
 						{status}
@@ -461,6 +453,7 @@
 						{adminStatus}
 						{readiness}
 						{busyAction}
+						{checks}
 						onStart={handleStart}
 						onStop={handleStop}
 						onRestart={handleRestart}
@@ -471,6 +464,8 @@
 					<NetworkView
 						{network}
 						{clients}
+						{clientError}
+						{status}
 						serverPort={status.port || config.port || 3000}
 						onRefreshNetwork={refreshNetwork}
 						onRefreshClients={refreshClients}
@@ -480,13 +475,16 @@
 						{config}
 						{autostart}
 						{network}
-						serverRunning={status.state === 'running'}
+						serverRunning={['starting', 'running', 'stopping'].includes(status.state)}
+						{themeBusy}
+						bind:dirty={settingsDirty}
 						onConfigSaved={handleConfigSaved}
 						onAutostartChanged={(next) => (autostart = next)}
 					/>
 				{:else if activeTab === 'maintenance'}
 					<MaintenanceView
 						{doctorChecks}
+						{status}
 						{adminStatus}
 						onRefreshMaintenance={refreshMaintenance}
 					/>
@@ -497,5 +495,18 @@
 		</main>
 	</div>
 {/if}
+
+<ConfirmDialog
+	open={pendingTab !== null}
+	title="Buang perubahan pengaturan?"
+	message="Perubahan yang belum disimpan akan hilang jika Anda pindah halaman."
+	confirmLabel="Buang perubahan" danger
+	oncancel={() => (pendingTab = null)}
+	onconfirm={() => {
+		settingsDirty = false;
+		if (pendingTab) selectTab(pendingTab);
+		pendingTab = null;
+	}}
+/>
 
 <ToastContainer />

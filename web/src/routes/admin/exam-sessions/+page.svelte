@@ -1,4 +1,6 @@
 <script lang="ts">
+	import LoadIssue from '#lib/components/admin/LoadIssue.svelte';
+	import PageWindow from '#lib/components/admin/PageWindow.svelte';
 	import { onMount } from 'svelte';
 	import { apiRequest } from '#lib/api/client.js';
 	import { toastState } from '#lib/stores/toast.svelte.js';
@@ -28,6 +30,7 @@
 	import TokenField from '#lib/components/ui/TokenField.svelte';
 
 	let loading = $state(true);
+	let loadError = $state('');
 	let sessions = $state<ExamSession[]>([]);
 	let exams = $state<Exam[]>([]);
 	let packages = $state<SoalPackage[]>([]);
@@ -47,6 +50,7 @@
 	let formRoomIds = $state<Set<number>>(new Set());
 	let saving = $state(false);
 
+	let activating = $state<number | null>(null);
 	let pendingLongWindowSubmit = $state<SessionStatus | null>(null);
 
 	let linkTarget = $state<ExamSession | null>(null);
@@ -89,13 +93,13 @@
 	const canActivateForm = $derived(selectedExamHasPackage && formClassIds.size > 0 && !selectedPolicyBlocked);
 
 	const keyPolicyOptions: ReadonlyArray<SelectOption<KeyExposurePolicy>> = [
-		{ value: 'unspecified', label: 'Belum ditetapkan (tampilkan peringatan)' },
-		{ value: 'allow_legacy_embedded', label: 'Izinkan paket iSpring legacy (kunci di paket klien)' },
+		{ value: 'unspecified', label: 'Belum ditetapkan' },
+		{ value: 'allow_legacy_embedded', label: 'Izinkan paket dengan kunci jawaban' },
 		{ value: 'forbid_client_key', label: 'Larang kunci dikirim ke perangkat peserta' }
 	];
 
 	const examOptions = $derived<ReadonlyArray<SelectOption<number>>>([
-		{ value: 0, label: 'Pilih definisi ujian' },
+		{ value: 0, label: 'Pilih ujian' },
 		...exams.map((ex) => ({
 			value: ex.id,
 			label: ex.soal_package_id ? ex.nama : `${ex.nama} (belum ada paket soal)`
@@ -138,6 +142,7 @@
 
 	async function loadAll(): Promise<void> {
 		loading = true;
+		loadError = '';
 		try {
 			const [sRes, eRes, pRes, cRes, rRes] = await Promise.all([
 				apiRequest<ExamSession[]>('/admin/exam-sessions'),
@@ -152,7 +157,7 @@
 			classes = Array.isArray(cRes.data) ? cRes.data : [];
 			rooms = Array.isArray(rRes.data) ? rRes.data : [];
 		} catch (err: unknown) {
-			toastState.error(getErrorMessage(err, 'Gagal memuat jadwal dan gelombang.'));
+			loadError = getErrorMessage(err, 'Gagal memuat jadwal dan gelombang.');
 		} finally {
 			loading = false;
 		}
@@ -198,7 +203,11 @@
 
 	function requestSave(targetStatus: SessionStatus): void {
 		if (formExamId <= 0 || !formStart || !formEnd || !formToken.trim()) {
-			toastState.error('Definisi ujian, waktu mulai/selesai, dan token ujian wajib diisi.');
+			toastState.error('Ujian, waktu mulai/selesai, dan token ujian wajib diisi.');
+			return;
+		}
+		if (!(Date.parse(formEnd) > Date.parse(formStart))) {
+			toastState.error('Waktu selesai harus setelah waktu mulai.');
 			return;
 		}
 		if (!editingId && formClassIds.size === 0) {
@@ -240,7 +249,7 @@
 				toastState.success(
 					targetStatus === 'aktif'
 						? 'Gelombang ujian dibuat dan langsung diaktifkan.'
-						: 'Gelombang ujian berhasil dijadwalkan.'
+						: targetStatus === 'draft' ? 'Draf gelombang tersimpan.' : 'Gelombang ujian berhasil dijadwalkan.'
 				);
 			}
 			showModal = false;
@@ -253,6 +262,8 @@
 	}
 
 	async function activateSessionRow(s: ExamSession): Promise<void> {
+		if (activating !== null) return;
+		activating = s.id;
 		try {
 			await apiRequest(`/admin/exam-sessions/${s.id}`, {
 				method: 'PUT',
@@ -262,13 +273,16 @@
 					waktu_mulai: s.waktu_mulai,
 					waktu_selesai: s.waktu_selesai,
 					token: s.token,
-					status: 'aktif'
+					status: 'aktif',
+					key_exposure_policy: s.key_exposure_policy ?? 'unspecified'
 				}
 			});
 			toastState.success(`Gelombang ${displaySessionName(s)} kini aktif.`);
 			await loadAll();
 		} catch (err: unknown) {
 			toastState.error(getErrorMessage(err, 'Gagal mengaktifkan gelombang.'));
+		} finally {
+			activating = null;
 		}
 	}
 
@@ -276,7 +290,7 @@
 		if (!toRotate) return;
 		rotating = true;
 		try {
-			const res = await apiRequest<ExamSession>(`/admin/exam-sessions/${toRotate.id}/rotate-token`, {
+			await apiRequest<ExamSession>(`/admin/exam-sessions/${toRotate.id}/rotate-token`, {
 				method: 'POST',
 				body: {
 					mode: rotateMode,
@@ -284,7 +298,7 @@
 				}
 			});
 			toastState.success(
-				`Token ujian diperbarui menjadi ${res.data.token}. Dasbor, Panel Proktor, dan Pengawas kini menampilkan token baru.`
+				'Token diperbarui. Beri tahu pengawas agar memakai token baru.'
 			);
 			toRotate = null;
 			await loadAll();
@@ -310,7 +324,7 @@
 		}
 		linking = true;
 		try {
-			await Promise.all([
+			const updates = await Promise.allSettled([
 				apiRequest(`/admin/exam-sessions/${linkTarget.id}/classes`, {
 					method: 'PUT',
 					body: { ids: Array.from(selectedClassIds) }
@@ -320,11 +334,13 @@
 					body: { ids: Array.from(selectedRoomIds) }
 				})
 			]);
-			toastState.success('Tautan kelas dan ruang peserta berhasil diperbarui.');
+			for (const update of updates) if (update.status === 'rejected') throw update.reason;
+			toastState.success('Kelas dan ruang diperbarui.');
 			linkTarget = null;
 			await loadAll();
 		} catch (err: unknown) {
-			toastState.error(getErrorMessage(err, 'Gagal memperbarui tautan kelas atau ruang.'));
+			toastState.error(getErrorMessage(err, 'Periksa kembali kelas dan ruang. Sebagian perubahan mungkin sudah tersimpan.'));
+			await loadAll();
 		} finally {
 			linking = false;
 		}
@@ -346,7 +362,16 @@
 	}
 
 	onMount(() => {
-		void loadAll();
+		void loadAll().then(() => {
+			const id = Number(new URLSearchParams(window.location.search).get('exam_id'));
+			if (!id || loadError) return;
+			if (!exams.some((exam) => exam.id === id)) {
+				toastState.error('Ujian yang dipilih tidak tersedia.');
+				return;
+			}
+			openCreate();
+			formExamId = id;
+		});
 	});
 </script>
 
@@ -358,109 +383,114 @@
 	<div class="flex flex-wrap items-end justify-between gap-4">
 		<div>
 			<h1 class="t-section text-[var(--text-primary)]">Jadwal dan gelombang</h1>
-			<p class="t-sm mt-1 text-[var(--text-muted)]">
-				Atur jendela waktu, token ujian, dan kelas peserta dalam satu langkah. Gelombang hanya dapat aktif bila paket soal menempel dan minimal satu kelas tertaut.
-			</p>
 		</div>
-		<Button variant="primary" size="sm" onclick={openCreate}>
+		<Button variant="primary" size="sm" disabled={loading || Boolean(loadError)} onclick={openCreate}>
 			<Icon name="plus" size={15} />
 			<span>Buat gelombang</span>
 		</Button>
 	</div>
 
-	<section class="overflow-hidden rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)] shadow-[var(--shadow-card)]">
+	<section class="overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)]">
 		{#if loading}
 			<Spinner label="Memuat jadwal gelombang..." />
+		{:else if loadError}
+			<LoadIssue message={loadError} retry={loadAll} />
 		{:else if sessions.length === 0}
 			<EmptyState icon="calendar" title="Belum ada gelombang ujian" description="Buat gelombang pertama untuk menjadwalkan ujian peserta." />
 		{:else}
-			<div class="overflow-x-auto">
-				<table class="w-full border-collapse text-left">
-					<thead>
-						<tr class="border-b border-[var(--border-default)] bg-[var(--bg-subtle)]/50 text-[var(--text-muted)]">
-							<th class="t-sm px-5 py-2.5 font-medium">Gelombang dan peserta</th>
-							<th class="t-sm px-4 py-2.5 font-medium">Jendela waktu</th>
-							<th class="t-sm px-4 py-2.5 font-medium">Token ujian</th>
-							<th class="t-sm px-4 py-2.5 font-medium">Status</th>
-							<th class="t-sm px-5 py-2.5 text-right font-medium">Tindakan</th>
-						</tr>
-					</thead>
-					<tbody class="divide-y divide-[var(--border-default)]">
-						{#each sessions as s (s.id)}
-							<tr class="ui-transition hover:bg-[var(--bg-subtle)]/45">
-								<td class="px-5 py-3">
-									<div class="t-dense font-medium text-[var(--text-primary)]">{displaySessionName(s)}</div>
-									<div class="t-dense text-[var(--text-muted)]">
-										{s.exam_nama || examMap.get(s.exam_id)?.nama || `Ujian #${s.exam_id}`}
-										{#if (s.kelas_names?.length ?? 0) > 0}
-											· Kelas: {s.kelas_names?.join(', ')}
-										{/if}
-										{#if (s.ruang_names?.length ?? 0) > 0}
-											· Ruang: {s.ruang_names?.join(', ')}
-										{/if}
-									</div>
-									{#if s.blocking_reason}
-										<p class="t-sm mt-1 text-[var(--status-danger)]">{s.blocking_reason}</p>
-									{/if}
-									{#if (s.package_warnings?.length ?? 0) > 0}
-										<div class="mt-1.5 flex flex-wrap items-center gap-1.5">
-											{#if s.client_key_exposure && s.client_key_exposure !== 'server_only'}
-												<StatusBadge tone="warning">Kunci di paket klien (legacy)</StatusBadge>
+			<PageWindow items={sessions} unit="gelombang"
+				placeholder="Cari gelombang, kelas, atau ruang"
+				searchText={(row) => [row.nama, row.exam_nama, row.kelas_names, row.ruang_names, statusLabel(row.status)].join(' ')}>
+				{#snippet children(visible)}
+					<div class="overflow-x-auto">
+						<table aria-label="Daftar gelombang" class="w-full border-collapse text-left">
+							<thead>
+								<tr class="border-b border-[var(--border-default)] bg-[var(--bg-subtle)]/50 text-[var(--text-muted)]">
+									<th scope="col" class="t-sm px-5 py-2.5 font-medium">Gelombang dan peserta</th>
+									<th scope="col" class="t-sm px-4 py-2.5 font-medium">Waktu ujian</th>
+									<th scope="col" class="t-sm px-4 py-2.5 font-medium">Token ujian</th>
+									<th scope="col" class="t-sm px-4 py-2.5 font-medium">Status</th>
+									<th scope="col" class="t-sm px-5 py-2.5 text-right font-medium">Tindakan</th>
+								</tr>
+							</thead>
+							<tbody class="divide-y divide-[var(--border-default)]">
+								{#each visible as s (s.id)}
+									<tr class="ui-transition hover:bg-[var(--bg-subtle)]/45">
+										<td data-label="Gelombang dan peserta" class="px-5 py-3">
+											<div class="t-dense font-medium text-[var(--text-primary)]">{displaySessionName(s)}</div>
+											<div class="t-dense text-[var(--text-muted)]">
+												{s.exam_nama || examMap.get(s.exam_id)?.nama || `Ujian #${s.exam_id}`}
+												{#if (s.kelas_names?.length ?? 0) > 0}
+													· Kelas: {s.kelas_names?.join(', ')}
+												{/if}
+												{#if (s.ruang_names?.length ?? 0) > 0}
+													· Ruang: {s.ruang_names?.join(', ')}
+												{/if}
+											</div>
+											{#if s.blocking_reason}
+												<p class="t-sm mt-1 text-[var(--status-danger)]">{s.blocking_reason}</p>
 											{/if}
-											{#if s.answer_key_status === 'partial'}
-												<StatusBadge tone="warning">Penilaian sebagian klien</StatusBadge>
-											{:else if s.answer_key_status === 'none'}
-												<StatusBadge tone="warning">Nilai dari klien</StatusBadge>
+											{#if (s.package_warnings?.length ?? 0) > 0}
+												<div class="mt-1.5 flex flex-wrap items-center gap-1.5">
+													{#if s.client_key_exposure && s.client_key_exposure !== 'server_only'}
+														<StatusBadge tone="warning">Kunci di paket peserta</StatusBadge>
+													{/if}
+													{#if s.answer_key_status === 'partial'}
+														<StatusBadge tone="warning">Penilaian campuran</StatusBadge>
+													{:else if s.answer_key_status === 'none'}
+														<StatusBadge tone="warning">Nilai dari perangkat peserta</StatusBadge>
+													{/if}
+													{#if s.policy_unspecified}
+														<StatusBadge tone="neutral">Kebijakan kunci belum ditetapkan</StatusBadge>
+													{/if}
+												</div>
 											{/if}
-											{#if s.policy_unspecified}
-												<StatusBadge tone="neutral">Kebijakan kunci belum ditetapkan</StatusBadge>
-											{/if}
-										</div>
-									{/if}
-								</td>
-								<td class="t-dense tabular px-4 py-3 text-[var(--text-secondary)]">
-									<div>{formatDateTime(s.waktu_mulai)}</div>
-									<div class="text-[var(--text-muted)]">sampai {formatDateTime(s.waktu_selesai)}</div>
-								</td>
-								<td class="px-4 py-3">
-									<div class="flex items-center gap-2">
-										<button
-											type="button"
-											onclick={async () => {
-												if (await copyText(s.token)) toastState.success('Token ujian disalin.');
-											}}
-											class="t-dense tabular inline-flex items-center gap-1.5 font-semibold text-[var(--accent)] hover:underline"
-										>
-											<span>{s.token}</span>
-											<Icon name="copy" size={13} />
-										</button>
-										<Button variant="ghost" size="sm" onclick={() => (toRotate = s)}>Acak</Button>
-									</div>
-								</td>
-								<td class="px-4 py-3">
-									<StatusBadge tone={statusTone(s.status)}>
-										{statusLabel(s.status)}
-									</StatusBadge>
-								</td>
-								<td class="px-5 py-3 text-right">
-									<div class="inline-flex flex-wrap items-center justify-end gap-1">
-										{#if (s.status === 'terjadwal' || s.status === 'draft') && !s.blocking_reason}
-											<Button variant="primary" size="sm" onclick={() => void activateSessionRow(s)}>
-												Aktifkan
-											</Button>
-										{/if}
-										<Button variant="secondary" size="sm" onclick={() => openLinkModal(s)}>Peserta</Button>
-										<Button variant="ghost" size="sm" onclick={() => openEdit(s)}>Ubah</Button>
-										<Button variant="ghost" size="sm" onclick={() => (toDelete = s)}>
-											<span class="text-[var(--status-danger)]">Nonaktifkan</span>
-										</Button>
-									</div>
-								</td>
-							</tr>
-						{/each}
-					</tbody>
-				</table>
-			</div>
+										</td>
+										<td data-label="Waktu ujian" class="t-dense tabular px-4 py-3 text-[var(--text-secondary)]">
+											<div>{formatDateTime(s.waktu_mulai)}</div>
+											<div class="text-[var(--text-muted)]">sampai {formatDateTime(s.waktu_selesai)}</div>
+										</td>
+										<td data-label="Token ujian" class="px-4 py-3">
+											<div class="flex items-center gap-2">
+												<button
+													type="button"
+													onclick={async () => {
+														if (await copyText(s.token)) toastState.success('Token ujian disalin.');
+													}}
+													aria-label={`Salin token ${displaySessionName(s)}`} class="t-sm min-h-10 tabular inline-flex items-center gap-1.5 font-semibold text-[var(--accent)] hover:underline"
+												>
+													<span>{s.token}</span>
+													<Icon name="copy" size={13} />
+												</button>
+												<Button variant="ghost" size="sm" onclick={() => (toRotate = s)}>Acak</Button>
+											</div>
+										</td>
+										<td data-label="Status" class="px-4 py-3">
+											<StatusBadge tone={statusTone(s.status)}>
+												{statusLabel(s.status)}
+											</StatusBadge>
+										</td>
+										<td class="px-5 py-3 text-right">
+											<div class="inline-flex flex-wrap items-center justify-end gap-1">
+												{#if (s.status === 'terjadwal' || s.status === 'draft') && !s.blocking_reason}
+													<Button variant="primary" size="sm" disabled={activating !== null} loading={activating === s.id} onclick={() => void activateSessionRow(s)}>
+														Aktifkan
+													</Button>
+												{/if}
+												<Button variant="secondary" size="sm" onclick={() => openLinkModal(s)}>Peserta</Button>
+												<Button variant="ghost" size="sm" onclick={() => openEdit(s)}>Ubah</Button>
+												<Button variant="ghost" size="sm" onclick={() => (toDelete = s)}>
+													<span class="text-[var(--status-danger)]">Nonaktifkan</span>
+												</Button>
+											</div>
+										</td>
+									</tr>
+								{/each}
+							</tbody>
+						</table>
+					</div>
+				{/snippet}
+			</PageWindow>
 		{/if}
 	</section>
 </div>
@@ -474,11 +504,11 @@
 		}}
 		class="flex flex-col gap-4"
 	>
-		<Select label="Definisi ujian" options={examOptions} bind:value={formExamId} required />
+		<Select label="Ujian" options={examOptions} bind:value={formExamId} required />
 
 		{#if formExamId > 0 && !selectedExamHasPackage}
 			<p class="t-sm rounded-lg border border-[var(--status-warning)]/35 bg-[var(--status-warning-soft)] px-3.5 py-2.5 text-[var(--status-warning)]">
-				Ujian ini belum menempel pada paket soal sehingga hanya dapat disimpan sebagai Draf.
+				Pilih paket soal di Daftar ujian sebelum menjadwalkan gelombang ini.
 			</p>
 		{:else if selectedPackage}
 			<div class="flex flex-col gap-1.5 rounded-lg border border-[var(--border-default)] bg-[var(--bg-subtle)] px-3.5 py-3">
@@ -488,31 +518,31 @@
 							? 'Penilaian server penuh'
 							: selectedPackage.answer_key_status === 'partial'
 								? 'Penilaian server sebagian'
-								: 'Nilai dari laporan klien'}
+								: 'Nilai dari perangkat peserta'}
 					</StatusBadge>
 					<StatusBadge tone={selectedPackage.client_key_exposure === 'server_only' ? 'success' : 'warning'}>
 						{selectedPackage.client_key_exposure === 'server_only'
 							? 'Kunci khusus server'
-							: 'Kunci di paket klien (iSpring legacy)'}
+							: 'Kunci tidak terjamin rahasia'}
 					</StatusBadge>
 				</div>
 				{#if selectedPackage.client_key_exposure !== 'server_only'}
 					<p class="t-dense text-[var(--text-secondary)]">
-						Paket iSpring HTML5 legacy menyematkan kunci pada berkas yang dimuat perangkat peserta; status penilaian server penuh tidak berarti kunci rahasia.
+						Paket ini mungkin memuat kunci jawaban di perangkat peserta, meskipun penilaian dilakukan di server.
 					</p>
 				{/if}
 			</div>
 		{/if}
 
-		<Select label="Kebijakan kerahasiaan kunci sesi" options={keyPolicyOptions} bind:value={formKeyPolicy} />
+		<Select label="Kerahasiaan kunci jawaban" options={keyPolicyOptions} bind:value={formKeyPolicy} />
 
 		{#if selectedPolicyBlocked}
 			<p class="t-sm rounded-lg border border-[var(--status-danger)]/40 bg-[var(--status-danger-soft)] px-3.5 py-2.5 text-[var(--status-danger)]">
-				Aktivasi ditolak: kebijakan sesi melarang kunci dikirim ke perangkat peserta, sedangkan paket iSpring legacy menyematkan kunci pada berkas klien.
+				Gelombang tidak bisa diaktifkan. Paket ini tidak memenuhi kebijakan kerahasiaan kunci.
 			</p>
 		{:else if formKeyPolicy === 'unspecified'}
 			<p class="t-dense text-[var(--text-muted)]">
-				Kebijakan kerahasiaan kunci belum ditetapkan secara eksplisit; sesi tetap diizinkan dengan catatan peringatan di daftar gelombang.
+				Gelombang tetap dapat diaktifkan dengan peringatan.
 			</p>
 		{/if}
 
@@ -531,7 +561,7 @@
 
 		<div class="grid grid-cols-1 gap-5 border-t border-[var(--border-default)] pt-4 sm:grid-cols-2">
 			<div>
-				<p class="t-sm font-semibold text-[var(--text-primary)]">Kelas peserta (wajib minimal 1)</p>
+				<p class="t-sm font-semibold text-[var(--text-primary)]">Kelas peserta (pilih minimal satu)</p>
 				<div class="mt-2 max-h-44 divide-y divide-[var(--border-default)] overflow-y-auto rounded-lg border border-[var(--border-default)] px-3">
 					{#each classes as c (c.id)}
 						<label class="flex cursor-pointer items-center justify-between py-2">
@@ -636,14 +666,14 @@
 	</form>
 	{#snippet footer()}
 		<Button variant="secondary" onclick={() => (linkTarget = null)}>Batal</Button>
-		<Button type="submit" form="link-participants-form" variant="primary" loading={linking}>Simpan penautan</Button>
+		<Button type="submit" form="link-participants-form" variant="primary" loading={linking}>Simpan peserta</Button>
 	{/snippet}
 </Modal>
 
 <ConfirmDialog
 	open={pendingLongWindowSubmit !== null}
 	title="Rentang waktu lebih dari satu hari?"
-	message="Jendela waktu gelombang ini melebihi 24 jam. Pastikan tanggal mulai dan selesai sudah benar sebelum menyimpan."
+	message="Waktu ujian gelombang ini melebihi 24 jam. Pastikan tanggal mulai dan selesai sudah benar sebelum menyimpan."
 	confirmLabel="Ya, tetap simpan"
 	variant="warning"
 	loading={saving}
@@ -661,7 +691,7 @@
 >
 	<div class="flex flex-col gap-4">
 		<p class="t-sm text-[var(--text-secondary)]">
-			Token ujian untuk <strong class="text-[var(--text-primary)]">{toRotate ? displaySessionName(toRotate) : ''}</strong> akan diganti. Dasbor Admin, Panel Proktor, dan meja Pengawas akan langsung menampilkan token baru.
+			Token ujian untuk <strong class="text-[var(--text-primary)]">{toRotate ? displaySessionName(toRotate) : ''}</strong> akan diganti. Peserta yang belum masuk harus menggunakan token baru.
 		</p>
 
 		<div class="flex flex-col gap-2">

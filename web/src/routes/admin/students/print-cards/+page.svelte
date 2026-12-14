@@ -3,10 +3,7 @@
 	import { apiRequest, studentCardQrUrl } from '#lib/api/client.js';
 	import type { ClassRoom, ExamRoom, ExamSettings, Student } from '#lib/types/api.js';
 	import { getErrorMessage } from '#lib/utils/errors.js';
-	import { printShortcutLabel } from '#lib/utils/platform.js';
-	import Button from '#lib/components/ui/Button.svelte';
-	import Icon from '#lib/components/ui/Icon.svelte';
-	import LinkButton from '#lib/components/ui/LinkButton.svelte';
+	import PrintBar from '#lib/components/admin/PrintBar.svelte';
 	import Spinner from '#lib/components/ui/Spinner.svelte';
 
 	let loading = $state(true);
@@ -19,23 +16,14 @@
 
 	const classMap = $derived(new Map(classes.map((c) => [c.id, c.nama_kelas])));
 	const roomMap = $derived(new Map(rooms.map((r) => [r.id, r.nama_ruang])));
-	const shortcut = $derived(printShortcutLabel());
+
+	let qrFailed = $state(false);
 
 	async function waitForAllImages(): Promise<void> {
 		await tick();
-		const imgs = Array.from(document.querySelectorAll<HTMLImageElement>('img.qr-img'));
-		await Promise.all(
-			imgs.map((img) => {
-				if (img.complete && img.naturalWidth > 0) return Promise.resolve();
-				return new Promise<void>((resolve) => {
-					const done = () => resolve();
-					img.addEventListener('load', done, { once: true });
-					img.addEventListener('error', done, { once: true });
-					setTimeout(done, 5000);
-				});
-			})
-		);
-		qrReady = true;
+		const images = Array.from(document.querySelectorAll<HTMLImageElement>('img.qr-img'));
+		await Promise.all(images.map((img) => img.decode().catch(() => { qrFailed = true; })));
+		qrReady = !qrFailed && images.length === students.length;
 	}
 
 	onMount(async () => {
@@ -63,27 +51,22 @@
 	<title>Cetak Kartu Peserta | Aether CBT</title>
 </svelte:head>
 
-<div class="min-h-dvh bg-[var(--bg-canvas)] text-[var(--text-primary)]">
-	<div class="no-print sticky top-0 z-20 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-default)] bg-[var(--bg-surface)] px-6 py-3">
-		<div class="flex items-center gap-3">
-			<LinkButton href="/admin/students" variant="secondary" size="sm">
-				<Icon name="arrow-left" size={15} />
-				<span>Kembali</span>
-			</LinkButton>
-			<div>
-				<h1 class="t-body font-semibold text-[var(--text-primary)]">Pratinjau cetak kartu peserta</h1>
-				<p class="t-sm text-[var(--text-muted)]">
-					QR kartu mengisi nomor peserta otomatis; token ujian diambil dari papan pengawas ({shortcut}, A4 potret).
-				</p>
-			</div>
+<div class="min-h-dvh print:min-h-0 bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+	<PrintBar back="/admin/students" title="Kartu peserta" action={`Cetak kartu (${students.length})`}
+		disabled={loading || !qrReady || students.length === 0} />
+	{#if !loading && !errorMsg && students.length}
+		<div class="no-print mx-auto mt-4 max-w-[210mm] px-5">
+			{#if qrFailed}
+				<p role="alert" class="t-sm text-[var(--status-danger)]">Ada kode QR yang gagal dimuat. <button type="button" class="underline" onclick={() => window.location.reload()}>Muat ulang</button></p>
+			{:else if !qrReady}
+				<p role="status" class="t-sm">Menyiapkan kode QR…</p>
+			{:else}
+				<p class="t-sm text-[var(--text-secondary)]">Kode QR mengisi nomor peserta. Token ujian diberikan oleh pengawas.</p>
+			{/if}
 		</div>
-		<Button variant="primary" size="sm" disabled={loading || !qrReady || students.length === 0} onclick={() => window.print()}>
-			<Icon name="printer" size={15} />
-			<span>Cetak kartu ({students.length})</span>
-		</Button>
-	</div>
+	{/if}
 
-	<div class="mx-auto max-w-[210mm] p-6 print:max-w-none print:p-0">
+	<div class="mx-auto max-w-[210mm] p-3 sm:p-5 print:max-w-none print:p-0">
 		{#if loading}
 			<Spinner label="Menyiapkan kartu peserta dan kode QR..." />
 		{:else if errorMsg}
@@ -91,7 +74,7 @@
 		{:else if students.length === 0}
 			<p class="t-body text-[var(--text-secondary)]">Belum ada peserta untuk dicetak.</p>
 		{:else}
-			<div class="grid grid-cols-1 gap-4 sm:grid-cols-2 print:grid-cols-2 print:gap-3">
+			<div class:incomplete={!qrReady} class="grid grid-cols-1 gap-4 sm:grid-cols-2 print:grid-cols-2 print:gap-3">
 				{#each students as s (s.id)}
 					<article class="card-print rounded-lg border border-[var(--border-strong)] bg-white p-4 text-black">
 						<div class="border-b border-gray-300 pb-2">
@@ -105,7 +88,7 @@
 							<div class="min-w-0 flex-1 space-y-1 text-[12px]">
 								<div>
 									<span class="text-gray-600">Nama:</span>
-									<div class="truncate font-semibold text-black">{s.nama_peserta}</div>
+									<div class="font-semibold text-black">{s.nama_peserta}</div>
 								</div>
 								<div class="tabular">
 									<span class="text-gray-600">No. peserta:</span>
@@ -122,7 +105,7 @@
 								<div class="pt-1">
 									<span class="text-gray-600">Kata sandi:</span>
 									<span class="ml-1 inline-block w-24 border-b border-dashed border-gray-500"></span>
-									<p class="text-[10px] text-gray-500">Tulis tangan, jangan dicetak</p>
+									<p class="text-[10px] text-gray-500">Diisi dengan tulisan tangan</p>
 								</div>
 							</div>
 
@@ -149,7 +132,11 @@
 	}
 
 	.card-print {
+		overflow-wrap: anywhere;
 		break-inside: avoid;
 		page-break-inside: avoid;
+	}
+	@media print {
+		.incomplete { display: none; }
 	}
 </style>

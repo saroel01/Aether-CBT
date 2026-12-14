@@ -76,12 +76,25 @@ func BackupArchive(dbPath, soalDir, outputTarGz, appVersion string) (*ArchiveBac
 		return nil, fmt.Errorf("snapshot database: %w", err)
 	}
 
-	tmpArchive := outputTarGz + ".tmp"
-	outFile, err := os.OpenFile(tmpArchive, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	if strings.TrimSpace(soalDir) != "" {
+		dir, err := filepath.Abs(soalDir)
+		if err != nil {
+			return nil, err
+		}
+		dest, err := filepath.Abs(outputTarGz)
+		if err != nil {
+			return nil, err
+		}
+		if ensureWithinBase(dir, dest) == nil {
+			return nil, errors.New("simpan cadangan di luar folder soal")
+		}
+	}
+	outFile, err := os.CreateTemp(filepath.Dir(outputTarGz), ".archive-*.tmp")
 	if err != nil {
 		return nil, fmt.Errorf("create temporary archive: %w", err)
 	}
 
+	tmpArchive := outFile.Name()
 	gw := gzip.NewWriter(outFile)
 	tw := tar.NewWriter(gw)
 
@@ -212,23 +225,43 @@ func RestoreArchive(archivePath, targetDBPath, targetSoalDir string) (*ArchiveRe
 	}
 
 	stagedDB := filepath.Join(stageDir, archiveDBEntryName)
-	if _, err := os.Stat(stagedDB); err != nil {
+	if info, err := os.Stat(stagedDB); err != nil || info.Size() == 0 || !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("archive does not contain %s", archiveDBEntryName)
 	}
 	if err := VerifySQLiteFile(stagedDB); err != nil {
 		return nil, fmt.Errorf("database inside archive is corrupt: %w", err)
 	}
 
+	// The existing exam files must remain recoverable until the DB is replaced.
+	var finish func(bool) error
+	if strings.TrimSpace(targetSoalDir) != "" && soalCount > 0 {
+		dst, err := filepath.Abs(targetSoalDir)
+		if err != nil {
+			return nil, err
+		}
+		for _, file := range []string{targetDBPath, archivePath} {
+			absolute, err := filepath.Abs(file)
+			if err != nil {
+				return nil, err
+			}
+			if ensureWithinBase(dst, absolute) == nil {
+				return nil, errors.New("folder soal tidak boleh berisi basis data tujuan atau arsip pemulihan")
+			}
+		}
+		finish, err = stageSoal(filepath.Join(stageDir, "soal"), dst)
+		if err != nil {
+			return nil, fmt.Errorf("prepare soal directory: %w", err)
+		}
+	}
 	dbRes, err := RestoreDatabase(stagedDB, targetDBPath)
+	if finish != nil {
+		// Non-nil result denotes a committed replacement even if post-check fails.
+		if finalErr := finish(dbRes != nil); finalErr != nil {
+			return nil, errors.Join(err, finalErr)
+		}
+	}
 	if err != nil {
 		return nil, fmt.Errorf("restore database from archive: %w", err)
-	}
-
-	stagedSoal := filepath.Join(stageDir, "soal")
-	if strings.TrimSpace(targetSoalDir) != "" && soalCount > 0 {
-		if err := replaceDirectorySafely(stagedSoal, targetSoalDir); err != nil {
-			return nil, fmt.Errorf("restore soal directory: %w", err)
-		}
 	}
 
 	return &ArchiveRestoreResult{
@@ -358,32 +391,56 @@ func writeLimitedFile(destPath string, r io.Reader, remaining int64) (int64, err
 	return n, nil
 }
 
-func replaceDirectorySafely(srcDir, dstDir string) error {
-	if err := os.MkdirAll(filepath.Dir(dstDir), 0o755); err != nil {
-		return err
+// stageSoal prepares a sibling directory on the destination volume. Its
+// finalizer commits or rolls back; never delete a failed rollback.
+func stageSoal(srcDir, dstDir string) (func(bool) error, error) {
+	parent := filepath.Dir(dstDir)
+	if err := os.MkdirAll(parent, 0o755); err != nil {
+		return nil, err
 	}
-	backupOld := dstDir + ".pre-restore-bak"
-	_ = os.RemoveAll(backupOld)
-
-	hadOld := false
-	if _, err := os.Stat(dstDir); err == nil {
-		if err := os.Rename(dstDir, backupOld); err != nil {
-			return fmt.Errorf("move existing soal directory: %w", err)
+	old, err := os.Lstat(dstDir)
+	if err != nil && !os.IsNotExist(err) {
+		return nil, err
+	}
+	if old != nil && !old.IsDir() {
+		return nil, errors.New("tujuan soal bukan folder biasa")
+	}
+	stage, err := os.MkdirTemp(parent, ".soal-restore-*")
+	if err != nil {
+		return nil, err
+	}
+	next, prior := filepath.Join(stage, "new"), filepath.Join(stage, "previous")
+	if err := copyDirRecursive(srcDir, next); err != nil {
+		_ = os.RemoveAll(stage)
+		return nil, err
+	}
+	if old != nil {
+		if err := os.Rename(dstDir, prior); err != nil {
+			_ = os.RemoveAll(stage)
+			return nil, err
 		}
-		hadOld = true
 	}
-
-	if err := copyDirRecursive(srcDir, dstDir); err != nil {
-		_ = os.RemoveAll(dstDir)
-		if hadOld {
-			_ = os.Rename(backupOld, dstDir)
+	rollback := func() error {
+		if old != nil {
+			if err := os.Rename(prior, dstDir); err != nil {
+				return fmt.Errorf("gagal mengembalikan folder soal; salinan tersimpan di %s: %w", prior, err)
+			}
 		}
-		return err
+		return os.RemoveAll(stage)
 	}
-	if hadOld {
-		_ = os.RemoveAll(backupOld)
+	if err := os.Rename(next, dstDir); err != nil {
+		return nil, errors.Join(err, rollback())
 	}
-	return nil
+	return func(commit bool) error {
+		if commit {
+			_ = os.RemoveAll(stage)
+			return nil
+		}
+		if err := os.Rename(dstDir, next); err != nil {
+			return fmt.Errorf("gagal membatalkan pemulihan soal; periksa %s: %w", stage, err)
+		}
+		return rollback()
+	}, nil
 }
 
 func copyDirRecursive(src, dst string) error {

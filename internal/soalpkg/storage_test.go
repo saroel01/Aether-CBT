@@ -209,3 +209,50 @@ func TestStore_TenantIsolationBySlug(t *testing.T) {
 		t.Errorf("school-b package missing index.html: %v", err)
 	}
 }
+
+func TestStoreStreamAndMultipartRespectSameLimits(t *testing.T) {
+	data := buildZip(t, map[string]string{"index.html": versionedIndexHTML, "data/player.js": "var quiz = {};"})
+	stage := t.TempDir()
+	base := t.TempDir()
+	t.Setenv("TMPDIR", stage)
+	t.Setenv("TMP", stage)
+	t.Setenv("TEMP", stage)
+	src := bytes.NewReader(append([]byte("prefix"), data...))
+	if _, err := src.Seek(6, io.SeekStart); err != nil {
+		t.Fatal(err)
+	}
+	opts := defaultOpts("school")
+	opts.MaxBytes = int64(len(data))
+	seekable, err := Store(src, base, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stream, err := Store(struct{ io.Reader }{bytes.NewReader(data)}, base, opts)
+	if err != nil || stream.TotalSize != opts.MaxBytes || stream.Checksum != seekable.Checksum || stream.EntryPath != seekable.EntryPath {
+		t.Fatalf("stream and multipart differed: %v, %v err=%v", stream, seekable, err)
+	}
+	opts.MaxBytes--
+	if _, err := Store(struct{ io.Reader }{bytes.NewReader(data)}, base, opts); err != ErrTooLarge {
+		t.Fatalf("expected size error, got %v", err)
+	}
+	if files, err := os.ReadDir(stage); err != nil || len(files) != 0 {
+		t.Fatalf("temporary upload not released: files=%v err=%v", files, err)
+	}
+}
+
+func TestExtractionBudgetCountsTotalAndExactBoundary(t *testing.T) {
+	data := buildZip(t, map[string]string{"index.html": "1234", "data/file.js": "5678"})
+	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if exceedsExtractionBudget(zr, 8) || !exceedsExtractionBudget(zr, 7) {
+		t.Fatal("wrong combined archive size")
+	}
+	if err := extractZip(zr, t.TempDir(), "", 8); err != nil {
+		t.Fatal(err)
+	}
+	if err := extractZip(zr, t.TempDir(), "", 7); err != ErrTooLarge {
+		t.Fatalf("expected cumulative write limit, got %v", err)
+	}
+}

@@ -55,7 +55,7 @@
 				{required}
 				{minlength}
 				autocomplete="new-password"
-				class="ui-transition h-10 w-full rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] pr-10 pl-3.5 t-body text-[var(--text-primary)] placeholder:text-[var(--text-muted)] hover:border-[var(--border-strong)] focus:border-[var(--accent)]"
+				class="ui-transition h-10 w-full rounded-lg border border-[var(--border-control)] bg-[var(--bg-surface)] pr-10 pl-3.5 t-body text-[var(--text-primary)] placeholder:text-[var(--text-muted)] hover:border-[var(--border-strong)] focus:border-[var(--accent)]"
 			/>
 			<button
 				type="button"

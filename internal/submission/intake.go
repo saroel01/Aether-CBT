@@ -602,6 +602,27 @@ func (s *IntakeService) RecoverStartup(ctx context.Context) (int64, error) {
 	return n, nil
 }
 
+// releaseClaims is for a live worker whose grading transaction failed.
+// Unlike RecoverStartup, it must not touch a different in-flight batch, or
+// undo rows that were committed before the error was reported.
+func (s *IntakeService) releaseClaims(ctx context.Context, batch []IntakeRecord) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, rec := range batch {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE submission_intake SET status = 'accepted', next_retry_at = NULL, updated_at = CURRENT_TIMESTAMP
+			WHERE id = ? AND tenant_id = ? AND receipt_id = ? AND status = 'grading'`, rec.ID, rec.TenantID, rec.ReceiptID); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 // ClaimBatch atomically claims up to limit due 'accepted' rows into 'grading' for the worker.
 func (s *IntakeService) ClaimBatch(ctx context.Context, limit int) ([]IntakeRecord, error) {
 	if limit <= 0 {
@@ -918,15 +939,12 @@ func (s *IntakeService) GetByReceipt(ctx context.Context, tenantID int, receiptI
 	return &rec, nil
 }
 
-// GetStatusByAttemptToken returns the latest intake status for a student's attempt_token.
+// GetStatusByAttemptToken reads only the public receipt fields needed when
+// polling. Raw XML and reviewer metadata stay out of the polling path.
 func (s *IntakeService) GetStatusByAttemptToken(ctx context.Context, tenantID, pesertaID int, attemptToken string) (*IntakeRecord, error) {
 	var rec IntakeRecord
 	err := s.db.QueryRowContext(ctx, `
-		SELECT id, receipt_id, tenant_id, peserta_id, no_id, session_id, mapel_id,
-		       attempt_id, attempt_token, validasi, payload_sha256,
-		       score_raw, max_score_raw, detail_xml, status, quarantine_reason,
-		       submitted_at, graded_at, retry_count, last_error,
-		       reviewed_by, reviewed_by_role, review_reason, reviewed_at, retention_until, created_at
+		SELECT receipt_id, payload_sha256, status, quarantine_reason, submitted_at
 		FROM submission_intake
 		WHERE tenant_id = ? AND peserta_id = ? AND attempt_token = ?
 		ORDER BY CASE
@@ -937,13 +955,7 @@ func (s *IntakeService) GetStatusByAttemptToken(ctx context.Context, tenantID, p
 		END, id DESC
 		LIMIT 1
 	`, tenantID, pesertaID, attemptToken).Scan(
-		&rec.ID, &rec.ReceiptID, &rec.TenantID, &rec.PesertaID, &rec.NoID,
-		&rec.SessionID, &rec.MapelID, &rec.AttemptID, &rec.AttemptToken,
-		&rec.Validasi, &rec.PayloadSHA256, &rec.ScoreRaw, &rec.MaxScoreRaw,
-		&rec.DetailXML, &rec.Status, &rec.QuarantineReason, &rec.SubmittedAt,
-		&rec.GradedAt, &rec.RetryCount, &rec.LastError,
-		&rec.ReviewedBy, &rec.ReviewedByRole, &rec.ReviewReason, &rec.ReviewedAt,
-		&rec.RetentionUntil, &rec.CreatedAt,
+		&rec.ReceiptID, &rec.PayloadSHA256, &rec.Status, &rec.QuarantineReason, &rec.SubmittedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrIntakeNotFound
@@ -1011,8 +1023,8 @@ func gradeAndPersistIntakeTx(ctx context.Context, tx *sql.Tx, rec IntakeRecord, 
 			`, finalStatus, now, rec.ID); err != nil {
 				return fmt.Errorf("update intake idempotent: %w", err)
 			}
-			_, _ = archiveAndDeleteActiveCekLoginTx(ctx, tx, rec.TenantID, rec.PesertaID, rec.AttemptToken, "submitted", 0, "final submission graded", now)
-			return nil
+			_, err := archiveAndDeleteActiveCekLoginTx(ctx, tx, rec.TenantID, rec.PesertaID, rec.AttemptToken, "submitted", 0, "final submission graded", now)
+			return err
 		}
 		return Permanent(ErrOverwriteRejected)
 	}
@@ -1165,8 +1177,11 @@ func archiveAndDeleteActiveCekLoginTx(
 	var hasHistory int
 	if err := tx.QueryRowContext(ctx, `
 		SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='cek_login_history'
-	`).Scan(&hasHistory); err == nil && hasHistory > 0 {
-		_, _ = tx.ExecContext(ctx, `
+	`).Scan(&hasHistory); err != nil {
+		return 0, fmt.Errorf("check attempt history table: %w", err)
+	}
+	if hasHistory > 0 {
+		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO cek_login_history (
 				attempt_id, tenant_id, peserta_id, ruang_id, mapel_id, session_id,
 				attempt_token, device_id, lease_epoch, attempt_status,
@@ -1179,7 +1194,9 @@ func archiveAndDeleteActiveCekLoginTx(
 			       login_time, ?, ?, ?
 			FROM cek_login
 			WHERE tenant_id = ? AND peserta_id = ? AND attempt_token = ?
-		`, finalStatus, now, closedBy, closeReason, tenantID, pesertaID, attemptToken)
+		`, finalStatus, now, closedBy, closeReason, tenantID, pesertaID, attemptToken); err != nil {
+			return 0, fmt.Errorf("archive submitted attempt: %w", err)
+		}
 	}
 
 	res, err := tx.ExecContext(ctx,

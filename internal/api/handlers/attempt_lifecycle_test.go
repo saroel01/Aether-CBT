@@ -664,3 +664,112 @@ func TestAttemptLifecycle_ForceCloseHonestAndConcurrentWithFinalSubmit(t *testin
 		t.Logf("R0-01 concurrent race summary: submit_first=%d close_first=%d (total=%d)", seenSubmitFirst, seenCloseFirst, iterations)
 	})
 }
+
+func TestReceiptProtectsAttemptUntilGradingCompletes(t *testing.T) {
+	app, svc, cleanup := setupAttemptLifecycleEnv(t)
+	defer cleanup()
+	app.Get("/api/student/my-sessions", func(c *fiber.Ctx) error {
+		c.Locals("tenant_id", 1)
+		c.Locals("user_id", 101)
+		return MySessions(c)
+	})
+	const start = `{"peserta_id":101,"session_id":1,"token":"KIM26A","device_id":"dev-A"}`
+	const action = `{"peserta_id":101,"session_id":1,"reason":"Cek pengiriman"}`
+	resp := doJSON(t, app, "POST", "/api/student/start", strings.NewReader(start))
+	data := decodeJSON(t, resp)["data"].(map[string]any)
+	token := data["attempt_token"].(string)
+	submit := func() string {
+		form := url.Values{"sid": {"2026101"}, "sp": {"10"}, "tp": {"30"}, "dr": {defaultTestMockXML}, "attempt_token": {token}}
+		req := httptest.NewRequest("POST", "/api/ispring/webhook", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		got, err := app.Test(req, -1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer got.Body.Close()
+		if got.StatusCode != http.StatusOK || got.Header.Get("X-Aether-Receipt-Id") == "" {
+			t.Fatalf("missing receipt on submit: %v", got)
+		}
+		return got.Header.Get("X-Aether-Receipt-Id")
+	}
+	receipt := submit()
+	check := func() {
+		t.Helper()
+		for _, tc := range []struct {
+			path, body string
+			want       int
+		}{
+			{"/api/student/start", start, http.StatusForbidden},
+			{"/api/supervisor/transfer-device", action, http.StatusConflict},
+			{"/api/supervisor/reset", action, http.StatusConflict},
+		} {
+			res := doJSON(t, app, "POST", tc.path, strings.NewReader(tc.body))
+			res.Body.Close()
+			if res.StatusCode != tc.want || res.Header.Get("Set-Cookie") != "" {
+				t.Fatalf("%s status %d, want %d and no new cookie", tc.path, res.StatusCode, tc.want)
+			}
+		}
+		if got := submit(); got != receipt {
+			t.Fatalf("retry changed receipt: %s != %s", got, receipt)
+		}
+		roster, err := fetchRoomStatus(1, 1, 1)
+		if err != nil || len(roster) != 1 || roster[0].Status != "submitted" || roster[0].Skor != nil {
+			t.Fatalf("expected submitted with no provisional grade: %+v err=%v", roster, err)
+		}
+		body := getOK(t, app, "/api/student/my-sessions")
+		if !bytes.Contains(body, []byte(`"submitted":true`)) || !bytes.Contains(body, []byte(`"enterable":false`)) {
+			t.Fatalf("receipt not reflected in sessions: %s", body)
+		}
+	}
+	check()
+	batch, err := svc.ClaimBatch(t.Context(), 1)
+	if err != nil || len(batch) != 1 {
+		t.Fatalf("claim: %v rows, err=%v", len(batch), err)
+	}
+	check()
+	if err := svc.ProcessClaimedBatch(t.Context(), batch); err != nil {
+		t.Fatal(err)
+	}
+	if got := submit(); got != receipt {
+		t.Fatalf("graded retry changed receipt: %s != %s", got, receipt)
+	}
+	var active, history, scores int
+	err = db.DB.QueryRow(`SELECT (SELECT COUNT(*) FROM cek_login), (SELECT COUNT(*) FROM cek_login_history WHERE attempt_status='submitted'), (SELECT COUNT(*) FROM hasil_tes WHERE receipt_id=?)`, receipt).Scan(&active, &history, &scores)
+	if err != nil || active != 0 || history != 1 || scores != 1 {
+		t.Fatalf("active=%d history=%d scores=%d err=%v", active, history, scores, err)
+	}
+}
+
+func TestFailedCookieAndAuditWritesRollbackAttemptChanges(t *testing.T) {
+	app, _, cleanup := setupAttemptLifecycleEnv(t)
+	defer cleanup()
+	const start = `{"peserta_id":101,"session_id":1,"token":"KIM26A","device_id":"dev-A"}`
+	const action = `{"peserta_id":101,"session_id":1,"mode":"close","reason":"Gangguan jaringan"}`
+	if _, err := db.DB.Exec(`CREATE TRIGGER pause_cookie BEFORE INSERT ON cek_login WHEN NEW.content_token IS NOT NULL BEGIN SELECT RAISE(ABORT, 'paused'); END`); err != nil {
+		t.Fatal(err)
+	}
+	resp := doJSON(t, app, "POST", "/api/student/start", strings.NewReader(start))
+	resp.Body.Close()
+	var count int
+	err := db.DB.QueryRow("SELECT COUNT(*) FROM cek_login").Scan(&count)
+	if err != nil || count != 0 || resp.StatusCode != 500 || resp.Header.Get("Set-Cookie") != "" {
+		t.Fatalf("cookie failure: status=%d rows=%d err=%v", resp.StatusCode, count, err)
+	}
+	if _, err := db.DB.Exec(`DROP TRIGGER pause_cookie; CREATE TRIGGER pause_audit BEFORE INSERT ON submission_review_audit BEGIN SELECT RAISE(ABORT, 'paused'); END`); err != nil {
+		t.Fatal(err)
+	}
+	resp = doJSON(t, app, "POST", "/api/student/start", strings.NewReader(start))
+	if resp.StatusCode != 200 {
+		t.Fatalf("retry status=%d", resp.StatusCode)
+	}
+	token := decodeJSON(t, resp)["data"].(map[string]any)["attempt_token"].(string)
+	for _, operation := range []string{"transfer-device", "reset", "force-submit"} {
+		resp = doJSON(t, app, "POST", "/api/supervisor/"+operation, strings.NewReader(action))
+		resp.Body.Close()
+		var active, history int
+		err = db.DB.QueryRow(`SELECT (SELECT COUNT(*) FROM cek_login WHERE attempt_token=?),(SELECT COUNT(*) FROM cek_login_history)`, token).Scan(&active, &history)
+		if err != nil || resp.StatusCode != 500 || active != 1 || history != 0 {
+			t.Fatalf("%s: status=%d active=%d history=%d err=%v", operation, resp.StatusCode, active, history, err)
+		}
+	}
+}

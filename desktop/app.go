@@ -60,6 +60,7 @@ type SaveConfigInput struct {
 type App struct {
 	ctx        context.Context
 	mu         sync.RWMutex
+	operations sync.RWMutex // serialize storage changes and server transitions
 	store      *settings.Store
 	cfg        settings.DesktopConfig
 	engine     *server.Engine
@@ -161,11 +162,13 @@ func (a *App) GetServerStatus() server.StatusSnapshot {
 	cfg := a.cfg
 	a.mu.RUnlock()
 
-	if snap.Port == 0 {
+	// A running wildcard host ("") is intentional. A stopped engine may
+	// retain its previous configuration; show what will be used on Start.
+	if snap.State == server.StateStopped || snap.State == server.StateError || snap.Port == 0 {
 		snap.Port = cfg.Port
-	}
-	if snap.Host == "" {
 		snap.Host = cfg.Host
+		snap.DatabaseBytes = 0
+		snap.DatabasePath = ""
 	}
 	if snap.DatabasePath == "" {
 		snap.DatabasePath = filepath.Join(cfg.DataDir, "cbt_aether.db")
@@ -180,6 +183,8 @@ func (a *App) GetServerStatus() server.StatusSnapshot {
 }
 
 func (a *App) StartServer() (server.StatusSnapshot, error) {
+	a.operations.Lock()
+	defer a.operations.Unlock()
 	opts := a.buildEngineOptions()
 	if err := a.engine.Start(context.Background(), opts); err != nil {
 		return a.GetServerStatus(), err
@@ -188,6 +193,8 @@ func (a *App) StartServer() (server.StatusSnapshot, error) {
 }
 
 func (a *App) StopServer() (server.StatusSnapshot, error) {
+	a.operations.Lock()
+	defer a.operations.Unlock()
 	stopCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := a.engine.Stop(stopCtx); err != nil {
@@ -197,6 +204,8 @@ func (a *App) StopServer() (server.StatusSnapshot, error) {
 }
 
 func (a *App) RestartServer() (server.StatusSnapshot, error) {
+	a.operations.Lock()
+	defer a.operations.Unlock()
 	opts := a.buildEngineOptions()
 	if err := a.engine.Restart(context.Background(), opts); err != nil {
 		return a.GetServerStatus(), err
@@ -206,6 +215,9 @@ func (a *App) RestartServer() (server.StatusSnapshot, error) {
 
 func (a *App) OpenPortal(role string) error {
 	status := a.GetServerStatus()
+	if status.State != server.StateRunning {
+		return errors.New("nyalakan server sebelum membuka portal")
+	}
 	port := status.Port
 	if port <= 0 {
 		port = 3000
@@ -243,12 +255,19 @@ func (a *App) GetConfig() settings.PublicConfig {
 }
 
 func (a *App) SaveConfig(input SaveConfigInput) (settings.PublicConfig, error) {
+	a.operations.Lock()
+	defer a.operations.Unlock()
+	running := a.engine.IsRunning()
 	a.mu.Lock()
 	next := a.cfg
 	next.Host = strings.TrimSpace(input.Host)
 	next.Port = input.Port
 	next.DataDir = strings.TrimSpace(input.DataDir)
 	next.SoalDir = strings.TrimSpace(input.SoalDir)
+	if running && (next.DataDir != a.cfg.DataDir || next.SoalDir != a.cfg.SoalDir) {
+		a.mu.Unlock()
+		return settings.PublicConfig{}, errors.New("hentikan server sebelum mengganti folder")
+	}
 	next.AutoStartServer = input.AutoStartServer
 	if input.Theme != "" {
 		next.Theme = input.Theme
@@ -470,21 +489,29 @@ func (a *App) SetAutostart(enabled bool) (sysops.AutostartStatus, error) {
 // --- 7. Maintenance (Doctor, Admin Account, Backup/Restore .tar.gz) & Logs ---
 
 func (a *App) RunDoctor() []ops.DoctorCheck {
+	a.operations.RLock()
+	defer a.operations.RUnlock()
 	dbPath, queueDir, soalDir := a.storagePaths()
 	return ops.RunDoctor(dbPath, queueDir, soalDir)
 }
 
 func (a *App) GetAdminStatus() (*ops.AdminStatus, error) {
+	a.operations.RLock()
+	defer a.operations.RUnlock()
 	dbPath, _, _ := a.storagePaths()
 	return ops.CheckAdminStatus(dbPath)
 }
 
 func (a *App) GetExamReadiness() (*ops.ExamReadiness, error) {
+	a.operations.RLock()
+	defer a.operations.RUnlock()
 	dbPath, _, _ := a.storagePaths()
 	return ops.CheckExamReadiness(dbPath)
 }
 
 func (a *App) SaveAdminAccount(input ops.AdminAccountInput) (*ops.AdminAccountResult, error) {
+	a.operations.Lock()
+	defer a.operations.Unlock()
 	dbPath, _, _ := a.storagePaths()
 	res, err := ops.UpsertAdminAccount(dbPath, input)
 	if err != nil {
@@ -499,6 +526,8 @@ func (a *App) SaveAdminAccount(input ops.AdminAccountInput) (*ops.AdminAccountRe
 }
 
 func (a *App) BackupArchiveDialog() (*ops.ArchiveBackupResult, error) {
+	a.operations.Lock()
+	defer a.operations.Unlock()
 	if a.ctx == nil {
 		return nil, errors.New("desktop window context not initialized")
 	}
@@ -535,6 +564,8 @@ func (a *App) BackupArchiveDialog() (*ops.ArchiveBackupResult, error) {
 }
 
 func (a *App) RestoreArchiveDialog() (*ops.ArchiveRestoreResult, error) {
+	a.operations.Lock()
+	defer a.operations.Unlock()
 	if a.ctx == nil {
 		return nil, errors.New("desktop window context not initialized")
 	}
@@ -569,7 +600,9 @@ func (a *App) RestoreArchiveDialog() (*ops.ArchiveRestoreResult, error) {
 	if err != nil {
 		a.logs.Add("error", "restore", fmt.Sprintf("Restore gagal: %v", err))
 		if wasRunning {
-			_ = a.engine.Start(context.Background(), a.buildEngineOptions())
+			if restartErr := a.engine.Start(context.Background(), a.buildEngineOptions()); restartErr != nil {
+				return nil, fmt.Errorf("%w; server gagal dinyalakan kembali: %v", err, restartErr)
+			}
 		}
 		return nil, err
 	}

@@ -12,10 +12,15 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -155,8 +160,8 @@ func buildMockISpringHTMLWithKey() (string, string) {
 }
 
 func runLanReadinessScenario(concurrency int) error {
-	if concurrency <= 0 {
-		concurrency = 350
+	if concurrency < 1 || concurrency > 350 {
+		return fmt.Errorf("readiness test requires 1 to 350 local synthetic participants")
 	}
 	workDir, err := os.MkdirTemp("", "aether-lan-readiness-*")
 	if err != nil {
@@ -176,11 +181,31 @@ func runLanReadinessScenario(concurrency int) error {
 		}
 	}
 
+	serverBin, err = filepath.Abs(serverBin)
+	if err != nil {
+		return err
+	}
 	port, err := pickFreePort()
 	if err != nil {
 		return fmt.Errorf("pick free port: %w", err)
 	}
-	baseURL := fmt.Sprintf("http://127.0.0.1:%d", port)
+	localURL := fmt.Sprintf("http://127.0.0.1:%d", port)
+	target, err := url.Parse(localURL)
+	if err != nil {
+		return err
+	}
+	// TLS terminates at a loopback-only proxy. It overwrites, not appends to,
+	// forwarded headers, so every valid participant is seen as one school NAT.
+	proxy := httptest.NewTLSServer(&httputil.ReverseProxy{
+		Rewrite: func(r *httputil.ProxyRequest) {
+			r.SetURL(target)
+			r.SetXForwarded()
+			r.Out.Header.Set("X-Forwarded-For", "192.0.2.55")
+		},
+		Transport: &http.Transport{MaxIdleConns: 64, MaxIdleConnsPerHost: 64},
+	})
+	defer proxy.Close()
+	baseURL := proxy.URL
 	dbPath := filepath.Join(workDir, "data", "cbt_aether.db")
 	queueDir := filepath.Join(workDir, "data", "queue")
 	soalDir := filepath.Join(workDir, "data", "soal")
@@ -192,39 +217,56 @@ func runLanReadinessScenario(concurrency int) error {
 	if err := os.WriteFile(filepath.Join(soalDir, "default", "pkg-load-1", "index.html"), []byte(indexHTML), 0o644); err != nil {
 		return err
 	}
-	mediaBytes := make([]byte, 64*1024)
-	_, _ = rand.Read(mediaBytes)
+	mediaBytes := make([]byte, 1024*1024)
+	if _, err := rand.Read(mediaBytes); err != nil {
+		return err
+	}
 	if err := os.WriteFile(filepath.Join(soalDir, "default", "pkg-load-1", "data", "listening.mp3"), mediaBytes, 0o644); err != nil {
 		return err
 	}
 
-	jwtSecret := "loadtest-secret-key-at-least-32-chars-0123456789"
+	var secret [32]byte
+	if _, err := rand.Read(secret[:]); err != nil {
+		return err
+	}
+	jwtSecret := hex.EncodeToString(secret[:])
 	startServer := func() (*exec.Cmd, error) {
 		cmd := exec.Command(serverBin)
 		cmd.Dir = workDir
-		cmd.Env = append(os.Environ(),
+		cmd.Env = []string{
 			fmt.Sprintf("PORT=%d", port),
 			"HOST=127.0.0.1",
-			"APP_ENV=development",
-			"JWT_SECRET="+jwtSecret,
-			"DATABASE_PATH="+dbPath,
-			"QUEUE_DIR="+queueDir,
-			"AUTH_RATE_LIMIT_PER_MIN=100000",
-			"AUTH_IP_RATE_LIMIT_PER_MIN=100000",
-			"WEBHOOK_RATE_LIMIT_PER_MIN=100000",
-			"QUEUE_BATCH_SIZE=20",
-			"QUEUE_BATCH_TIMEOUT_MS=50",
-		)
-		var outBuf bytes.Buffer
-		cmd.Stdout = &outBuf
-		cmd.Stderr = &outBuf
+			"ENV=production",
+			"TZ=UTC",
+			"JWT_SECRET=" + jwtSecret,
+			"DATA_DIR=" + filepath.Join(workDir, "data"),
+			"DATABASE_URL=" + dbPath,
+			"QUEUE_DIR=" + queueDir,
+			"SOAL_DIR=" + soalDir,
+			"DEFAULT_TENANT_ID=1",
+			"CORS_ALLOWED_ORIGINS=" + baseURL,
+			"CONTENT_COOKIE_SECURE=auto",
+			"TRUSTED_PROXIES=127.0.0.1",
+			"STUDENT_AUTH_IP_RATE_LIMIT_PER_MIN=500",
+		}
+		// Preserve the test's explicit CPU budget, not ambient app configuration.
+		if procs := os.Getenv("GOMAXPROCS"); procs != "" {
+			cmd.Env = append(cmd.Env, "GOMAXPROCS="+procs)
+		}
+		serverLog, err := os.CreateTemp(workDir, "server-*.log")
+		if err != nil {
+			return nil, err
+		}
+		defer serverLog.Close()
+		cmd.Stdout = serverLog
+		cmd.Stderr = serverLog
 		if err := cmd.Start(); err != nil {
 			return nil, err
 		}
 		deadline := time.Now().Add(15 * time.Second)
 		hc := &http.Client{Timeout: 1 * time.Second}
 		for time.Now().Before(deadline) {
-			resp, err := hc.Get(baseURL + "/api/health")
+			resp, err := hc.Get(localURL + "/api/ready")
 			if err == nil {
 				_ = resp.Body.Close()
 				if resp.StatusCode == http.StatusOK {
@@ -234,7 +276,9 @@ func runLanReadinessScenario(concurrency int) error {
 			time.Sleep(100 * time.Millisecond)
 		}
 		_ = cmd.Process.Kill()
-		return nil, fmt.Errorf("server failed health check: %s", outBuf.String())
+		_ = cmd.Wait()
+		output, _ := os.ReadFile(serverLog.Name())
+		return nil, fmt.Errorf("server failed readiness probe: %s", output)
 	}
 
 	// 1. Boot once so migrations run, then seed N students + rooms + active session.
@@ -245,7 +289,7 @@ func runLanReadinessScenario(concurrency int) error {
 	defer func() {
 		if srvCmd != nil && srvCmd.Process != nil {
 			_ = srvCmd.Process.Kill()
-			_, _ = srvCmd.Process.Wait()
+			_ = srvCmd.Wait()
 		}
 	}()
 
@@ -325,8 +369,10 @@ func runLanReadinessScenario(concurrency int) error {
 	seedDB.Close()
 
 	httpClient := &http.Client{
-		Timeout: 15 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		Timeout:       15 * time.Second,
 		Transport: &http.Transport{
+			TLSClientConfig:     proxy.Client().Transport.(*http.Transport).TLSClientConfig.Clone(),
 			MaxIdleConns:        concurrency + numRooms + 32,
 			MaxIdleConnsPerHost: concurrency + numRooms + 32,
 			MaxConnsPerHost:     concurrency + numRooms + 32,
@@ -355,6 +401,7 @@ func runLanReadinessScenario(concurrency int) error {
 	// Bound bcrypt CPU parallelism to realistic arrival waves (32 concurrent login workers) while
 	// keeping all N students completing login + start + download simultaneously.
 	loginSem := make(chan struct{}, 32)
+	phase1Start := time.Now()
 	var wg sync.WaitGroup
 	wg.Add(concurrency)
 	for i := 0; i < concurrency; i++ {
@@ -388,9 +435,13 @@ func runLanReadinessScenario(concurrency int) error {
 			t3 := time.Now()
 			okRange := doContentGet(httpClient, baseURL+"/api/exam/content/data/listening.mp3", st.ContentToken, "bytes=0-16383", http.StatusPartialContent)
 			metrics.add("media_range_206", time.Since(t3), okRange)
+			t4 := time.Now()
+			okMedia := doContentGet(httpClient, baseURL+"/api/exam/content/data/listening.mp3", st.ContentToken, "", http.StatusOK)
+			metrics.add("media_full_1MiB", time.Since(t4), okMedia)
 		}(i)
 	}
 	wg.Wait()
+	phase1 := time.Since(phase1Start)
 
 	fmt.Printf("  [Phase 2] Concurrent polling (%d students + %d supervisors) + 30%% mass reconnect wave...\n", concurrency, numRooms)
 	var pollWG sync.WaitGroup
@@ -482,12 +533,17 @@ func runLanReadinessScenario(concurrency int) error {
 	}
 	subWG.Wait()
 
+	prePending, preProcessing, _, preDone, err := fetchDebugQueue(httpClient, baseURL, adminToken)
+	if err != nil {
+		return fmt.Errorf("check queue before restart: %w", err)
+	}
 	// Capture WAL size right after peak burst and kill server process immediately (SIGKILL).
 	peakWALBytes := statFileSize(dbPath + "-wal")
+	peakRSS := peakRSSKiB(srvCmd.Process.Pid)
 	if err := srvCmd.Process.Kill(); err != nil {
 		return fmt.Errorf("kill server for crash test: %w", err)
 	}
-	_, _ = srvCmd.Process.Wait()
+	_ = srvCmd.Wait()
 	srvCmd = nil
 
 	// Restart server against the exact same SQLite DB & queue dir, then measure drain time.
@@ -499,7 +555,8 @@ func runLanReadinessScenario(concurrency int) error {
 
 	drainStart := time.Now()
 	var finalPending, finalProcessing, finalFailed, finalDone int
-	drainDeadline := time.Now().Add(90 * time.Second)
+	drained := false
+	drainDeadline := time.Now().Add(20 * time.Second)
 	for time.Now().Before(drainDeadline) {
 		p, pr, f, d, qErr := fetchDebugQueue(httpClient, baseURL, adminToken)
 		if qErr == nil {
@@ -507,7 +564,8 @@ func runLanReadinessScenario(concurrency int) error {
 			if walNow := statFileSize(dbPath + "-wal"); walNow > peakWALBytes {
 				peakWALBytes = walNow
 			}
-			if p == 0 && pr == 0 && d >= int(ackedCount) {
+			if p == 0 && pr == 0 && d == int(ackedCount) {
+				drained = true
 				break
 			}
 		}
@@ -516,10 +574,26 @@ func runLanReadinessScenario(concurrency int) error {
 	drainDuration := time.Since(drainStart)
 	restartTotal := time.Since(restartStart)
 
-	// Stop server cleanly before final SQLite audit.
-	_ = srvCmd.Process.Kill()
-	_, _ = srvCmd.Process.Wait()
-	srvCmd = nil
+	peakRSS = max(peakRSS, peakRSSKiB(srvCmd.Process.Pid))
+	// Stop accepting requests before final SQLite audit. Preserve the database
+	// even if graceful shutdown is slower than the benchmark allows.
+	if err := srvCmd.Process.Signal(os.Interrupt); err != nil {
+		return fmt.Errorf("interrupt test server: %w", err)
+	}
+	stopped := make(chan error, 1)
+	go func(cmd *exec.Cmd) { stopped <- cmd.Wait() }(srvCmd)
+	select {
+	case err := <-stopped:
+		srvCmd = nil
+		if err != nil {
+			return fmt.Errorf("stop test server: %w", err)
+		}
+	case <-time.After(12 * time.Second):
+		_ = srvCmd.Process.Kill()
+		<-stopped
+		srvCmd = nil
+		return fmt.Errorf("timed out stopping test server")
+	}
 
 	// Phase 4: Strict per-attempt reconciliation directly on SQLite.
 	auditDB, err := sql.Open("sqlite", db.DSN(dbPath))
@@ -528,9 +602,13 @@ func runLanReadinessScenario(concurrency int) error {
 	}
 	defer auditDB.Close()
 
-	var totalHasil, distinctValidasi, failedIntake int
-	_ = auditDB.QueryRow(`SELECT COUNT(*), COUNT(DISTINCT validasi) FROM hasil_tes WHERE tenant_id = 1`).Scan(&totalHasil, &distinctValidasi)
-	_ = auditDB.QueryRow(`SELECT COUNT(*) FROM submission_intake WHERE tenant_id = 1 AND status = 'failed'`).Scan(&failedIntake)
+	var totalHasil, distinctValidasi, failedIntake, totalIntake, distinctReceipt int
+	if err := auditDB.QueryRow(`SELECT COUNT(*), COUNT(DISTINCT validasi) FROM hasil_tes WHERE tenant_id = 1`).Scan(&totalHasil, &distinctValidasi); err != nil {
+		return err
+	}
+	if err := auditDB.QueryRow(`SELECT COUNT(*), COUNT(DISTINCT receipt_id), COUNT(CASE WHEN status='failed' THEN 1 END) FROM submission_intake WHERE tenant_id = 1`).Scan(&totalIntake, &distinctReceipt, &failedIntake); err != nil {
+		return err
+	}
 
 	missingACK := 0
 	hashMismatch := 0
@@ -560,18 +638,28 @@ func runLanReadinessScenario(concurrency int) error {
 
 	duplicateRows := totalHasil - distinctValidasi
 	summary := metrics.summarize([]string{
-		"student_login", "student_start", "content_html", "media_range_206",
+		"student_login", "student_start", "content_html", "media_range_206", "media_full_1MiB",
 		"supervisor_cockpit", "student_poll", "reconnect_resume",
 		"final_submit", "idempotent_retry", "conflict_overwrite_409",
 	})
 
 	var report strings.Builder
-	fmt.Fprintf(&report, "## LAN Readiness Benchmark (Localhost Server — N=%d, Rooms=%d)\n\n", concurrency, numRooms)
-	fmt.Fprintf(&report, "> Catatan: Pengukuran ini adalah **benchmark server localhost** (bukan gladi Wi-Fi fisik multi-perangkat). Autosave per butir tidak disimulasikan karena belum menjadi fitur produksi.\n\n")
+	fmt.Fprintf(&report, "## Simulasi kesiapan Aether CBT — %d peserta, %d ruang\n\n", concurrency, numRooms)
+	fmt.Fprintf(&report, "> Server produksi sementara dengan SQLite baru, proksi TLS loopback dan satu IP NAT sintetik. Kuota login siswa 500/menit; pembatas akun, staf, dan webhook tetap bawaan. Paket, akun, dan jawaban sintetik; bukan hasil uji VPS, Wi-Fi fisik, atau 350 peramban.\n\n")
 	fmt.Fprintf(&report, "- **Timestamp UTC**: %s\n", time.Now().UTC().Format(time.RFC3339))
+	procs := os.Getenv("GOMAXPROCS")
+	if procs == "" {
+		procs = "bawaan runtime (tidak diatur)"
+	}
+	fmt.Fprintf(&report, "- **Host uji**: %s/%s; GOMAXPROCS proses server=%s (bukan kuota CPU); %d CPU logis terlihat oleh proses penguji.\n", runtime.GOOS, runtime.GOARCH, procs, runtime.NumCPU())
+	if peakRSS > 0 {
+		fmt.Fprintf(&report, "- **RSS puncak proses server**: %.1f MiB (Linux VmHWM, tidak termasuk proksi dan penguji).\n", float64(peakRSS)/1024)
+	}
+	fmt.Fprintf(&report, "- **Fase masuk, mulai, memuat paket dan media**: %v (maks. 32 login bersamaan; masing-masing mengunduh HTML, 16 KiB range, 1 MiB audio).\n", phase1.Round(time.Millisecond))
 	fmt.Fprintf(&report, "- **ACKed final submissions**: %d / %d\n", ackedCount, concurrency)
 	fmt.Fprintf(&report, "- **Identical retry verified**: %d\n", dupOKCount)
 	fmt.Fprintf(&report, "- **Conflicting overwrite rejected (409)**: %d\n", conflictRejectedCount)
+	fmt.Fprintf(&report, "- **Sebelum proses dihentikan paksa**: pending=%d processing=%d done=%d\n", prePending, preProcessing, preDone)
 	fmt.Fprintf(&report, "- **Post-SIGKILL restart + drain**: restart+drain=%v, drain=%v (pending=%d processing=%d failed=%d done=%d)\n",
 		restartTotal.Round(time.Millisecond), drainDuration.Round(time.Millisecond), finalPending, finalProcessing, finalFailed, finalDone)
 	fmt.Fprintf(&report, "- **Peak SQLite WAL size**: %.2f MB\n", float64(peakWALBytes)/(1024*1024))
@@ -596,11 +684,46 @@ func runLanReadinessScenario(concurrency int) error {
 		_ = f.Close()
 	}
 
-	if int(ackedCount) != concurrency || missingACK > 0 || duplicateRows > 0 || hashMismatch > 0 || scoreMismatch > 0 || failedIntake > 0 {
-		return fmt.Errorf("reconciliation failed: acked=%d/%d lost=%d dup=%d hash_err=%d score_err=%d failed=%d",
-			ackedCount, concurrency, missingACK, duplicateRows, hashMismatch, scoreMismatch, failedIntake)
+	expected := map[string]int{
+		"student_login": concurrency, "student_start": concurrency, "content_html": concurrency,
+		"media_range_206": concurrency, "media_full_1MiB": concurrency, "student_poll": concurrency,
+		"supervisor_cockpit": numRooms * 3, "reconnect_resume": reconnectCutoff,
+		"final_submit": concurrency, "idempotent_retry": (concurrency + 9) / 10, "conflict_overwrite_409": (concurrency + 18) / 20,
+	}
+	for _, row := range summary {
+		if row.Errors != 0 || row.Count != expected[row.Name] {
+			return fmt.Errorf("%s: got %d requests, %d errors; expected %d requests without errors", row.Name, row.Count, row.Errors, expected[row.Name])
+		}
+		delete(expected, row.Name)
+	}
+	for phase, required := range expected {
+		if required > 0 {
+			return fmt.Errorf("missing %d requests for %s", required, phase)
+		}
+	}
+	if int(ackedCount) != concurrency || !drained || finalFailed > 0 || finalDone != concurrency ||
+		totalHasil != concurrency || totalIntake != concurrency || distinctReceipt != concurrency ||
+		missingACK > 0 || duplicateRows > 0 || hashMismatch > 0 || scoreMismatch > 0 || failedIntake > 0 {
+		return fmt.Errorf("reconciliation failed: acked=%d/%d results=%d intake=%d unique_receipts=%d lost=%d dup=%d hash_err=%d score_err=%d failed=%d drained=%v",
+			ackedCount, concurrency, totalHasil, totalIntake, distinctReceipt, missingACK, duplicateRows, hashMismatch, scoreMismatch, failedIntake+finalFailed, drained)
 	}
 	return nil
+}
+
+// Linux exposes process lifetime high-water RSS without adding a sampler or an
+// external dependency. Other systems simply omit the observation.
+func peakRSSKiB(pid int) int {
+	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/status", pid))
+	if err != nil {
+		return 0
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		if fields := strings.Fields(line); len(fields) == 3 && fields[0] == "VmHWM:" && fields[2] == "kB" {
+			kib, _ := strconv.Atoi(fields[1])
+			return kib
+		}
+	}
+	return 0
 }
 
 func statFileSize(path string) int64 {
@@ -708,7 +831,7 @@ func doStudentStart(c *http.Client, baseURL, jwtTok string, pesertaID, sessionID
 	_ = json.Unmarshal(raw, &parsed)
 	contentTok := ""
 	for _, ck := range resp.Cookies() {
-		if ck.Name == "aether_exam" {
+		if ck.Name == "aether_exam" && ck.Secure && ck.HttpOnly {
 			contentTok = ck.Value
 		}
 	}
@@ -726,8 +849,14 @@ func doContentGet(c *http.Client, targetURL, contentTok, rangeHdr string, wantSt
 		return false
 	}
 	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, resp.Body)
-	return resp.StatusCode == wantStatus
+	n, err := io.Copy(io.Discard, resp.Body)
+	if err != nil || resp.StatusCode != wantStatus || n <= 0 {
+		return false
+	}
+	if rangeHdr != "" {
+		return n == 16384 && resp.Header.Get("Content-Range") == "bytes 0-16383/1048576"
+	}
+	return !strings.HasSuffix(targetURL, ".mp3") || n == 1048576
 }
 
 func doSupervisorCockpit(c *http.Client, baseURL, supTok string) bool {

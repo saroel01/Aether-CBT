@@ -29,9 +29,15 @@
 	let examInfo = $state<ActiveExamInfo | null>(null);
 	let sessions = $state<ExamSession[]>([]);
 	let errorMsg = $state('');
+	let startError = $state<{ id: number; message: string } | null>(null);
+
+	const ordered = $derived([...sessions].sort((a, b) =>
+		Number(Boolean(b.enterable)) - Number(Boolean(a.enterable)) || Number(Boolean(a.submitted)) - Number(Boolean(b.submitted))
+	));
 
 	async function loadSessions(): Promise<void> {
 		loading = true;
+		startError = null;
 		errorMsg = '';
 		try {
 			const [infoRes, sessRes] = await Promise.all([
@@ -53,7 +59,9 @@
 			await goto('/student/login', { replaceState: true });
 			return;
 		}
+		if (startingId !== null || !sess.enterable || sess.has_package === false || sess.submitted) return;
 		startingId = sess.id;
+		startError = null;
 		try {
 			const res = await apiRequest<StartSessionData>('/student/start', {
 				method: 'POST',
@@ -74,8 +82,11 @@
 				pesertaNoId: user.no_id ?? ''
 			});
 			await goto('/student/exam');
+			if (res.data.resumed || res.data.claimed_transfer) {
+				toastState.info('Sesi dilanjutkan. Periksa sisa waktu ujian.');
+			}
 		} catch (err: unknown) {
-			toastState.error(getErrorMessage(err, 'Tidak dapat memulai sesi ujian.', 'exam'));
+			startError = { id: sess.id, message: getErrorMessage(err, 'Tidak dapat memulai sesi ujian.', 'exam') };
 		} finally {
 			startingId = null;
 		}
@@ -101,39 +112,41 @@
 
 <div class="flex min-h-dvh flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]">
 	<header class="border-b border-[var(--border-default)] bg-[var(--bg-surface)]">
-		<div class="mx-auto flex h-16 max-w-4xl items-center justify-between gap-4 px-5 sm:px-8">
+		<div class="mx-auto flex min-h-16 max-w-4xl flex-wrap items-center justify-between gap-1 px-3 py-1 sm:px-8">
 			<BrandMark size="sm" />
-			<div class="flex items-center gap-3">
+			<div class="flex items-center gap-1 sm:gap-3">
 				<ThemeToggle iconOnly />
-				<Button variant="ghost" size="sm" onclick={handleLogout}>
+				<Button variant="ghost" size="sm" onclick={handleLogout} disabled={startingId !== null} aria-label="Keluar">
 					<Icon name="logout" size={16} />
-					<span>Keluar</span>
+					<span class="hidden min-[390px]:inline">Keluar</span>
 				</Button>
 			</div>
 		</div>
 	</header>
 
-	<main class="mx-auto w-full max-w-4xl flex-1 px-5 py-8 sm:px-8 sm:py-10">
-		<div class="flex flex-wrap items-end justify-between gap-4 border-b border-[var(--border-default)] pb-6">
-			<div>
-				<h1 class="t-section text-[var(--text-primary)]">
-					{examInfo?.exam_title ?? 'Daftar sesi ujian'}
-				</h1>
-				<p class="t-body mt-1 text-[var(--text-secondary)]">
-					{authState.user?.nama_peserta ?? 'Peserta'}
-					<span class="tabular text-[var(--text-muted)]">({authState.user?.no_id ?? '-'})</span>
+	<main class="mx-auto w-full max-w-4xl px-4 py-7 [overflow-wrap:anywhere] sm:px-8 sm:py-12">
+		<div class="mb-7">
+			{#if examInfo?.exam_title}
+				<p class="t-sm mb-2 font-semibold text-[var(--accent)]">{examInfo.exam_title}</p>
+			{/if}
+			<h1 class="t-section">Sesi ujian</h1>
+			<div class="mt-4 flex flex-wrap items-center justify-between gap-3">
+				<p class="t-body">
+					<strong>{authState.user?.nama_peserta ?? 'Peserta'}</strong>
+					<span class="t-sm tabular ml-1 text-[var(--text-muted)]">No. {authState.user?.no_id}</span>
 				</p>
+				{#if sessions.length > 0 && !errorMsg}
+					<Button variant="secondary" size="sm" onclick={loadSessions} disabled={loading || startingId !== null}>
+						<Icon name="refresh" size={15} /> Muat ulang
+					</Button>
+				{/if}
 			</div>
-			<Button variant="secondary" size="sm" onclick={loadSessions} disabled={loading}>
-				<Icon name="refresh" size={15} />
-				<span>Muat ulang</span>
-			</Button>
 		</div>
 
 		{#if loading}
 			<Spinner label="Memuat sesi ujian yang tersedia..." />
 		{:else if errorMsg}
-			<div class="mt-6 rounded-xl border border-[var(--status-danger)]/35 bg-[var(--status-danger-soft)] p-5">
+			<div role="alert" class="mt-6 rounded-xl border border-[var(--status-danger)]/35 bg-[var(--status-danger-soft)] p-5">
 				<p class="t-body font-medium text-[var(--status-danger)]">{errorMsg}</p>
 				<div class="mt-3">
 					<Button variant="secondary" size="sm" onclick={loadSessions}>Coba lagi</Button>
@@ -143,59 +156,52 @@
 			<EmptyState
 				icon="calendar"
 				title="Belum ada sesi ujian untuk akun Anda"
-				description="Pastikan jadwal sesi sudah ditautkan ke kelas atau ruang Anda oleh administrator, lalu tekan muat ulang."
+				description="Tanyakan jadwal kelas dan ruang Anda kepada pengawas."
 			>
 				{#snippet action()}
 					<Button variant="secondary" onclick={loadSessions}>Muat ulang daftar</Button>
 				{/snippet}
 			</EmptyState>
 		{:else}
-			<div class="mt-6 overflow-hidden rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)] shadow-[var(--shadow-card)] divide-y divide-[var(--border-default)]">
-				{#each sessions as sess (sess.id)}
-					<div class="flex flex-col justify-between gap-4 px-5 py-5 sm:flex-row sm:items-center sm:px-6">
-						<div class="min-w-0">
-							<h2 class="t-body font-semibold text-[var(--text-primary)]">
-								{sessionTitle(sess)}
-							</h2>
-							<p class="t-sm tabular mt-1 text-[var(--text-muted)]">
-								Jadwal: {formatDateTime(sess.waktu_mulai)} sampai {formatDateTime(sess.waktu_selesai)}
+			<ul class="grid gap-3">
+				{#each ordered as sess (sess.id)}
+					{@const available = sess.enterable && sess.has_package !== false && !sess.submitted}
+					{@const visited = authState.attempt?.sessionId === sess.id && authState.attempt?.pesertaId === authState.user?.id}
+					<li class="flex flex-col gap-4 rounded-xl border bg-[var(--bg-surface)] p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6 {available ? 'border-[var(--accent)]' : 'border-[var(--border-default)]'}">
+						<div>
+							<h2 class="text-lg font-semibold tracking-tight">{sessionTitle(sess)}</h2>
+							<div class="t-sm tabular mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[var(--text-secondary)]">
+								<span class="flex items-center gap-2">
+									<Icon name="calendar" size={15} class="shrink-0" />
+									{formatDateTime(sess.waktu_mulai)} – {formatDateTime(sess.waktu_selesai)}
+								</span>
 								{#if sess.durasi_menit}
-									· Durasi {sess.durasi_menit} menit
+									<span class="flex items-center gap-2"><Icon name="clock" size={15} />{sess.durasi_menit} menit</span>
 								{/if}
-							</p>
-							{#if sess.submitted}
-								<p class="t-sm mt-1 text-[var(--status-success)]">
-									Jawaban Anda untuk gelombang ini sudah diterima server.
-								</p>
-							{:else if sess.has_package === false}
-								<p class="t-sm mt-1 text-[var(--status-warning)]">
-									Soal belum dipasang. Tetap di tempat dan hubungi pengawas.
-								</p>
-							{:else if !sess.enterable}
-								<p class="t-sm mt-1 text-[var(--status-warning)]">
-									Gelombang belum dibuka atau waktu masuk sudah berakhir.
-								</p>
+							</div>
+							{#if startError?.id === sess.id}
+								<p class="t-sm mt-2 font-medium text-[var(--status-danger)]" role="alert">{startError.message}</p>
 							{/if}
 						</div>
-
-						<div class="shrink-0">
+						<div class="sm:shrink-0">
 							{#if sess.submitted}
 								<StatusBadge tone="success">Sudah dikumpulkan</StatusBadge>
+							{:else if sess.status === 'selesai' || sess.status === 'dibatalkan'}
+								<StatusBadge>{sess.status === 'selesai' ? 'Sesi berakhir' : 'Sesi dibatalkan'}</StatusBadge>
+							{:else if sess.has_package === false}
+								<p class="t-sm text-[var(--status-warning)]">Soal belum tersedia. Hubungi pengawas.</p>
+							{:else if !available}
+								<StatusBadge>Di luar waktu masuk</StatusBadge>
 							{:else}
-								<Button
-									variant="primary"
-									disabled={!sess.enterable || sess.has_package === false || (startingId !== null && startingId !== sess.id)}
-									loading={startingId === sess.id}
-									onclick={() => startSession(sess)}
-								>
-									<span>Mulai ujian</span>
+								<Button class="w-full sm:w-auto" disabled={startingId !== null} loading={startingId === sess.id} onclick={() => startSession(sess)}>
+									{visited ? 'Buka kembali' : 'Mulai ujian'}
 									<Icon name="arrow-right" size={16} />
 								</Button>
 							{/if}
 						</div>
-					</div>
+					</li>
 				{/each}
-			</div>
+			</ul>
 		{/if}
 	</main>
 </div>

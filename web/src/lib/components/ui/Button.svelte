@@ -41,7 +41,7 @@
 		ghost:
 			'bg-transparent text-[var(--text-secondary)] border border-transparent hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]',
 		danger:
-			'bg-[var(--status-danger)] text-white border border-transparent shadow-[var(--shadow-surface)] hover:opacity-90',
+			'bg-[var(--status-danger)] text-[var(--status-danger-fg)] border border-transparent shadow-[var(--shadow-surface)] hover:opacity-90',
 		warning:
 			'bg-[var(--status-warning-soft)] text-[var(--status-warning)] border border-[var(--border-default)] hover:opacity-90'
 	};

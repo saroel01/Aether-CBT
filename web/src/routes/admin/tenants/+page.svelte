@@ -1,4 +1,6 @@
 <script lang="ts">
+	import LoadIssue from '#lib/components/admin/LoadIssue.svelte';
+	import PageWindow from '#lib/components/admin/PageWindow.svelte';
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { apiRequest } from '#lib/api/client.js';
@@ -16,6 +18,7 @@
 	import StatusBadge from '#lib/components/ui/StatusBadge.svelte';
 
 	let loading = $state(true);
+	let loadError = $state('');
 	let tenants = $state<Tenant[]>([]);
 	let name = $state('');
 	let slug = $state('');
@@ -54,7 +57,7 @@
 			toastState.success(`Akun admin "${adminUsername.trim()}" untuk ${adminTarget.name} berhasil dibuat.`);
 			adminTarget = null;
 		} catch (err: unknown) {
-			toastState.error(getErrorMessage(err, 'Gagal membuat akun admin untuk tenant.'));
+			toastState.error(getErrorMessage(err, 'Gagal membuat akun admin untuk sekolah.'));
 		} finally {
 			creatingAdmin = false;
 		}
@@ -62,11 +65,12 @@
 
 	async function loadTenants(): Promise<void> {
 		loading = true;
+		loadError = '';
 		try {
 			const res = await apiRequest<Tenant[]>('/tenants');
 			tenants = Array.isArray(res.data) ? res.data : [];
 		} catch (err: unknown) {
-			toastState.error(getErrorMessage(err, 'Gagal memuat daftar tenant sekolah.'));
+			loadError = getErrorMessage(err, 'Gagal memuat daftar sekolah.');
 		} finally {
 			loading = false;
 		}
@@ -84,12 +88,12 @@
 					slug: slug.trim().toLowerCase()
 				}
 			});
-			toastState.success(`Tenant ${name.trim()} berhasil dibuat.`);
+			toastState.success(`Sekolah ${name.trim()} berhasil dibuat.`);
 			name = '';
 			slug = '';
 			await loadTenants();
 		} catch (err: unknown) {
-			toastState.error(getErrorMessage(err, 'Gagal membuat tenant baru.'));
+			toastState.error(getErrorMessage(err, 'Gagal membuat sekolah baru.'));
 		} finally {
 			creating = false;
 		}
@@ -105,72 +109,80 @@
 </script>
 
 <svelte:head>
-	<title>Manajemen Tenant | Aether CBT</title>
+	<title>Daftar Sekolah | Aether CBT</title>
 </svelte:head>
 
 <div class="flex flex-col gap-6">
 	<div>
-		<h1 class="t-section text-[var(--text-primary)]">Manajemen tenant sekolah</h1>
+		<h1 class="t-section text-[var(--text-primary)]">Daftar sekolah</h1>
 		<p class="t-sm mt-1 text-[var(--text-muted)]">
-			Khusus superadmin. Setiap tenant memiliki isolasi peserta, paket soal, dan hasil ujian tersendiri.
+			Data peserta, soal, dan hasil ujian tiap sekolah terpisah.
 		</p>
 	</div>
 
 	<form
 		onsubmit={handleCreate}
-		class="grid grid-cols-1 gap-4 rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)] shadow-[var(--shadow-card)] p-5 sm:grid-cols-12 sm:items-end"
+		class="grid grid-cols-1 gap-4 rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-5 sm:grid-cols-12 sm:items-end"
 	>
 		<div class="sm:col-span-5">
-			<Input label="Nama sekolah / tenant" bind:value={name} placeholder="Contoh: SMA Negeri 1 Nusantara" required />
+			<Input label="Nama sekolah" bind:value={name} placeholder="Contoh: SMA Negeri 1 Nusantara" required />
 		</div>
 		<div class="sm:col-span-4">
-			<Input label="Slug subdomain" bind:value={slug} placeholder="Contoh: sman1-nusantara" required />
+			<Input label="Subdomain" bind:value={slug} placeholder="Contoh: sman1-nusantara" required />
 		</div>
 		<div class="sm:col-span-3">
 			<Button type="submit" variant="primary" fullWidth loading={creating}>
 				<Icon name="plus" size={16} />
-				<span>Buat tenant</span>
+				<span>Tambah sekolah</span>
 			</Button>
 		</div>
 	</form>
 
-	<section class="overflow-hidden rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)] shadow-[var(--shadow-card)]">
+	<section class="overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)]">
 		{#if loading}
-			<Spinner label="Memuat daftar tenant..." />
+			<Spinner label="Memuat daftar sekolah..." />
+		{:else if loadError}
+			<LoadIssue message={loadError} retry={loadTenants} />
 		{:else if tenants.length === 0}
-			<EmptyState icon="globe" title="Belum ada tenant" description="Buat tenant pertama di atas." />
+			<EmptyState icon="globe" title="Belum ada sekolah" description="Tambah sekolah pertama di atas." />
 		{:else}
-			<table class="w-full border-collapse text-left">
-				<thead>
-					<tr class="border-b border-[var(--border-default)] bg-[var(--bg-subtle)]/50 text-[var(--text-muted)]">
-						<th class="t-sm px-5 py-2.5 font-medium">ID</th>
-						<th class="t-sm px-4 py-2.5 font-medium">Nama sekolah</th>
-						<th class="t-sm px-4 py-2.5 font-medium">Slug</th>
-						<th class="t-sm px-4 py-2.5 font-medium">Status</th>
-						<th class="t-sm px-5 py-2.5 text-right font-medium">Aksi</th>
-					</tr>
-				</thead>
-				<tbody class="divide-y divide-[var(--border-default)]">
-					{#each tenants as t (t.id)}
-						<tr class="ui-transition hover:bg-[var(--bg-subtle)]/45">
-							<td class="t-dense tabular px-5 py-2.5 text-[var(--text-muted)]">{t.id}</td>
-							<td class="t-dense px-4 py-2.5 font-medium text-[var(--text-primary)]">{t.name}</td>
-							<td class="t-dense px-4 py-2.5 text-[var(--text-secondary)]">{t.slug}</td>
-							<td class="px-4 py-2.5">
-								<StatusBadge tone={t.is_active ? 'success' : 'neutral'}>
-									{t.is_active ? 'Aktif' : 'Nonaktif'}
-								</StatusBadge>
-							</td>
-							<td class="px-5 py-2.5 text-right">
-								<Button variant="secondary" size="sm" onclick={() => openCreateAdmin(t)}>
-									<Icon name="plus" size={14} />
-									<span>Buat admin</span>
-								</Button>
-							</td>
-						</tr>
-					{/each}
-				</tbody>
-			</table>
+			<PageWindow items={tenants} unit="sekolah"
+				placeholder="Cari sekolah atau subdomain"
+				searchText={(row) => [row.slug, row.name].join(' ')}>
+				{#snippet children(visible)}
+					<table aria-label="Daftar sekolah" class="w-full border-collapse text-left">
+						<thead>
+							<tr class="border-b border-[var(--border-default)] bg-[var(--bg-subtle)]/50 text-[var(--text-muted)]">
+								<th scope="col" class="t-sm px-5 py-2.5 font-medium">ID</th>
+								<th scope="col" class="t-sm px-4 py-2.5 font-medium">Nama sekolah</th>
+								<th scope="col" class="t-sm px-4 py-2.5 font-medium">Subdomain</th>
+								<th scope="col" class="t-sm px-4 py-2.5 font-medium">Status</th>
+								<th scope="col" class="t-sm px-5 py-2.5 text-right font-medium">Aksi</th>
+							</tr>
+						</thead>
+						<tbody class="divide-y divide-[var(--border-default)]">
+							{#each visible as t (t.id)}
+								<tr class="ui-transition hover:bg-[var(--bg-subtle)]/45">
+									<td data-label="ID" class="t-dense tabular px-5 py-2.5 text-[var(--text-muted)]">{t.id}</td>
+									<td data-label="Nama sekolah" class="t-dense px-4 py-2.5 font-medium text-[var(--text-primary)]">{t.name}</td>
+									<td data-label="Subdomain" class="t-dense px-4 py-2.5 text-[var(--text-secondary)]">{t.slug}</td>
+									<td data-label="Status" class="px-4 py-2.5">
+										<StatusBadge tone={t.is_active ? 'success' : 'neutral'}>
+											{t.is_active ? 'Aktif' : 'Nonaktif'}
+										</StatusBadge>
+									</td>
+									<td class="px-5 py-2.5 text-right">
+										<Button variant="secondary" size="sm" onclick={() => openCreateAdmin(t)}>
+											<Icon name="plus" size={14} />
+											<span>Buat admin</span>
+										</Button>
+									</td>
+								</tr>
+							{/each}
+						</tbody>
+					</table>
+				{/snippet}
+			</PageWindow>
 		{/if}
 	</section>
 </div>
@@ -182,7 +194,7 @@
 >
 	<form onsubmit={handleCreateAdmin} class="flex flex-col gap-4">
 		<p class="t-sm text-[var(--text-muted)]">
-			Akun admin ini hanya dapat mengelola data sekolah pada tenant terkait.
+			Akun admin ini hanya dapat mengelola data sekolah pada sekolah terkait.
 		</p>
 		<Input
 			label="Nama pengguna"

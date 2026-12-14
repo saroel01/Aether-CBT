@@ -1,0 +1,69 @@
+# One Aether CBT process and one local SQLite/spool volume. Never scale this service.
+name: aether-cbt-vps
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        AETHER_GIT_REV: "${AETHER_GIT_REV:?set the reviewed full Git revision}"
+    image: "${AETHER_IMAGE:?set a unique image tag for the reviewed revision}"
+    restart: unless-stopped
+    init: true
+    user: "10001:10001"
+    stop_grace_period: 45s
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 256
+    mem_limit: 1536m
+    cpus: 2
+    environment:
+      ENV: production
+      HOST: 0.0.0.0
+      PORT: "3000"
+      DATA_DIR: /app/data
+      TMPDIR: /tmp
+      GOMEMLIMIT: 1050MiB
+      DEFAULT_TENANT_ID: "1"
+      JWT_SECRET: "${JWT_SECRET:?set a private JWT_SECRET in a file with mode 0600}"
+      CORS_ALLOWED_ORIGINS: "${AETHER_ORIGIN:?set the full HTTPS origin used by participants}"
+      TRUSTED_PROXIES: "${AETHER_NETWORK_GATEWAY:-172.30.248.1}"
+      CONTENT_COOKIE_SECURE: "true"
+      SOAL_UPLOAD_MAX_BYTES: "104857600"
+      AUTH_RATE_LIMIT_PER_MIN: "10"
+      AUTH_IP_RATE_LIMIT_PER_MIN: "100"
+      STUDENT_AUTH_IP_RATE_LIMIT_PER_MIN: "${STUDENT_AUTH_IP_RATE_LIMIT_PER_MIN:-500}"
+    ports:
+      - "127.0.0.1:${AETHER_LOOPBACK_PORT:-3080}:3000"
+    volumes:
+      - type: bind
+        source: "${AETHER_DATA_PATH:?set the absolute data directory on local disk}"
+        target: /app/data
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${AETHER_SCRATCH_PATH:?set a distinct absolute work directory on local disk}"
+        target: /tmp
+        bind:
+          create_host_path: false
+    networks: [backend]
+    logging:
+      driver: json-file
+      options:
+        max-size: 20m
+        max-file: "3"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/ready >/dev/null || exit 1"]
+      start_period: 45s
+      interval: 30s
+      timeout: 4s
+      retries: 3
+
+networks:
+  backend:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: "${AETHER_NETWORK_SUBNET:-172.30.248.0/24}"
+          gateway: "${AETHER_NETWORK_GATEWAY:-172.30.248.1}"

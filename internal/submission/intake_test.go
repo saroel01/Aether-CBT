@@ -421,3 +421,112 @@ func TestIntake_RecordWebhookSubmission_AttemptStatesAndFailClosed(t *testing.T)
 		t.Fatalf("closed_no_submission webhook got res=%+v err=%v, want quarantined pending_review", res, err)
 	}
 }
+
+func TestIntakeArchiveFailureRetainsReceiptAndAttemptForRetry(t *testing.T) {
+	database := openMigratedIntakeDB(t, filepath.Join(t.TempDir(), "recover-archive.db"))
+	defer database.Close()
+	seedBasicIntakeFixture(t, database)
+	now := time.Now().UTC()
+	svc := NewIntakeService(database, IntakeConfig{Now: func() time.Time { return now }})
+	ctx := t.Context()
+	ack, err := svc.RecordWebhookSubmission(ctx, WebhookIntakeRequest{
+		AttemptToken: "tok-intake-1", NoID: "2026010", ScoreRaw: "10", MaxScoreRaw: "30", DetailXML: testQuizXMLValidA,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec(`CREATE TRIGGER pause_history BEFORE INSERT ON cek_login_history BEGIN SELECT RAISE(ABORT, 'paused'); END`); err != nil {
+		t.Fatal(err)
+	}
+	worker := NewIntakeWorker(svc, 1, time.Second)
+	if got := worker.drainOnce(ctx); got != 1 {
+		t.Fatalf("claimed %d, want 1", got)
+	}
+	rec, err := svc.GetByReceipt(ctx, 1, ack.ReceiptID)
+	if err != nil || rec.Status != IntakeStatusAccepted || rec.RetryCount != 1 || rec.DetailXML != testQuizXMLValidA {
+		t.Fatalf("expected preserved answer and retry, record=%+v err=%v", rec, err)
+	}
+	var active, history, results, detail int
+	check := func(wantActive, wantHistory, wantResults, wantDetail int) {
+		t.Helper()
+		err := database.QueryRow(`SELECT (SELECT COUNT(*) FROM cek_login), (SELECT COUNT(*) FROM cek_login_history), (SELECT COUNT(*) FROM hasil_tes WHERE receipt_id=?), (SELECT COUNT(*) FROM hasil_tes_detail)`, ack.ReceiptID).Scan(&active, &history, &results, &detail)
+		if err != nil || active != wantActive || history != wantHistory || results != wantResults || detail != wantDetail {
+			t.Fatalf("active=%d history=%d scores=%d details=%d err=%v", active, history, results, detail, err)
+		}
+	}
+	check(1, 0, 0, 0)
+	if _, err := database.Exec("DROP TRIGGER pause_history"); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(2 * time.Second)
+	if got := worker.drainOnce(ctx); got != 1 {
+		t.Fatalf("reclaimed %d, want 1", got)
+	}
+	check(0, 1, 1, 2)
+	status, err := svc.GetStatusByAttemptToken(ctx, 1, 10, "tok-intake-1")
+	if err != nil || status.ReceiptID != ack.ReceiptID || status.Status != IntakeStatusGraded || status.DetailXML != "" {
+		t.Fatalf("expected lightweight status for same receipt: %+v, err=%v", status, err)
+	}
+}
+
+func TestIntakeInterruptedWorkerOnlyReleasesOwnBatch(t *testing.T) {
+	for _, mode := range []string{"cancel", "panic"} {
+		t.Run(mode, func(t *testing.T) {
+			database := openMigratedIntakeDB(t, filepath.Join(t.TempDir(), "interrupt.db"))
+			defer database.Close()
+			seedBasicIntakeFixture(t, database)
+			ctx := t.Context()
+			svc := NewIntakeService(database)
+			req := IntakeRequest{
+				TenantID: 1, PesertaID: 10, NoID: "2026010", SessionID: sql.NullInt64{Int64: 7, Valid: true},
+				MapelID: sql.NullInt64{Int64: 1, Valid: true}, AttemptToken: "tok-intake-1", Validasi: "1_2026010_7",
+				ScoreRaw: "10", MaxScoreRaw: "30", DetailXML: testQuizXMLValidA,
+			}
+			foreign, err := svc.RecordFinalSubmission(ctx, req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			held, err := svc.ClaimBatch(ctx, 1)
+			if err != nil || len(held) != 1 {
+				t.Fatalf("other worker claim: %v err=%v", held, err)
+			}
+			if _, err := database.Exec(`INSERT INTO peserta (id,tenant_id,no_id,password,nama_peserta,kelas_id,ruang_id) VALUES (11,1,'2026011','hash','Tono',1,1)`); err != nil {
+				t.Fatal(err)
+			}
+			req.PesertaID, req.NoID, req.AttemptToken, req.Validasi = 11, "2026011", "tok-intake-2", "1_2026011_7"
+			own, err := svc.RecordFinalSubmission(ctx, req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			interrupted, cancel := context.WithCancel(ctx)
+			defer cancel()
+			calls := 0
+			worker := NewIntakeWorker(NewIntakeService(database, IntakeConfig{Now: func() time.Time {
+				calls++
+				if calls == 2 { // Once the claim committed but before grading starts.
+					if mode == "panic" {
+						panic("simulated worker interruption")
+					}
+					cancel()
+				}
+				return time.Now().UTC()
+			}}), 1, time.Second)
+			if got := worker.drainOnce(interrupted); got != 0 {
+				t.Fatalf("interrupted process counted %d completed", got)
+			}
+			for id, want := range map[string]string{foreign.ReceiptID: IntakeStatusGrading, own.ReceiptID: IntakeStatusAccepted} {
+				rec, err := svc.GetByReceipt(ctx, 1, id)
+				if err != nil || rec.Status != want {
+					t.Fatalf("wanted %s for %s; got %+v err=%v", want, id, rec, err)
+				}
+			}
+			if got := worker.drainOnce(ctx); got != 1 {
+				t.Fatalf("expected immediate recovery without server restart; drained %d", got)
+			}
+			rec, err := svc.GetByReceipt(ctx, 1, own.ReceiptID)
+			if err != nil || rec.Status != IntakeStatusGraded {
+				t.Fatalf("failed to recover receipt: %+v err=%v", rec, err)
+			}
+		})
+	}
+}

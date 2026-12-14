@@ -269,7 +269,7 @@
 			? 'border-[var(--status-danger)]'
 			: open
 				? 'border-[var(--accent)] ring-2 ring-[var(--accent)]/15'
-				: 'border-[var(--border-default)] hover:border-[var(--border-strong)]'}"
+				: 'border-[var(--border-control)] hover:border-[var(--text-secondary)]'}"
 	>
 		<span
 			class="truncate {selectedOption

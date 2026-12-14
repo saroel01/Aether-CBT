@@ -23,3 +23,9 @@ var ErrDeviceConflict = errors.New("repository: active attempt belongs to anothe
 // ErrAttemptSuperseded is returned when a request presents an attempt_token or device_id
 // that no longer owns the active lease (for example after an explicit device transfer).
 var ErrAttemptSuperseded = errors.New("repository: attempt lease superseded or closed")
+
+// ErrSubmitted covers both a durable receipt awaiting grading and a saved final score.
+var ErrSubmitted = errors.New("repository: submission already received")
+
+// ErrAttemptLocked means a supervisor must unlock this attempt before it can resume.
+var ErrAttemptLocked = errors.New("repository: attempt is locked")

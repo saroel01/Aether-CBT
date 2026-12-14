@@ -86,17 +86,19 @@ func CheckExamReadiness(dbPath string) (*ExamReadiness, error) {
 			COALESCE(es.status, ''),
 			COALESCE(CAST(es.waktu_mulai AS TEXT), ''),
 			COALESCE(CAST(es.waktu_selesai AS TEXT), ''),
-			CASE WHEN e.soal_package_id IS NOT NULL THEN 1 ELSE 0 END AS has_package,
-			(SELECT COUNT(*) FROM exam_session_kelas esk WHERE esk.session_id = es.id) AS class_count
+			CASE WHEN sp.id IS NOT NULL THEN 1 ELSE 0 END AS has_package,
+			(SELECT COUNT(*) FROM exam_session_kelas esk
+			 JOIN kelas k ON k.id = esk.kelas_id AND k.tenant_id = es.tenant_id AND k.deleted_at IS NULL
+			 WHERE esk.session_id = es.id) AS class_count
 		FROM exam_session es
-		LEFT JOIN exam e ON e.id = es.exam_id
-		LEFT JOIN mapel m ON m.id = e.mapel_id
+		LEFT JOIN exam e ON e.id = es.exam_id AND e.tenant_id = es.tenant_id AND e.deleted_at IS NULL
+		LEFT JOIN soal_package sp ON sp.id = e.soal_package_id AND sp.tenant_id = es.tenant_id AND sp.deleted_at IS NULL
+		LEFT JOIN mapel m ON m.id = e.mapel_id AND m.tenant_id = es.tenant_id AND m.deleted_at IS NULL
 		WHERE es.deleted_at IS NULL
 		  AND es.status IN ('aktif', 'terjadwal')
 		ORDER BY
 			CASE WHEN es.status = 'aktif' THEN 0 ELSE 1 END,
-			es.waktu_mulai ASC
-		LIMIT 20
+			es.waktu_mulai ASC, es.id ASC
 	`)
 	if err != nil {
 		// Unmigrated or partial schema: return counts collected so far cleanly.
@@ -134,11 +136,11 @@ func CheckExamReadiness(dbPath string) (*ExamReadiness, error) {
 		}
 		if !tok.HasPackage {
 			res.SessionsMissingPackage++
-			res.BlockingReasons = append(res.BlockingReasons, fmt.Sprintf("Gelombang %s belum menempel paket soal", label))
+			res.BlockingReasons = append(res.BlockingReasons, fmt.Sprintf("Gelombang %s belum memiliki paket soal", label))
 		}
 		if tok.ClassCount == 0 {
 			res.SessionsMissingClasses++
-			res.BlockingReasons = append(res.BlockingReasons, fmt.Sprintf("Gelombang %s belum memasukkan kelas", label))
+			res.BlockingReasons = append(res.BlockingReasons, fmt.Sprintf("Gelombang %s belum memiliki kelas", label))
 		}
 		if tok.Status == "aktif" && tok.HasPackage && tok.ClassCount > 0 {
 			res.ReadyActiveCount++

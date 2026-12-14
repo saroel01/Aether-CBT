@@ -7,7 +7,7 @@ import (
 
 // scriptBlockPattern matches a complete <script ...>...</script> block (including its content),
 // case-insensitive, across newlines. Used to surgically remove iSpring's mobile-launcher
-// redirect block without disturbing other scripts (Requirement: P1 layer 1, defense-in-depth).
+// redirect block without disturbing other scripts.
 var scriptBlockPattern = regexp.MustCompile(`(?is)<script[^>]*>.*?</script>`)
 
 // StripMobileLauncherRedirect removes iSpring QuizMaker's mobile-launcher redirect block from an
@@ -23,10 +23,6 @@ var scriptBlockPattern = regexp.MustCompile(`(?is)<script[^>]*>.*?</script>`)
 // (browsersupport.js, player.js, anything else) are left untouched. It is idempotent and a no-op
 // when no such block is present, so it is safe to call on any index.html, including future
 // iSpring versions that may not embed the redirect.
-//
-// This is layer 1 of a 3-layer defense-in-depth (server strip -> shim inject point unchanged ->
-// client-side location.replace/assign override in the shim). Layers 2 and 3 catch the case where a
-// future iSpring version changes the redirect mechanism enough to evade this regex.
 func StripMobileLauncherRedirect(html []byte) []byte {
 	if !bytes.Contains(html, []byte("ismplayer.html")) {
 		return html

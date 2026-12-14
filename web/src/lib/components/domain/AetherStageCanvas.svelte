@@ -1,254 +1,58 @@
-<script lang="ts">
-	import { onDestroy, onMount } from 'svelte';
-	import { themeState } from '#lib/stores/theme.svelte.js';
-	import { prefersReducedMotion } from '#lib/utils/platform.js';
-
-	let containerEl = $state<HTMLDivElement | null>(null);
-	let webglReady = $state(false);
-
-	// Mutable theme refs read inside the Three.js loop without recreating the scene.
-	let targetColors = {
-		bg: 0xf4f6f8,
-		wire: 0x0b5d6b,
-		wireOpacity: 0.16,
-		ring: 0x0b5d6b,
-		ringOpacity: 0.22,
-		accent: 0x168092
-	};
-
-	let applyThemeFn: (() => void) | null = null;
-	let cleanupFn: (() => void) | null = null;
-
-	function computeThemePalette(mode: 'light' | 'dark'): typeof targetColors {
-		if (mode === 'dark') {
-			return {
-				bg: 0x0d1014,
-				wire: 0x43bdd2,
-				wireOpacity: 0.18,
-				ring: 0x43bdd2,
-				ringOpacity: 0.28,
-				accent: 0x62cce0
-			};
-		}
-		return {
-			bg: 0xf4f6f8,
-			wire: 0x0b5d6b,
-			wireOpacity: 0.14,
-			ring: 0x0b5d6b,
-			ringOpacity: 0.22,
-			accent: 0x0e7485
-		};
-	}
-
-	$effect(() => {
-		targetColors = computeThemePalette(themeState.resolved);
-		applyThemeFn?.();
-	});
-
-	onMount(() => {
-		const container = containerEl;
-		if (!container) return;
-
-		let disposed = false;
-
-		void (async () => {
-			try {
-				const THREE = await import('three');
-				if (disposed || !container) return;
-
-				const width = container.clientWidth || window.innerWidth;
-				const height = container.clientHeight || window.innerHeight;
-
-				const scene = new THREE.Scene();
-				const palette = computeThemePalette(themeState.resolved);
-				scene.fog = new THREE.FogExp2(palette.bg, 0.068);
-
-				const camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 100);
-				camera.position.set(0, 2.2, 10.5);
-				camera.lookAt(0, 0, 0);
-
-				const renderer = new THREE.WebGLRenderer({
-					antialias: true,
-					alpha: true,
-					powerPreference: 'low-power'
-				});
-				renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-				renderer.setSize(width, height);
-				renderer.setClearColor(0x000000, 0);
-				container.appendChild(renderer.domElement);
-
-				// Sculpted architectural topographic wave surface
-				const planeGeo = new THREE.PlaneGeometry(28, 18, 68, 42);
-				const initialPosAttr = planeGeo.attributes.position;
-				if (!initialPosAttr) {
-					planeGeo.dispose();
-					renderer.dispose();
-					return;
-				}
-				const basePositions = new Float32Array(initialPosAttr.array);
-				const wireMat = new THREE.MeshBasicMaterial({
-					color: palette.wire,
-					wireframe: true,
-					transparent: true,
-					opacity: palette.wireOpacity
-				});
-				const waveMesh = new THREE.Mesh(planeGeo, wireMat);
-				waveMesh.rotation.x = -Math.PI * 0.42;
-				waveMesh.position.set(0, -2.4, -1.5);
-				scene.add(waveMesh);
-
-				// Subtle precision architectural orbital rings floating in depth
-				const ringGroup = new THREE.Group();
-				const ringGeo1 = new THREE.TorusGeometry(4.4, 0.012, 12, 96);
-				const ringMat1 = new THREE.MeshBasicMaterial({
-					color: palette.ring,
-					transparent: true,
-					opacity: palette.ringOpacity
-				});
-				const ring1 = new THREE.Mesh(ringGeo1, ringMat1);
-				ring1.rotation.set(Math.PI * 0.36, Math.PI * 0.14, 0);
-				ringGroup.add(ring1);
-
-				const ringGeo2 = new THREE.TorusGeometry(5.8, 0.008, 12, 112);
-				const ringMat2 = new THREE.MeshBasicMaterial({
-					color: palette.accent,
-					transparent: true,
-					opacity: palette.ringOpacity * 0.65
-				});
-				const ring2 = new THREE.Mesh(ringGeo2, ringMat2);
-				ring2.rotation.set(-Math.PI * 0.28, -Math.PI * 0.2, Math.PI * 0.1);
-				ringGroup.add(ring2);
-
-				ringGroup.position.set(0, 0.4, -3.5);
-				scene.add(ringGroup);
-
-				applyThemeFn = () => {
-					if (scene.fog instanceof THREE.FogExp2) {
-						scene.fog.color.setHex(targetColors.bg);
-					}
-					wireMat.color.setHex(targetColors.wire);
-					wireMat.opacity = targetColors.wireOpacity;
-					ringMat1.color.setHex(targetColors.ring);
-					ringMat1.opacity = targetColors.ringOpacity;
-					ringMat2.color.setHex(targetColors.accent);
-					ringMat2.opacity = targetColors.ringOpacity * 0.65;
-					renderer.render(scene, camera);
-				};
-
-				let pointerX = 0;
-				let pointerY = 0;
-				let smoothX = 0;
-				let smoothY = 0;
-
-				const onPointerMove = (e: PointerEvent) => {
-					pointerX = (e.clientX / window.innerWidth - 0.5) * 2;
-					pointerY = (e.clientY / window.innerHeight - 0.5) * 2;
-				};
-
-				const onResize = () => {
-					if (!container) return;
-					const w = container.clientWidth || window.innerWidth;
-					const h = container.clientHeight || window.innerHeight;
-					camera.aspect = w / h;
-					camera.updateProjectionMatrix();
-					renderer.setSize(w, h);
-					renderer.render(scene, camera);
-				};
-
-				window.addEventListener('pointermove', onPointerMove, { passive: true });
-				window.addEventListener('resize', onResize, { passive: true });
-
-				const reduced = prefersReducedMotion();
-				let rafId = 0;
-				const start = performance.now();
-
-				const animateWave = (t: number) => {
-					const posAttr = planeGeo.attributes.position;
-					if (!posAttr) return;
-					for (let i = 0; i < posAttr.count; i++) {
-						const bx = basePositions[i * 3] ?? 0;
-						const by = basePositions[i * 3 + 1] ?? 0;
-						const z =
-							Math.sin(bx * 0.38 + t * 0.55) * 0.52 +
-							Math.cos(by * 0.46 + t * 0.42) * 0.42 +
-							Math.sin((bx + by) * 0.22 - t * 0.3) * 0.25;
-						posAttr.setZ(i, z);
-					}
-					posAttr.needsUpdate = true;
-				};
-
-				const renderFrame = (now: number) => {
-					if (disposed) return;
-					if (!document.hidden) {
-						const t = (now - start) * 0.001;
-						animateWave(t);
-						smoothX += (pointerX - smoothX) * 0.04;
-						smoothY += (pointerY - smoothY) * 0.04;
-
-						camera.position.x = smoothX * 0.75;
-						camera.position.y = 2.2 - smoothY * 0.45;
-						camera.lookAt(0, -0.2, 0);
-
-						ring1.rotation.z = t * 0.06;
-						ring2.rotation.z = -t * 0.045;
-						renderer.render(scene, camera);
-					}
-					rafId = requestAnimationFrame(renderFrame);
-				};
-
-				// Always draw initial static sculpted frame immediately.
-				animateWave(0);
-				renderer.render(scene, camera);
-				webglReady = true;
-
-				if (!reduced) {
-					rafId = requestAnimationFrame(renderFrame);
-				}
-
-				cleanupFn = () => {
-					disposed = true;
-					if (rafId) cancelAnimationFrame(rafId);
-					window.removeEventListener('pointermove', onPointerMove);
-					window.removeEventListener('resize', onResize);
-					planeGeo.dispose();
-					wireMat.dispose();
-					ringGeo1.dispose();
-					ringMat1.dispose();
-					ringGeo2.dispose();
-					ringMat2.dispose();
-					renderer.dispose();
-					if (renderer.domElement.parentNode === container) {
-						container.removeChild(renderer.domElement);
-					}
-				};
-			} catch {
-				// Graceful CSS atmospheric fallback if WebGL is unavailable.
-				webglReady = false;
-			}
-		})();
-
-		return () => {
-			disposed = true;
-			cleanupFn?.();
-		};
-	});
-
-	onDestroy(() => {
-		cleanupFn?.();
-	});
-</script>
-
-<div
-	aria-hidden="true"
-	class="pointer-events-none fixed inset-0 z-0 overflow-hidden bg-[var(--bg-canvas)]"
->
-	<!-- Subtle atmospheric radial light-field that harmonizes with Three.js & serves as graceful fallback -->
-	<div
-		class="absolute inset-0"
-		style="background: radial-gradient(ellipse 75% 55% at 50% 0%, var(--stage-glow), transparent 72%);"
-	></div>
-	<div
-		bind:this={containerEl}
-		class="ui-transition absolute inset-0 {webglReady ? 'opacity-100' : 'opacity-0'}"
-	></div>
-</div>
+<!-- Offline by design: an open book, hills and sunrise without a canvas/GPU dependency. -->
+<svg viewBox="0 0 480 640" preserveAspectRatio="xMidYMid slice" class="absolute inset-0 h-full w-full" aria-hidden="true" focusable="false">
+	<defs>
+		<linearGradient id="sky" x2="0" y2="1">
+			<stop stop-color="#102c42" />
+			<stop offset=".62" stop-color="#176c74" />
+			<stop offset="1" stop-color="#58a6a7" />
+		</linearGradient>
+		<linearGradient id="sun" x2="0" y2="1">
+			<stop stop-color="#fff8de" />
+			<stop offset="1" stop-color="#ffc694" />
+		</linearGradient>
+		<linearGradient id="paper">
+			<stop stop-color="#deeceb" />
+			<stop offset=".52" stop-color="#fcf9eb" />
+			<stop offset="1" stop-color="#a5cfcf" />
+		</linearGradient>
+		<path id="sheet" d="M240 422Q177 368 47 413L104 361Q186 334 240 411Z" />
+		<path id="wave" d="M-4 475C142 405 168 484 290 466S444 420 490 430" />
+	</defs>
+	<path fill="url(#sky)" d="M0 0H480V640H0Z" />
+	<g stroke="#9cdbd9" fill="none" opacity=".23">
+		{#each [100,133,174,223,280,345] as r}
+			<circle cx="240" cy="303" {r} />
+		{/each}
+	</g>
+	<g fill="#dbf7f5">
+		{#each [[39,202],[110,86],[388,206],[202,170],[264,104],[71,272],[437,96],[350,260]] as p}
+			<circle cx={p[0]} cy={p[1]} r="1.5" />
+		{/each}
+		<path d="M130 172l2.5 11 9 2-9 2-2.5 11-2.5-11-9-2 9-2zM332 116l2 8 7 2-7 2-2 8-2-8-7-2 7-2z" />
+	</g>
+	<circle cx="240" cy="303" r="70" fill="url(#sun)" />
+	<path d="M0 294L62 326 145 296 249 341 361 270 480 322V500H0Z" fill="#76bcb8" />
+	<path d="M0 285L167 356 268 331 423 374 480 338V520H0Z" fill="#428d91" />
+	<path d="M0 365Q125 313 240 395Q387 286 480 305V640H0Z" fill="#1f636f" />
+	<path d="M0 363Q128 340 240 421Q357 341 480 399V640H0Z" fill="#12374c" />
+	<g stroke="#5cb6b2" fill="none" opacity=".37">
+		{#each Array(19) as _, i}
+			<use href="#wave" transform="translate(0 {i * 12})" />
+		{/each}
+	</g>
+	<path d="M34 416Q163 388 240 428Q314 389 446 416L446 426Q322 407 260 440Q240 454 220 440Q146 408 34 426Z" fill="#0a283c" />
+	<path d="M34 411Q163 374 240 417Q314 377 446 411L446 420Q321 396 260 432Q240 446 220 432Q155 398 34 420Z" fill="#53c6b4" />
+	<g stroke="#749fa4" stroke-width="1.2" fill="url(#paper)">
+		{#each [false,true] as mirror}
+			<g transform={mirror ? 'translate(480 0) scale(-1 1)' : undefined}>
+				{#each [7,3,-1,-5] as dy}
+					<use href="#sheet" transform="translate(0 {dy})" />
+				{/each}
+				<path d="M240 418Q195 353 63 392L112 329Q205 307 240 384Z" />
+				<path d="M240 418Q199 337 83 364L138 297Q211 291 240 380Z" />
+			</g>
+		{/each}
+	</g>
+	<path d="M266 343Q281 265 370 208Q309 273 300 337L281 328Z" fill="#53c6b4" />
+	<path d="M146 263Q177 273 194 310L168 305Z" fill="#b5e5da" />
+</svg>

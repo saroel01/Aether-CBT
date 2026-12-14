@@ -3,7 +3,7 @@ package handlers
 import (
 	"database/sql"
 	"fmt"
-	"strings"
+	"math"
 
 	"github.com/gofiber/fiber/v2"
 
@@ -31,46 +31,22 @@ type EssayAnswerResponse struct {
 func GetEssayAnswers(c *fiber.Ctx) error {
 	tenantID := c.Locals("tenant_id").(int)
 
-	scope, scopeArgs, err := resultScope(c)
+	selection, args, err := resultSelection(c, tenantID, maxEssayListRows)
 	if err != nil {
 		return utils.ErrorResponse(c, fiber.StatusForbidden, "Unauthorized access")
 	}
 
-	kelasID := c.QueryInt("kelas_id", 0)
-	mapelID := c.QueryInt("mapel_id", 0)
-	noID := strings.TrimSpace(c.Query("no_id"))
-
 	query := `
-		SELECT htd.id, htd.hasil_tes_id, htd.question_id, htd.question_text, htd.awarded_points, htd.max_points, htd.user_answer, htd.correct_answer,
+		SELECT htd.id, htd.hasil_tes_id, htd.question_id, COALESCE(htd.question_text, ''), COALESCE(htd.awarded_points, 0), COALESCE(htd.max_points, 0), COALESCE(htd.user_answer, ''), COALESCE(htd.correct_answer, ''),
 		       p.id AS peserta_id, p.no_id, p.nama_peserta, COALESCE(k.nama_kelas, '—') AS nama_kelas, COALESCE(m.nama_mapel, '—') AS nama_mapel
 		FROM hasil_tes_detail htd
 		JOIN hasil_tes ht ON htd.hasil_tes_id = ht.id
-		JOIN peserta p ON ht.peserta_id = p.id
+		JOIN peserta p ON ht.peserta_id = p.id AND p.tenant_id = ht.tenant_id
 		LEFT JOIN kelas k ON p.kelas_id = k.id
 		LEFT JOIN mapel m ON ht.mapel_id = m.id
 		WHERE ht.tenant_id = ? AND htd.question_type = 'essayQuestion'
-	` + scope
-	var args []interface{}
-	args = append(args, tenantID)
-	args = append(args, scopeArgs...)
-
-	if kelasID > 0 {
-		query += " AND p.kelas_id = ?"
-		args = append(args, kelasID)
-	}
-	if mapelID > 0 {
-		query += " AND ht.mapel_id = ?"
-		args = append(args, mapelID)
-	}
-	if noID != "" {
-		query += " AND p.no_id = ?"
-		args = append(args, noID)
-	}
-
-	query += " ORDER BY p.nama_peserta ASC, htd.id ASC LIMIT ?"
-	args = append(args, maxEssayListRows+1)
-
-	rows, err := db.DB.Query(query, args...)
+	` + selection + " ORDER BY p.nama_peserta ASC, htd.id ASC LIMIT ?"
+	rows, err := db.DB.QueryContext(c.Context(), query, args...)
 	if err != nil {
 		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to retrieve essay answers")
 	}
@@ -121,18 +97,25 @@ func GradeEssayAnswer(c *fiber.Ctx) error {
 		return utils.ErrorResponse(c, fiber.StatusBadRequest, "Detail ID is required")
 	}
 
-	if req.AwardedPoints < 0 {
+	if math.IsNaN(req.AwardedPoints) || math.IsInf(req.AwardedPoints, 0) || req.AwardedPoints < 0 {
 		return utils.ErrorResponse(c, fiber.StatusBadRequest, "Awarded points cannot be negative")
 	}
+
+	// Verify the maximum and update both records in one write transaction.
+	tx, err := db.DB.BeginTx(c.Context(), nil)
+	if err != nil {
+		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to start database transaction")
+	}
+	defer tx.Rollback()
 
 	// Fetch max points and parent hasil_tes_id
 	var maxPoints float64
 	var hasilTesID int
-	err := db.DB.QueryRow(`
+	err = tx.QueryRow(`
 		SELECT htd.max_points, htd.hasil_tes_id 
 		FROM hasil_tes_detail htd
 		JOIN hasil_tes ht ON htd.hasil_tes_id = ht.id
-		WHERE htd.id = ? AND ht.tenant_id = ?
+		WHERE htd.id = ? AND ht.tenant_id = ? AND htd.question_type = 'essayQuestion'
 	`, req.DetailID, tenantID).Scan(&maxPoints, &hasilTesID)
 
 	if err != nil {
@@ -153,13 +136,6 @@ func GradeEssayAnswer(c *fiber.Ctx) error {
 	} else if req.AwardedPoints == 0 {
 		status = "incorrect"
 	}
-
-	// Begin transaction to ensure consistency
-	tx, err := db.DB.Begin()
-	if err != nil {
-		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to start database transaction")
-	}
-	defer tx.Rollback()
 
 	// Update the detail record
 	_, err = tx.Exec(`
@@ -186,8 +162,8 @@ func GradeEssayAnswer(c *fiber.Ctx) error {
 	_, err = tx.Exec(`
 		UPDATE hasil_tes 
 		SET skor = ?, updated_at = CURRENT_TIMESTAMP
-		WHERE id = ?
-	`, totalScore, hasilTesID)
+		WHERE id = ? AND tenant_id = ?
+	`, totalScore, hasilTesID, tenantID)
 	if err != nil {
 		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to update final exam result")
 	}

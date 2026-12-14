@@ -38,6 +38,7 @@ function buildHeaders(isFormData = false): Record<string, string> {
 	if (token) {
 		headers['Authorization'] = `Bearer ${token}`;
 	}
+	if (authState.staffingId) headers['X-Staffing-ID'] = String(authState.staffingId);
 	const tid = authState.user?.tenant_id ? String(authState.user.tenant_id) : DEFAULT_TENANT_ID;
 	if (tid) {
 		headers['X-Tenant-ID'] = tid;
@@ -63,10 +64,13 @@ export function studentCardQrUrl(noId: string): string {
 }
 
 function redirectOnUnauthorized(): void {
+	const teacher = authState.role === 'teacher';
 	authState.logout();
 	if (typeof window === 'undefined') return;
 	const p = window.location.pathname;
-	if (p.startsWith('/student') && p !== '/student/login') {
+	if (teacher || p.startsWith('/teacher')) {
+		void goto('/teacher/login', { replaceState: true });
+	} else if (p.startsWith('/student') && p !== '/student/login') {
 		void goto('/student/login', { replaceState: true });
 	} else if (p.startsWith('/supervisor') && p !== '/supervisor/login') {
 		void goto('/supervisor/login', { replaceState: true });

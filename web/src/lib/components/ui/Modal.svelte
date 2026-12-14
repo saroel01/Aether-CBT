@@ -1,9 +1,10 @@
 <script module lang="ts">
+	const panels: HTMLElement[] = [];
 	export type ModalSize = 'sm' | 'md' | 'lg' | 'xl';
 </script>
 
 <script lang="ts">
-	import type { Snippet } from 'svelte';
+	import { tick, type Snippet } from 'svelte';
 	import { lockBodyScroll } from '#lib/utils/platform.js';
 	import Icon from './Icon.svelte';
 
@@ -39,17 +40,57 @@
 		onclose?.();
 	}
 
+	let panel = $state<HTMLDivElement>();
+
+	function focusable(container: HTMLElement): HTMLElement[] {
+		return Array.from(container.querySelectorAll<HTMLElement>(
+			'a[href], button, input, select, textarea, [tabindex], [contenteditable="true"]'
+		)).filter((el) => el.tabIndex >= 0 && !el.matches(':disabled') &&
+			!el.closest('[inert], [hidden]') && el.getClientRects().length > 0 &&
+			getComputedStyle(el).visibility !== 'hidden');
+	}
+
 	function handleKeydown(e: KeyboardEvent): void {
-		if (open && e.key === 'Escape' && closeOnBackdrop) {
+		if (!panel || panels.at(-1) !== panel || e.defaultPrevented) return;
+		if (e.key === 'Escape' && closeOnBackdrop) {
 			e.preventDefault();
 			handleClose();
+		} else if (e.key === 'Tab') {
+			const items = focusable(panel);
+			const current = items.indexOf(document.activeElement as HTMLElement);
+			if (current === -1 || (e.shiftKey ? current === 0 : current === items.length - 1)) {
+				e.preventDefault();
+				(e.shiftKey ? items.at(-1) ?? panel : items[0] ?? panel).focus();
+			}
 		}
 	}
 
 	$effect(() => {
-		if (!open) return;
+		if (!open || !panel) return;
+		const currentPanel = panel;
+		const previous = document.activeElement;
 		const unlock = lockBodyScroll();
-		return () => unlock();
+		panels.push(currentPanel);
+		void tick().then(() => {
+			if (panels.at(-1) === currentPanel && !currentPanel.contains(document.activeElement)) {
+				currentPanel.focus({ preventScroll: true });
+			}
+		});
+		return () => {
+			const top = panels.at(-1) === currentPanel;
+			const index = panels.indexOf(currentPanel);
+			if (index !== -1) panels.splice(index, 1);
+			unlock();
+			if (!top) return;
+			void tick().then(() => {
+				const next = panels.at(-1);
+				if (previous instanceof HTMLElement && previous.isConnected && (!next || next.contains(previous))) {
+					previous.focus({ preventScroll: true });
+				} else if (next && !next.contains(document.activeElement)) {
+					next.focus({ preventScroll: true });
+				}
+			});
+		};
 	});
 </script>
 
@@ -57,7 +98,7 @@
 
 {#if open}
 	<div
-		class="fixed inset-0 z-50 flex items-center justify-center p-4"
+		class="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4"
 		role="dialog"
 		aria-modal="true"
 		aria-label={title}
@@ -73,28 +114,30 @@
 
 		<!-- Panel -->
 		<div
-			class="relative z-10 flex max-h-[90dvh] w-full flex-col overflow-hidden rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)] shadow-[var(--shadow-elevated)] {widths[size]}"
+			bind:this={panel}
+			tabindex="-1"
+			class="relative z-10 max-h-[calc(100dvh-1rem)] w-full overscroll-contain overflow-y-auto outline-none sm:max-h-[calc(100dvh-2rem)] rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)] shadow-[var(--shadow-elevated)] {widths[size]}"
 		>
-			<div class="flex items-center justify-between gap-4 border-b border-[var(--border-default)] px-6 py-4">
+			<div class="flex items-center justify-between gap-3 border-b border-[var(--border-default)] px-4 py-3 sm:px-6 sm:py-4">
 				<h2 class="t-body font-semibold text-[var(--text-primary)]">{title}</h2>
 				{#if closeOnBackdrop}
 					<button
 						type="button"
 						onclick={handleClose}
 						aria-label="Tutup"
-						class="ui-transition inline-flex h-8 w-8 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+						class="ui-transition inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
 					>
 						<Icon name="x" size={18} />
 					</button>
 				{/if}
 			</div>
 
-			<div class="overflow-y-auto px-6 py-5">
+			<div class="px-4 py-4 sm:px-6 sm:py-5">
 				{@render children()}
 			</div>
 
 			{#if footer}
-				<div class="flex items-center justify-end gap-2.5 border-t border-[var(--border-default)] bg-[var(--bg-subtle)]/50 px-6 py-3.5">
+				<div class="flex flex-wrap items-center justify-end gap-2.5 border-t border-[var(--border-default)] bg-[var(--bg-subtle)] px-4 py-3 sm:px-6">
 					{@render footer()}
 				</div>
 			{/if}

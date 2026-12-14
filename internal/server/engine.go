@@ -209,6 +209,10 @@ func (e *Engine) Start(ctx context.Context, opts Options) error {
 		}
 	}()
 
+	if err := os.MkdirAll(cfg.SoalDir, 0o755); err != nil {
+		return failStart(fmt.Errorf("initialize exam package storage: %w", err))
+	}
+
 	utils.SetJWTSecret(cfg.JWTSecret)
 	handlers.SetSoalStorageDir(cfg.SoalDir)
 	handlers.SetSoalUploadLimits(cfg.SoalUploadMaxBytes, cfg.SoalPackageMaxFiles)
@@ -494,6 +498,12 @@ func (e *Engine) Status() StatusSnapshot {
 			}
 		}
 	}
+	// Snapshot the handle while the engine is still running. Stop may
+	// detach the global DB while the desktop is rendering this heartbeat.
+	var database *sql.DB
+	if e.state == StateRunning {
+		database = db.DB
+	}
 	if e.state == StateRunning && !e.startedAt.IsZero() {
 		snap.StartedAt = e.startedAt.Format(time.RFC3339)
 		snap.UptimeSeconds = int64(time.Since(e.startedAt).Seconds())
@@ -506,13 +516,10 @@ func (e *Engine) Status() StatusSnapshot {
 		}
 	}
 
-	if snap.State == StateRunning && db.DB != nil {
-		if err := db.DB.Ping(); err == nil {
-			snap.DatabaseOK = true
-		}
-		if sessions, err := QueryActiveExamSessions(db.DB); err == nil {
-			snap.ActiveStudents = len(sessions)
-		}
+	if database != nil {
+		// The heartbeat only needs a count. Do not join and materialize the
+		// entire roster for each poll; a successful query also checks health.
+		snap.DatabaseOK = database.QueryRow("SELECT COUNT(*) FROM cek_login").Scan(&snap.ActiveStudents) == nil
 	}
 
 	snap.LANDevices = len(e.tracker.Snapshot(time.Now()))
@@ -523,11 +530,14 @@ func (e *Engine) Status() StatusSnapshot {
 func (e *Engine) ConnectedClients() ConnectedClientsSnapshot {
 	sessions := []ActiveParticipant{}
 	e.mu.Lock()
-	running := e.state == StateRunning
+	var database *sql.DB
+	if e.state == StateRunning {
+		database = db.DB
+	}
 	e.mu.Unlock()
 
-	if running && db.DB != nil {
-		if queried, err := QueryActiveExamSessions(db.DB); err == nil {
+	if database != nil {
+		if queried, err := QueryActiveExamSessions(database); err == nil {
 			sessions = queried
 		}
 	}
@@ -639,7 +649,7 @@ func buildFiberApp(
 		path := c.Path()
 		tracker.Record(c.IP(), c.Get("User-Agent"), path, time.Now())
 
-		if strings.HasPrefix(path, "/api/") && path != "/api/health" {
+		if strings.HasPrefix(path, "/api/") && path != "/api/health" && (path != "/api/ready" || c.Response().StatusCode() != fiber.StatusOK) {
 			status := c.Response().StatusCode()
 			level := "http"
 			if status >= 500 {
@@ -669,7 +679,7 @@ func buildFiberApp(
 
 	app.Use(cors.New(cors.Config{
 		AllowOrigins: corsOrigins,
-		AllowHeaders: "Origin, Content-Type, Accept, Authorization, X-Tenant-ID, X-Tenant-Slug",
+		AllowHeaders: "Origin, Content-Type, Accept, Authorization, X-Tenant-ID, X-Tenant-Slug, X-Staffing-ID",
 		AllowMethods: "GET,POST,PUT,DELETE,OPTIONS",
 	}))
 
@@ -682,38 +692,28 @@ func buildFiberApp(
 		return c.JSON(fiber.Map{"status": "ok"})
 	})
 
+	api.Get("/ready", readinessProbe(db.DB, cfg.SoalDir, cfg.QueueDir))
+
 	auth := api.Group("/auth")
 
 	loginMax := getEnvInt("AUTH_RATE_LIMIT_PER_MIN", 10)
-	loginLimiter := limiter.New(limiter.Config{
-		Max:          loginMax,
-		Expiration:   1 * time.Minute,
-		KeyGenerator: middleware.LoginRateLimitKey,
-		LimitReached: func(c *fiber.Ctx) error {
-			return c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{
-				"status":  "error",
-				"message": "Terlalu banyak percobaan login. Silakan coba beberapa saat lagi.",
-			})
-		},
-	})
-
+	loginLimiter := newLoginLimiter(loginMax, middleware.LoginRateLimitKey)
 	loginIPMax := getEnvInt("AUTH_IP_RATE_LIMIT_PER_MIN", loginMax*10)
-	loginIPLimiter := limiter.New(limiter.Config{
-		Max:          loginIPMax,
-		Expiration:   1 * time.Minute,
-		KeyGenerator: middleware.LoginIPRateLimitKey,
-		LimitReached: func(c *fiber.Ctx) error {
-			return c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{
-				"status":  "error",
-				"message": "Terlalu banyak percobaan login. Silakan coba beberapa saat lagi.",
-			})
-		},
-	})
+	loginIPLimiter := newLoginLimiter(loginIPMax, middleware.LoginIPRateLimitKey)
+
+	// A school may share one IP across an entire wave. An explicitly configured
+	// student budget still counts every request and is independent of staff logins.
+	// Without that setting, preserve the existing combined budget for compatibility.
+	studentLoginIPLimiter := loginIPLimiter
+	if studentMax := getEnvInt("STUDENT_AUTH_IP_RATE_LIMIT_PER_MIN", 0); studentMax > 0 {
+		studentLoginIPLimiter = newLoginLimiter(studentMax, middleware.LoginIPRateLimitKey)
+	}
 
 	sebGuard := middleware.SEBGuard(cfg.SEBRequiredConfigKeyHash)
 
 	auth.Post("/login", loginIPLimiter, loginLimiter, handlers.Login)
-	auth.Post("/student-login", sebGuard, loginIPLimiter, loginLimiter, handlers.StudentLogin)
+	auth.Post("/student-login", sebGuard, studentLoginIPLimiter, loginLimiter, handlers.StudentLogin)
+	auth.Post("/teacher-login", loginIPLimiter, loginLimiter, handlers.TeacherLogin)
 	auth.Post("/supervisor-login", loginIPLimiter, loginLimiter, handlers.SupervisorLogin)
 
 	api.Get("/qrcode", handlers.GetTokenQRCode)
@@ -746,20 +746,21 @@ func buildFiberApp(
 
 	protected := api.Group("", middleware.AuthMiddleware())
 
-	supervisorOnly := middleware.RequireRoles("supervisor", "admin")
+	supervisorOnly := middleware.RequireRoles("supervisor", "admin", "teacher")
+	scoped := handlers.StaffingAccess(false)
 	adminOnly := middleware.RequireRoles("admin", "superadmin")
 	superadminOnly := middleware.RequireRoles("superadmin")
 
-	protected.Get("/supervisor/room-status", supervisorOnly, handlers.GetRoomStatus)
-	protected.Get("/supervisor/cockpit", supervisorOnly, handlers.GetSupervisorCockpit)
-	protected.Get("/supervisor/settings", supervisorOnly, handlers.GetSupervisorSettings)
-	protected.Post("/supervisor/reset", supervisorOnly, handlers.ResetStudentSession)
-	protected.Post("/supervisor/unlock", supervisorOnly, handlers.UnlockStudentSession)
-	protected.Post("/supervisor/transfer-device", supervisorOnly, handlers.TransferStudentDevice)
-	protected.Post("/supervisor/force-submit", supervisorOnly, handlers.ForceSubmitStudentSession)
-	protected.Get("/supervisor/submission-failures", supervisorOnly, handlers.GetSubmissionFailures)
-	protected.Get("/supervisor/submission-reviews", supervisorOnly, handlers.ListSubmissionReviews)
-	protected.Post("/supervisor/submission-reviews/:receipt_id/decision", supervisorOnly, handlers.DecideSubmissionReview)
+	protected.Get("/supervisor/room-status", supervisorOnly, scoped, handlers.GetRoomStatus)
+	protected.Get("/supervisor/cockpit", supervisorOnly, scoped, handlers.GetSupervisorCockpit)
+	protected.Get("/supervisor/settings", middleware.RequireRoles("supervisor", "admin"), handlers.GetSupervisorSettings)
+	protected.Post("/supervisor/reset", supervisorOnly, scoped, handlers.ResetStudentSession)
+	protected.Post("/supervisor/unlock", supervisorOnly, scoped, handlers.UnlockStudentSession)
+	protected.Post("/supervisor/transfer-device", supervisorOnly, scoped, handlers.TransferStudentDevice)
+	protected.Post("/supervisor/force-submit", supervisorOnly, scoped, handlers.ForceSubmitStudentSession)
+	protected.Get("/supervisor/submission-failures", supervisorOnly, scoped, handlers.GetSubmissionFailures)
+	protected.Get("/supervisor/submission-reviews", supervisorOnly, scoped, handlers.ListSubmissionReviews)
+	protected.Post("/supervisor/submission-reviews/:receipt_id/decision", supervisorOnly, scoped, handlers.DecideSubmissionReview)
 
 	protected.Get("/debug/queue", adminOnly, handlers.GetQueueStatus(subQueue))
 
@@ -774,6 +775,8 @@ func buildFiberApp(
 	protected.Post("/student/progress", sebGuard, studentOnly, handlers.UpdateStudentProgress)
 	protected.Get("/student/remaining-time", authenticatedExamUsers, handlers.GetRemainingTime)
 
+	handlers.RegisterStaffingRoutes(protected, adminOnly)
+	handlers.RegisterSchoolRoutes(protected, adminOnly)
 	protected.Get("/admin/settings", adminOnly, handlers.GetSettings)
 	protected.Post("/admin/settings", adminOnly, handlers.UpdateSettings)
 	protected.Post("/admin/curriculum/link", adminOnly, handlers.LinkClassSubject)
@@ -781,6 +784,16 @@ func buildFiberApp(
 	protected.Get("/admin/curriculum/class/:kelas_id", adminOnly, handlers.GetClassSubjects)
 
 	supervisorOrSuperadmin := middleware.RequireRoles("supervisor", "admin", "superadmin")
+	docRead := middleware.RequireRoles("supervisor", "teacher", "admin", "superadmin")
+	docWrite := middleware.RequireRoles("supervisor", "teacher")
+	docAccess := handlers.StaffingAccess(true)
+	protected.Get("/exam-documents/attendance-form", docRead, docAccess, handlers.ExamDocumentAttendanceForm)
+	protected.Get("/exam-documents/report-form", docRead, docAccess, handlers.ExamDocumentReportForm)
+	protected.Get("/exam-documents", docRead, docAccess, handlers.ListExamDocuments)
+	protected.Get("/exam-documents/roster", docWrite, docAccess, handlers.ExamDocumentRoster)
+	protected.Post("/exam-documents/preview", docWrite, docAccess, handlers.PreviewExamDocument)
+	protected.Post("/exam-documents/sign", docWrite, docAccess, handlers.SignExamDocument)
+	protected.Get("/exam-documents/:id/pdf", docRead, docAccess, handlers.DownloadExamDocument)
 	protected.Post("/admin/students/import-csv", adminOnly, handlers.ImportStudentsCSV)
 	protected.Get("/admin/students/import-template", adminOnly, handlers.DownloadStudentsCSVTemplate)
 	protected.Get("/admin/results", supervisorOrSuperadmin, handlers.ListExamResults)
@@ -809,7 +822,7 @@ func buildFiberApp(
 	protected.Post("/users", adminOnly, handlers.CreateUser)
 
 	protected.Get("/me", handlers.Me)
-	protected.Put("/me", middleware.RequireRoles("admin", "superadmin", "supervisor"), handlers.UpdateMyProfile)
+	protected.Put("/me", middleware.RequireRoles("admin", "superadmin", "supervisor", "teacher"), handlers.UpdateMyProfile)
 
 	protected.Get("/students", adminOnly, handlers.GetStudents)
 	protected.Post("/students", adminOnly, handlers.CreateStudent)

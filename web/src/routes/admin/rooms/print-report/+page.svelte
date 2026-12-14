@@ -1,187 +1,205 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
-	import { apiRequest } from '#lib/api/client.js';
-	import type { ExamRoom, ExamSession, ExamSettings, Student } from '#lib/types/api.js';
-	import { getErrorMessage } from '#lib/utils/errors.js';
-	import { formatTime } from '#lib/utils/format.js';
-	import { printShortcutLabel } from '#lib/utils/platform.js';
-	import Button from '#lib/components/ui/Button.svelte';
-	import Icon from '#lib/components/ui/Icon.svelte';
-	import LinkButton from '#lib/components/ui/LinkButton.svelte';
-	import Spinner from '#lib/components/ui/Spinner.svelte';
+ import { onMount } from 'svelte';
+ import { apiDownloadBlob, apiRequest } from '#lib/api/client.js';
+ import { SCHOOL_TIMEZONES, type SchoolProfile } from '#lib/api/school.js';
+ import type { ExamRoom, ExamSettings, Student } from '#lib/types/api.js';
+ import { getErrorMessage } from '#lib/utils/errors.js';
+ import PrintBar from '#lib/components/admin/PrintBar.svelte';
+ import Spinner from '#lib/components/ui/Spinner.svelte';
+ import { paperFormPath, readPaperFormSelection, type PaperFormPreview } from '#lib/components/documents/paper-preview.js';
 
-	let loading = $state(true);
-	let errorMsg = $state('');
-	let roomName = $state('Semua Ruang');
-	let participantCount = $state(0);
-	let settings = $state<ExamSettings | null>(null);
-	let autoSubjectSession = $state('');
-	let autoTimeRange = $state('');
+ let loading = $state(true);
+ let errorMsg = $state('');
+ let downloadError = $state('');
+ let downloading = $state(false);
+ let roomName = $state('Semua Ruang');
+ let schoolName = $state('');
+ let schoolAddress = $state('');
+ let schoolZone = $state('');
+ let title = $state('');
+ let participantCount = $state(0);
+ let preview = $state<PaperFormPreview>();
+ let pdfPath = $state('');
 
-	const shortcut = $derived(printShortcutLabel());
-	const todayFormatted = new Intl.DateTimeFormat('id-ID', {
-		weekday: 'long',
-		day: 'numeric',
-		month: 'long',
-		year: 'numeric'
-	}).format(new Date());
+ async function download() {
+  downloading = true;
+  downloadError = '';
+  try { await apiDownloadBlob(pdfPath + '&inline=1', 'berita-acara.pdf'); }
+  catch (err) { downloadError = getErrorMessage(err,'Berita acara gagal diunduh. Coba lagi.'); }
+  finally { downloading = false; }
+ }
 
-	onMount(async () => {
-		try {
-			const params = new URLSearchParams(window.location.search);
-			const rawRoomId = params.get('room_id');
-			const roomId = rawRoomId ? Number(rawRoomId) : 0;
-			const [stRes, rmRes, setRes, sessRes] = await Promise.all([
-				apiRequest<Student[]>('/students'),
-				apiRequest<ExamRoom[]>('/rooms'),
-				apiRequest<ExamSettings>('/admin/settings'),
-				apiRequest<ExamSession[]>('/admin/exam-sessions')
-			]);
-			const allStudents = Array.isArray(stRes.data) ? stRes.data : [];
-			const allRooms = Array.isArray(rmRes.data) ? rmRes.data : [];
-			const allSessions = Array.isArray(sessRes.data) ? sessRes.data : [];
-			settings = setRes.data;
+ async function loadProfile() {
+  let profile: SchoolProfile;
+  try { profile = (await apiRequest<SchoolProfile>('/admin/school-profile')).data; }
+  catch { throw new Error('Profil sekolah gagal dimuat. Muat ulang sebelum mencetak.'); }
+  const zone = SCHOOL_TIMEZONES.find((z) => z.value === profile?.timezone);
+  if (!zone) {
+   throw new Error('Zona waktu sekolah tidak tersedia. Periksa profil sekolah sebelum mencetak.');
+  }
+  schoolName = profile.name;
+  schoolAddress = profile.address;
+  schoolZone = zone.short;
+ }
 
-			if (rawRoomId !== null) {
-				const found = Number.isInteger(roomId) && roomId > 0 ? allRooms.find((r) => r.id === roomId) : undefined;
-				if (!found) {
-					roomName = 'Ruang tidak ditemukan';
-					errorMsg = 'Ruang ujian yang diminta tidak ditemukan. Kembali ke halaman Ruang dan pilih ruang yang valid.';
-					return;
-				}
-				roomName = found.nama_ruang;
-				const roomStudents = allStudents.filter((s) => s.ruang_id === roomId);
-				participantCount = roomStudents.length;
-
-				const roomClassSet = new Set(roomStudents.map((s) => s.kelas_id).filter((id) => id > 0));
-				const matchingSessions = allSessions.filter((s) => {
-					if (s.status !== 'aktif' && s.status !== 'terjadwal') return false;
-					const explicitRooms = s.ruang_ids ?? [];
-					if (explicitRooms.length > 0) {
-						return explicitRooms.includes(roomId);
-					}
-					return (s.kelas_ids ?? []).some((cid) => roomClassSet.has(cid));
-				});
-				if (matchingSessions.length === 1 && matchingSessions[0]) {
-					const single = matchingSessions[0];
-					const examLabel = (single.exam_nama ?? '').trim();
-					const waveLabel = (single.nama ?? '').trim();
-					autoSubjectSession =
-						examLabel && waveLabel && examLabel.toLowerCase() !== waveLabel.toLowerCase()
-							? `${examLabel} (${waveLabel})`
-							: examLabel || waveLabel;
-					autoTimeRange = `Pukul ${formatTime(single.waktu_mulai)} s.d. ${formatTime(single.waktu_selesai)}`;
-				}
-			} else {
-				participantCount = allStudents.length;
-			}
-		} catch (err: unknown) {
-			errorMsg = getErrorMessage(err, 'Gagal memuat berita acara.');
-		} finally {
-			loading = false;
-		}
-	});
+ onMount(async () => {
+  try {
+   const { room, session } = readPaperFormSelection(new URLSearchParams(window.location.search));
+   if (session) {
+    pdfPath = paperFormPath('report', room, session);
+    const { data } = await apiRequest<PaperFormPreview>(pdfPath + '&preview=1');
+    preview = data;
+    roomName = data.room;
+    schoolName = data.school;
+    schoolAddress = data.address;
+    title = data.title;
+    participantCount = data.registered;
+    return;
+   }
+   // No exam selected: this is a generic manual form, never infer a date.
+   await loadProfile();
+   const [stRes, rmRes, setRes] = await Promise.all([
+    apiRequest<Student[]>('/students'),
+    apiRequest<ExamRoom[]>('/rooms'),
+    apiRequest<ExamSettings>('/admin/settings')
+   ]);
+   title = setRes.data.exam_title || 'Ujian Sekolah';
+   if (room) {
+    const found = rmRes.data.find((r) => r.id === room);
+    if (!found) throw new Error('Ruang ujian tidak ditemukan. Pilih ruang yang valid.');
+    roomName = found.nama_ruang;
+   }
+   participantCount = stRes.data.filter((s) => !room || s.ruang_id === room).length;
+  } catch (err) {
+   errorMsg = getErrorMessage(err, 'Gagal memuat berita acara.');
+  } finally {
+   loading = false;
+  }
+ });
 </script>
 
 <svelte:head>
 	<title>Berita Acara {roomName} | Aether CBT</title>
 </svelte:head>
 
-<div class="min-h-dvh bg-[var(--bg-canvas)] text-[var(--text-primary)]">
-	<div class="no-print sticky top-0 z-20 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-default)] bg-[var(--bg-surface)] px-6 py-3">
-		<div class="flex items-center gap-3">
-			<LinkButton href="/admin/rooms" variant="secondary" size="sm">
-				<Icon name="arrow-left" size={15} />
-				<span>Kembali</span>
-			</LinkButton>
-			<div>
-				<h1 class="t-body font-semibold text-[var(--text-primary)]">Berita acara pelaksanaan: {roomName}</h1>
-				<p class="t-sm text-[var(--text-muted)]">Cetak pada kertas A4 potret ({shortcut}).</p>
-			</div>
+<div class="min-h-dvh print:min-h-0 bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+	<PrintBar back="/admin/rooms" title={`Berita acara · ${roomName}`} action={pdfPath ? 'Unduh PDF' : 'Cetak berita acara'}
+  onPrint={pdfPath ? download : undefined} {downloading} disabled={loading || downloading || Boolean(errorMsg)} />
+ {#if downloadError}<p role="alert" class="mx-auto max-w-5xl p-3 text-[var(--status-danger)]">{downloadError}</p>{/if}
+
+	<div class="sheet-viewport">
+		<div class="sheet mx-auto my-6 max-w-[210mm] bg-white p-10 text-black shadow-[var(--shadow-surface)] print:my-0 print:max-w-none print:p-0 print:shadow-none">
+			{#if loading}
+				<Spinner label="Menyiapkan berita acara..." />
+			{:else if errorMsg}
+				<p role="alert" class="t-body text-[var(--status-danger)]">{errorMsg}</p>
+			{:else}
+				<header class="border-b-2 border-slate-800 pb-4 text-center">
+					{#if schoolName}
+						<p class="text-sm font-bold uppercase tracking-wide text-slate-900">{schoolName}</p>
+						{#if schoolAddress}<p class="text-xs text-slate-600">{schoolAddress}</p>{/if}
+					{/if}
+					<h2 class="mt-2 text-base font-bold tracking-wide text-slate-900">BERITA ACARA PELAKSANAAN UJIAN</h2>
+					<p class="mt-0.5 text-sm font-medium text-slate-700">{title}</p>
+				</header>
+
+				<div class="mt-6 space-y-4 text-sm leading-relaxed text-black">
+					<table class="w-full border-collapse text-sm">
+						<tbody>
+							<tr>
+								<td class="w-56 py-1.5 text-slate-700">{preview ? 'Jadwal ujian' : 'Hari / Tanggal'}</td>
+								<td class="py-1.5">
+									: {#if preview}<strong>{preview.schedule}</strong>{:else}......................................................................{/if}
+								</td>
+							</tr>
+							<tr>
+								<td class="py-1.5 text-slate-700">Ruang ujian</td>
+								<td class="py-1.5">: <strong>{roomName}</strong></td>
+							</tr>
+							{#if preview?.exam && preview.exam.trim().toLowerCase() !== preview.subject.trim().toLowerCase()}
+								<tr>
+									<td class="py-1.5 text-slate-700">Ujian</td>
+									<td class="py-1.5">: <strong>{preview.exam}</strong></td>
+								</tr>
+							{/if}
+							<tr>
+								<td class="py-1.5 text-slate-700">Mata pelajaran / Gelombang</td>
+								<td class="py-1.5">
+									: {#if preview}<strong>{preview.subject} · {preview.wave}</strong>{:else}......................................................................{/if}
+								</td>
+							</tr>
+							<tr>
+								<td class="py-1.5 text-slate-700">Waktu pelaksanaan</td>
+								<td class="py-1.5">
+									: Pukul ............ s.d. ............{schoolZone ? ' ' + schoolZone : ''}
+								</td>
+							</tr>
+							<tr>
+								<td class="py-1.5 text-slate-700">Jumlah peserta terdaftar</td>
+								<td class="tabular py-1.5">: <strong>{participantCount}</strong> orang</td>
+							</tr>
+							<tr>
+								<td class="py-1.5 text-slate-700">Jumlah peserta hadir</td>
+								<td class="py-1.5">: {preview?.present ?? '............'} orang</td>
+							</tr>
+							<tr>
+								<td class="py-1.5 text-slate-700">Jumlah peserta tidak hadir</td>
+								<td class="py-1.5">: {preview?.present == null ? '............' : participantCount - preview.present} orang</td>
+							</tr>
+						</tbody>
+					</table>
+
+					<div class="pt-2">
+						<p class="font-semibold text-slate-900">1. Peserta tidak hadir (nomor peserta / nama):</p>
+      {#if preview?.absences}
+       {#if preview.absences.length}
+        <ul class="mt-2 list-none">
+         {#each preview.absences as person (person.id)}
+          <li>{person.number} · {person.name} · {person.class_name}</li>
+         {/each}
+        </ul>
+       {:else}
+        <p class="mt-2">Tidak ada, sesuai daftar hadir digital.</p>
+       {/if}
+      {:else}
+						<div class="mt-2 space-y-6 pt-3">
+							<div class="border-b border-slate-400"></div>
+							<div class="border-b border-slate-400"></div>
+							<div class="border-b border-slate-400"></div>
+							<div class="border-b border-slate-400"></div>
+						</div>
+      {/if}
+					</div>
+
+					<div class="pt-2">
+						<p class="font-semibold text-slate-900">2. Catatan pelaksanaan dan tindak lanjut:</p>
+						<div class="mt-2 space-y-6 pt-3">
+							<div class="border-b border-slate-400"></div>
+							<div class="border-b border-slate-400"></div>
+							<div class="border-b border-slate-400"></div>
+							<div class="border-b border-slate-400"></div>
+						</div>
+					</div>
+
+					<p class="pt-2 text-slate-700">
+						Tanggal penandatanganan : ............................................................
+					</p>
+				</div>
+
+				<div class="signatures mt-8 grid grid-cols-2 gap-8 text-center text-sm">
+					<div>
+						<p>Pengawas I,</p>
+						<div class="h-20"></div>
+						<p class="font-semibold">{preview?.supervisors[0] || '( ...................................... )'}</p>
+					</div>
+					<div>
+						<p>Pengawas II,</p>
+      <div class="h-20"></div>
+      <p class="font-semibold">{preview?.supervisors[1] || '( ...................................... )'}</p>
+					</div>
+				</div>
+			{/if}
 		</div>
-		<Button variant="primary" size="sm" disabled={loading || Boolean(errorMsg)} onclick={() => window.print()}>
-			<Icon name="printer" size={15} />
-			<span>Cetak berita acara</span>
-		</Button>
-	</div>
-
-	<div class="mx-auto my-6 max-w-[210mm] bg-white p-10 text-black shadow-[var(--shadow-surface)] print:my-0 print:max-w-none print:p-0 print:shadow-none">
-		{#if loading}
-			<Spinner label="Menyiapkan berita acara..." />
-		{:else if errorMsg}
-			<p class="t-body text-[var(--status-danger)]">{errorMsg}</p>
-		{:else}
-			<header class="border-b-2 border-black pb-4 text-center">
-				<h2 class="text-base font-bold text-black">BERITA ACARA PELAKSANAAN UJIAN BERBASIS KOMPUTER</h2>
-				<p class="mt-1 text-sm font-medium text-gray-800">{settings?.exam_title || 'Ujian Sekolah'}</p>
-			</header>
-
-			<div class="mt-6 space-y-4 text-sm leading-relaxed text-black">
-				<p>
-					Pada hari ini, <strong>{todayFormatted}</strong>, telah diselenggarakan ujian berbasis komputer dengan rincian pelaksanaan sebagai berikut:
-				</p>
-
-				<table class="w-full border-collapse text-sm">
-					<tbody>
-						<tr>
-							<td class="w-56 py-1.5">Ruang ujian</td>
-							<td class="py-1.5">: <strong>{roomName}</strong></td>
-						</tr>
-						<tr>
-							<td class="py-1.5">Mata pelajaran / Gelombang</td>
-							<td class="py-1.5">
-								: {#if autoSubjectSession}<strong>{autoSubjectSession}</strong>{:else}......................................................................{/if}
-							</td>
-						</tr>
-						<tr>
-							<td class="py-1.5">Waktu pelaksanaan</td>
-							<td class="py-1.5">
-								: {#if autoTimeRange}<strong>{autoTimeRange}</strong>{:else}Pukul ............ s.d. ............ WIB/WITA/WIT{/if}
-							</td>
-						</tr>
-						<tr>
-							<td class="py-1.5">Jumlah peserta seharusnya</td>
-							<td class="tabular py-1.5">: <strong>{participantCount}</strong> orang</td>
-						</tr>
-						<tr>
-							<td class="py-1.5">Jumlah peserta hadir</td>
-							<td class="py-1.5">: ............ orang</td>
-						</tr>
-						<tr>
-							<td class="py-1.5">Jumlah peserta tidak hadir</td>
-							<td class="py-1.5">: ............ orang</td>
-						</tr>
-					</tbody>
-				</table>
-
-				<div class="pt-2">
-					<p class="font-semibold">Nomor peserta tidak hadir:</p>
-					<div class="mt-2 h-14 border border-black p-2"></div>
-				</div>
-
-				<div class="pt-2">
-					<p class="font-semibold">Catatan kejadian selama ujian berlangsung:</p>
-					<div class="mt-2 h-24 border border-black p-2"></div>
-				</div>
-
-				<p class="pt-2">
-					Demikian berita acara ini dibuat dengan sesungguhnya untuk dipergunakan sebagaimana mestinya.
-				</p>
-			</div>
-
-			<div class="mt-12 grid grid-cols-2 gap-8 text-center text-sm">
-				<div>
-					<p>Proktor Utama,</p>
-					<div class="h-20"></div>
-					<p class="font-semibold">({settings?.proctor_name || '......................................'})</p>
-				</div>
-				<div>
-					<p>Pengawas Ruang {roomName},</p>
-					<div class="h-20"></div>
-					<p class="font-semibold">( ...................................... )</p>
-				</div>
-			</div>
-		{/if}
 	</div>
 </div>
 
@@ -189,5 +207,11 @@
 	@page {
 		size: A4 portrait;
 		margin: 15mm;
+	}
+	.sheet { overflow-wrap: anywhere; }
+	tr, .signatures { break-inside: avoid; }
+	@media screen {
+		.sheet-viewport { overflow-x: auto; }
+		.sheet { min-width: 42rem; }
 	}
 </style>

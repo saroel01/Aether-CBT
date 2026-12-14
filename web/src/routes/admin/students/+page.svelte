@@ -1,4 +1,6 @@
 <script lang="ts">
+	import LoadIssue from '#lib/components/admin/LoadIssue.svelte';
+	import PageWindow from '#lib/components/admin/PageWindow.svelte';
 	import { onMount } from 'svelte';
 	import { apiDownloadBlob, apiRequest } from '#lib/api/client.js';
 	import { toastState } from '#lib/stores/toast.svelte.js';
@@ -16,10 +18,10 @@
 	import Spinner from '#lib/components/ui/Spinner.svelte';
 
 	let loading = $state(true);
+	let loadError = $state('');
 	let students = $state<Student[]>([]);
 	let classes = $state<ClassRoom[]>([]);
 	let rooms = $state<ExamRoom[]>([]);
-	let searchQuery = $state('');
 
 	let showAddModal = $state(false);
 	let newNoId = $state('');
@@ -72,20 +74,10 @@
 		...rooms.map((r) => ({ value: r.id, label: r.nama_ruang }))
 	]);
 
-	const filteredStudents = $derived.by(() => {
-		const q = searchQuery.trim().toLowerCase();
-		if (!q) return students;
-		return students.filter(
-			(s) =>
-				s.nama_peserta.toLowerCase().includes(q) ||
-				s.no_id.toLowerCase().includes(q) ||
-				(classMap.get(s.kelas_id) ?? '').toLowerCase().includes(q) ||
-				(roomMap.get(s.ruang_id) ?? '').toLowerCase().includes(q)
-		);
-	});
 
 	async function loadAll(): Promise<void> {
 		loading = true;
+		loadError = '';
 		try {
 			const [stRes, clRes, rmRes] = await Promise.all([
 				apiRequest<Student[]>('/students'),
@@ -98,7 +90,7 @@
 			if (newKelasId === 0 && classes[0]) newKelasId = classes[0].id;
 			if (newRuangId === 0 && rooms[0]) newRuangId = rooms[0].id;
 		} catch (err: unknown) {
-			toastState.error(getErrorMessage(err, 'Gagal memuat data peserta.'));
+			loadError = getErrorMessage(err, 'Gagal memuat data peserta.');
 		} finally {
 			loading = false;
 		}
@@ -255,95 +247,79 @@
 	<div class="flex flex-wrap items-end justify-between gap-4">
 		<div>
 			<h1 class="t-section text-[var(--text-primary)]">Peserta ujian</h1>
-			<p class="t-sm mt-1 text-[var(--text-muted)]">
-				Kelola akun peserta, impor massal CSV dengan nama kelas dan ruang, serta cetak kartu peserta.
-			</p>
 		</div>
 		<div class="flex flex-wrap items-center gap-2">
 			{#if students.length > 0}
 				<LinkButton href="/admin/students/print-cards" target="_blank" variant="secondary" size="sm">
 					<Icon name="printer" size={15} />
-					<span>Cetak kartu QR</span>
+					<span>Cetak semua kartu</span>
 				</LinkButton>
 			{:else}
 				<Button variant="secondary" size="sm" disabled title="Tambahkan peserta terlebih dahulu">
 					<Icon name="printer" size={15} />
-					<span>Cetak kartu QR</span>
+					<span>Cetak semua kartu</span>
 				</Button>
 			{/if}
-			<Button variant="secondary" size="sm" onclick={() => { csvErrors = []; showCsvModal = true; }}>
+			<Button variant="secondary" size="sm" onclick={() => { csvErrors = []; csvFile = null; showCsvModal = true; }}>
 				<Icon name="upload" size={15} />
 				<span>Impor CSV</span>
 			</Button>
-			<Button variant="primary" size="sm" onclick={() => (showAddModal = true)}>
+			<Button variant="primary" size="sm" disabled={loading || Boolean(loadError)} onclick={() => (showAddModal = true)}>
 				<Icon name="plus" size={15} />
 				<span>Tambah peserta</span>
 			</Button>
 		</div>
 	</div>
 
-	<section class="overflow-hidden rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)] shadow-[var(--shadow-card)]">
-		<div class="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-default)] px-5 py-3.5">
-			<div class="relative w-full sm:w-72">
-				<Icon name="search" size={15} class="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-[var(--text-muted)]" />
-				<input
-					type="search"
-					bind:value={searchQuery}
-					placeholder="Cari nomor, nama, kelas, atau ruang..."
-					class="ui-transition t-sm h-9 w-full rounded-lg border border-[var(--border-default)] bg-[var(--bg-canvas)] pr-3 pl-9 text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)]"
-				/>
-			</div>
-			<p class="t-sm tabular text-[var(--text-muted)]">
-				Menampilkan {filteredStudents.length} dari {students.length} peserta
-			</p>
-		</div>
-
+	<section class="overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)]">
 		{#if loading}
 			<Spinner label="Memuat data peserta..." />
+		{:else if loadError}
+			<LoadIssue message={loadError} retry={loadAll} />
 		{:else if students.length === 0}
 			<EmptyState
 				icon="users"
 				title="Belum ada peserta"
 				description="Tambahkan peserta secara satuan atau unggah berkas CSV daftar peserta sekolah."
 			/>
-		{:else if filteredStudents.length === 0}
-			<EmptyState
-				icon="search"
-				title="Tidak ada peserta yang cocok"
-				description="Ubah kata kunci pencarian Anda."
-			/>
 		{:else}
-			<div class="overflow-x-auto">
-				<table class="w-full border-collapse text-left">
-					<thead>
-						<tr class="border-b border-[var(--border-default)] bg-[var(--bg-subtle)]/50 text-[var(--text-muted)]">
-							<th class="t-sm px-5 py-2.5 font-medium">No. peserta</th>
-							<th class="t-sm px-4 py-2.5 font-medium">Nama lengkap</th>
-							<th class="t-sm px-4 py-2.5 font-medium">Kelas</th>
-							<th class="t-sm px-4 py-2.5 font-medium">Ruang</th>
-							<th class="t-sm px-5 py-2.5 text-right font-medium">Tindakan</th>
-						</tr>
-					</thead>
-					<tbody class="divide-y divide-[var(--border-default)]">
-						{#each filteredStudents as s (s.id)}
-							<tr class="ui-transition hover:bg-[var(--bg-subtle)]/45">
-								<td class="t-dense tabular px-5 py-2.5 font-medium text-[var(--text-primary)]">{s.no_id}</td>
-								<td class="t-dense px-4 py-2.5 text-[var(--text-primary)]">{s.nama_peserta}</td>
-								<td class="t-dense px-4 py-2.5 text-[var(--text-secondary)]">{classMap.get(s.kelas_id) ?? 'Belum diatur'}</td>
-								<td class="t-dense px-4 py-2.5 text-[var(--text-secondary)]">{roomMap.get(s.ruang_id) ?? 'Belum diatur'}</td>
-								<td class="px-5 py-2.5 text-right">
-									<div class="inline-flex items-center gap-1.5">
-										<Button variant="ghost" size="sm" onclick={() => openEdit(s)}>Ubah</Button>
-										<Button variant="ghost" size="sm" onclick={() => (studentToDelete = s)}>
-											<span class="text-[var(--status-danger)]">Nonaktifkan</span>
-										</Button>
-									</div>
-								</td>
-							</tr>
-						{/each}
-					</tbody>
-				</table>
-			</div>
+			<PageWindow items={students} unit="peserta"
+				placeholder="Cari nomor, nama, kelas, atau ruang"
+				searchText={(row) => [row.no_id, row.nama_peserta, classMap.get(row.kelas_id), roomMap.get(row.ruang_id)].join(' ')}>
+				{#snippet children(visible)}
+					<div class="overflow-x-auto">
+						<table aria-label="Daftar peserta" class="w-full border-collapse text-left">
+							<thead>
+								<tr class="border-b border-[var(--border-default)] bg-[var(--bg-subtle)]/50 text-[var(--text-muted)]">
+									<th scope="col" class="t-sm px-5 py-2.5 font-medium">No. peserta</th>
+									<th scope="col" class="t-sm px-4 py-2.5 font-medium">Nama lengkap</th>
+									<th scope="col" class="t-sm px-4 py-2.5 font-medium">Kelas</th>
+									<th scope="col" class="t-sm px-4 py-2.5 font-medium">Ruang</th>
+									<th scope="col" class="t-sm px-5 py-2.5 text-right font-medium">Tindakan</th>
+								</tr>
+							</thead>
+							<tbody class="divide-y divide-[var(--border-default)]">
+								{#each visible as s (s.id)}
+									<tr class="ui-transition hover:bg-[var(--bg-subtle)]/45">
+										<td data-label="No. peserta" class="t-dense tabular px-5 py-2.5 font-medium text-[var(--text-primary)]">{s.no_id}</td>
+										<td data-label="Nama lengkap" class="t-dense px-4 py-2.5 text-[var(--text-primary)]">{s.nama_peserta}</td>
+										<td data-label="Kelas" class="t-dense px-4 py-2.5 text-[var(--text-secondary)]">{classMap.get(s.kelas_id) ?? 'Belum diatur'}</td>
+										<td data-label="Ruang" class="t-dense px-4 py-2.5 text-[var(--text-secondary)]">{roomMap.get(s.ruang_id) ?? 'Belum diatur'}</td>
+										<td class="px-5 py-2.5 text-right">
+											<div class="inline-flex items-center gap-1.5">
+												<Button variant="ghost" size="sm" onclick={() => openEdit(s)}>Ubah</Button>
+												<Button variant="ghost" size="sm" onclick={() => (studentToDelete = s)}>
+													<span class="text-[var(--status-danger)]">Nonaktifkan</span>
+												</Button>
+											</div>
+										</td>
+									</tr>
+								{/each}
+							</tbody>
+						</table>
+					</div>
+				{/snippet}
+			</PageWindow>
 		{/if}
 	</section>
 </div>
@@ -431,7 +407,7 @@
 			<span class="t-sm shrink-0 rounded-lg bg-[var(--accent)] px-3 py-1.5 font-medium text-[var(--accent-fg)]">
 				Pilih berkas CSV
 			</span>
-			<input type="file" accept=".csv,text/csv" onchange={onCsvSelect} required class="sr-only" />
+			<input type="file" accept=".csv,text/csv" onchange={onCsvSelect} aria-label="Berkas peserta CSV" required class="sr-only" />
 		</label>
 
 		{#if csvErrors.length > 0}
@@ -440,7 +416,7 @@
 					Impor dibatalkan. Perbaiki {csvErrors.length} baris berikut:
 				</p>
 				<ul class="mt-2 space-y-1">
-					{#each csvErrors as err (err.row)}
+					{#each csvErrors as err, index (index)}
 						<li class="t-sm text-[var(--status-danger)]">
 							Baris {err.row}{err.no_id ? ` (${err.no_id})` : ''}: {err.reason}
 						</li>

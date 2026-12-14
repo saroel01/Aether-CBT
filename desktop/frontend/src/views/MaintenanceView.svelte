@@ -9,6 +9,7 @@
 	import { toastState } from '../lib/stores/toast.svelte';
 	import type {
 		AdminStatus,
+		ServerStatus,
 		ArchiveBackupResult,
 		ArchiveRestoreResult,
 		DoctorCheck
@@ -18,10 +19,11 @@
 	interface Props {
 		doctorChecks: DoctorCheck[];
 		adminStatus: AdminStatus | null;
+		status: ServerStatus;
 		onRefreshMaintenance: () => Promise<void>;
 	}
 
-	let { doctorChecks, adminStatus, onRefreshMaintenance }: Props = $props();
+	let { doctorChecks, adminStatus, status, onRefreshMaintenance }: Props = $props();
 
 	let checkingDoctor = $state(false);
 
@@ -46,17 +48,21 @@
 	let lastBackup = $state<ArchiveBackupResult | null>(null);
 	let lastRestore = $state<ArchiveRestoreResult | null>(null);
 
-	$effect(() => {
-		if (adminStatus?.hasAdmin && !adminForce && adminStatus.usernames.includes(adminUsername)) {
-			adminForce = true;
-		}
-	});
+	let confirmAccount = $state(false);
+	const maintenanceBusy = $derived(backupBusy || restoreBusy || adminBusy);
+	const problems = $derived(doctorChecks.filter(it => !it.ok || it.severity === 'warn' || it.severity === 'error').length);
+	async function refresh() {
+		try { await onRefreshMaintenance(); }
+		catch (error) { toastState.error(getErrorMessage(error, 'Status pemeliharaan belum dapat diperbarui.')); }
+	}
 
 	async function handleRecheck(): Promise<void> {
 		checkingDoctor = true;
 		try {
 			await onRefreshMaintenance();
 			toastState.success('Pemeriksaan sistem selesai.');
+		} catch (error) {
+			toastState.error(getErrorMessage(error, 'Pemeriksaan gagal.'));
 		} finally {
 			checkingDoctor = false;
 		}
@@ -72,6 +78,15 @@
 			toastState.error('Konfirmasi kata sandi tidak cocok.');
 			return;
 		}
+		if (adminForce) {
+			confirmAccount = true;
+			return;
+		}
+		await saveAccount();
+	}
+
+	async function saveAccount() {
+		confirmAccount = false;
 		adminBusy = true;
 		try {
 			const res = await desktopApi.saveAdminAccount({
@@ -84,12 +99,13 @@
 			});
 			adminPassword = '';
 			adminPasswordConfirm = '';
+			adminForce = false;
 			toastState.success(
 				res.updated
-					? `Kata sandi akun ${res.username} berhasil diperbarui.`
+					? `Akun ${res.username} berhasil diperbarui.`
 					: `Akun admin ${res.username} berhasil dibuat.`
 			);
-			await onRefreshMaintenance();
+			await refresh();
 		} catch (err) {
 			toastState.error(getErrorMessage(err, 'Gagal menyimpan akun admin.'));
 		} finally {
@@ -120,7 +136,7 @@
 			if (res) {
 				lastRestore = res;
 				toastState.success('Pemulihan data selesai dan terverifikasi.');
-				await onRefreshMaintenance();
+				await refresh();
 			}
 		} catch (err) {
 			toastState.error(getErrorMessage(err, 'Pemulihan arsip gagal.'));
@@ -130,12 +146,12 @@
 	}
 </script>
 
-<div class="flex flex-col gap-6">
+<div class="flex flex-col gap-4">
 	<header class="flex flex-wrap items-end justify-between gap-4">
 		<div>
-			<h2 class="t-section text-[var(--text-primary)]">Pemeliharaan dan diagnostik</h2>
+			<h2 class="t-section text-[var(--text-primary)]">Pemeliharaan</h2>
 			<p class="mt-1 t-body text-[var(--text-secondary)]">
-				Periksa kesehatan lingkungan ujian, kelola akun admin pertama, serta lakukan pencadangan dan pemulihan arsip.
+				{doctorChecks.length === 0 ? 'Status sistem belum tersedia.' : problems ? problems + ' pemeriksaan perlu ditinjau.' : 'Semua pemeriksaan sistem lulus.'}
 			</p>
 		</div>
 		<Button variant="secondary" size="sm" loading={checkingDoctor} onclick={handleRecheck}>
@@ -145,12 +161,12 @@
 	</header>
 
 	<!-- System Doctor -->
-	<section class="rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)] shadow-[var(--shadow-card)]">
-		<div class="border-b border-[var(--border-default)] px-6 py-4">
-			<h3 class="font-display text-[17px] font-bold text-[var(--text-primary)]">
-				Diagnostik sistem
-			</h3>
-		</div>
+	<details open={problems > 0} class="rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)] shadow-[var(--shadow-card)]">
+		<summary class="cursor-pointer px-5 py-3">
+			<span class="font-display text-[17px] font-bold text-[var(--text-primary)]">
+				Diagnostik sistem ({doctorChecks.length})
+			</span>
+		</summary>
 
 		<div class="divide-y divide-[var(--border-default)]">
 			{#each doctorChecks as check (check.name)}
@@ -184,26 +200,26 @@
 				</div>
 			{/each}
 		</div>
-	</section>
+	</details>
 
-	<div class="grid grid-cols-1 gap-6 lg:grid-cols-12">
+	<div class="grid grid-cols-1 gap-4 lg:grid-cols-12">
 		<!-- Admin Account Setup / Reset -->
 		<section
 			class="rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-6 shadow-[var(--shadow-card)] lg:col-span-7"
 		>
 			<h3 class="font-display text-[17px] font-bold text-[var(--text-primary)]">
-				Akun admin dan reset kata sandi
+				Akun admin
 			</h3>
 			<p class="mt-1 t-sm text-[var(--text-secondary)]">
 				{#if adminStatus?.hasAdmin}
-					Akun admin aktif saat ini: <strong class="text-[var(--text-primary)]">{adminStatus.usernames.join(', ')}</strong>.
+					Akun aktif: <strong class="text-[var(--text-primary)]">{adminStatus.usernames.join(', ')}</strong>.
 				{:else}
-					Belum ada akun admin di basis data. Isi formulir di bawah untuk membuat akun admin pertama.
+					{adminStatus ? 'Buat akun admin pertama.' : 'Daftar akun belum dapat dibaca.'}
 				{/if}
 			</p>
 
 			<form class="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2" onsubmit={handleSaveAdmin}>
-				<Input label="Username" bind:value={adminUsername} placeholder="admin" required />
+				<Input label="Nama pengguna" oninput={() => (adminForce = false)} bind:value={adminUsername} placeholder="admin" required />
 				<Select label="Peran akun" options={roleOptions} bind:value={adminRole} />
 				<Input
 					label="Nama lengkap"
@@ -228,15 +244,15 @@
 				<div class="sm:col-span-2">
 					<Switch
 						checked={adminForce}
-						label="Reset kata sandi jika username sudah ada"
-						description="Centang untuk memperbarui kata sandi akun admin yang lupa sandi."
+						label="Perbarui akun jika nama pengguna sudah ada"
+						description="Nama lengkap, peran, dan kata sandi akan diganti. Akun akan diaktifkan kembali."
 						onchange={(next) => (adminForce = next)}
 					/>
 				</div>
 				<div class="flex justify-end pt-2 sm:col-span-2">
-					<Button type="submit" variant="primary" loading={adminBusy}>
+					<Button type="submit" variant="primary" disabled={maintenanceBusy} loading={adminBusy}>
 						<Icon name="key" size={16} />
-						<span>{adminForce ? 'Simpan / Reset admin' : 'Buat akun admin'}</span>
+						<span>{adminForce ? 'Tinjau perubahan' : 'Buat akun admin'}</span>
 					</Button>
 				</div>
 			</form>
@@ -248,31 +264,31 @@
 		>
 			<div>
 				<h3 class="font-display text-[17px] font-bold text-[var(--text-primary)]">
-					Backup dan restore arsip (.tar.gz)
+					Cadangkan atau pulihkan data
 				</h3>
 				<p class="mt-1 t-sm text-[var(--text-secondary)]">
-					Cadangkan basis data SQLite terverifikasi beserta seluruh paket soal dalam satu arsip portabel.
+					Cadangan mencakup basis data dan berkas soal. Simpan di tempat yang aman.
 				</p>
 
 				<div class="mt-5 flex flex-col gap-3">
-					<Button variant="primary" fullWidth loading={backupBusy} onclick={handleBackup}>
+					<Button variant="primary" fullWidth disabled={maintenanceBusy} loading={backupBusy} onclick={handleBackup}>
 						<Icon name="download" size={16} />
-						<span>Buat backup lengkap (.tar.gz)</span>
+						<span>Buat cadangan (.tar.gz)</span>
 					</Button>
 					<Button
 						variant="secondary"
 						fullWidth
-						loading={restoreBusy}
+						disabled={maintenanceBusy} loading={restoreBusy}
 						onclick={() => (confirmRestoreOpen = true)}
 					>
 						<Icon name="upload" size={16} />
-						<span>Pulihkan dari arsip backup</span>
+						<span>Pulihkan data</span>
 					</Button>
 				</div>
 
 				{#if lastBackup}
 					<div class="mt-4 rounded-xl border border-[var(--border-default)] bg-[var(--bg-subtle)] p-3.5">
-						<div class="t-sm font-semibold text-[var(--status-success)]">Backup terakhir berhasil</div>
+						<div class="t-sm font-semibold text-[var(--status-success)]">Cadangan terakhir</div>
 						<p class="mt-1 t-dense break-all text-[var(--text-primary)]">{lastBackup.archivePath}</p>
 						<p class="mt-1 t-dense tabular text-[var(--text-muted)]">
 							Ukuran arsip {formatBytes(lastBackup.sizeBytes)} · {lastBackup.soalFileCount} file paket soal
@@ -282,13 +298,13 @@
 
 				{#if lastRestore}
 					<div class="mt-4 rounded-xl border border-[var(--border-default)] bg-[var(--bg-subtle)] p-3.5">
-						<div class="t-sm font-semibold text-[var(--status-success)]">Restore terakhir berhasil</div>
+						<div class="t-sm font-semibold text-[var(--status-success)]">Pemulihan terakhir</div>
 						<p class="mt-1 t-dense break-all text-[var(--text-primary)]">
 							Sumber: {lastRestore.restoredFrom}
 						</p>
 						{#if lastRestore.safetyBackup}
 							<p class="mt-1 t-dense break-all text-[var(--text-muted)]">
-								Backup pengaman pra-restore: {lastRestore.safetyBackup}
+								Salinan basis data sebelumnya: {lastRestore.safetyBackup}
 							</p>
 						{/if}
 					</div>
@@ -296,7 +312,7 @@
 			</div>
 
 			<p class="t-sm text-[var(--text-muted)]">
-				Saat proses pemulihan berlangsung, server akan dijeda sementara secara otomatis dan salinan pengaman data lama selalu disimpan terlebih dahulu.
+				Berkas .db hanya memulihkan basis data. Arsip .tar.gz yang berisi soal juga mengganti folder soal.
 			</p>
 		</section>
 	</div>
@@ -304,11 +320,20 @@
 
 <ConfirmDialog
 	open={confirmRestoreOpen}
-	title="Pulihkan data dari arsip backup?"
-	message="Server Aether CBT akan dihentikan sementara, salinan pengaman data saat ini akan dibuat otomatis, lalu database dan paket soal akan dipulihkan dari file backup yang Anda pilih."
+	title="Pulihkan data dari cadangan?"
+	message={`${status.activeStudents ? status.activeStudents + " peserta aktif. " : ""}Server akan berhenti sementara. Berkas yang dipilih langsung mengganti basis data dan, bila disertakan, berkas soal. Buat cadangan lengkap terlebih dahulu.`}
 	confirmLabel="Pilih file & pulihkan"
 	danger
 	loading={restoreBusy}
 	onconfirm={executeRestore}
 	oncancel={() => (confirmRestoreOpen = false)}
+/>
+
+<ConfirmDialog
+	open={confirmAccount}
+	title="Perbarui akun yang sudah ada?"
+	message={`Jika akun "${adminUsername.trim()}" sudah ada, nama, peran, dan kata sandi akan diganti. Akun akan aktif sebagai ${adminRole} dan sesi sebelumnya berakhir. Jika belum ada, akun baru akan dibuat.`}
+	confirmLabel="Simpan akun" danger
+	onconfirm={saveAccount}
+	oncancel={() => (confirmAccount = false)}
 />

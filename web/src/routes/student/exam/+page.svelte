@@ -4,6 +4,9 @@
 	import { apiRequest, apiUrl } from '#lib/api/client.js';
 	import {
 		clearPendingSubmission,
+		classifyWebhookDecline,
+		confirmedSubmissionState,
+		isSupersededExamLease,
 		loadPendingSubmission,
 		parseWebhookResponseMeta,
 		savePendingSubmission,
@@ -40,7 +43,10 @@
 	let warned10 = false;
 	let warned5 = false;
 	let warned1 = false;
-	let forceSubmitSent = false;
+	let forceSubmitSent = $state(false);
+	let needsManualSubmit = $state(false);
+	let timerReady = $state(false);
+	let syncDelayed = $state(false);
 
 	// Anti-cheat & submission state
 	let tabSwitchCount = $state(0);
@@ -55,7 +61,7 @@
 	let supersededMessage = $state('');
 	let lastInfractionAt = 0;
 
-	// Network & zero-data-loss retry state
+	// Connection and retry state for captured final submissions
 	let isOnline = $state(true);
 	let wasOffline = false;
 	let showReconnectedBanner = $state(false);
@@ -113,7 +119,9 @@
 	);
 
 	// Progress debounce state
-	let latestProgress: { answered: number; total: number } | null = null;
+	let latestProgress = $state<{ answered: number; total: number } | null>(null);
+	const resultVisible = $derived(submitted || submissionPending || lateRejected || quarantinedReview || sessionSuperseded);
+	const allowFinish = $derived(iframeLoaded && !iframeError && !locked && !resultVisible && !forceSubmitSent);
 	let lastSentProgress = '';
 
 	// Timer handles cleaned up strictly onDestroy
@@ -209,14 +217,22 @@
 		return `${OFFLINE_INFRACTIONS_PREFIX}:${tenantId}:${pesertaId}:${sessionId}:${attemptToken}`;
 	}
 
-	// ---- Zero-Data-Loss Submission Queue ----
+	function submissionStorage(): Storage | null {
+		try {
+			return typeof window !== 'undefined' ? window.localStorage : null;
+		} catch {
+			return null;
+		}
+	}
+
+	// ---- Local retry for captured final submissions ----
 	function savePendingPayload(
 		rawPayload: string,
 		state: ClientSubmissionState = 'local_only',
 		meta?: { receiptId?: string; payloadHash?: string; lastHttpStatus?: number; lastError?: string }
 	): boolean {
 		if (!rawPayload) return false;
-		const storage = typeof window !== 'undefined' ? window.localStorage : null;
+		const storage = submissionStorage();
 		const res = savePendingSubmission(storage, currentScope(), rawPayload, {
 			state,
 			...meta
@@ -241,7 +257,7 @@
 		}
 		const payloadToKeep = incomingPayload || pendingPayload || '';
 		if (payloadToKeep) {
-			const storage = typeof window !== 'undefined' ? window.localStorage : null;
+			const storage = submissionStorage();
 			const saved = updatePendingSubmissionState(storage, currentScope(), payloadToKeep, {
 				state: 'rejected_permanent',
 				lastHttpStatus: httpStatus,
@@ -297,14 +313,13 @@
 
 	function markAcceptedOrGraded(
 		state: 'accepted' | 'graded',
-		receiptId?: string,
-		payloadHash?: string
+		receiptId?: string
 	): void {
 		if (retryTimer) {
 			clearTimeout(retryTimer);
 			retryTimer = null;
 		}
-		const storage = typeof window !== 'undefined' ? window.localStorage : null;
+		const storage = submissionStorage();
 		clearPendingSubmission(storage, currentScope());
 		pendingPayload = null;
 		submissionPending = false;
@@ -315,9 +330,6 @@
 		localSaveError = '';
 		submissionState = state;
 		if (receiptId) submissionReceiptId = receiptId;
-		if (payloadHash) {
-			// Receipt verified by server hash.
-		}
 		submitted = true;
 		showConfirmExit = false;
 		showResultModal = true;
@@ -327,20 +339,33 @@
 		if (!pendingPayload) return;
 		try {
 			await navigator.clipboard.writeText(pendingPayload);
-			toastState.success('Salinan cadangan jawaban disalin ke clipboard. Tunjukkan ke pengawas ruang.');
+			toastState.success('Cadangan disalin. Tunjukkan kepada pengawas.');
 		} catch {
 			toastState.warning('Gagal menyalin otomatis. Jangan tutup halaman ini dan panggil pengawas ruang.');
 		}
 	}
 
+	function pauseSubmissionForLock(payload?: string, reason?: string): void {
+		if (payload) savePendingPayload(payload, 'local_only', { lastHttpStatus: 403, lastError: reason });
+		if (retryTimer) clearTimeout(retryTimer);
+		retryTimer = null;
+		locked = true;
+		submissionPending = false;
+		startLockPolling();
+	}
+
 	async function retrySubmission(): Promise<void> {
-		if (isSubmitting || !pendingPayload || submitted || !shouldAutoRetry(submissionState)) return;
+		if (locked || isSubmitting || !pendingPayload || submitted || !shouldAutoRetry(submissionState)) return;
 		isSubmitting = true;
 		retryCount++;
+		const controller = new AbortController();
+		const deadline = setTimeout(() => controller.abort(), 12_000);
 
 		try {
 			const res = await fetch(apiUrl('/ispring/webhook'), {
 				method: 'POST',
+				redirect: 'error',
+				signal: controller.signal,
 				headers: {
 					'Content-Type': 'application/x-www-form-urlencoded',
 					'X-Aether-Client-Protocol': '2'
@@ -350,37 +375,23 @@
 			const text = await res.text().catch(() => '');
 			const meta = parseWebhookResponseMeta(res.status, res.headers, text);
 
-			if (res.status === 202 || meta.submissionStatus === 'pending_review') {
+			if (meta.submissionStatus === 'pending_review') {
 				markQuarantinedForReview(meta.receiptId ?? '', meta.payloadHash, pendingPayload, meta.message);
 				return;
 			}
 
-			if (res.ok) {
-				const finalState = meta.submissionStatus === 'graded' ? 'graded' : 'accepted';
-				markAcceptedOrGraded(finalState, meta.receiptId, meta.payloadHash);
-				toastState.success(
-					finalState === 'graded'
-						? 'Jawaban ujian telah diterima dan dinilai oleh server.'
-						: 'Jawaban ujian diterima server dan sedang diproses penilaian.'
-				);
+			if (meta.submissionStatus === 'accepted' || meta.submissionStatus === 'graded') {
+				markAcceptedOrGraded(meta.submissionStatus, meta.receiptId);
 				return;
 			}
 
-			if (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429) {
-				if (res.status === 409) {
-					markPermanentRejected(meta.message || text || 'grace period exceeded', pendingPayload, 409);
-					return;
-				}
-				if (res.status === 403 && text.toLowerCase().includes('locked')) {
-					locked = true;
-					submissionPending = false;
-					startLockPolling();
-					return;
-				}
-				if (res.status === 403 || res.status === 400) {
-					markPermanentRejected(meta.message || text || `HTTP ${res.status}`, pendingPayload, res.status);
-					return;
-				}
+			if (meta.decline === 'locked') {
+				pauseSubmissionForLock();
+				return;
+			}
+			if (meta.decline === 'rejected_permanent') {
+				markPermanentRejected(meta.message, pendingPayload, res.status);
+				return;
 			}
 
 			scheduleNextRetry();
@@ -388,21 +399,22 @@
 			isOnline = false;
 			scheduleNextRetry();
 		} finally {
+			clearTimeout(deadline);
 			isSubmitting = false;
 		}
 	}
 
-	function scheduleNextRetry(): void {
+	function scheduleNextRetry(initialDelay?: number): void {
 		if (!shouldAutoRetry(submissionState)) return;
 		if (retryTimer) clearTimeout(retryTimer);
-		const delayMs = Math.min(30_000, 2000 * Math.pow(1.5, Math.min(retryCount, 8)));
+		const delayMs = initialDelay ?? Math.min(30_000, 2000 * Math.pow(1.5, Math.min(retryCount, 8)));
 		retryTimer = setTimeout(() => {
 			void retrySubmission();
 		}, delayMs);
 	}
 
 	function restorePendingSubmission(): void {
-		const storage = typeof window !== 'undefined' ? window.localStorage : null;
+		const storage = submissionStorage();
 		const restored = loadPendingSubmission(storage, currentScope());
 		if (restored.error) {
 			localSaveFailed = true;
@@ -481,16 +493,12 @@
 				startLockPolling();
 			}
 		} catch (err: unknown) {
-			if (isConflictSuperseded(err)) {
+			if (isSupersededExamLease(err)) {
 				markSessionSuperseded(err);
 				return;
 			}
 			queueOfflineInfraction();
 		}
-	}
-
-	function isConflictSuperseded(err: unknown): boolean {
-		return typeof err === 'object' && err !== null && 'status' in err && (err as { status?: number }).status === 409;
 	}
 
 	function markSessionSuperseded(err: unknown): void {
@@ -562,6 +570,7 @@
 	function triggerForceSubmit(): void {
 		if (forceSubmitSent || submitted || lateRejected) return;
 		forceSubmitSent = true;
+		showConfirmExit = false;
 		try {
 			iframeEl?.contentWindow?.postMessage(
 				{ type: 'aether_force_submit', aether: true },
@@ -572,8 +581,8 @@
 		}
 		if (forceFallbackTimer) clearTimeout(forceFallbackTimer);
 		forceFallbackTimer = setTimeout(() => {
-			if (!submitted && !submissionPending && !lateRejected) {
-				toastState.warning('Waktu ujian berakhir. Klik kirim pada lembar soal jika belum tertutup.');
+			if (!resultVisible) {
+				needsManualSubmit = true;
 			}
 		}, 6000);
 	}
@@ -589,6 +598,8 @@
 			});
 			const res = await apiRequest<RemainingTimeData>(`/student/remaining-time?${q.toString()}`);
 			const data = res.data;
+			timerReady = true;
+			syncDelayed = false;
 			remainingSeconds = data.remaining_seconds;
 			countdown = makeCountdown(deadlineFromServerRemaining(data.remaining_seconds));
 
@@ -599,17 +610,21 @@
 				locked = false;
 				stopLockPolling();
 				toastState.success('Kunci sesi Anda telah dibuka oleh pengawas.');
-				reloadIframe();
+				if (pendingPayload && shouldAutoRetry(submissionState)) {
+					submissionPending = true;
+					void retrySubmission();
+				} else {
+					reloadIframe();
+				}
 			}
 
 			if (data.force_submit || data.remaining_seconds <= 0) {
 				triggerForceSubmit();
 			}
 		} catch (err: unknown) {
-			if (isConflictSuperseded(err)) {
+			if (isSupersededExamLease(err)) {
 				markSessionSuperseded(err);
-			}
-			// Ignore transient network errors; health check handles offline banner.
+			} else syncDelayed = true;
 		}
 	}
 
@@ -632,9 +647,11 @@
 	}
 
 	async function pingHealth(): Promise<void> {
+		const controller = new AbortController();
+		const deadline = setTimeout(() => controller.abort(), 4000);
 		try {
-			const res = await fetch(apiUrl('/health'), { cache: 'no-store' });
-			if (res.ok) {
+			const res = await fetch(apiUrl('/health'), { cache: 'no-store', redirect: 'error', signal: controller.signal });
+			if (res.ok && (await res.json())?.status === 'ok') {
 				if (!isOnline || wasOffline) {
 					isOnline = true;
 					wasOffline = false;
@@ -652,13 +669,15 @@
 			}
 		} catch {
 			// Fall through to offline state.
+		} finally {
+			clearTimeout(deadline);
 		}
 		isOnline = false;
 		wasOffline = true;
 	}
 
 	function handleShimMessage(e: MessageEvent): void {
-		if (e.origin !== window.location.origin) return;
+		if (e.origin !== window.location.origin || e.source !== iframeEl?.contentWindow) return;
 		const data = e.data as {
 			aether?: boolean;
 			type?: string;
@@ -669,14 +688,24 @@
 			submissionStatus?: string;
 			payloadHash?: string;
 			error?: string;
+			errorContentType?: string;
 			payload?: string;
 			answered?: number;
 			total?: number;
 		} | null;
 		if (!data || data.aether !== true) return;
 
-		if (data.type === 'aether_result') {
-			if (data.status === 202 || data.quarantined || data.submissionStatus === 'pending_review') {
+		if (data.type === 'aether_submission_started') {
+			if (!data.payload || resultVisible || locked) return;
+			// Preserve a complete final report before relying on the reply.
+			// This does not capture answers while the student is still working.
+			savePendingPayload(data.payload);
+			submissionPending = true;
+			scheduleNextRetry(12_000);
+		} else if (data.type === 'aether_result') {
+			if (submitted) return;
+			const confirmed = confirmedSubmissionState(data.status ?? 0, data.submissionStatus, data.receiptId, data.payloadHash);
+			if (confirmed === 'pending_review') {
 				markQuarantinedForReview(
 					data.receiptId ?? '',
 					data.payloadHash,
@@ -685,22 +714,17 @@
 				);
 				return;
 			}
-			if (data.ok) {
-				const finalState = data.submissionStatus === 'graded' ? 'graded' : 'accepted';
-				markAcceptedOrGraded(finalState, data.receiptId, data.payloadHash);
+			if (confirmed === 'accepted' || confirmed === 'graded') {
+				markAcceptedOrGraded(confirmed, data.receiptId);
 				return;
 			}
-			if (data.status === 409) {
-				markPermanentRejected(data.error, data.payload, 409);
+			const decline = classifyWebhookDecline(data.status ?? 0, data.error, data.errorContentType);
+			if (decline === 'rejected_permanent') {
+				markPermanentRejected(data.error, data.payload, data.status);
 				return;
 			}
-			if (data.status === 403 && (data.error ?? '').toLowerCase().includes('locked')) {
-				if (data.payload) {
-					savePendingPayload(data.payload, 'local_only', { lastHttpStatus: 403, lastError: data.error });
-				}
-				locked = true;
-				submissionPending = false;
-				startLockPolling();
+			if (decline === 'locked') {
+				pauseSubmissionForLock(data.payload, data.error);
 				return;
 			}
 			if (data.payload) {
@@ -711,7 +735,7 @@
 				submissionPending = true;
 				void retrySubmission();
 			} else {
-				toastState.warning('Pengiriman otomatis belum mendeteksi jawaban. Silakan klik tombol kirim di lembar soal.');
+				needsManualSubmit = true;
 			}
 		} else if (data.type === 'aether_progress') {
 			if (typeof data.answered === 'number' && typeof data.total === 'number') {
@@ -738,7 +762,7 @@
 				}
 			});
 		} catch (err: unknown) {
-			if (isConflictSuperseded(err)) {
+			if (isSupersededExamLease(err)) {
 				markSessionSuperseded(err);
 				return;
 			}
@@ -752,7 +776,7 @@
 	}
 
 	async function handleFinishAndExit(): Promise<void> {
-		const storage = typeof window !== 'undefined' ? window.localStorage : null;
+		const storage = submissionStorage();
 		if (shouldClearPendingOnExit(submissionState)) {
 			clearPendingSubmission(storage, currentScope());
 			authState.clearAttempt();
@@ -809,15 +833,15 @@
 			if (!countdown || submitted || locked || iframeError) return;
 			const next = countdown.remaining();
 			remainingSeconds = next;
-			if (next > 0 && next <= 600 && !warned10) {
+			if (next > 300 && next <= 600 && !warned10) {
 				warned10 = true;
-				toastState.info('Sisa waktu ujian 10 menit lagi.');
-			} else if (next > 0 && next <= 300 && !warned5) {
+				toastState.info('Waktu tersisa 10 menit atau kurang.');
+			} else if (next > 60 && next <= 300 && !warned5) {
 				warned5 = true;
-				toastState.warning('Sisa waktu ujian 5 menit lagi. Periksa kembali jawaban Anda.');
+				toastState.warning('Waktu tersisa 5 menit atau kurang. Periksa kembali jawaban Anda.');
 			} else if (next > 0 && next <= 60 && !warned1) {
 				warned1 = true;
-				toastState.error('Sisa waktu kurang dari 1 menit. Jawaban akan dikirim otomatis.');
+				toastState.error('Waktu tersisa 1 menit atau kurang. Jawaban akan dikirim otomatis.');
 			}
 			if (next <= 0) {
 				triggerForceSubmit();
@@ -873,70 +897,57 @@
 	onpaste={blockClipboardEvent}
 	class="flex h-dvh flex-col overflow-hidden bg-[var(--bg-exam-stage)] text-[var(--text-primary)] select-none"
 >
-	<!-- Distraction-free single-row exam header -->
-	<header class="z-20 flex h-14 shrink-0 items-center justify-between gap-3 border-b border-[var(--border-default)] bg-[var(--bg-surface)] px-4 sm:px-6">
-		<div class="min-w-0">
-			<h1 class="t-body truncate font-semibold text-[var(--text-primary)]">{examLabel}</h1>
+	<header class="flex min-h-12 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-1 sm:min-h-14 sm:gap-4 sm:px-5">
+		<div class="min-w-0 max-[479px]:sr-only">
+			<h1 class="t-body truncate font-semibold" title={examLabel}>{examLabel}</h1>
 		</div>
-
+		{#if latestProgress && latestProgress.total > 0}
+			<p class="t-sm tabular hidden shrink-0 text-[var(--text-secondary)] lg:block">
+				{latestProgress.answered} dari {latestProgress.total} terjawab
+			</p>
+		{/if}
+		<div role="timer" aria-label="Sisa waktu ujian" class="tabular flex shrink-0 items-center gap-2 font-semibold {timerTone}">
+			<Icon name="clock" size={17} />
+			<span class="t-sm hidden font-medium min-[360px]:max-[479px]:inline lg:inline">Sisa waktu</span>
+			<span class="text-lg tracking-tight">{timerReady ? formatHMS(remainingSeconds) : '--:--'}</span>
+		</div>
 		<div class="flex shrink-0 items-center gap-2 sm:gap-3">
-			<div
-				aria-live="off"
-				class="tabular flex items-center gap-1.5 rounded-lg border border-[var(--border-default)] bg-[var(--bg-subtle)] px-3 py-1.5 font-semibold {timerTone}"
-			>
-				<Icon name="clock" size={15} />
-				<span class="t-sm min-w-[4.5rem] text-center">{formatHMS(remainingSeconds)}</span>
-			</div>
-
 			{#if canFullscreen}
-				<Button
-					variant="ghost"
-					size="sm"
-					onclick={handleFullscreenToggle}
-					title={isFullscreen ? 'Keluar layar penuh' : 'Mode layar penuh'}
-					class="hidden sm:inline-flex"
-				>
-					<Icon name={isFullscreen ? 'minimize' : 'maximize'} size={16} />
-				</Button>
+				<div class="hidden sm:block">
+					<Button variant="ghost" size="sm" onclick={handleFullscreenToggle} aria-label={isFullscreen ? 'Keluar layar penuh' : 'Mode layar penuh'}>
+						<Icon name={isFullscreen ? 'minimize' : 'maximize'} size={16} />
+					</Button>
+				</div>
 			{/if}
-
-			<div class="hidden md:block">
-				<ThemeToggle iconOnly />
-			</div>
-
-			<Button variant="danger" size="sm" onclick={() => (showConfirmExit = true)} disabled={submitted || locked || iframeError}>
-				<span>Akhiri ujian</span>
+			<div class="hidden md:block"><ThemeToggle iconOnly /></div>
+			<Button size="sm" onclick={() => (showConfirmExit = true)} disabled={!allowFinish}>
+				{forceSubmitSent ? 'Mengirim…' : 'Akhiri ujian'}
 			</Button>
 		</div>
 	</header>
 
-	<!-- Offline / Reconnected / Portrait banners (only when actually triggered) -->
 	{#if !isOnline}
-		<div class="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--status-danger)]/35 bg-[var(--status-danger-soft)] px-4 py-2 text-[var(--status-danger)]">
-			<div class="flex items-center gap-2">
-				<Icon name="wifi-off" size={16} />
-				<span class="t-sm font-medium">Koneksi ke server terputus. Tetap kerjakan soal, jawaban akan disinkronkan saat terhubung kembali.</span>
-			</div>
+		<div role="alert" class="t-sm flex items-center gap-2 bg-[var(--status-danger-soft)] px-4 py-2 text-[var(--status-danger)]">
+			<Icon name="wifi-off" size={16} class="shrink-0" />
+			Koneksi terputus. Tetap di halaman ini dan beri tahu pengawas.
 		</div>
+	{:else if syncDelayed}
+		<p role="status" class="t-sm bg-[var(--status-warning-soft)] px-4 py-2 text-[var(--status-warning)]">
+			Waktu belum tersinkron. Jika berlanjut, hubungi pengawas.
+		</p>
 	{:else if showReconnectedBanner}
-		<div class="flex items-center gap-2 border-b border-[var(--status-success)]/35 bg-[var(--status-success-soft)] px-4 py-2 text-[var(--status-success)]">
-			<Icon name="check" size={16} />
-			<span class="t-sm font-medium">Koneksi kembali tersambung.</span>
-		</div>
+		<p role="status" class="t-sm bg-[var(--status-success-soft)] px-4 py-2 text-[var(--status-success)]">
+			Koneksi tersambung kembali.
+		</p>
 	{/if}
-
-	{#if isNarrowPortrait && !dismissPortraitHint}
-		<div class="flex items-center justify-between gap-3 border-b border-[var(--border-default)] bg-[var(--bg-surface)] px-4 py-2">
-			<p class="t-sm text-[var(--text-secondary)]">
-				Putar perangkat ke posisi mendatar (lanskap) agar tampilan soal lebih besar dan nyaman dibaca.
-			</p>
-			<button
-				type="button"
-				onclick={() => (dismissPortraitHint = true)}
-				class="t-sm shrink-0 font-medium text-[var(--accent)]"
-			>
-				Tutup
-			</button>
+	{#if needsManualSubmit && !resultVisible}
+		<p role="alert" class="t-sm bg-[var(--status-warning-soft)] px-4 py-2 text-[var(--status-warning)]">
+			Jawaban belum dikonfirmasi. Tekan Kirim di lembar soal atau hubungi pengawas.
+		</p>
+	{:else if isNarrowPortrait && !dismissPortraitHint && isOnline}
+		<div class="t-sm flex items-center justify-between gap-3 bg-[var(--bg-surface)] px-4 py-1">
+			<p class="text-[var(--text-secondary)]">Putar perangkat agar soal lebih besar.</p>
+			<button type="button" onclick={() => (dismissPortraitHint = true)} class="shrink-0 py-2 font-medium text-[var(--accent)]">Tutup</button>
 		</div>
 	{/if}
 
@@ -947,10 +958,10 @@
 		bind:clientHeight={stageH}
 	>
 		{#if iframeError}
-			<div class="flex h-full flex-col items-center justify-center p-6 text-center">
+			<div role="alert" class="h-full overflow-y-auto px-4 py-6 text-center">
 				<h2 class="t-section text-[var(--text-primary)]">Soal belum dapat ditampilkan</h2>
-				<p class="t-body prose-measure mt-2 text-[var(--text-secondary)]">
-					Paket soal mungkin belum terpasang atau koneksi jaringan ruangan terganggu. Tetap di tempat dan hubungi pengawas ruang.
+				<p class="t-body prose-measure mx-auto mt-2 text-[var(--text-secondary)]">
+					Periksa koneksi lalu muat ulang soal. Jika masih kosong, hubungi pengawas.
 				</p>
 				<div class="mt-6 flex flex-wrap items-center justify-center gap-3">
 					<Button variant="primary" onclick={reloadIframe}>
@@ -963,6 +974,9 @@
 				</div>
 			</div>
 		{:else}
+			{#if !iframeLoaded}
+				<p class="absolute inset-0 z-10 grid place-items-center bg-[var(--bg-exam-stage)] text-[var(--text-secondary)]" role="status">Memuat soal…</p>
+			{/if}
 			<div
 				style="width: {nativeW}px; height: {nativeH}px; transform: translate({scaleMetrics.offsetX}px, {scaleMetrics.offsetY}px) scale({scaleMetrics.scale}); transform-origin: top left;"
 				class="overflow-hidden bg-white shadow-[var(--shadow-surface)]"
@@ -983,18 +997,22 @@
 </div>
 
 <!-- Confirm Early Exit Modal -->
-<Modal bind:open={showConfirmExit} title="Akhiri ujian sekarang?" size="sm">
+<Modal open={showConfirmExit && allowFinish && !showCheatModal} onclose={() => (showConfirmExit = false)} title="Akhiri ujian sekarang?" size="sm">
 	<p class="t-body text-[var(--text-secondary)]">
-		Sistem akan mengirimkan seluruh jawaban yang telah Anda pilih ke server dan menutup sesi ujian ini. Pastikan seluruh soal sudah diperiksa.
+		<strong>{examLabel}</strong><br />
+		{#if latestProgress && latestProgress.total > 0}
+			{latestProgress.answered} dari {latestProgress.total} soal terjawab.<br />
+		{/if}
+		Setelah dikirim, jawaban tidak dapat diubah. Tunggu konfirmasi penerimaan sebelum keluar.
 	</p>
 	{#snippet footer()}
-		<Button variant="secondary" onclick={() => (showConfirmExit = false)}>Kembali mengerjakan</Button>
+		<Button variant="secondary" onclick={() => (showConfirmExit = false)}>Periksa lagi</Button>
 		<Button variant="danger" onclick={handleEndExamConfirm}>Kirim dan akhiri</Button>
 	{/snippet}
 </Modal>
 
 <!-- Anti-Cheat Warning Modal -->
-<Modal bind:open={showCheatModal} title="Peringatan perpindahan layar" size="sm" closeOnBackdrop={false}>
+<Modal open={showCheatModal && !locked && !resultVisible} title="Peringatan perpindahan layar" size="sm" closeOnBackdrop={false}>
 	<p class="t-body text-[var(--text-secondary)]">
 		Sistem mendeteksi Anda meninggalkan jendela ujian (pelanggaran ke-<span class="tabular font-semibold text-[var(--status-danger)]">{tabSwitchCount}</span>). Tetap berada di layar ujian agar sesi tidak terkunci otomatis oleh server.
 	</p>
@@ -1004,19 +1022,19 @@
 </Modal>
 
 <!-- Server Lock Overlay -->
-<Modal open={locked} title="Sesi ujian dikunci sementara" size="sm" closeOnBackdrop={false}>
+<Modal open={locked && !submitted && !sessionSuperseded} title="Sesi ujian dikunci sementara" size="sm" closeOnBackdrop={false}>
 	<div class="flex flex-col gap-3">
 		<div class="inline-flex h-11 w-11 items-center justify-center rounded-lg bg-[var(--status-danger-soft)] text-[var(--status-danger)]">
 			<Icon name="lock" size={20} />
 		</div>
 		<p class="t-body text-[var(--text-secondary)]">
-			Sesi Anda dikunci karena batas pelanggaran perpindahan layar tercapai. Silakan angkat tangan dan hubungi pengawas ruang untuk membuka kunci. Halaman ini akan terbuka otomatis setelah pengawas menyetujui.
+			Angkat tangan dan minta pengawas membuka kunci. Halaman ini akan terbuka kembali secara otomatis.
 		</p>
 	</div>
 </Modal>
 
 <!-- Pending Offline Submission Retry Overlay -->
-<Modal open={submissionPending && !submitted && !lateRejected && !quarantinedReview} title="Menyinkronkan jawaban ke server" size="sm" closeOnBackdrop={false}>
+<Modal open={submissionPending && !submitted && !lateRejected && !quarantinedReview && !locked && !sessionSuperseded} title="Menunggu konfirmasi pengiriman" size="sm" closeOnBackdrop={false}>
 	<div class="flex flex-col gap-3">
 		{#if localSaveFailed}
 			<div class="rounded-lg border border-[var(--status-danger)]/40 bg-[var(--status-danger-soft)] px-3 py-2.5">
@@ -1027,7 +1045,7 @@
 			</div>
 		{:else}
 			<p class="t-body text-[var(--text-secondary)]">
-				Status: <span class="font-semibold text-[var(--text-primary)]">Tersimpan di perangkat, belum diterima server</span>. Sistem sedang mengirim ulang otomatis (percobaan ke-<span class="tabular font-semibold">{retryCount}</span>). Jangan tutup halaman ini sebelum selesai.
+				Salinan jawaban tersimpan di perangkat, tetapi belum dikonfirmasi oleh server. Jangan tutup halaman ini.
 			</p>
 		{/if}
 	</div>
@@ -1044,16 +1062,16 @@
 </Modal>
 
 <!-- Late / Permanent Rejection (409) Modal: preserves local payload, never claims server acceptance -->
-<Modal open={lateRejected} title={localSaveFailed ? 'Gagal menyimpan cadangan dan belum diterima server' : 'Tersimpan di perangkat, belum diterima server'} size="sm" closeOnBackdrop={false}>
+<Modal open={lateRejected && !submitted && !locked && !sessionSuperseded} title="Server menolak jawaban" size="sm" closeOnBackdrop={false}>
 	<div class="flex flex-col gap-3">
 		{#if localSaveFailed}
 			<div class="rounded-lg border border-[var(--status-danger)]/40 bg-[var(--status-danger-soft)] px-3 py-2.5">
 				<p class="t-sm font-semibold text-[var(--status-danger)]">Penyimpanan lokal perangkat gagal</p>
 				<p class="t-dense mt-1 text-[var(--text-secondary)]">
-					{localSaveError || 'Browser tidak dapat menyimpan salinan ke localStorage.'} Jangan tutup halaman ini dan segera panggil pengawas ruang.
+					{localSaveError || 'Peramban tidak dapat menyimpan salinan jawaban.'} Jangan tutup halaman ini dan segera panggil pengawas ruang.
 				</p>
 			</div>
-		{:else}
+		{:else if pendingPayload}
 			<div class="rounded-lg border border-[var(--status-warning)]/40 bg-[var(--status-warning-soft)] px-3 py-2.5">
 				<p class="t-sm font-semibold text-[var(--status-warning)]">Tersimpan di perangkat, belum diterima server</p>
 				<p class="t-dense mt-1 text-[var(--text-secondary)]">
@@ -1076,12 +1094,12 @@
 </Modal>
 
 <!-- Quarantined Late Submission (202 Pending Review) Modal -->
-<Modal open={quarantinedReview} title="Menunggu pemeriksaan pengawas" size="sm" closeOnBackdrop={false}>
+<Modal open={quarantinedReview && !submitted && !locked && !sessionSuperseded} title="Menunggu pemeriksaan pengawas" size="sm" closeOnBackdrop={false}>
 	<div class="flex flex-col gap-3">
 		<div class="rounded-lg border border-[var(--status-warning)]/40 bg-[var(--status-warning-soft)] px-3 py-2.5">
-			<p class="t-sm font-semibold text-[var(--status-warning)]">Status: Menunggu pemeriksaan pengawas (belum dinilai)</p>
+			<p class="t-sm font-semibold text-[var(--status-warning)]">Jawaban belum dinilai</p>
 			{#if submissionReceiptId}
-				<p class="t-dense tabular mt-1 text-[var(--text-secondary)]">
+				<p class="t-sm tabular [overflow-wrap:anywhere] mt-1 text-[var(--text-secondary)]">
 					Kode tanda terima: <span class="font-semibold text-[var(--text-primary)]">{submissionReceiptId}</span>
 				</p>
 			{/if}
@@ -1101,7 +1119,7 @@
 </Modal>
 
 <!-- Session Superseded / Transferred Modal -->
-<Modal open={sessionSuperseded} title="Sesi pada perangkat ini tidak lagi aktif" size="sm" closeOnBackdrop={false}>
+<Modal open={sessionSuperseded && !submitted} title="Sesi pada perangkat ini tidak lagi aktif" size="sm" closeOnBackdrop={false}>
 	<p class="t-body text-[var(--text-secondary)]">
 		{supersededMessage || 'Sesi ujian Anda telah dipindahkan ke perangkat lain atau ditutup oleh pengawas ruang. Perangkat ini tidak dapat lagi memperbarui jawaban.'}
 	</p>
@@ -1115,18 +1133,18 @@
 	<div class="flex flex-col gap-3">
 		<p class="t-body text-[var(--text-secondary)]">
 			{#if submissionState === 'graded'}
-				Seluruh jawaban Anda telah diterima dan selesai dinilai oleh server Aether CBT.
+				Jawaban diterima dan penilaian selesai.
 			{:else}
-				Seluruh jawaban Anda telah diterima dengan aman oleh server dan sedang dalam antrean penilaian otomatis.
+				Jawaban masuk antrean penilaian.
 			{/if}
 		</p>
 		{#if submissionReceiptId}
-			<p class="t-dense tabular rounded-lg border border-[var(--border-default)] bg-[var(--bg-subtle)] px-3 py-2 text-[var(--text-secondary)]">
-				Kode tanda terima server: <span class="font-semibold text-[var(--text-primary)]">{submissionReceiptId}</span>
+			<p class="t-sm tabular [overflow-wrap:anywhere] rounded-lg border border-[var(--border-default)] bg-[var(--bg-subtle)] px-3 py-2 text-[var(--text-secondary)]">
+				Kode tanda terima: <span class="font-semibold text-[var(--text-primary)]">{submissionReceiptId}</span>
 			</p>
 		{/if}
 	</div>
 	{#snippet footer()}
-		<Button variant="primary" onclick={handleFinishAndExit}>Selesai dan keluar sesi</Button>
+		<Button variant="primary" onclick={handleFinishAndExit}>Kembali ke daftar sesi</Button>
 	{/snippet}
 </Modal>

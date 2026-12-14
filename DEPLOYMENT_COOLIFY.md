@@ -1,98 +1,17 @@
-# PANDUAN DEPLOYMENT COOLIFY (INTRUKSI LANGKAH-DEMI-LANGKAH)
-## Aether CBT — Platform Computer-Based Testing Modern
+# Aether CBT di Coolify
 
-**Coolify** adalah dasbor PaaS (*Platform-as-a-Service*) mandiri yang sangat andal dan mudah dikonfigurasi untuk menghosting aplikasi Docker. 
+Coolify menjalankan image yang sama dari `Dockerfile`, sedangkan proxy, jaringan, restart dan volume dikelola olehnya. Jangan memasang contoh Compose+Nginx host dari [panduan VPS](DEPLOYMENT_LINUX_VPS.md) di samping proxy Coolify. Periksa [dokumentasi Dockerfile Coolify](https://coolify.io/docs/applications/builds/dockerfile). Panduan ini tidak bergantung pada nama menu dashboard tertentu. Batas aplikasi di contoh Compose bukan ukuran seluruh VPS: Coolify, proxy, Docker, build, OS, dan aplikasi lain perlu anggaran terpisah. Ukur sebelum ujian; jangan menganggap VPS dua inti/2 GiB cukup.
 
-Karena berkas **`Dockerfile`** multi-stage yang tangguh telah disediakan di direktori root Aether CBT, Anda dapat menyebarkan platform ini di VPS menggunakan Coolify secara instan dalam beberapa langkah instruksional berikut.
+1. Ambil **rilis yang sudah direview** sebagai sumber aplikasi Dockerfile, tetapkan build arg `AETHER_GIT_REV` ke commit lengkap tersebut untuk label image, atau pilih image registry dengan digest tetap. Pilih satu server dan satu replika. **Matikan deploy otomatis.** Untuk aplikasi Dockerfile, gunakan **Consistent name (no rolling updates)** atau tetapkan **Custom Container Name** yang tetap; awalan nama saja tidak cukup. Lihat [cara Coolify menghentikan container lama dahulu](https://coolify.io/docs/applications/deployments/rolling-updates). Saat memperbarui, aktifkan mode pemeliharaan di proxy, hentikan aplikasi lama, dan pastikan container serta worker lama benar-benar berhenti **sebelum** memulai yang baru. Jangan mengandalkan health check untuk mencegah dua penulis pada satu volume.
+2. Atur **port internal 3000** yang bisa dijangkau proxy Coolify dan satu domain HTTPS dengan sertifikat sah. `HOST=0.0.0.0` sudah menjadi bawaan image agar proxy container dapat menjangkaunya. Jangan memublikasikan port 3000 langsung ke host. Jangan mengubah host menjadi 127.0.0.1 di dalam container karena proxy Coolify akan kehilangan jalur.
+3. Pasang **satu volume disk lokal persisten** ke `/app/data`. Image berjalan sebagai UID/GID 10001. Untuk volume lama, hentikan semua penulis lalu verifikasi cadangan terlebih dahulu. Sesuaikan kepemilikan salinan tujuan bila volume sebelumnya dimiliki root. Jangan gunakan network filesystem, dan jangan mengarahkan DB, queue, atau paket ke volume terpisah tanpa rencana konsistensi dan restore sendiri.
+4. Beri tempat tulis untuk `/tmp`/scratch unggahan, idealnya disk lokal terpisah dari folder cadangan. Aplikasi menyimpan data permanen di /app/data. Bila fitur pembatasan runtime tersedia, jalankan non-root, drop capabilities, batasi RAM/PID, ukur penggunaan disk, dan beri waktu stop minimum 45 detik.
+5. Isi variabel privat: `ENV=production`, `DATA_DIR=/app/data`, `DEFAULT_TENANT_ID=1` untuk satu sekolah, `JWT_SECRET` acak minimal 32 karakter, `CORS_ALLOWED_ORIGINS` tepat domain HTTPS (tanpa slash akhir), dan `CONTENT_COOKIE_SECURE=true`. Pertahankan batas akun staf; bila tes NAT siswa perlu, set `STUDENT_AUTH_IP_RATE_LIMIT_PER_MIN=500` hanya untuk baseline uji, lalu konfirmasi melalui gladi.
+6. Konfirmasi cara proxy menyaring/mengganti `X-Forwarded-For`. Set `TRUSTED_PROXIES` ke IP peer proxy yang spesifik dan telah diverifikasi, bukan `0.0.0.0/0` atau seluruh subnet publik. Jika proxy mempertahankan XFF dari klien, koreksi ingress dulu. Cocokkan batas 100 MiB multipart, 60 detik baca, dan 10 menit tulis di jalur aplikasi/proxy. Perubahan kebijakan upload harus diterapkan di kedua lapisan. HTTP-01 tidak mengeluarkan sertifikat wildcard. Untuk beberapa nama gunakan daftar origin eksplisit dan ikuti [panduan ACME](https://letsencrypt.org/docs/challenge-types/).
+7. Untuk instalasi kosong, `SETUP_ADMIN_PASSWORD` membuat akun `admin` sekolah, bukan `superadmin`. Setelah akun dibuat, simpan sandinya secara aman dan hapus variabel bootstrap sebelum restart berikutnya. Jika benar-benar mengelola beberapa tenant, buat akun `superadmin` melalui CLI `/app/server create-admin --role superadmin` pada instalasi baru yang belum melayani trafik. Saat upgrade, pertahankan akun lama. Untuk probe siap-layani, nonaktifkan **Healthcheck** di dasbor agar Coolify mewarisi `HEALTHCHECK` di Dockerfile, atau aktifkan dan setel **HTTP GET**, port internal **3000**, path **`/api/ready`**, respons yang diharapkan **200**. Probe dasbor yang aktif menggantikan probe dari Dockerfile, bukan menjalankan keduanya. Uji secara langsung bahwa respons siap berisi `{"status":"ready"}` dan instalasi yang belum siap tidak lolos probe (503 atau sambungan belum tersedia). Endpoint tidak membutuhkan login atau header tenant. Lihat [panduan health check Coolify](https://coolify.io/docs/applications/configuration/health-checks). `/api/health` hanya liveness. Jangan buka lagi akses peserta sebelum probe siap dan pemeriksaan login, paket, hasil, reboot, serta NAT pada lingkungan terpisah selesai.
 
----
+## Cadangan dan pemulihan
 
-## 🚀 PANDUAN OPERASIONAL DEPLOYMENT DI DASBOR COOLIFY
+Untuk upgrade pertama dari image yang belum mendukung CLI instans, ikuti [prosedur pra-migrasi dan uji versi lama](DEPLOYMENT_LINUX_VPS.md#pembaruan-pertama-dari-instalasi-lama). Jangan memulai image baru atau mengandalkan perintah cadangan yang belum ada pada image lama; gunakan snapshot dingin atau CLI pemeliharaan baru yang dipatok pada salinan kerja.
 
-Ikuti langkah-langkah di bawah ini secara runut untuk melakukan deployment Aether CBT di server VPS Anda:
-
-### Langkah 1: Hubungkan Repositori Git Anda ke Coolify
-1.  Buka dasbor **Coolify** Anda di browser.
-2.  Buka menu **Sources** pada bilah sisi kiri, lalu pastikan integrasi akun Git Anda (GitHub atau GitLab) sudah terhubung secara aktif.
-3.  Kembali ke menu **Projects**, pilih proyek yang ada (atau klik **Create New Project** di pojok kanan atas).
-4.  Pilih **Environment** (biasanya bernama *production*).
-5.  Klik tombol **+ Add New Resource** di pojok kanan atas, lalu pilih opsi **Public Repository** atau **Private Repository**.
-6.  Pilih repositori `Aether-CBT` Anda dari daftar proyek yang muncul.
-
-### Langkah 2: Konfigurasikan Tipe Builder (Docker)
-1.  Setelah repositori terpilih, Coolify akan memindai isi file proyek secara otomatis.
-2.  Pada kolom **Build Pack**, pilih opsi **Docker** (Coolify akan secara cerdas mengenali file `Dockerfile` multi-stage yang berada di root proyek untuk proses kompilasi otomatis).
-3.  Pada kolom **Destination / Server**, pilih node VPS/Docker host tempat aplikasi ingin Anda jalankan.
-4.  Klik tombol **Save** atau **Configure**.
-
-### Langkah 3: Pengaturan Domain & Enkripsi HTTPS Otomatis
-Coolify akan menangani konfigurasi *reverse proxy* dan sertifikat SSL secara otomatis tanpa perlu melakukan setting manual.
-1.  Cari bagian input **Domain** pada tab **General Settings** resource Anda.
-2.  Masukkan domain atau subdomain yang ingin Anda gunakan:
-    *   *Satu Domain Utama*: `https://ujiancbt.id`
-    *   *Wildcard Subdomain dinamis (Sangat Direkomendasikan untuk Multi-Tenant)*:
-        `https://*.ujiancbt.id`
-        *(Ganti `ujiancbt.id` dengan domain resmi yang Anda miliki).*
-3.  Simpan konfigurasi. Coolify akan secara otomatis menerbitkan sertifikat SSL gratis dari Let's Encrypt dan mengaktifkan protokol HTTPS.
-
-### Langkah 4: Konfigurasi Variabel Lingkungan (Environment Variables)
-1.  Buka tab **Environment Variables** di dasbor resource Coolify Anda.
-2.  Tambahkan variabel berikut:
-    *   **`PORT`**: `3000`.
-    *   **`DATA_DIR`**: `/app/data` (menentukan lokasi default `DATABASE_URL`, `QUEUE_DIR`, dan `SOAL_DIR`).
-    *   **`DATABASE_URL`**: `data/cbt_aether.db`.
-    *   **`ENV`**: `production` (sudah default di image).
-    *   **`JWT_SECRET`**: **WAJIB**. Hasil `openssl rand -hex 32` (minimal 32 karakter; nilai lemah yang dikenal ditolak).
-    *   **`CORS_ALLOWED_ORIGINS`**: **WAJIB** di produksi; tanpa ini container berhenti saat start. Contoh: `https://cbt.sekolah.sch.id`
-    *   **`SETUP_ADMIN_PASSWORD`**: password admin pertama (minimal 8 karakter, bukan password default). Dipakai hanya bila belum ada admin; hapus setelah login pertama dan ganti password lewat `/admin/settings`.
-    *   **`TRUSTED_PROXIES`**: rentang IP proxy Coolify/Traefik (mis. `10.0.0.0/8`), agar rate limit login (`AUTH_RATE_LIMIT_PER_MIN`, `AUTH_IP_RATE_LIMIT_PER_MIN`) memakai IP klien asli.
-    *   **`DEFAULT_TENANT_ID`**: isi `1` bila hanya satu sekolah memakai domain ini.
-    *   **`SEB_REQUIRED_CONFIG_KEY_HASH`** *(opsional)*: SHA-256 hex digest config key Safe Exam Browser bila ujian mewajibkan SEB.
-3.  Klik tombol **Save** di bagian bawah kolom variabel.
-
-### Langkah 5: Konfigurasi Volume Persisten (SANGAT PENTING!)
-Platform Aether CBT menggunakan database **SQLite 3** yang menyimpan seluruh data dalam satu berkas di folder `data/`. Karena container Docker bersifat sementara (*stateless*), Anda **wajib** membuat volume penyimpanan eksternal persisten di disk fisik VPS agar database tidak terhapus saat aplikasi diperbarui atau di-restart.
-
-1.  Buka tab **Storage** pada dasbor resource Coolify Anda.
-2.  Klik tombol **+ Add Volume**.
-3.  Isi kolom konfigurasi volume persisten dengan nilai berikut secara tepat:
-    *   **Volume Name / Source**: `aether-cbt-database-storage`
-    *   **Mount Path / Destination (di dalam Container)**: `/app/data`
-4.  Klik **Save**. Volume ini menjamin berkas database `cbt_aether.db` tersimpan secara permanen pada disk fisik server VPS Anda.
-5.  Image berjalan sebagai user non-root `app` (uid 10001) dan mendeklarasikan `VOLUME /app/data`. Bila memakai bind mount ke folder host, pastikan folder itu dapat ditulis uid 10001 (`chown -R 10001:10001 <folder>`). Image juga punya `HEALTHCHECK` ke `/api/health`.
-6.  **Upgrade dari image lama (root) — wajib sekali jalan.** Volume yang sudah ada berisi file milik root (`cbt_aether.db`, `-wal`/`-shm`, `queue/`, `soal/`); Docker tidak mengubah kepemilikan volume yang sudah terisi, sehingga uid 10001 gagal menulis DB/WAL/antrean. Sebelum deploy image baru, hentikan aplikasi di Coolify, lalu di VPS jalankan:
-    ```bash
-    docker volume ls | grep aether-cbt-database-storage   # Coolify bisa menambah prefiks pada nama volume
-    docker run --rm -v <nama-volume>:/data alpine:3.22 chown -R 10001:10001 /data
-    ```
-    Lalu deploy. Untuk bind mount, jalankan `sudo chown -R 10001:10001 <folder>` di host.
-7.  Batas waktu tulis respons server adalah 10 menit per respons (`WriteTimeout`). Transfer yang lebih lama (media paket sangat besar di jaringan lab yang padat) akan terputus; kecilkan media paket atau perbaiki bandwidth lab.
-
-### Langkah 6: Jalankan Kompilasi dan Deployment
-1.  Setelah seluruh konfigurasi di atas disimpan, klik tombol **Deploy** di pojok kanan atas.
-2.  Buka tab **Deployments** untuk melihat jalannya proses kompilasi Docker secara *real-time*:
-    *   *Stage 1*: Node.js mengompilasi SvelteKit menjadi aset statis di `web/build`.
-    *   *Stage 2*: Golang mengompilasi kode server backend menjadi biner mandiri yang teroptimasi.
-    *   *Stage 3*: Mengemas container runner berbasis Alpine Linux yang sangat aman dan ringan.
-3.  Setelah proses build selesai (sekitar 1-2 menit), status aplikasi akan berubah menjadi **Running (Aktif)** berwarna hijau.
-
----
-
-## 🔗 PERUTEAN MULTI-TENANT SUBDOMAIN WILDCARD DI CLOUD
-Dengan domain wildcard (misalnya `https://*.domainanda.com`) semua subdomain diteruskan ke container yang sama. Server menentukan tenant per request dengan urutan berikut (`internal/api/middleware/tenant.go`):
-1.  Setelah login: klaim `tenant_id` di JWT (selalu menang).
-2.  Sebelum login: header/parameter `X-Tenant-ID`, lalu `X-Tenant-Slug`, lalu subdomain pertama host (`sekolaha.domainanda.com` → slug `sekolaha`, kecuali `www`/`api`).
-3.  Bila tidak ada satu pun: `DEFAULT_TENANT_ID`; tanpa itu request ditolak 400 di produksi.
-
-Slug subdomain harus sama dengan `tenants.slug`. Superadmin dapat mengelola tenant dan membuat akun admin tenant langsung melalui UI **`/admin/tenants`** (atau via API `GET/POST /api/tenants` & `POST /api/tenants/:id/admin`). Untuk membuat akun superadmin pertama di dalam container, gunakan subperintah bawaan biner:
-
-```bash
-docker exec -it <container-name> /app/aether-cbt create-admin --username superadmin --password '<sandi-kuat>' --role superadmin
-```
-
-Utilitas operasional bawaan lain yang dapat dijalankan di dalam container:
-- `/app/aether-cbt doctor` — memeriksa integritas database, PRAGMA WAL/FK, izin folder, dan ruang disk.
-- `/app/aether-cbt backup --db /app/data/cbt_aether.db` — membuat backup SQLite atomik terverifikasi ke `/app/data/backups/`.
-- `/app/aether-cbt migrate-passwords` — migrasi idempoten hash bcrypt untuk database lama.
-
-Pastikan `CORS_ALLOWED_ORIGINS` memuat setiap origin subdomain yang dipakai.
+Untuk cadangan rutin, gunakan [cadangan instans utuh](DEPLOYMENT_LINUX_VPS.md#cadangan-instans-utuh). **Hentikan aplikasi dan semua penulis dahulu**, lalu jalankan container pemeliharaan memakai rilis yang sama dengan volume data dan folder tujuan cadangan di luar volume. Catat commit, ID/digest image yang benar-benar berjalan, dan checksum arsip bersama setiap cadangan. Simpan image lama atau digest yang tetap dapat ditarik, plus konfigurasi privat. Gladi pemulihan wajib berjalan dengan image yang sama sebelum domain peserta diarahkan. Jangan menjalankan cadangan utuh dari terminal app yang sedang melayani ujian, dan jangan menyamakan fitur snapshot database Coolify dengan cadangan antrean/paket. Saat pemulihan, pasang direktori lama sebagai data pengaman yang tidak ditimpa dan hasil pemulihan di folder baru. Uji hasil, lalu ganti sumber mount dan deploy satu replika. Jangan gunakan dua container aktif dengan volume yang sama.

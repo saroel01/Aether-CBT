@@ -1,6 +1,7 @@
 import type { AuthUser, UserRole } from '#lib/types/api.js';
 
 const SESSION_KEY = 'aether_session_v2';
+const STAFF_KEY = 'aether_staff_room';
 const ATTEMPT_KEY = 'aether_exam_attempt_v2';
 const DEVICE_ID_KEY = 'aether_device_id_v1';
 
@@ -25,7 +26,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function isValidRole(value: unknown): value is UserRole {
-	return value === 'superadmin' || value === 'admin' || value === 'supervisor' || value === 'student';
+	return value === 'superadmin' || value === 'admin' || value === 'teacher' || value === 'supervisor' || value === 'student';
 }
 
 function readSession(): StoredSession | null {
@@ -78,8 +79,25 @@ class AuthState {
 	examToken = $derived(this.session?.examToken ?? '');
 	isAuthenticated = $derived(Boolean(this.session?.token && this.session?.user));
 
+	private roomFallback = 0;
+	get staffingId(): number {
+		if (this.role !== 'teacher' || typeof window === 'undefined') return 0;
+		try { return Number(sessionStorage.getItem(STAFF_KEY)); }
+		catch { return this.roomFallback; }
+	}
+
+	setStaffing(id: number): void {
+		if (typeof window === 'undefined') return;
+		this.roomFallback = id;
+		try {
+			if (id > 0) sessionStorage.setItem(STAFF_KEY, String(id));
+			else sessionStorage.removeItem(STAFF_KEY);
+		} catch { /* The current tab still works without session storage. */ }
+	}
+
 	setSession(token: string, user: AuthUser, examToken?: string): void {
 		const next: StoredSession = examToken ? { token, user, examToken } : { token, user };
+		this.setStaffing(0);
 		this.session = next;
 		if (typeof window !== 'undefined') {
 			try {
@@ -135,6 +153,7 @@ class AuthState {
 	}
 
 	logout(): void {
+		this.setStaffing(0);
 		this.session = null;
 		this.attempt = null;
 		if (typeof window !== 'undefined') {

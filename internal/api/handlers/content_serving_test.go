@@ -514,3 +514,51 @@ func TestServeExamContent_MediaHTTPRange(t *testing.T) {
 		t.Fatalf("entry HTML with Range status=%d or missing shim", respHTML.StatusCode)
 	}
 }
+
+func TestAuthorizedPackageAssetStreamsAndPreservesExactBytes(t *testing.T) {
+	app, database, dir, cleanup := newContentTestAppReal(t)
+	defer cleanup()
+	seedContentGraph(t, database, defaultTenant1Seed("ct-stream"))
+	writePackage(t, dir, "default", "uuid-10", "STREAM")
+	content := strings.Repeat("0123456789", (1<<20)/10)
+	for _, name := range []string{"data/audio.mp3", "data/player.wasm"} {
+		if err := os.WriteFile(filepath.Join(dir, "default", "uuid-10", name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Check the response before the transport consumes it: io.Copy to Fiber's
+	// BodyWriter would buffer every file per client prior to sending it.
+	observedStream := make(chan bool, 1)
+	app.Use("/stream-check", func(c *fiber.Ctx) error {
+		err := c.Next()
+		observedStream <- c.Response().IsBodyStream()
+		return err
+	})
+	app.Get("/stream-check/*", ServeExamContent)
+	for _, tc := range []struct {
+		asset, rangeHeader, want string
+		code                     int
+	}{
+		{"audio.mp3", "", content, http.StatusOK},
+		{"audio.mp3", "bytes=12-14", content[12:15], http.StatusPartialContent},
+		{"player.wasm", "", content, http.StatusOK},
+	} {
+		req := httptest.NewRequest("GET", "/stream-check/data/"+tc.asset, nil)
+		req.Header.Set("Cookie", "aether_exam=ct-stream")
+		req.Header.Set("Range", tc.rangeHeader)
+		resp, err := app.Test(req, -1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != tc.code || string(body) != tc.want || err != nil ||
+			resp.ContentLength != int64(len(tc.want)) || resp.Header.Get("Cache-Control") != "no-store" {
+			t.Fatalf("%s %q: status=%d bytes=%d content-length=%d cache=%q err=%v",
+				tc.asset, tc.rangeHeader, resp.StatusCode, len(body), resp.ContentLength, resp.Header.Get("Cache-Control"), err)
+		}
+		if !<-observedStream {
+			t.Errorf("%s %q: file was buffered before transmission", tc.asset, tc.rangeHeader)
+		}
+	}
+}

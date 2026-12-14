@@ -1,12 +1,5 @@
 @import 'tailwindcss';
 
-/* ============================================================================
-   Aether CBT Design System — Architectural Stone, Carbon Ink & Aegean Petrol
-   - Light & Dark semantic tokens (100% WCAG 2.1 AA/AAA verified)
-   - Strict 2-font discipline: Plus Jakarta Sans (display) + Inter (body/tabular)
-   - Strict 3-step body typography scale (+ 1 compact step for dense data tables)
-   ============================================================================ */
-
 /* Local offline variable fonts (100% air-gapped school LAN ready) */
 @font-face {
 	font-family: 'Inter';
@@ -62,21 +55,21 @@
 }
 
 :root {
-	/* Light Mode: Architectural Stone + Aegean Petrol */
-	--bg-canvas: #F4F5F7;
+	/* Light Mode: Atlas */
+	--bg-canvas: #f3f6f8;
 	--bg-surface: #FFFFFF;
-	--bg-subtle: #EBECEF;
-	--border-default: #D8DBE2;
-	--border-strong: #B8BCC6;
+	--bg-subtle: #eaf0f3;
+	--border-default: #d7e1e7;
+	--border-strong: #8497a5;
 
-	--text-primary: #141619;
-	--text-secondary: #3A3F47;
-	--text-muted: #585E69;
+	--text-primary: #14283c;
+	--text-secondary: #364e60;
+	--text-muted: #52677a;
 
-	--accent: #0B5D6B;
-	--accent-hover: #084853;
+	--accent: #086665;
+	--accent-hover: #065352;
 	--accent-fg: #FFFFFF;
-	--accent-soft: #E4F2F5;
+	--accent-soft: #e2f4f1;
 
 	--status-success: #146C43;
 	--status-success-soft: #E6F4EC;
@@ -101,21 +94,21 @@
 }
 
 :root[data-theme='dark'] {
-	/* Dark Mode: Carbon Ink + Luminous Aegean */
-	--bg-canvas: #0D1014;
-	--bg-surface: #15191E;
-	--bg-subtle: #1E232B;
-	--border-default: #29303A;
-	--border-strong: #3E4754;
+	/* Dark Mode: Atlas */
+	--bg-canvas: #0e1923;
+	--bg-surface: #15232f;
+	--bg-subtle: #203342;
+	--border-default: #324654;
+	--border-strong: #648095;
 
 	--text-primary: #F1F3F5;
 	--text-secondary: #C6CBD3;
-	--text-muted: #929AA6;
+	--text-muted: #adbfcc;
 
-	--accent: #43BDD2;
-	--accent-hover: #62CCE0;
+	--accent: #68d4c6;
+	--accent-hover: #87e2d6;
 	--accent-fg: #07171B;
-	--accent-soft: #122C33;
+	--accent-soft: #153935;
 
 	--status-success: #3ECF8E;
 	--status-success-soft: #102B22;
@@ -230,4 +223,30 @@
 		transition-duration: 0.01ms !important;
 		scroll-behavior: auto !important;
 	}
+}
+
+@layer components {
+	.panel {
+		min-width: 0;
+		border: 1px solid var(--border-default);
+		background: var(--bg-surface);
+		border-radius: 14px;
+		box-shadow: var(--shadow-card);
+	}
+	.panel-title {font-weight: 700; font-size: 1.0625rem; letter-spacing: -0.015em;}
+	.text-link {font-size: var(--text-sm); color: var(--accent); font-weight: 600; cursor: pointer;}
+	.text-link:hover:not(:disabled) {text-decoration: underline;}
+	.text-link:disabled {color: var(--text-muted); cursor: not-allowed;}
+	.muted {color: var(--text-muted); font-size: var(--text-sm); line-height: 1.5;}
+	.notice {font-size: var(--text-sm); padding: 12px 14px; background: var(--status-warning-soft); color: var(--status-warning); border-radius: 8px;}
+	.notice.danger {background: var(--status-danger-soft); color: var(--status-danger);}
+}
+main, dialog {overflow-wrap:anywhere;}
+main :where(section, div, label, input, form) {min-width: 0;}
+:root {--danger-fg:#fff;}
+:root[data-theme='dark'] {--danger-fg:#2c0c13;}
+input, [role='combobox'] {border-color:var(--border-strong);}
+@media(max-width: 560px) {
+	main section.p-6 {padding:1rem;}
+	main .px-6 {padding-inline:1rem;}
 }

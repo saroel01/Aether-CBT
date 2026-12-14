@@ -1,0 +1,119 @@
+<script lang="ts" generics="T">
+	import type { Snippet } from 'svelte';
+	import Button from '#lib/components/ui/Button.svelte';
+	import Icon from '#lib/components/ui/Icon.svelte';
+
+	interface Props {
+		items: T[];
+		unit: string;
+		placeholder?: string;
+		searchText?: (item: T) => string;
+		size?: number;
+		children: Snippet<[T[]]>;
+	}
+	let { items, unit, placeholder, searchText, size = 20, children }: Props = $props();
+	let query = $state('');
+	let current = $state(1);
+	let toolbar: HTMLDivElement;
+	const normalized = $derived(query.toLowerCase().trim());
+	const matches = $derived.by(() => {
+		const stringify = searchText;
+		if (!normalized || !stringify) return items;
+		return items.filter((item) => stringify(item).toLowerCase().includes(normalized));
+	});
+	const pages = $derived(Math.max(1, Math.ceil(matches.length / size)));
+	const page = $derived(Math.min(current, pages));
+	const start = $derived((page - 1) * size);
+	const visible = $derived(matches.slice(start, start + size));
+
+	function move(next: number, fromBottom: boolean) {
+		current = Math.max(1, Math.min(next, pages));
+		if (fromBottom) {
+			toolbar.focus({ preventScroll: true });
+			toolbar.scrollIntoView({ block: 'start' });
+		}
+	}
+</script>
+
+{#snippet controls(bottom: boolean)}
+	<div class="flex items-center gap-2">
+		<Button variant="secondary" size="sm" aria-label="Halaman sebelumnya" disabled={page === 1}
+			onclick={() => move(page - 1, bottom)}>
+			<Icon name="arrow-left" size={16} />
+		</Button>
+		<span class="t-sm tabular">{page} / {pages}</span>
+		<Button variant="secondary" size="sm" aria-label="Halaman berikutnya" disabled={page === pages}
+			onclick={() => move(page + 1, bottom)}>
+			<Icon name="arrow-right" size={16} />
+		</Button>
+	</div>
+{/snippet}
+
+<div class="listing">
+	<div class="toolbar" bind:this={toolbar} tabindex="-1">
+		{#if searchText}
+			<div class="relative max-w-full flex-auto sm:max-w-sm">
+				<Icon name="search" size={16} class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)]" />
+				<input type="search" aria-label={placeholder} {placeholder} bind:value={query} oninput={() => (current = 1)}
+					class="t-sm h-11 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] pr-3 pl-9 placeholder:text-[var(--text-muted)]" />
+			</div>
+		{/if}
+		<p role="status" class="t-sm tabular text-[var(--text-secondary)]">
+			{#if pages > 1}{start + 1}–{start + visible.length} dari {/if}{matches.length} {unit}
+		</p>
+		{#if pages > 1}{@render controls(false)}{/if}
+	</div>
+	{#if matches.length === 0}
+		<div class="flex flex-wrap items-center justify-center gap-3 p-5 text-center">
+			<p class="t-sm">Tidak ada {unit} yang cocok.</p>
+			<Button variant="secondary" size="sm" onclick={() => { query = ''; current = 1; toolbar.querySelector('input')?.focus(); }}>
+				Hapus pencarian
+			</Button>
+		</div>
+	{:else}
+		{@render children(visible)}
+		{#if pages > 1}
+			<div class="flex justify-end border-t border-[var(--border-default)] px-4 py-3">{@render controls(true)}</div>
+		{/if}
+	{/if}
+</div>
+
+<style>
+	.listing { container-type: inline-size; }
+	.toolbar {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: .7rem;
+		padding: .85rem 1rem;
+		border-bottom: 1px solid var(--border-default);
+		scroll-margin-top: 4.75rem;
+	}
+	.listing :global(th) { background: var(--bg-subtle); color: var(--text-secondary); font-weight: 600; }
+	.listing :global(td), .listing :global(th) { padding-inline: .85rem; overflow-wrap: break-word; }
+	.listing :global(td .inline-flex), .listing :global(td .flex) { flex-wrap: wrap; }
+	.listing :global(td .whitespace-nowrap) { white-space: normal; }
+	.listing :global(td:first-child) { font-weight: 600; }
+	@container (max-width: 42rem) {
+		.toolbar > :global(div.relative) { flex-basis: 100%; max-width: none; }
+		.listing :global(table), .listing :global(tbody) { display: block; }
+		.listing :global(thead) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+		.listing :global(tr) { display: grid; gap: .35rem; padding: 1rem; }
+		.listing :global(td) { display: block; max-width: none; min-width: 0; text-align: left; padding: 0; overflow-wrap: anywhere; }
+		.listing :global(td[data-label]::before) {
+			content: attr(data-label) '  ';
+			display: inline-block;
+			min-width: 29%;
+			color: var(--text-muted);
+			font-size: .78rem;
+			font-weight: 500;
+			padding-right: .6rem;
+		}
+		.listing :global(td[data-label] > div:first-child:not(.flex)) { display: inline; }
+		.listing :global(td[data-label] > div.flex:first-child) { display: inline-flex; }
+		.listing :global(td:last-child:not([data-label])) { margin-top: .45rem; }
+		.listing :global(td > .inline-flex) { justify-content: start; }
+		.listing :global(td :is(a,button)) { min-height: 2.6rem; }
+	}
+</style>

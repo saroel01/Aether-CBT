@@ -25,7 +25,7 @@ func GetAllTenants(c *fiber.Ctx) error {
 	}
 
 	rows, err := db.DB.Query(`
-		SELECT id, slug, name, logo, is_active, created_at, updated_at 
+		SELECT id, slug, name, COALESCE(logo, ''), is_active, created_at, updated_at
 		FROM tenants 
 		WHERE deleted_at IS NULL
 		ORDER BY created_at DESC

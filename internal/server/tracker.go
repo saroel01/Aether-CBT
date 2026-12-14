@@ -236,8 +236,7 @@ func QueryActiveExamSessions(database *sql.DB) ([]ActiveParticipant, error) {
 		LEFT JOIN exam_session es ON es.id = cl.session_id
 		LEFT JOIN exam e ON e.id = es.exam_id
 		LEFT JOIN mapel em ON em.id = e.mapel_id
-		ORDER BY COALESCE(cl.last_activity, cl.login_time) DESC
-		LIMIT 200
+		ORDER BY COALESCE(cl.last_activity, cl.login_time) DESC, cl.id ASC
 	`
 
 	rows, err := database.Query(query)

@@ -26,7 +26,8 @@ func BackupDatabase(sourcePath, outputPath string) (*BackupResult, error) {
 	if strings.TrimSpace(sourcePath) == "" {
 		return nil, fmt.Errorf("source database path is required")
 	}
-	if _, err := os.Stat(sourcePath); err != nil {
+	source, err := os.Stat(sourcePath)
+	if err != nil {
 		return nil, fmt.Errorf("source database not accessible (%s): %w", sourcePath, err)
 	}
 
@@ -38,12 +39,16 @@ func BackupDatabase(sourcePath, outputPath string) (*BackupResult, error) {
 		return nil, fmt.Errorf("create backup directory: %w", err)
 	}
 
-	// Remove any existing file at outputPath since VACUUM INTO refuses to overwrite.
-	if _, err := os.Stat(outputPath); err == nil {
-		if err := os.Remove(outputPath); err != nil {
-			return nil, fmt.Errorf("remove existing backup target %s: %w", outputPath, err)
-		}
+	if dest, err := os.Stat(outputPath); err == nil && os.SameFile(source, dest) {
+		return nil, fmt.Errorf("tujuan cadangan tidak boleh sama dengan basis data sumber")
 	}
+	// Never remove the previous backup until the staged replacement is verified.
+	stage, err := os.MkdirTemp(filepath.Dir(outputPath), ".snapshot-*")
+	if err != nil {
+		return nil, fmt.Errorf("prepare backup: %w", err)
+	}
+	defer os.RemoveAll(stage)
+	staged := filepath.Join(stage, "snapshot.db")
 
 	srcDB, err := sql.Open("sqlite", db.DSN(sourcePath))
 	if err != nil {
@@ -54,17 +59,18 @@ func BackupDatabase(sourcePath, outputPath string) (*BackupResult, error) {
 	// Flush WAL into the main DB file before snapshotting (best-effort if readers exist).
 	_, _ = srcDB.Exec(`PRAGMA wal_checkpoint(PASSIVE)`)
 
-	escaped := strings.ReplaceAll(filepath.ToSlash(outputPath), "'", "''")
+	escaped := strings.ReplaceAll(filepath.ToSlash(staged), "'", "''")
 	if _, err := srcDB.Exec(fmt.Sprintf("VACUUM INTO '%s'", escaped)); err != nil {
-		_ = os.Remove(outputPath)
 		return nil, fmt.Errorf("VACUUM INTO %s: %w", outputPath, err)
 	}
 
-	if err := VerifySQLiteFile(outputPath); err != nil {
-		_ = os.Remove(outputPath)
+	if err := VerifySQLiteFile(staged); err != nil {
 		return nil, fmt.Errorf("backup verification failed: %w", err)
 	}
 
+	if err := os.Rename(staged, outputPath); err != nil {
+		return nil, fmt.Errorf("commit verified backup: %w", err)
+	}
 	info, err := os.Stat(outputPath)
 	if err != nil {
 		return nil, fmt.Errorf("stat backup file: %w", err)

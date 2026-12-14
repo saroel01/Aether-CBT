@@ -32,12 +32,25 @@ func GetSubmissionFailures(c *fiber.Ctx) error {
 		LEFT JOIN peserta p ON p.no_id = sf.no_id AND p.tenant_id = sf.tenant_id AND p.deleted_at IS NULL
 		WHERE sf.tenant_id = ?`
 	args := []any{tenantID}
-	scope, scopeArgs, err := resultScope(c)
-	if err != nil {
-		return utils.ErrorResponse(c, fiber.StatusForbidden, "Access denied")
+	if c.Locals("role") == "teacher" {
+		room, sid := teacherRoom(c)
+		if sid <= 0 || room <= 0 {
+			return utils.ErrorResponse(c, 403, "Pilih ruang dari jadwal Anda.")
+		}
+		query += teacherMembership + ` AND sf.attempt_token<>'' AND EXISTS(
+   SELECT 1 FROM submission_intake si WHERE si.tenant_id=sf.tenant_id AND si.peserta_id=p.id
+   AND si.attempt_token=sf.attempt_token AND si.session_id=?
+   UNION ALL SELECT 1 FROM cek_login cl WHERE cl.tenant_id=sf.tenant_id AND cl.peserta_id=p.id
+   AND cl.attempt_token=sf.attempt_token AND cl.session_id=?)`
+		args = append(args, sid, room, sid, sid, sid)
+	} else {
+		scope, scopeArgs, err := resultScope(c)
+		if err != nil {
+			return utils.ErrorResponse(c, fiber.StatusForbidden, "Access denied")
+		}
+		query += scope
+		args = append(args, scopeArgs...)
 	}
-	query += scope
-	args = append(args, scopeArgs...)
 	query += ` ORDER BY sf.created_at DESC, sf.id DESC LIMIT 200`
 
 	rows, err := db.DB.QueryContext(c.Context(), query, args...)
