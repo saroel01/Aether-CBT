@@ -21,6 +21,8 @@ func Me(c *fiber.Ctx) error {
 
 	var q string
 	switch role {
+	case "teacher":
+		q = `SELECT username, name FROM teacher_account WHERE id=? AND tenant_id=? AND active=1 AND deleted_at IS NULL`
 	case "supervisor":
 		q = `SELECT username, nama_ruang FROM ruang WHERE id = ? AND tenant_id = ? AND deleted_at IS NULL`
 	case "student":
@@ -64,6 +66,11 @@ func UpdateMyProfile(c *fiber.Ctx) error {
 	table := "users"
 	switch role {
 	case "admin", "superadmin":
+	case "teacher":
+		table = "teacher_account"
+		if strings.TrimSpace(req.NewUsername) != "" {
+			return utils.ErrorResponse(c, 400, "Nama pengguna dikelola admin sekolah.")
+		}
 	case "supervisor":
 		table = "ruang"
 		if strings.TrimSpace(req.NewUsername) != "" {

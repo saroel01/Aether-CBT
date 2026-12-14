@@ -1,5 +1,5 @@
 <script module lang="ts">
-	export type LoginPortalRole = 'student' | 'supervisor' | 'admin';
+	export type LoginPortalRole = 'student' | 'teacher' | 'supervisor' | 'admin';
 </script>
 
 <script lang="ts">
@@ -49,7 +49,8 @@
 
 	const roleOptions: ReadonlyArray<SegmentOption<LoginPortalRole>> = [
 		{ value: 'student', label: 'Peserta' },
-		{ value: 'supervisor', label: 'Pengawas' },
+		{ value: 'teacher', label: 'Guru' },
+		{ value: 'supervisor', label: 'Ruang' },
 		{ value: 'admin', label: 'Admin' }
 	];
 
@@ -57,22 +58,23 @@
 		activeRole === 'student'
 			? 'Masuk ruang ujian'
 			: activeRole === 'supervisor'
-				? 'Masuk sebagai pengawas'
-				: 'Masuk sebagai admin'
+				? 'Masuk dengan akun ruang'
+				: activeRole === 'teacher' ? 'Masuk sebagai guru' : 'Masuk sebagai admin'
 	);
 
 	function handleRoleSwitch(next: LoginPortalRole): void {
 		activeRole = next;
+		supUsername = supPassword = '';
 		errorMsg = '';
 		showPassword = false;
 		if (typeof window !== 'undefined') {
 			const targetPath =
-				next === 'student' ? '/student/login' : next === 'supervisor' ? '/supervisor/login' : '/admin';
+				next === 'student' ? '/student/login' : next === 'teacher' ? '/teacher/login' : next === 'supervisor' ? '/supervisor/login' : '/admin';
 			const currentPath = window.location.pathname;
 			if (
 				(currentPath === '/' ||
 					currentPath === '/student/login' ||
-					currentPath === '/supervisor/login' ||
+					currentPath === '/supervisor/login' || currentPath === '/teacher/login' ||
 					currentPath === '/admin') &&
 				currentPath !== targetPath
 			) {
@@ -129,12 +131,21 @@
 
 	async function submitSupervisor(): Promise<void> {
 		if (!supUsername.trim() || !supPassword) {
-			errorMsg = 'Nama pengguna dan kata sandi ruang wajib diisi.';
+			errorMsg = 'Nama pengguna dan kata sandi wajib diisi.';
 			return;
 		}
 		loading = true;
 		errorMsg = '';
 		try {
+			if (activeRole === 'teacher') {
+				const res = await apiRequest<AdminLoginData>('/auth/teacher-login', {
+					method: 'POST', raw401: true,
+					body: { username: supUsername.trim(), password: supPassword }
+				});
+				authState.setSession(res.data.token, res.data.user);
+				await goto('/teacher');
+				return;
+			}
 			const res = await apiRequest<SupervisorLoginData>('/auth/supervisor-login', {
 				method: 'POST',
 				raw401: true,
@@ -193,7 +204,7 @@
 		e.preventDefault();
 		if (loading) return;
 		if (activeRole === 'student') await submitStudent();
-		else if (activeRole === 'supervisor') await submitSupervisor();
+		else if (activeRole === 'supervisor' || activeRole === 'teacher') await submitSupervisor();
 		else await submitAdmin();
 	}
 
@@ -223,7 +234,7 @@
 			</header>
 			<div class="my-auto py-6">
 				<h1 class="t-section">{headingText}</h1>
-				<fieldset class="mt-5 grid grid-cols-3 border-b border-[var(--border-default)]" disabled={loading}>
+				<fieldset class="mt-5 grid grid-cols-4 border-b border-[var(--border-default)]" disabled={loading}>
 					<legend class="sr-only">Pilih peran masuk</legend>
 					{#each roleOptions as role}
 						<label class="cursor-pointer">
@@ -302,11 +313,11 @@
 								<Icon name="arrow-right" size={17} />
 							</Button>
 						</div>
-					{:else if activeRole === 'supervisor'}
+					{:else if activeRole === 'supervisor' || activeRole === 'teacher'}
 						<Input
-							label="Nama pengguna ruang"
+							label={activeRole === 'teacher' ? 'Nama pengguna guru' : 'Nama pengguna ruang'}
 							bind:value={supUsername}
-							placeholder="Contoh: ruang_a"
+							placeholder={activeRole === 'teacher' ? 'Nama pengguna' : 'Contoh: ruang_a'}
 							autocomplete="username"
 							required
 						/>
@@ -318,7 +329,7 @@
 									id="portal-sup-pw"
 									type={showPassword ? 'text' : 'password'}
 									bind:value={supPassword}
-									placeholder="Masukkan kata sandi ruang"
+									placeholder="Masukkan kata sandi"
 									autocomplete="current-password"
 									required
 									class="ui-transition t-body h-11 w-full rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] pr-12 pl-3.5 text-[var(--text-primary)] placeholder:text-[var(--text-muted)] hover:border-[var(--border-strong)] focus:border-[var(--accent)]"
@@ -336,7 +347,7 @@
 
 						<div class="pt-2">
 							<Button type="submit" variant="primary" size="lg" fullWidth {loading}>
-								<span>Buka ruang pantau</span>
+								<span>{activeRole === 'teacher' ? 'Masuk sebagai guru' : 'Buka ruang pantau'}</span>
 								<Icon name="arrow-right" size={17} />
 							</Button>
 						</div>

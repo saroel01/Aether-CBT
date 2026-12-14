@@ -2,6 +2,10 @@ export const labels = { attendance: 'Daftar hadir', report: 'Berita acara' };
 export type Kind = keyof typeof labels;
 export type Stroke = [number, number][];
 export interface Wave {
+ upcoming?: boolean;
+ submitter_id?: number;
+ staffing_hash?: string;
+ supervisors?: {id:number; name:string; signed:boolean}[];
  session_id: number;
  room_id: number;
  school: string;
@@ -21,6 +25,7 @@ export interface Receipt {
  attendance_version: number;
  signer: string;
  signed_at: string;
+ submitted_by?: string;
 }
 export interface Group extends Wave {
  archived: boolean;
@@ -48,6 +53,7 @@ export interface Preview {
   schedule: string;
   present: number;
   notes: string;
+  address?: string;
  };
 }
 export function latest(g: Group, kind: Kind): Receipt | undefined {

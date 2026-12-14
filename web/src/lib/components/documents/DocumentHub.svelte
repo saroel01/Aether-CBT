@@ -24,8 +24,9 @@
  let selection = $state<{ group: Group; kind: Kind } | null>(null);
  let anchor = '';
  let downloading = $state(0);
+ const teacher = $derived(String(authState.role)==='teacher');
  const kinds: Kind[] = ['attendance','report'];
- const actionable = (g: Group) => !g.archived && (!g.empty || g.history.length>0);
+ const actionable = (g: Group) => !g.upcoming && !g.archived && (!g.empty || g.history.length>0);
  const current = $derived(groups.filter(actionable));
  const complete = (g: Group) => Boolean(latest(g,'attendance') && latest(g,'report') && !g.report_stale);
  const finished = $derived(current.filter(complete).length);
@@ -43,6 +44,7 @@
    const res = await apiRequest<Group[]>('/exam-documents');
    groups = res.data;
   } catch (err) {
+   groups=[];
    error = getErrorMessage(err,'Gagal memuat dokumen.');
   } finally {
    busy = loading = false;
@@ -62,6 +64,19 @@
   destination?.scrollIntoView({block:'center'});
  }
 
+ async function paper(g:Group) {
+  if (downloading) return;
+  downloading = -g.session_id;
+  error = '';
+  try {
+   await apiDownloadBlob('/exam-documents/attendance-form?session_id='+g.session_id+'&room_id='+g.room_id,'Daftar hadir siswa - '+g.room+' - '+g.wave+'.pdf');
+  } catch (err) {
+   error=getErrorMessage(err,'Daftar hadir belum dapat dicetak.');
+   await tick();
+   document.getElementById('docs-error')?.scrollIntoView({block:'center'});
+  } finally { downloading=0; }
+ }
+
  async function download(receipt:Receipt) {
   if (downloading) return;
   downloading = receipt.id;
@@ -78,7 +93,7 @@
  }
 
  onMount(() => {
-  if (supervisor && (!authState.isAuthenticated || authState.role !== 'supervisor')) {
+  if (supervisor && (!authState.isAuthenticated || !['supervisor','teacher'].includes(authState.role ?? ''))) {
    void goto('/supervisor/login',{replaceState:true});
    return;
   }
@@ -95,7 +110,14 @@
 {:else}
  <div class="space-y-5 [overflow-wrap:anywhere]">
   {#if supervisor}
-   <LinkButton href="/supervisor" variant="ghost" size="sm"><Icon name="arrow-left" size={16} /> Kembali ke ruang</LinkButton>
+   <div class="flex flex-wrap gap-2">
+    {#if teacher}
+     <LinkButton href="/teacher" variant="ghost" size="sm"><Icon name="arrow-left" size={16}/> Jadwal saya</LinkButton>
+    {/if}
+    {#if !teacher || groups.some(g=>!g.archived && !g.upcoming && !g.ended)}
+     <LinkButton href="/supervisor" variant="ghost" size="sm"><Icon name="arrow-left" size={16} /> Kembali ke ruang</LinkButton>
+    {/if}
+   </div>
   {/if}
   <div class="flex flex-wrap items-center justify-between gap-3">
    <div>
@@ -111,7 +133,7 @@
   {#if loading}
    <Spinner label="Memuat dokumen…" />
   {:else if !groups.length && !error}
-   <div class="panel p-6">Belum ada gelombang yang dimulai.</div>
+   <div class="panel p-6">Belum ada gelombang yang tersedia.</div>
   {:else if groups.length}
    {#if groups.length > 1 || search || incomplete}
     <div class="flex flex-wrap items-center gap-3">
@@ -129,13 +151,22 @@
        <p class="muted mt-1">{g.wave} · {dateTime(g.start)}</p>
       </div>
       {#if g.archived}<span class="muted">Arsip</span>
+      {:else if g.upcoming}<span class="muted">Belum dimulai</span>
       {:else if complete(g)}<span class="flex items-center gap-1 text-sm font-semibold text-[var(--status-success)]"><Icon name="check" size={16} /> Lengkap</span>{/if}
      </div>
      {#if g.unassigned && !g.archived}
       <p class="mx-4 mb-3 text-sm text-[var(--status-warning)]">{g.unassigned} peserta gelombang ini belum memiliki ruang dan tidak masuk dalam daftar hadir.</p>
      {/if}
      {#if !g.archived && g.empty}<p class="muted mx-4 mb-3">Belum ada peserta terdaftar di ruang ini.</p>{/if}
-     {#each g.empty && !g.history.length ? [] : kinds as k}
+     {#if !g.archived && !g.empty}
+      <div class="doc-row">
+       <div><h3 class="font-semibold">Lembar tanda tangan siswa</h3><p class="muted">Untuk diisi di kertas</p></div>
+       <Button size="sm" variant="secondary" loading={downloading===-g.session_id} disabled={!!downloading} onclick={()=>paper(g)}>
+        <Icon name="download" size={16}/> Cetak daftar hadir
+       </Button>
+      </div>
+     {/if}
+     {#each (g.upcoming || g.empty) && !g.history.length ? [] : kinds as k}
       {@const latestDoc = latest(g,k)}
       {@const stale = k==='report' && g.report_stale}
       {@const waiting = k==='report' && !g.ended}
@@ -150,6 +181,7 @@
          {:else if waiting && !g.archived}<p class="muted">Tersedia setelah gelombang selesai · {dateTime(g.end)}</p>
          {:else if blocked && supervisor && !g.archived}<p class="muted">Kirim daftar hadir terlebih dahulu.</p>
          {:else}<p class="muted">Belum diterima</p>{/if}
+         {#if latestDoc?.submitted_by && latestDoc.submitted_by!==latestDoc.signer}<p class="muted">Dikirim oleh {latestDoc.submitted_by}</p>{/if}
          {#if latestDoc}<p class="muted">Versi {latestDoc.version} · {dateTime(latestDoc.signed_at)}</p>{/if}
         </div>
        </div>
@@ -158,7 +190,7 @@
          <Button size="sm" variant="secondary" loading={downloading===latestDoc.id} disabled={!!downloading}
           onclick={() => download(latestDoc)}><Icon name="download" size={16} /> {stale ? 'PDF lama' : 'Unduh PDF'}</Button>
         {/if}
-        {#if supervisor && !blocked && !waiting && !g.archived && !(g.empty && k==="attendance")}
+        {#if supervisor && !g.upcoming && !blocked && !waiting && !g.archived && !(g.empty && k==="attendance")}
          <Button size="sm" variant={latestDoc && !stale ? 'ghost':'primary'} disabled={busy || !!downloading}
           onclick={() => {message='';anchor=key(g);selection={group:g,kind:k};}}>
           <Icon name="edit" size={16} /> {latestDoc && !stale ? 'Buat koreksi' : stale ? 'Perbarui' : k==='attendance' ? 'Isi daftar hadir' : 'Isi berita acara'}
@@ -173,7 +205,7 @@
        {#each g.history as r (r.id)}
         <div class="mt-3 flex flex-wrap items-center justify-between gap-2">
          <div><p class="text-sm">{labels[r.kind]} · Versi {r.version} {r.kind==='report' ? '(daftar hadir v'+r.attendance_version+')' : ''}</p>
-         <p class="muted">{r.signer} · {dateTime(r.signed_at)}</p></div>
+         <p class="muted">{r.signer} · {dateTime(r.signed_at)}</p>{#if r.submitted_by && r.submitted_by!==r.signer}<p class="muted">Dikirim oleh {r.submitted_by}</p>{/if}</div>
          <Button size="sm" variant="ghost" disabled={!!downloading} onclick={() => download(r)}>Unduh PDF</Button>
         </div>
        {/each}

@@ -18,6 +18,12 @@
  let error = $state('');
  let stale = $state(false);
  let signer = $state('');
+ let mode = $state<'single'|'both'>('both');
+ const me = $derived(group.supervisors?.find(s=>s.id===group.submitter_id));
+ const peer = $derived(group.supervisors?.find(s=>s.id!==group.submitter_id));
+ const dual = $derived(!!me && kind==='report' && mode==='both');
+ let partnerStrokes = $state<Stroke[]>([]);
+ let partnerDrawing = $state(false);
  let incident = $state('');
  let notes = $state('');
  let preview = $state<Preview | null>(null);
@@ -29,13 +35,13 @@
  const present = $derived(students.filter(s=>s.present===true).length);
  const unmarked = $derived(students.filter(s=>s.present===null).length);
  const absent = $derived(students.length-present-unmarked);
- const ready = $derived(!stale && !!signer.trim() && (kind==='attendance'
+ const ready = $derived(!stale && (group.staffing_hash ? !!me && !!peer : !!signer.trim()) && (kind==='attendance'
   ? students.length>0 && !unmarked
   : incident==='none' || (incident==='note' && !!notes.trim())));
- const hasInk = $derived.by(() => {
+ function inkReady(ink:Stroke[]) {
   let length = 0;
   let n = 0;
-  for (const stroke of strokes) {
+  for (const stroke of ink) {
    n += stroke.length;
    for (let i=1; i<stroke.length; i++) {
     const a = stroke[i-1]!, b = stroke[i]!;
@@ -43,7 +49,9 @@
    }
   }
   return n>=3 && length>=35;
- });
+ }
+ const hasInk = $derived(inkReady(strokes) && (!dual || inkReady(partnerStrokes)));
+ const writing = $derived(drawing || partnerDrawing);
 
  async function top() {
   await tick();
@@ -63,8 +71,8 @@
 
  function edit() {
   preview=null;
-  strokes=[];
-  drawing=false;
+  strokes=[];partnerStrokes=[];
+  drawing=false;partnerDrawing=false;
   request='';
   error='';
   void top();
@@ -72,14 +80,15 @@
 
  function payload() {
   return {
-   session_id:group.session_id,room_id:group.room_id,kind,base_version:base,signer:signer.trim(),
+   session_id:group.session_id,room_id:group.room_id,kind,base_version:base,
+   ...(me ? {staffing_hash:group.staffing_hash,mode:dual?'both':'single'} : {signer:signer.trim()}),
    ...(kind==='attendance' ? {attendance:students.map(({id,present})=>({id,present}))}
     : {notes:incident==='note'?notes.trim():'',no_incident:incident==='none'})
   };
  }
 
  async function submit() {
-  if (!ready || busy || (preview && (!hasInk || drawing))) return;
+  if (!ready || busy || (preview && (!hasInk || writing))) return;
   busy=true;
   error='';
   try {
@@ -91,16 +100,16 @@
    } else {
     request ||= requestId();
     const result=await apiRequest<Receipt>('/exam-documents/sign',{
-     method:'POST',body:{...payload(),strokes,preview_hash:preview.preview_hash,request_id:request}
+     method:'POST',body:{...payload(),strokes,...(dual?{partner_strokes:partnerStrokes}:{}),preview_hash:preview.preview_hash,request_id:request}
     });
     const receipt=result.data;
     if (!receipt?.id || receipt.kind!==kind || receipt.version!==preview.document.version || !receipt.signed_at) throw new Error();
-    strokes=[];
+    strokes=[];partnerStrokes=[];
     onclose(receipt);
    }
   } catch(err) {
-   if (err instanceof ApiError && (err.status===409 || err.status===404)) {
-    stale=true;preview=null;strokes=[];request='';
+   if (err instanceof ApiError && (err.status===409 || err.status===404 || err.status===403 || err.status===401)) {
+    stale=true;preview=null;strokes=[];partnerStrokes=[];request='';
     error='Data berubah. Buka kembali dokumen untuk memeriksa versi terbaru.';
    } else if (err instanceof ApiError && err.status<500) {
     request='';
@@ -137,6 +146,7 @@
    <article class="panel space-y-4">
     <div class="border-b border-[var(--border-default)] pb-4">
      <h2 class="font-semibold">{doc.school}</h2>
+     {#if doc.address}<p class="muted">{doc.address}</p>{/if}
      <p class="muted">{doc.title} · Versi {doc.version}</p>
     </div>
     <div>
@@ -166,13 +176,26 @@
     {/if}
    </article>
    <section class="panel space-y-4">
-    <div><h2 class="text-lg font-semibold">{doc.signer}</h2><p class="muted">Akun ruang: {doc.account}</p></div>
-    <SignaturePad bind:strokes bind:drawing disabled={busy || !!request} />
+    {#if me && peer}
+     <div><h2 class="text-lg font-semibold">Tanda tangan pengawas</h2>
+      {#if dual}<p class="muted">Tanda tangani secara bergantian di kolom nama masing-masing.</p>{/if}
+     </div>
+     <SignaturePad label={me.name} bind:strokes bind:drawing disabled={busy || !!request || partnerDrawing} />
+     {#if dual}
+      <SignaturePad label={peer.name} bind:strokes={partnerStrokes} bind:drawing={partnerDrawing} disabled={busy || !!request || drawing} />
+      <p class="muted">Dikirim melalui akun {me.name}</p>
+     {:else if kind==='report'}
+      <p class="muted">{peer.name} tidak menandatangani.</p>
+     {/if}
+    {:else}
+     <div><h2 class="text-lg font-semibold">{doc.signer}</h2><p class="muted">Akun ruang: {doc.account}</p></div>
+     <SignaturePad bind:strokes bind:drawing disabled={busy || !!request} />
+    {/if}
     {#if kind==='attendance' && latest(group,'report')}
      <p class="text-sm text-[var(--status-warning)]">Setelah koreksi ini, berita acara perlu ditandatangani ulang.</p>
     {/if}
     {#if error}<p class="error" role="alert">{error}</p>{/if}
-    <Button fullWidth loading={busy} disabled={!hasInk || drawing} onclick={submit}>
+    <Button fullWidth loading={busy} disabled={!hasInk || writing} onclick={submit}>
      <Icon name="check" size={17} /> {request && !busy ? 'Kirim ulang' : 'Tanda tangani & kirim'}
     </Button>
     {#if !request}<Button fullWidth variant="ghost" disabled={busy} onclick={edit}>Ubah isian</Button>{/if}
@@ -225,7 +248,23 @@
    </section>
    <section class="panel space-y-4">
     <p class="muted">{dateTime(group.start)} · Versi {base+1}</p>
-    <Input label="Nama pengawas" autocomplete="off" maxlength={100} disabled={busy} bind:value={signer} />
+    {#if me && peer}
+     {#if kind==='report'}
+      <fieldset class="space-y-3">
+       <legend class="font-semibold">Siapa yang menandatangani?</legend>
+       <div class="flex flex-wrap gap-2">
+        <button class="choice" disabled={busy} aria-pressed={mode==='both'} onclick={()=>mode='both'}>Keduanya</button>
+        <button class="choice" disabled={busy} aria-pressed={mode==='single'} onclick={()=>mode='single'}>Saya saja</button>
+       </div>
+       <p>{me.name}</p>
+       {#if dual}<p>{peer.name}</p>{:else}<p class="muted">{peer.name} tidak menandatangani.</p>{/if}
+      </fieldset>
+     {:else}
+      <div><h2 class="font-semibold">Pengawas yang menandatangani</h2><p>{me.name}</p></div>
+     {/if}
+    {:else if !group.staffing_hash}
+     <Input label="Nama pengawas" autocomplete="off" maxlength={100} disabled={busy} bind:value={signer} />
+    {/if}
     {#if error}<p class="error" role="alert">{error}</p>{/if}
     <Button loading={busy} fullWidth disabled={!ready} onclick={submit}>Pratinjau <Icon name="arrow-right" size={16}/></Button>
    </section>

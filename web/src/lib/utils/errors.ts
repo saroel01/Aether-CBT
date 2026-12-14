@@ -83,7 +83,7 @@ export function translateServerError(raw: string, status = 0, context: ErrorCont
 			: 'Nama pengguna atau kata sandi salah.';
 	}
 	if (lower.includes('supervisor accounts must log in via')) {
-		return 'Akun pengawas ruang harus masuk melalui tab Pengawas.';
+		return 'Gunakan tab Ruang untuk akun ruang.';
 	}
 
 	// Exam start & runtime errors

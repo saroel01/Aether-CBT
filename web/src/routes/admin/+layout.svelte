@@ -37,6 +37,7 @@
 	const calendar = new Intl.DateTimeFormat('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
 
 	const pathname = $derived(page.url.pathname);
+	const navPath = $derived(pathname === '/admin/supervisor-schedule' ? '/admin/staffing' : pathname);
 	const isPrintRoute = $derived(pathname.includes('/print-'));
 	const isAdminSession = $derived(
 		authState.isAuthenticated && (authState.role === 'admin' || authState.role === 'superadmin')
@@ -51,9 +52,10 @@
 		{
 			title: 'Data sekolah',
 			items: [
+				{ href: '/admin/school-profile', label: 'Profil sekolah', icon: 'building' },
 				{ href: '/admin/mapel', label: 'Mata pelajaran', icon: 'book' },
 				{ href: '/admin/classes', label: 'Kelas dan kurikulum', icon: 'layers' },
-				{ href: '/admin/rooms', label: 'Ruang dan pengawas', icon: 'building' },
+				{ href: '/admin/rooms', label: 'Ruang ujian', icon: 'building' },
 				{ href: '/admin/students', label: 'Peserta ujian', icon: 'users' }
 			]
 		},
@@ -68,6 +70,7 @@
 			title: 'Pelaksanaan',
 			items: [
 				{ href: '/admin/exam-sessions', label: 'Jadwal dan gelombang', icon: 'calendar' },
+				{ href: '/admin/staffing', label: 'Jadwal pengawas', icon: 'users' },
 				{ href: '/admin/documents', label: 'Dokumen ujian', icon: 'file-text' }
 			]
 		},
@@ -92,7 +95,7 @@
 		...group,
 		items: group.items.filter((item) => !item.superadminOnly || isSuperadmin)
 	})));
-	const currentGroup = $derived(visibleGroups.find((group) => group.items.some((item) => item.href === pathname)));
+	const currentGroup = $derived(visibleGroups.find((group) => group.items.some((item) => item.href === navPath)));
 	const restricted = $derived(!isAdminSession || (pathname === '/admin/tenants' && !isSuperadmin));
 	const displayName = $derived(authState.user?.full_name || authState.user?.username || 'Administrator');
 
@@ -164,7 +167,7 @@
 				<h2 class="nav-title">{group.title}</h2>
 			{/if}
 			{#each group.items as item (item.href)}
-				<a href={item.href} aria-current={pathname === item.href ? 'page' : undefined}
+				<a href={item.href} aria-current={navPath === item.href ? 'page' : undefined}
 					onclick={() => (mobileNavOpen = false)} class="route ui-transition">
 					<Icon name={item.icon} size={17} />
 					{item.label}

@@ -21,12 +21,15 @@ import (
 )
 
 type documentInput struct {
-	Kind        string `json:"kind"`
-	SessionID   int    `json:"session_id"`
-	RoomID      int    `json:"room_id"`
-	BaseVersion int    `json:"base_version"`
-	Signer      string `json:"signer"`
-	Attendance  []struct {
+	Mode           string    `json:"mode,omitempty"`
+	StaffingHash   string    `json:"staffing_hash,omitempty"`
+	PartnerStrokes [][][]int `json:"partner_strokes,omitempty"`
+	Kind           string    `json:"kind"`
+	SessionID      int       `json:"session_id"`
+	RoomID         int       `json:"room_id"`
+	BaseVersion    int       `json:"base_version"`
+	Signer         string    `json:"signer"`
+	Attendance     []struct {
 		ID      int   `json:"id"`
 		Present *bool `json:"present"`
 	} `json:"attendance,omitempty"`
@@ -38,6 +41,10 @@ type documentInput struct {
 }
 
 type documentSnapshot struct {
+	Address  string `json:"address,omitempty"`
+	LogoHash string `json:"logo_hash,omitempty"`
+	logo     []byte
+	paper    bool
 	Schedule string `json:"schedule"`
 	documentWave
 	Kind              string            `json:"kind"`
@@ -101,7 +108,11 @@ func decodeDocument(c *fiber.Ctx, s documentScope, sign bool) (documentInput, st
 	}
 	in.Signer = strings.TrimSpace(in.Signer)
 	in.Notes = strings.TrimSpace(strings.ReplaceAll(in.Notes, "\r\n", "\n"))
-	if !validDocumentText(in.Signer, 100, false) || strings.IndexFunc(in.Signer, unicode.IsLetter) < 0 {
+	if s.teacher != 0 {
+		if in.Signer != "" || len(in.StaffingHash) != 64 || (in.Mode != "single" && !(in.Mode == "both" && in.Kind == "report")) {
+			return in, "Pilih pengawas yang akan menandatangani."
+		}
+	} else if in.Mode != "" || in.StaffingHash != "" || !validDocumentText(in.Signer, 100, false) || strings.IndexFunc(in.Signer, unicode.IsLetter) < 0 {
 		return in, "Isi nama pengawas yang menandatangani."
 	}
 	switch in.Kind {
@@ -123,7 +134,14 @@ func decodeDocument(c *fiber.Ctx, s documentScope, sign bool) (documentInput, st
 		if !validDocumentInk(in.Strokes) {
 			return in, "Tanda tangan belum jelas. Silakan ulangi."
 		}
-	} else if in.RequestID != "" || len(in.Strokes) > 0 {
+		if in.Mode == "both" {
+			if !validDocumentInk(in.PartnerStrokes) || documentHash(in.Strokes) == documentHash(in.PartnerStrokes) {
+				return in, "Kedua pengawas perlu menandatangani sendiri pada kolom masing-masing."
+			}
+		} else if len(in.PartnerStrokes) != 0 {
+			return in, "Periksa kembali jumlah tanda tangan."
+		}
+	} else if in.RequestID != "" || len(in.Strokes) > 0 || len(in.PartnerStrokes) > 0 {
 		return in, "Periksa dokumen sebelum menandatangani."
 	}
 	return in, ""
@@ -136,6 +154,9 @@ var errDocNoAttendance = errors.New("unsigned attendance")
 
 func (s documentScope) snapshot(q documentDB, in documentInput) (documentSnapshot, error) {
 	var d documentSnapshot
+	if err := s.checkWave(q, in.SessionID); err != nil {
+		return d, err
+	}
 	waves, err := s.waves(q, in.SessionID)
 	if err != nil {
 		return d, err
@@ -206,7 +227,12 @@ func (s documentScope) snapshot(q documentDB, in documentInput) (documentSnapsho
 		}
 	}
 	d.Kind = in.Kind
-	d.Signer = in.Signer
+	if err = d.selectSigners(waves[0], in); err != nil {
+		return d, err
+	}
+	if err = s.loadProfile(q, &d); err != nil {
+		return d, err
+	}
 	d.Version = base + 1
 	if !printableDocument(d) {
 		return d, errDocumentText
@@ -215,6 +241,8 @@ func (s documentScope) snapshot(q documentDB, in documentInput) (documentSnapsho
 }
 func snapshotError(c *fiber.Ctx, err error) error {
 	switch {
+	case errors.Is(err, errDocDenied):
+		return docDenied(c)
 	case errors.Is(err, errDocOngoing):
 		return utils.ErrorResponse(c, 409, "Berita acara dapat dibuat setelah gelombang selesai.")
 	case errors.Is(err, errDocumentText):
@@ -254,16 +282,27 @@ func PreviewExamDocument(c *fiber.Ctx) error {
 	return utils.SuccessResponse(c, fiber.Map{"document": d, "preview_hash": documentHash(d)}, "")
 }
 
-func (s documentScope) replay(q documentDB, id, hash string) (documentReceipt, error) {
+func (s documentScope) replay(q documentDB, session int, id, hash string) (documentReceipt, error) {
 	var old documentReceipt
 	var savedHash string
-	err := q.QueryRow(`SELECT id,kind,version,attendance_version,signer,signed_at,request_hash
+	var savedWave documentWave
+	var raw []byte
+	var assignment int
+	err := q.QueryRow(`SELECT id,kind,version,attendance_version,signer,signed_at,request_hash,wave,COALESCE(staffing_id,0)
  FROM signed_exam_documents WHERE tenant_id=? AND room_id=? AND request_id=?`, s.tenant, s.room, id).Scan(
-		&old.ID, &old.Kind, &old.Version, &old.AttendanceVersion, &old.Signer, &old.SignedAt, &savedHash)
-	if err == nil && savedHash != hash {
+		&old.ID, &old.Kind, &old.Version, &old.AttendanceVersion, &old.Signer, &old.SignedAt, &savedHash, &raw, &assignment)
+	if err != nil {
+		return old, err
+	}
+	if err = json.Unmarshal(raw, &savedWave); err != nil {
+		return old, err
+	}
+	if savedHash != hash || savedWave.SubmitterID != s.teacher || savedWave.SessionID != session || assignment != s.staffing {
 		return old, errDocChanged
 	}
-	return old, err
+	old.SubmittedBy = savedWave.submitterName()
+	old.SubmitterID = savedWave.SubmitterID
+	return old, nil
 }
 func SignExamDocument(c *fiber.Ctx) error {
 	s, ok := examDocumentAccess(c, true)
@@ -277,8 +316,11 @@ func SignExamDocument(c *fiber.Ctx) error {
 	if msg != "" {
 		return utils.ErrorResponse(c, 400, msg)
 	}
+	if err := s.checkWave(db.DB, in.SessionID); err != nil {
+		return snapshotError(c, err)
+	}
 	hash := documentHash(in)
-	if old, err := s.replay(db.DB, in.RequestID, hash); err == nil {
+	if old, err := s.replay(db.DB, in.SessionID, in.RequestID, hash); err == nil {
 		return utils.SuccessResponse(c, old, "Dokumen sudah diterima.")
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return snapshotError(c, err)
@@ -286,7 +328,7 @@ func SignExamDocument(c *fiber.Ctx) error {
 	d, err := s.snapshot(db.DB, in)
 	if err != nil || documentHash(d) != in.PreviewHash {
 		// A concurrent copy may have committed between the idempotency and version reads.
-		if old, retryErr := s.replay(db.DB, in.RequestID, hash); retryErr == nil {
+		if old, retryErr := s.replay(db.DB, in.SessionID, in.RequestID, hash); retryErr == nil {
 			return utils.SuccessResponse(c, old, "Dokumen sudah diterima.")
 		}
 		if err != nil {
@@ -295,7 +337,7 @@ func SignExamDocument(c *fiber.Ctx) error {
 		return docStale(c)
 	}
 	signed := time.Now().UTC().Truncate(time.Second)
-	pdf, err := renderExamDocument(d, signed, in.Strokes)
+	pdf, err := renderExamDocument(d, signed, in.Strokes, in.PartnerStrokes)
 	if err != nil {
 		return docFailure(c)
 	}
@@ -306,7 +348,7 @@ func SignExamDocument(c *fiber.Ctx) error {
 		return docFailure(c)
 	}
 	defer tx.Rollback()
-	if old, err := s.replay(tx, in.RequestID, hash); err == nil {
+	if old, err := s.replay(tx, in.SessionID, in.RequestID, hash); err == nil {
 		return utils.SuccessResponse(c, old, "Dokumen sudah diterima.")
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return snapshotError(c, err)
@@ -320,10 +362,10 @@ func SignExamDocument(c *fiber.Ctx) error {
 	}
 	wave, _ := json.Marshal(d.documentWave)
 	snapshot, _ := json.Marshal(d)
-	r := documentReceipt{Kind: d.Kind, Version: d.Version, AttendanceVersion: d.AttendanceVersion, Signer: d.Signer, SignedAt: signed.Format(time.RFC3339)}
+	r := documentReceipt{SubmittedBy: d.submitterName(), SubmitterID: s.teacher, Kind: d.Kind, Version: d.Version, AttendanceVersion: d.AttendanceVersion, Signer: d.Signer, SignedAt: signed.Format(time.RFC3339)}
 	res, err := tx.Exec(`INSERT INTO signed_exam_documents
- (tenant_id,room_id,session_id,kind,version,attendance_version,signer,signed_at,request_id,request_hash,wave,snapshot,pdf)
- VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`, s.tenant, s.room, in.SessionID, r.Kind, r.Version, r.AttendanceVersion, r.Signer, r.SignedAt, in.RequestID, hash, string(wave), string(snapshot), pdf)
+ (tenant_id,room_id,session_id,kind,version,attendance_version,signer,signed_at,request_id,request_hash,wave,snapshot,pdf,submitter_teacher_id,staffing_id)
+ VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,nullif(?,0),nullif(?,0))`, s.tenant, s.room, in.SessionID, r.Kind, r.Version, r.AttendanceVersion, r.Signer, r.SignedAt, in.RequestID, hash, string(wave), string(snapshot), pdf, s.teacher, s.staffing)
 	if err != nil {
 		return docFailure(c)
 	}

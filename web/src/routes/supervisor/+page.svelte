@@ -171,7 +171,12 @@
 			lastUpdated = formatTime(new Date().toISOString());
 		} catch (err: unknown) {
 			if (request === requestNumber) {
-				roomError = getErrorMessage(err, 'Gagal memuat status ruang ujian.', 'supervisor');
+				if (authState.role === 'teacher') {
+						students = []; activeSessions = []; selectedSessionId = 0;
+						hasLinkedSession = false; projection = null; actionsFor = null;
+						confirmAction = null; forceSubmitTarget = null; transferTarget = null;
+					}
+					roomError = getErrorMessage(err, 'Gagal memuat status ruang ujian.', 'supervisor');
 			}
 		} finally {
 			if (request === requestNumber) {
@@ -332,26 +337,28 @@
 		passwordSaving = true;
 		try {
 			await apiRequest('/me', {
-				method: 'PUT',
+				method: 'PUT', raw401: true,
 				body: {
 					current_password: currentPassword,
 					new_password: newPassword
 				}
 			});
-			toastState.success('Kata sandi ruang diperbarui. Silakan masuk kembali.');
+			toastState.success('Kata sandi diperbarui. Silakan masuk kembali.');
 			showPasswordModal = false;
-			authState.logout();
-			await goto('/supervisor/login', { replaceState: true });
+			const destination = authState.role === 'teacher' ? '/teacher/login' : '/supervisor/login';
+		authState.logout();
+			await goto(destination, { replaceState: true });
 		} catch (err: unknown) {
-			toastState.error(getErrorMessage(err, 'Gagal mengganti kata sandi ruang.', 'password'));
+			toastState.error(getErrorMessage(err, 'Gagal mengganti kata sandi.', 'password'));
 		} finally {
 			passwordSaving = false;
 		}
 	}
 
 	async function handleLogout(): Promise<void> {
+		const destination = authState.role === 'teacher' ? '/teacher/login' : '/supervisor/login';
 		authState.logout();
-		await goto('/supervisor/login', { replaceState: true });
+		await goto(destination, { replaceState: true });
 	}
 
 	function project(dialog: HTMLDialogElement) {
@@ -360,7 +367,11 @@
 	}
 
 	onMount(() => {
-		if (!authState.isAuthenticated || authState.role !== 'supervisor') {
+		if (authState.role === 'teacher' && !authState.staffingId) {
+			void goto('/teacher', { replaceState: true });
+			return;
+		}
+		if (!authState.isAuthenticated || (authState.role !== 'supervisor' && authState.role !== 'teacher')) {
 			void goto('/supervisor/login', { replaceState: true });
 			return;
 		}
@@ -385,7 +396,12 @@
 
 <header class="border-b border-[var(--border-default)] bg-[var(--bg-surface)]">
 	<div class="mx-auto flex min-h-16 max-w-7xl flex-wrap items-center justify-between gap-2 px-4 py-2 sm:px-8">
-		<BrandMark size="sm" />
+		<div class="flex flex-wrap items-center gap-2">
+			<BrandMark size="sm" />
+			{#if authState.role === 'teacher'}
+				<LinkButton href="/teacher" variant="ghost" size="sm"><Icon name="arrow-left" size={16} /> Jadwal saya</LinkButton>
+			{/if}
+		</div>
 		<div class="flex items-center gap-1 sm:gap-3">
 			<ThemeToggle iconOnly />
 			<Button variant="ghost" size="sm" aria-label="Ganti sandi" onclick={() => {
@@ -460,7 +476,9 @@
 		</section>
 	{/if}
 
-	<SubmissionFailuresBanner bind:this={failuresBanner} ondecided={() => void fetchLiveRoom()} />
+	{#if authState.role !== 'teacher' || (hasLinkedSession && !roomError)}
+		<SubmissionFailuresBanner bind:this={failuresBanner} ondecided={() => void fetchLiveRoom()} />
+	{/if}
 
 	{#if switching}
 		<Spinner label="Mengganti sesi…" />
@@ -609,7 +627,7 @@
 </Modal>
 
 <!-- Change Room Password Modal -->
-<Modal bind:open={showPasswordModal} closeOnBackdrop={!passwordSaving} title="Ganti kata sandi ruang" size="sm">
+<Modal bind:open={showPasswordModal} closeOnBackdrop={!passwordSaving} title="Ganti kata sandi" size="sm">
 	<form id="sup-pw-form" onsubmit={handleChangePassword} class="flex flex-col gap-4">
 		<PasswordField
 			label="Kata sandi saat ini"

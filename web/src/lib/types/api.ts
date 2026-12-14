@@ -4,7 +4,7 @@ export interface ApiResponse<T> {
 	data: T;
 }
 
-export type UserRole = 'superadmin' | 'admin' | 'supervisor' | 'student';
+export type UserRole = 'superadmin' | 'admin' | 'supervisor' | 'teacher' | 'student';
 
 export interface AuthUser {
 	id: number;

@@ -52,7 +52,7 @@
 	async function handleCreate(e: SubmitEvent): Promise<void> {
 		e.preventDefault();
 		if (!namaRuang.trim() || !username.trim() || password.length < 8) {
-			toastState.error('Nama ruang, nama pengguna pengawas, dan kata sandi minimal 8 karakter wajib diisi.');
+			toastState.error('Nama ruang, nama pengguna ruang, dan kata sandi minimal 8 karakter wajib diisi.');
 			return;
 		}
 		creating = true;
@@ -67,7 +67,7 @@
 					password
 				}
 			});
-			lastCreatedHint = `Ruang ${createdName} siap. Pengawas masuk melalui kartu login yang sama, pilih tab Pengawas, dengan username "${createdUser}".`;
+			lastCreatedHint = `Ruang ${createdName} siap. Akun ruang: "${createdUser}".`;
 			toastState.success(`Ruang ${createdName} berhasil dibuat (username: ${createdUser}).`);
 			namaRuang = '';
 			username = '';
@@ -91,7 +91,7 @@
 		e.preventDefault();
 		if (!editingRoom || !editNamaRuang.trim() || !editUsername.trim()) return;
 		if (editPassword && editPassword.length < 8) {
-			toastState.error('Kata sandi baru pengawas minimal 8 karakter.');
+			toastState.error('Kata sandi baru ruang minimal 8 karakter.');
 			return;
 		}
 		savingEdit = true;
@@ -106,7 +106,7 @@
 			});
 			toastState.success(
 				editPassword
-					? `Ruang ${editNamaRuang.trim()} dan kata sandi pengawas berhasil diperbarui.`
+					? `Ruang ${editNamaRuang.trim()} dan kata sandi ruang berhasil diperbarui.`
 					: `Ruang ${editNamaRuang.trim()} berhasil diperbarui.`
 			);
 			editingRoom = null;
@@ -139,12 +139,12 @@
 </script>
 
 <svelte:head>
-	<title>Ruang dan Pengawas | Aether CBT</title>
+	<title>Ruang ujian | Aether CBT</title>
 </svelte:head>
 
 <div class="flex flex-col gap-6">
 	<div>
-		<h1 class="t-section text-[var(--text-primary)]">Ruang dan pengawas</h1>
+		<h1 class="t-section text-[var(--text-primary)]">Ruang ujian</h1>
 	</div>
 
 	<form
@@ -155,11 +155,11 @@
 			<Input label="Nama ruang" bind:value={namaRuang} placeholder="Contoh: Lab Komputer 1" required />
 		</div>
 		<div class="xl:col-span-3">
-			<Input label="Akun pengawas" bind:value={username} placeholder="Contoh: ruang_1" required />
+			<Input label="Akun ruang" bind:value={username} placeholder="Contoh: ruang_1" required />
 		</div>
 		<div class="xl:col-span-4">
 			<PasswordField
-				label="Kata sandi pengawas"
+				label="Kata sandi ruang"
 				bind:value={password}
 				placeholder="Minimal 8 karakter"
 				minlength={8}
@@ -192,7 +192,7 @@
 			<EmptyState icon="building" title="Belum ada ruang ujian" description="Buat ruang ujian pertama di atas." />
 		{:else}
 			<PageWindow items={rooms} unit="ruang"
-				placeholder="Cari ruang atau akun pengawas"
+				placeholder="Cari ruang atau akun ruang"
 				searchText={(row) => [row.nama_ruang, row.username].join(' ')}>
 				{#snippet children(visible)}
 					<div class="overflow-x-auto">
@@ -200,7 +200,7 @@
 							<thead>
 								<tr class="border-b border-[var(--border-default)] bg-[var(--bg-subtle)]/50 text-[var(--text-muted)]">
 									<th scope="col" class="t-sm px-5 py-2.5 font-medium">Nama ruang</th>
-									<th scope="col" class="t-sm px-4 py-2.5 font-medium">Akun pengawas</th>
+									<th scope="col" class="t-sm px-4 py-2.5 font-medium">Akun ruang</th>
 									<th scope="col" class="t-sm px-4 py-2.5 font-medium">Dokumen cetak</th>
 									<th scope="col" class="t-sm px-5 py-2.5 text-right font-medium">Tindakan</th>
 								</tr>
@@ -209,7 +209,7 @@
 								{#each visible as r (r.id)}
 									<tr class="ui-transition hover:bg-[var(--bg-subtle)]/45">
 										<td data-label="Nama ruang" class="t-dense px-5 py-2.5 font-medium text-[var(--text-primary)]">{r.nama_ruang}</td>
-										<td data-label="Akun pengawas" class="t-dense px-4 py-2.5 text-[var(--text-secondary)]">{r.username}</td>
+										<td data-label="Akun ruang" class="t-dense px-4 py-2.5 text-[var(--text-secondary)]">{r.username}</td>
 										<td class="px-4 py-2.5">
 											<div class="flex flex-wrap items-center gap-2">
 												<LinkButton
@@ -251,16 +251,16 @@
 	</section>
 </div>
 
-<Modal open={editingRoom !== null} onclose={() => (editingRoom = null)} title="Ubah ruang dan sandi pengawas" size="sm">
+<Modal open={editingRoom !== null} onclose={() => (editingRoom = null)} title="Ubah ruang dan sandi ruang" size="sm">
 	<form id="edit-room-form" onsubmit={handleEdit} class="flex flex-col gap-4">
 		<Input label="Nama ruang" bind:value={editNamaRuang} required />
-		<Input label="Akun pengawas" bind:value={editUsername} required />
+		<Input label="Akun ruang" bind:value={editUsername} required />
 		<PasswordField
-			label="Kata sandi baru pengawas (opsional)"
+			label="Kata sandi baru ruang (opsional)"
 			bind:value={editPassword}
 			placeholder="Minimal 8 karakter"
 			minlength={8}
-			hint="Kosongkan jika tidak ingin mengganti kata sandi pengawas."
+			hint="Kosongkan jika tidak ingin mengganti kata sandi ruang."
 		/>
 	</form>
 	{#snippet footer()}
@@ -272,7 +272,7 @@
 <ConfirmDialog
 	open={roomToDelete !== null}
 	title="Nonaktifkan ruang ujian?"
-	message={`Ruang ${roomToDelete?.nama_ruang ?? ''} beserta akun pengawasnya akan dinonaktifkan.`}
+	message={`Ruang ${roomToDelete?.nama_ruang ?? ''} beserta akun ruangnya akan dinonaktifkan.`}
 	confirmLabel="Nonaktifkan"
 	loading={deleting}
 	onconfirm={confirmDelete}

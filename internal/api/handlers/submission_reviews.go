@@ -73,7 +73,7 @@ func GetStudentSubmissionStatus(c *fiber.Ctx) error {
 func ListSubmissionReviews(c *fiber.Ctx) error {
 	tenantID, _ := c.Locals("tenant_id").(int)
 	role, _ := c.Locals("role").(string)
-	if role != "supervisor" && role != "admin" {
+	if role != "supervisor" && role != "teacher" && role != "admin" {
 		return utils.ErrorResponse(c, fiber.StatusForbidden, "Unauthorized access")
 	}
 
@@ -95,6 +95,14 @@ func ListSubmissionReviews(c *fiber.Ctx) error {
 		query += ` AND si.status IN ('pending_review', 'failed')`
 	}
 
+	if role == "teacher" {
+		room, sid := teacherRoom(c)
+		if sid <= 0 || room <= 0 {
+			return utils.ErrorResponse(c, 403, "Pilih ruang dari jadwal Anda.")
+		}
+		query += " AND si.session_id=?" + teacherMembership
+		args = append(args, sid, sid, room, sid)
+	}
 	if role == "supervisor" {
 		ruangID, ok := c.Locals("user_id").(int)
 		if !ok || ruangID <= 0 {
@@ -164,7 +172,7 @@ func DecideSubmissionReview(c *fiber.Ctx) error {
 	tenantID, _ := c.Locals("tenant_id").(int)
 	role, _ := c.Locals("role").(string)
 	actorID, _ := c.Locals("user_id").(int)
-	if role != "supervisor" && role != "admin" {
+	if role != "supervisor" && role != "teacher" && role != "admin" {
 		return utils.ErrorResponse(c, fiber.StatusForbidden, "Unauthorized access")
 	}
 	if SubmissionIntake == nil {

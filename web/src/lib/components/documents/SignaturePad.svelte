@@ -2,8 +2,8 @@
  import Button from '#lib/components/ui/Button.svelte';
  import type { Stroke } from './types.js';
 
- let { strokes = $bindable(), disabled, drawing = $bindable() }: {
-  strokes: Stroke[]; disabled: boolean; drawing: boolean;
+ let { label = 'Tanda tangan pengawas', strokes = $bindable(), disabled, drawing = $bindable() }: {
+  label?: string; strokes: Stroke[]; disabled: boolean; drawing: boolean;
  } = $props();
  let canvas: HTMLCanvasElement;
  let pointer: number | null = null;
@@ -80,14 +80,14 @@
 </script>
 
 <div class="flex items-center justify-between gap-2">
- <h3 class="font-semibold">Tanda tangan pengawas</h3>
+ <h3 class="font-semibold">{label}</h3>
  <Button size="sm" variant="ghost" disabled={disabled || (!strokes.length && !tooLong)} onclick={clear}>Hapus</Button>
 </div>
 <div class="overflow-hidden rounded-xl border border-[var(--border-control)] bg-white">
- <canvas width="1000" height="300" bind:this={canvas} aria-label="Tanda tangan pengawas"
+ <canvas width="1000" height="300" bind:this={canvas} aria-label={label}
   class="block h-auto w-full cursor-crosshair touch-none select-none"
   onpointerdown={start} onpointermove={move} onpointerup={finish}
-  onpointercancel={finish} onlostpointercapture={finish}>Tanda tangan pengawas</canvas>
+  onpointercancel={finish} onlostpointercapture={finish}>{label}</canvas>
 </div>
 {#if tooLong}
  <p role="alert">Tanda tangan terlalu panjang. Hapus dan ulangi.</p>
