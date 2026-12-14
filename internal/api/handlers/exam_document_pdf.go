@@ -124,7 +124,9 @@ func renderExamDocument(d documentSnapshot, signed time.Time, strokes, partner [
 	for _, n := range names {
 		signHeight = max(signHeight, 41+5*float64(len(p.SplitText(n.Name, 86))))
 	}
-	if d.Kind == "report" {
+	if d.Kind == "report" && d.paper {
+		p.paperReportBody(signHeight)
+	} else if d.Kind == "report" {
 		if d.Present < len(d.Students) {
 			p.ensure(27)
 			p.heading("Peserta tidak hadir")
@@ -165,6 +167,8 @@ func renderExamDocument(d documentSnapshot, signed time.Time, strokes, partner [
 		left := p.title
 		if !d.paper {
 			left += fmt.Sprintf("   ·   Versi %d   ·   %s", d.Version, signed.Local().Format("02/01/2006 15:04 UTC-07:00"))
+		} else {
+			left += "   ·   Tanda tangan manual"
 		}
 		p.Text(15, 284, left)
 		label := fmt.Sprintf("Halaman %d dari %d", page, pages)
@@ -279,8 +283,16 @@ func (p *examSheet) details() {
 	p.y += 3
 	present, absent := strconv.Itoa(d.Present), strconv.Itoa(len(d.Students)-d.Present)
 	if d.paper {
-		present = "............."
-		absent = present
+		if !d.attendanceKnown {
+			present = ""
+			absent = ""
+		}
+		if d.Kind == "report" {
+			p.SetFont("Go", "", 10)
+			p.Text(15, p.y+4, "Waktu pelaksanaan")
+			p.Line(51, p.y+4.6, 195, p.y+4.6)
+			p.y += 9
+		}
 	}
 	p.SetFillColor(239, 245, 245)
 	p.Rect(15, p.y, 180, 12, "F")
@@ -292,18 +304,25 @@ func (p *examSheet) details() {
 		p.SetFont("Go", "", 10)
 		p.Text(x+4, p.y+7.3, stat[0])
 		p.SetFont("Go", "B", 11)
-		p.Text(x+56-p.GetStringWidth(stat[1]), p.y+7.3, stat[1])
+		if stat[1] == "" {
+			p.Line(x+38, p.y+8, x+56, p.y+8)
+		} else {
+			p.Text(x+56-p.GetStringWidth(stat[1]), p.y+7.3, stat[1])
+		}
 	}
 	p.y += 18
 }
 
+// Overall row number, not page-local, determines the writing column.
+func paperSignatureColumn(row int) int { return 4 + (row-1)%2 }
 func (p *examSheet) table(reserve float64) {
 	d := p.d
 	headings := []string{"No.", "No. peserta", "Nama peserta", "Kelas", "Kehadiran"}
 	xs := []float64{15, 26, 57, 135, 162, 195}
-	if d.paper {
-		headings[4] = "Tanda tangan"
-		xs = []float64{15, 26, 56, 122, 145, 195}
+	manual := d.paper && d.Kind == "attendance"
+	if manual {
+		headings = append(headings[:4], "Tanda tangan", "Tanda tangan")
+		xs = []float64{15, 25, 52, 105, 121, 158, 195}
 	} else if d.Kind == "report" {
 		headings = headings[:4]
 		xs = []float64{15, 26, 63, 161, 195}
@@ -313,7 +332,11 @@ func (p *examSheet) table(reserve float64) {
 		p.SetFillColor(222, 236, 235)
 		p.Rect(15, p.y, 180, 8.5, "F")
 		for col, v := range headings {
-			p.Text(xs[col]+1.6, p.y+5.5, v)
+			if manual && col >= 4 {
+				p.center((xs[col]+xs[col+1])/2, p.y+5.5, v)
+			} else {
+				p.Text(xs[col]+1.6, p.y+5.5, v)
+			}
 		}
 		p.y += 8.5
 		p.Line(15, p.y, 195, p.y)
@@ -327,22 +350,22 @@ func (p *examSheet) table(reserve float64) {
 		}
 		n++
 		status := ""
-		if !d.paper {
+		if !manual {
 			status = "Tidak hadir"
 			if *s.Present {
 				status = "Hadir"
 			}
 		}
 		p.SetFont("Go", "", 9)
-		var cells [5][]string
+		var cells [6][]string
 		lines := 1
-		for col, v := range []string{strconv.Itoa(n), s.Number, s.Name, s.Class, status}[:len(headings)] {
+		for col, v := range []string{strconv.Itoa(n), s.Number, s.Name, s.Class, status, ""}[:len(headings)] {
 			cells[col] = p.SplitText(v, xs[col+1]-xs[col]-1.6)
 			lines = max(lines, len(cells[col]))
 		}
 		height := float64(lines)*4.25 + 3.5
-		if d.paper {
-			height = max(height, 11.0)
+		if manual {
+			height = max(height, 12.5)
 		}
 		// Break before the final rows rather than leaving a sheet of signatures.
 		remaining := len(d.Students) - index
@@ -354,7 +377,16 @@ func (p *examSheet) table(reserve float64) {
 			header()
 		}
 		p.SetFont("Go", "", 9)
-		if d.paper {
+		if manual {
+			active := paperSignatureColumn(n)
+			quiet := 9 - active
+			p.SetFillColor(242, 242, 242)
+			p.Rect(xs[quiet], p.y, xs[quiet+1]-xs[quiet], height, "F")
+			p.SetFont("Go", "", 8)
+			p.SetTextColor(66, 76, 83)
+			p.Text(xs[active]+2, p.y+4, strconv.Itoa(n)+".")
+			p.SetTextColor(26, 45, 64)
+			p.SetFont("Go", "", 9)
 			for _, x := range xs {
 				p.Line(x, p.y, x, p.y+height)
 			}
@@ -408,11 +440,47 @@ func (p *examSheet) signatures(names []documentSupervisor, height float64, strok
 			p.center(x, p.y+16, "Tidak menandatangani")
 		}
 		p.SetFont("Go", "B", 10)
-		if n.Name == "" {
-			p.Line(x-29, p.y+30, x+29, p.y+30)
+		if p.d.paper {
+			p.Line(x-34, p.y+27, x+34, p.y+27)
 		}
 		for j, line := range p.SplitText(n.Name, 86) {
 			p.center(x, p.y+30+float64(j)*5, line)
 		}
 	}
+}
+
+// A paper report contains witnessed fields to complete by hand. Do not
+// render the digital closing statement or any prior signature on this form.
+func (p *examSheet) paperReportBody(signatureHeight float64) {
+	if p.d.attendanceKnown {
+		if p.d.Present < len(p.d.Students) {
+			p.ensure(29)
+			p.heading("Peserta tidak hadir")
+			p.table(0)
+		} else {
+			p.ensure(17)
+			p.heading("Peserta tidak hadir")
+			p.SetFont("Go", "", 10)
+			p.Text(15, p.y+4, "Tidak ada, sesuai daftar hadir digital.")
+			p.y += 10
+		}
+	} else {
+		p.ensure(39)
+		p.heading("Peserta tidak hadir (nomor peserta atau nama)")
+		p.writingLines(3)
+	}
+	p.ensure(55 + signatureHeight)
+	p.heading("Catatan pelaksanaan dan tindak lanjut")
+	p.writingLines(4)
+	p.SetFont("Go", "", 10)
+	p.Text(15, p.y+3, "Tanggal penandatanganan")
+	p.Line(60, p.y+3.6, 115, p.y+3.6)
+	p.y += 8
+}
+func (p *examSheet) writingLines(count int) {
+	for i := 0; i < count; i++ {
+		p.y += 8
+		p.Line(15, p.y, 195, p.y)
+	}
+	p.y += 7
 }

@@ -24,6 +24,7 @@
  let selection = $state<{ group: Group; kind: Kind } | null>(null);
  let anchor = '';
  let downloading = $state(0);
+ let paperInProgress = $state<string | null>(null);
  const teacher = $derived(String(authState.role)==='teacher');
  const kinds: Kind[] = ['attendance','report'];
  const actionable = (g: Group) => !g.upcoming && !g.archived && (!g.empty || g.history.length>0);
@@ -35,6 +36,7 @@
   [g.room,g.wave,g.exam,g.subject,dateTime(g.start)].join(' ').toLowerCase().includes(search.trim().toLowerCase())
  ));
  const key = (g:Group) => 'document-' + g.session_id + '-' + g.room_id;
+ const paperKey = (g:Group,k:Kind) => key(g)+'-paper-'+k;
 
  async function load() {
   if (busy) return;
@@ -64,21 +66,21 @@
   destination?.scrollIntoView({block:'center'});
  }
 
- async function paper(g:Group) {
-  if (downloading) return;
-  downloading = -g.session_id;
+ async function paper(g:Group,kind:Kind) {
+  if (downloading || paperInProgress) return;
+  paperInProgress = paperKey(g,kind);
   error = '';
   try {
-   await apiDownloadBlob('/exam-documents/attendance-form?session_id='+g.session_id+'&room_id='+g.room_id,'Daftar hadir siswa - '+g.room+' - '+g.wave+'.pdf');
+   await apiDownloadBlob('/exam-documents/'+kind+'-form?session_id='+g.session_id+'&room_id='+g.room_id,labels[kind]+' - '+g.room+' - '+g.wave+'.pdf');
   } catch (err) {
-   error=getErrorMessage(err,'Daftar hadir belum dapat dicetak.');
+   error=getErrorMessage(err,labels[kind]+' belum dapat dicetak.');
    await tick();
    document.getElementById('docs-error')?.scrollIntoView({block:'center'});
-  } finally { downloading=0; }
+  } finally { paperInProgress=null; }
  }
 
  async function download(receipt:Receipt) {
-  if (downloading) return;
+  if (downloading || paperInProgress) return;
   downloading = receipt.id;
   error = '';
   try {
@@ -98,7 +100,7 @@
    return;
   }
   void load();
-  const timer = setInterval(() => { if (!selection && !document.hidden && !downloading) void load(); }, 30000);
+  const timer = setInterval(() => { if (!selection && !document.hidden && !downloading && !paperInProgress) void load(); }, 30000);
   return () => clearInterval(timer);
  });
 </script>
@@ -123,7 +125,7 @@
    <div>
     <h1 class="t-section" tabindex="-1" id="docs-title">Dokumen ujian</h1>
     {#if !loading && current.length}
-     <p class="muted mt-1">{finished} dari {current.length} {supervisor ? 'gelombang' : 'sesi ruang'} lengkap</p>
+     <p class="muted mt-1">{finished} dari {current.length} {supervisor ? 'gelombang' : 'sesi ruang'} lengkap secara digital</p>
     {/if}
    </div>
    <Button size="sm" variant="secondary" loading={busy} onclick={load}><Icon name="refresh" size={15} /> Segarkan</Button>
@@ -140,7 +142,7 @@
      <div class="w-full sm:max-w-sm">
       <Input type="search" placeholder="Cari ruang, ujian, atau gelombang" aria-label="Cari dokumen" bind:value={search} oninput={() => count=12} />
      </div>
-     <label class="flex items-center gap-2 text-sm"><input type="checkbox" bind:checked={incomplete} class="size-4 accent-[var(--accent)]" /> Belum lengkap</label>
+     <label class="flex items-center gap-2 text-sm"><input type="checkbox" bind:checked={incomplete} class="size-4 accent-[var(--accent)]" /> Dokumen digital belum lengkap</label>
     </div>
    {/if}
    {#each filtered.slice(0,count) as g (key(g))}
@@ -152,19 +154,35 @@
       </div>
       {#if g.archived}<span class="muted">Arsip</span>
       {:else if g.upcoming}<span class="muted">Belum dimulai</span>
-      {:else if complete(g)}<span class="flex items-center gap-1 text-sm font-semibold text-[var(--status-success)]"><Icon name="check" size={16} /> Lengkap</span>{/if}
+      {:else if complete(g)}<span class="flex items-center gap-1 text-sm font-semibold text-[var(--status-success)]"><Icon name="check" size={16} /> Digital lengkap</span>{/if}
      </div>
      {#if g.unassigned && !g.archived}
       <p class="mx-4 mb-3 text-sm text-[var(--status-warning)]">{g.unassigned} peserta gelombang ini belum memiliki ruang dan tidak masuk dalam daftar hadir.</p>
      {/if}
      {#if !g.archived && g.empty}<p class="muted mx-4 mb-3">Belum ada peserta terdaftar di ruang ini.</p>{/if}
-     {#if !g.archived && !g.empty}
-      <div class="doc-row">
-       <div><h3 class="font-semibold">Lembar tanda tangan siswa</h3><p class="muted">Untuk diisi di kertas</p></div>
-       <Button size="sm" variant="secondary" loading={downloading===-g.session_id} disabled={!!downloading} onclick={()=>paper(g)}>
-        <Icon name="download" size={16}/> Cetak daftar hadir
-       </Button>
-      </div>
+     {#if !g.archived}
+      <section class="paper-section" aria-label="Dokumen cetak">
+       <h3 class="mode-title"><Icon name="printer" size={16}/> Dokumen cetak</h3>
+       <div class="paper-grid">
+        {#if !g.empty}
+         <div>
+          <h4 class="font-semibold">Daftar hadir</h4>
+          <Button size="sm" variant="secondary" loading={paperInProgress===paperKey(g,'attendance')} disabled={!!downloading || !!paperInProgress} onclick={()=>paper(g,'attendance')}>
+           <Icon name="download" size={16}/> Cetak daftar hadir
+          </Button>
+         </div>
+        {/if}
+        <div>
+         <h4 class="font-semibold">Berita acara</h4>
+         <Button size="sm" variant="secondary" loading={paperInProgress===paperKey(g,'report')} disabled={!!downloading || !!paperInProgress} onclick={()=>paper(g,'report')}>
+          <Icon name="download" size={16}/> Cetak untuk tanda tangan manual
+         </Button>
+        </div>
+       </div>
+      </section>
+     {/if}
+     {#if (!g.upcoming && !g.empty) || g.history.length}
+      <h3 class="mode-title digital-heading"><Icon name="file-text" size={16}/> Dokumen digital</h3>
      {/if}
      {#each (g.upcoming || g.empty) && !g.history.length ? [] : kinds as k}
       {@const latestDoc = latest(g,k)}
@@ -175,7 +193,7 @@
        <div class="flex items-center gap-3">
         <span class="hidden rounded-xl bg-[var(--bg-subtle)] p-3 text-[var(--accent)] sm:block"><Icon name={k==='report'?'file-text':'users'} size={20} /></span>
         <div>
-         <h3 class="font-semibold">{labels[k]}</h3>
+         <h4 class="font-semibold">{labels[k]}</h4>
          {#if stale}<p class="text-sm text-[var(--status-warning)]">Daftar hadir berubah. Perlu tanda tangan baru.</p>
          {:else if latestDoc}<p class="text-sm text-[var(--status-success)]">Diterima · {latestDoc.signer}</p>
          {:else if waiting && !g.archived}<p class="muted">Tersedia setelah gelombang selesai · {dateTime(g.end)}</p>
@@ -187,11 +205,11 @@
        </div>
        <div class="flex flex-wrap items-center gap-2">
         {#if latestDoc}
-         <Button size="sm" variant="secondary" loading={downloading===latestDoc.id} disabled={!!downloading}
+         <Button size="sm" variant="secondary" loading={downloading===latestDoc.id} disabled={!!downloading || !!paperInProgress}
           onclick={() => download(latestDoc)}><Icon name="download" size={16} /> {stale ? 'PDF lama' : 'Unduh PDF'}</Button>
         {/if}
         {#if supervisor && !g.upcoming && !blocked && !waiting && !g.archived && !(g.empty && k==="attendance")}
-         <Button size="sm" variant={latestDoc && !stale ? 'ghost':'primary'} disabled={busy || !!downloading}
+         <Button size="sm" variant={latestDoc && !stale ? 'ghost':'primary'} disabled={busy || !!downloading || !!paperInProgress}
           onclick={() => {message='';anchor=key(g);selection={group:g,kind:k};}}>
           <Icon name="edit" size={16} /> {latestDoc && !stale ? 'Buat koreksi' : stale ? 'Perbarui' : k==='attendance' ? 'Isi daftar hadir' : 'Isi berita acara'}
          </Button>
@@ -206,7 +224,7 @@
         <div class="mt-3 flex flex-wrap items-center justify-between gap-2">
          <div><p class="text-sm">{labels[r.kind]} · Versi {r.version} {r.kind==='report' ? '(daftar hadir v'+r.attendance_version+')' : ''}</p>
          <p class="muted">{r.signer} · {dateTime(r.signed_at)}</p>{#if r.submitted_by && r.submitted_by!==r.signer}<p class="muted">Dikirim oleh {r.submitted_by}</p>{/if}</div>
-         <Button size="sm" variant="ghost" disabled={!!downloading} onclick={() => download(r)}>Unduh PDF</Button>
+         <Button size="sm" variant="ghost" disabled={!!downloading || !!paperInProgress} onclick={() => download(r)}>Unduh PDF</Button>
         </div>
        {/each}
       </details>
@@ -223,5 +241,10 @@
 <style>
  .panel { background:var(--bg-surface);border:1px solid var(--border-default);border-radius:1rem;box-shadow:var(--shadow-surface); }
  .muted { color:var(--text-secondary);font-size:.875rem }
+ .mode-title { display:flex;align-items:center;gap:.5rem;color:var(--text-secondary);font-size:.875rem;font-weight:600; }
+ .paper-section { border-top:1px solid var(--border-default);padding:1rem clamp(1rem,3vw,1.5rem);background:var(--bg-subtle); }
+ .paper-grid { display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr));gap:.75rem 1.25rem;margin-top:.85rem; }
+ .paper-grid > div { display:flex;flex-flow:column;align-items:flex-start;gap:.45rem; }
+ .digital-heading { border-top:1px solid var(--border-default);padding:.85rem clamp(1rem,3vw,1.5rem); }
  .doc-row { display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.8rem;padding:1rem clamp(1rem,3vw,1.5rem);border-top:1px solid var(--border-default); }
 </style>

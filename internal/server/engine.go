@@ -795,6 +795,7 @@ func buildFiberApp(
 	docWrite := middleware.RequireRoles("supervisor", "teacher")
 	docAccess := handlers.StaffingAccess(true)
 	protected.Get("/exam-documents/attendance-form", docRead, docAccess, handlers.ExamDocumentAttendanceForm)
+	protected.Get("/exam-documents/report-form", docRead, docAccess, handlers.ExamDocumentReportForm)
 	protected.Get("/exam-documents", docRead, docAccess, handlers.ListExamDocuments)
 	protected.Get("/exam-documents/roster", docWrite, docAccess, handlers.ExamDocumentRoster)
 	protected.Post("/exam-documents/preview", docWrite, docAccess, handlers.PreviewExamDocument)

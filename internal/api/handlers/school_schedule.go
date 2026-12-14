@@ -22,6 +22,7 @@ type schoolDuty struct {
 	Wave             string    `json:"wave"`
 	Exam             string    `json:"exam"`
 	Subject          string    `json:"subject"`
+	RoomID           int       `json:"room_id"`
 	Room             string    `json:"room"`
 	First            string    `json:"first"`
 	Second           string    `json:"second"`
@@ -77,7 +78,7 @@ func dutiesForSchool(tx *sql.Tx, tenant int, period schoolPeriod) ([]schoolDuty,
 		}
 		list = append(list, schoolDuty{
 			Assignment: r.ID, Session: r.Session, Start: start, End: r.End.In(period.location),
-			Wave: r.Wave, Exam: r.Exam, Subject: r.Subject, Room: r.RoomName,
+			Wave: r.Wave, Exam: r.Exam, Subject: r.Subject, RoomID: r.Room, Room: r.RoomName,
 			First: r.Name1, Second: r.Name2,
 			NeedsReplacement: r.Inactive && r.Status != "selesai" && now.Before(r.End),
 		})
@@ -120,7 +121,7 @@ func schoolSchedule(c *fiber.Ctx) error {
 		}
 	}
 	if !strings.HasSuffix(c.Route().Path, "/pdf") {
-		return utils.SuccessResponse(c, fiber.Map{"school": p, "duties": duties, "revision": rev, "can_sign": p.ready() && !replacement && len(duties) > 0}, "")
+		return utils.SuccessResponse(c, fiber.Map{"school": p, "duties": duties, "blocks": schoolScheduleBlocks(duties), "revision": rev, "can_sign": p.ready() && !replacement && len(duties) > 0}, "")
 	}
 	if len(duties) == 0 {
 		return utils.ErrorResponse(c, 422, "Belum ada jadwal yang diterbitkan untuk tanggal ini.")

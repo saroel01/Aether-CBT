@@ -1,7 +1,7 @@
 <script lang="ts">
  import {onMount,onDestroy} from 'svelte';
  import { apiRequest } from '#lib/api/client.js';
- import { schedulePDF, type SchoolSchedule, type SchoolDuty } from '#lib/api/school.js';
+ import { schedulePDF, type SchoolSchedule, type MatrixWave } from '#lib/api/school.js';
  import { getErrorMessage } from '#lib/utils/errors.js';
  import Button from '#lib/components/ui/Button.svelte';
  import LinkButton from '#lib/components/ui/LinkButton.svelte';
@@ -32,21 +32,22 @@
  let data=$state<SchoolSchedule>();
  let active=true;
  let current=$derived(applied===desired);
- let groups=$derived.by(()=>{
-  const sessions=new Map<number,[SchoolDuty,...SchoolDuty[]]>();
-  for(const d of data?.duties??[]){
-   const list=sessions.get(d.session);
-   if(list)list.push(d);else sessions.set(d.session,[d]);
-  }
-  return Array.from(sessions.values());
- });
+ let blocks=$derived(data?.blocks??[]);
+ let dayCount=$derived(new Set(blocks.map(block=>block.date)).size);
  let replacement=$derived(data?.duties.some(d=>d.needs_replacement));
- let canPrint=$derived(Boolean(current&&!replacement&&data?.school.name&&!data.school.outdated&&groups.length));
+ let canPrint=$derived(Boolean(current&&!replacement&&data?.school.name&&!data.school.outdated&&blocks.length));
  let day=$derived(new Intl.DateTimeFormat('id-ID',{timeZone:zone,weekday:'long',day:'numeric',month:'long',year:'numeric'}));
  let clock=$derived(new Intl.DateTimeFormat('id-ID',{timeZone:zone,hour:'2-digit',minute:'2-digit',hourCycle:'h23'}));
  function span(start:string,end:string){
   const a=new Date(start),b=new Date(end);
   return clock.format(a)+' – '+(day.format(a)===day.format(b)?'':day.format(b)+' ')+clock.format(b)+' '+zones.find(z=>z.value===zone)?.label;
+ }
+ function waveLabel(w:MatrixWave){
+  const labels:string[]=[];
+  for(const label of [w.wave,w.exam,w.subject]){
+   if(label&&!labels.some(x=>x.toLowerCase()===label.toLowerCase()))labels.push(label);
+  }
+  return labels.join(' · ');
  }
  function clear(){
   if(preview)URL.revokeObjectURL(preview);
@@ -90,7 +91,7 @@
   <LoadIssue message={loadError} retry={load}/>
  {:else if data&&current}
   {@const profile=data.school}
-  {#if !groups.length}
+  {#if !blocks.length}
    <div class="panel space-y-3 py-12 text-center">
     <h2>Belum ada jadwal yang diterbitkan{from||to?' pada periode ini':''}.</h2>
     {#if from||to}
@@ -104,7 +105,7 @@
     <div class="flex flex-wrap items-center justify-between gap-4">
      <div class="min-w-0 flex-1 basis-56">
       <h2 class="wrap-anywhere">{profile.name||'Nama sekolah belum diisi'}</h2>
-      <p class="note mt-1">{groups.length} sesi · {data.duties.length} penugasan · A4 mendatar</p>
+      <p class="note mt-1">{dayCount} hari · {data.duties.length} penugasan · A4 mendatar</p>
      </div>
      {#if canPrint&&!preview}
       <div class="flex flex-wrap gap-2">
@@ -137,27 +138,54 @@
      </div>
     {/if}
    </section>
-   {#each groups as duties (duties[0].session)}
-    {@const d=duties[0]}
+   {#each blocks as block (block.date+'-'+block.part)}
+    {@const heading=day.format(new Date(block.date+'T12:00:00+07:00'))}
     <section class="panel schedule">
-     <header class="flex flex-wrap gap-x-10 gap-y-2 p-5">
-      <div>
-       <h2 class="text-[var(--accent)]">{day.format(new Date(d.start))}</h2>
-       <p class="note tabular-nums">{span(d.start,d.end)}</p>
-      </div>
-      <div class="min-w-0 flex-1 basis-48 wrap-anywhere">
-       <h2>{d.exam}{d.subject&&!d.exam.toLowerCase().includes(d.subject.toLowerCase())?' · '+d.subject:''}</h2>
-       <p class="note">{d.wave}</p>
-      </div>
+     <header class="flex flex-wrap items-center justify-between gap-2 px-4 py-3.5 sm:px-5">
+      <h2>{heading}</h2>
+      {#if block.parts>1}<p class="note">Kolom {block.part} dari {block.parts}</p>{/if}
      </header>
-     <table>
-      <thead><tr><th>Ruang</th><th>Pengawas I</th><th>Pengawas II</th></tr></thead>
-      <tbody>
-       {#each duties as row (row.assignment)}
-        <tr><th scope="row">{row.room}{#if row.needs_replacement}<span class="block text-sm text-[var(--status-danger)]">Perlu pengganti</span>{/if}</th><td>{row.first}</td><td>{row.second}</td></tr>
-       {/each}
-      </tbody>
-     </table>
+     <!-- Keyboard users need to focus and scroll through the remaining wave columns. -->
+     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+     <div class="matrix-scroll" role="region" aria-label={'Jadwal '+heading+(block.parts>1?', kelompok '+block.part:'')} tabindex="0">
+      <table style:--wave-count={block.waves.length}>
+       <colgroup>
+        <col class="room-column"/>
+        {#each block.waves as wave (wave.session)}<col/>{/each}
+       </colgroup>
+       <thead>
+        <tr>
+         <th scope="col" class="room">Ruang</th>
+         {#each block.waves as wave (wave.session)}
+          <th scope="col">
+           <span class="wave-time">{span(wave.start,wave.end)}</span>
+           <span class="wave-name">{waveLabel(wave)}</span>
+          </th>
+         {/each}
+        </tr>
+       </thead>
+       <tbody>
+        {#each block.rooms as row (row.room_id)}
+         <tr>
+          <th scope="row" class="room">{row.name}</th>
+          {#each row.cells as cell}
+           <td>
+            {#if cell}
+             <ol aria-label="Pengawas">
+              <li><span class="position" aria-hidden="true">I</span>{cell.first}</li>
+              <li><span class="position" aria-hidden="true">II</span>{cell.second}</li>
+             </ol>
+             {#if cell.needs_replacement}<span class="block mt-1 text-sm text-[var(--status-danger)]">Perlu pengganti</span>{/if}
+            {:else}
+             <span class="note" aria-hidden="true">—</span><span class="sr-only">Tidak ada penugasan yang diterbitkan</span>
+            {/if}
+           </td>
+          {/each}
+         </tr>
+        {/each}
+       </tbody>
+      </table>
+     </div>
     </section>
    {/each}
    <div class="grid gap-5 sm:grid-cols-2">
@@ -197,10 +225,18 @@
  .schedule{padding:0;overflow:hidden}
  h2{font-size:1.05rem;font-weight:600}
  .note{font-size:.875rem;color:var(--text-muted)}
- table{width:100%;border-collapse:collapse;table-layout:fixed;text-align:left}
- th,td{padding:.77rem 1.25rem;border-top:1px solid var(--border-default);overflow-wrap:anywhere;vertical-align:top}
- th{font-weight:500}
- th:first-child{width:24%}
+ .matrix-scroll{position:relative;overflow:auto;max-width:100%;outline-offset:-3px}
+ table{width:100%;min-width:calc(6rem + (var(--wave-count) * 11rem));border-collapse:separate;border-spacing:0;table-layout:fixed;text-align:left}
+ .room-column{width:clamp(6rem,17%,12rem)}
+ th,td{padding:.67rem .875rem;border-top:1px solid var(--border-default);overflow-wrap:anywhere;vertical-align:middle}
+ th{font-weight:600}
  thead{background:var(--bg-subtle);color:var(--text-secondary);font-size:.875rem}
- @media(max-width:640px){td,th{padding:.75rem .55rem;font-size:.8125rem}th:first-child{width:23%}}
+ tr>*+*{border-inline-start:1px solid var(--border-default)}
+ .room{position:sticky;left:0;z-index:1;background:var(--bg-subtle)}
+ .wave-time{display:block;font-weight:650;font-variant-numeric:tabular-nums;color:var(--text-primary)}
+ .wave-name{display:block;margin-top:.18rem;font-weight:400}
+ ol{display:grid;gap:.115rem;font-size:.875rem}
+ li{display:grid;grid-template-columns:1.55rem 1fr}
+ .position{font-size:.75rem;line-height:1.45rem;color:var(--text-muted);font-weight:500}
+ @media(max-width:640px){th,td{padding:.55rem .625rem}}
 </style>

@@ -128,7 +128,7 @@
       <p class="t-sm mt-2 text-[var(--text-secondary)]">Bersama {partner}</p>
      {/if}
     </div>
-     <Button variant={live ? 'primary' : 'secondary'} onclick={() => open(row, live)}>{live ? 'Buka ruang' : past ? 'Dokumen ujian' : 'Daftar hadir'}<Icon name="arrow-right" size={16} /></Button>
+     <Button variant={live ? 'primary' : 'secondary'} onclick={() => open(row, live)}>{live ? 'Buka ruang' : 'Dokumen ujian'}<Icon name="arrow-right" size={16} /></Button>
    </article>
   {/each}
  {/if}

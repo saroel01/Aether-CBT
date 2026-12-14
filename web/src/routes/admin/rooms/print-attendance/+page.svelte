@@ -75,11 +75,12 @@
 				<table class="mt-4 w-full table-fixed border-collapse text-left text-xs">
 					<thead>
 						<tr class="bg-gray-100">
-							<th class="w-10 border border-black px-2 py-2 text-center font-semibold">No</th>
-							<th class="w-24 border border-black px-2 py-2 font-semibold">No. peserta</th>
+							<th class="w-[10mm] border border-black px-2 py-2 text-center font-semibold">No</th>
+							<th class="w-[23mm] border border-black px-2 py-2 font-semibold">No. peserta</th>
 							<th class="border border-black px-2 py-2 font-semibold">Nama peserta</th>
-							<th class="w-24 border border-black px-2 py-2 font-semibold">Kelas</th>
-							<th class="w-48 border border-black px-2 py-2 text-center font-semibold">Tanda tangan</th>
+							<th class="w-[17mm] border border-black px-2 py-2 font-semibold">Kelas</th>
+							<th class="w-[36mm] border border-black px-2 py-2 text-center font-semibold">Tanda tangan</th>
+       <th class="w-[36mm] border border-black px-2 py-2 text-center font-semibold">Tanda tangan</th>
 						</tr>
 					</thead>
 					<tbody>
@@ -89,12 +90,11 @@
 								<td class="tabular border border-black px-2 py-2.5">{s.no_id}</td>
 								<td class="border border-black px-2 py-2.5 font-medium">{s.nama_peserta}</td>
 								<td class="border border-black px-2 py-2.5">{classMap.get(s.kelas_id) ?? '-'}</td>
-								<td class="border border-black px-2 py-2.5">
-									<div class="grid grid-cols-2 gap-2 text-[11px] text-gray-700">
-										<div>{#if idx % 2 === 0}{idx + 1}. ............{/if}</div>
-										<div>{#if idx % 2 === 1}{idx + 1}. ............{/if}</div>
-									</div>
-								</td>
+        {#each [0,1] as col}
+          <td class:unused={idx % 2 !== col} class="signature-cell tabular border border-black px-2 text-[10px] text-gray-700">
+            {#if idx % 2 === col}{idx + 1}.{/if}
+          </td>
+        {/each}
 							</tr>
 						{/each}
 					</tbody>
@@ -126,6 +126,9 @@
 	}
 	.sheet { overflow-wrap: anywhere; }
 	tr, .signatures { break-inside: avoid; }
+ thead { display:table-header-group; }
+ .signature-cell { height:12.5mm; vertical-align:top; padding-top:1.5mm; }
+ .unused { background:#f1f1f1; print-color-adjust:exact; -webkit-print-color-adjust:exact; }
 	@media screen {
 		.sheet-viewport { overflow-x: auto; }
 		.sheet { min-width: 42rem; }

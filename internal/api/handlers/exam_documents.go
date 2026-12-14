@@ -41,11 +41,12 @@ type documentInput struct {
 }
 
 type documentSnapshot struct {
-	Address  string `json:"address,omitempty"`
-	LogoHash string `json:"logo_hash,omitempty"`
-	logo     []byte
-	paper    bool
-	Schedule string `json:"schedule"`
+	Address         string `json:"address,omitempty"`
+	LogoHash        string `json:"logo_hash,omitempty"`
+	logo            []byte
+	paper           bool
+	attendanceKnown bool
+	Schedule        string `json:"schedule"`
 	documentWave
 	Kind              string            `json:"kind"`
 	Version           int               `json:"version"`

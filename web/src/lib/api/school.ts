@@ -26,15 +26,26 @@ export interface SchoolDuty {
  wave:string;
  exam:string;
  subject:string;
+ room_id:number;
  room:string;
  first:string;
  second:string;
+}
+export type MatrixWave = Pick<SchoolDuty,'session'|'start'|'end'|'wave'|'exam'|'subject'>;
+export type MatrixCell = Pick<SchoolDuty,'first'|'second'|'needs_replacement'>;
+export interface SchoolScheduleBlock {
+ date: string;
+ part: number;
+ parts: number;
+ waves: MatrixWave[];
+ rooms: {room_id:number;name:string;cells:(MatrixCell|null)[]}[];
 }
 export interface SchoolSchedule {
  school:SchoolProfile;
  revision:string;
  can_sign:boolean;
  duties:SchoolDuty[];
+ blocks:SchoolScheduleBlock[];
 }
 
 export async function schedulePDF(query:string, revision:string, signed:boolean):Promise<Blob>{

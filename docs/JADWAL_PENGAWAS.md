@@ -13,17 +13,19 @@ Pilih **Guru** di halaman masuk dan pakai akun pribadi. **Jadwal saya** menampil
 
 Di **Dokumen ujian** ada dua cara menangani daftar hadir:
 
-- **Lembar tanda tangan siswa**: cetak jika sekolah meminta siswa menandatangani kertas. Kolom tanda tangan masih kosong. Mencetak lembar tidak mencatat siswa hadir.
+- **Lembar tanda tangan siswa**: cetak jika sekolah meminta siswa menandatangani kertas. Siswa menandatangani kolom kiri dan kanan secara bergantian mengikuti nomor urut. Polanya berlanjut pada halaman berikutnya. Mencetak lembar tidak mencatat siswa hadir.
 - **Daftar hadir digital**: pengawas memeriksa kehadiran peserta, melihat pratinjau, menggambar tanda tangannya sendiri, lalu mengirimnya ke server.
 
-**Berita acara** dapat dikirim setelah gelombang selesai dan daftar hadir digital sudah diterima. Salah satu pengawas masuk dengan akun pribadinya. Bila keduanya hadir, masing-masing menggambar tanda tangan pada bagiannya di layar yang sama. Bila rekan berhalangan, guru yang masuk dapat memilih satu tanda tangan dan menandatangani atas namanya sendiri. Nama rekan yang tidak menandatangani tidak berarti rekan tersebut tidak hadir.
+**Berita acara di kertas:** pilih **Cetak untuk tanda tangan manual**. Formulir dapat disiapkan sebelum ujian tanpa tanda tangan digital atau daftar hadir digital. Isian yang belum tercatat diisi setelah ujian; cetak tidak mengirim dokumen ke admin.
+
+**Berita acara digital** dapat dikirim setelah gelombang selesai dan daftar hadir digital sudah diterima. Salah satu pengawas masuk dengan akun pribadinya. Bila keduanya hadir, masing-masing menggambar tanda tangan pada bagiannya di layar yang sama. Bila rekan berhalangan, guru yang masuk dapat memilih satu tanda tangan dan menandatangani atas namanya sendiri. Nama rekan yang tidak menandatangani tidak berarti rekan tersebut tidak hadir.
 
 Admin dapat mengunduh PDF yang sudah diterima dari **Pelaksanaan → Dokumen ujian**. Perubahan pada dokumen yang ditandatangani memerlukan versi baru. Arsip yang sudah diterima tetap utuh.
 
 ## Cetak jadwal resmi
 
 1. Isi **Data sekolah → Profil sekolah**. Periksa nama sekolah serta nama Kepala Sekolah dan Wakil Kepala Sekolah Bidang Kesiswaan. Pengunggahan logo, tanda tangan pejabat, dan stempel hanya dilakukan oleh admin yang berwenang mengelola aset sekolah.
-2. Dari **Jadwal pengawas**, buka **Cetak jadwal pengawas**. Pilih rentang tanggal dan zona waktu yang sesuai.
+2. Dari **Jadwal pengawas**, buka **Cetak jadwal pengawas**. Pilih rentang tanggal dan zona waktu yang sesuai. Jadwal mengelompokkan tanggal; baca ruang pada baris dan gelombang pada kolom. Jika jadwal bersambung, kepala tabel dicetak kembali.
 3. Gunakan PDF tanpa tanda tangan untuk pengesahan manual. Sertakan tanda tangan dan stempel yang tersimpan hanya setelah diberi wewenang untuk menerbitkan jadwal tersebut. Periksa pratinjau, lalu unduh PDF atau cetak A4 mendatar.
 
 Aset pengesahan jadwal tidak dipakai sebagai pengganti tanda tangan pengawas pada daftar hadir atau berita acara. Simpan unduhan resmi dan cadangan basis data di tempat yang hanya dapat diakses petugas berwenang.
