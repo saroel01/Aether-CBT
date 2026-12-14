@@ -3,6 +3,7 @@ package handlers
 import (
 	"bytes"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"image"
 	"image/draw"
@@ -62,9 +63,6 @@ type schoolIdentity struct {
 
 func normalizeSchoolTimezone(raw string) (string, bool) {
 	tz := strings.TrimSpace(raw)
-	if tz == "" {
-		return "Asia/Jakarta", true
-	}
 	switch tz {
 	case "Asia/Jakarta", "Asia/Makassar", "Asia/Jayapura":
 		return tz, true
@@ -241,20 +239,31 @@ func schoolSettings(c *fiber.Ctx) error {
 	slot := c.Params("slot")
 	switch c.Method() {
 	case "PUT":
-		in.Version = -1
-		if len(c.Body()) > 8192 || c.BodyParser(&in) != nil || in.Version < 0 {
+		// Detect an omitted property separately from an explicitly invalid
+		// value. The older client did not send timezone at all.
+		request := struct {
+			schoolIdentity
+			Timezone json.RawMessage `json:"timezone"`
+		}{}
+		request.Version = -1
+		if len(c.Body()) > 8192 || c.BodyParser(&request) != nil || request.Version < 0 {
 			return utils.ErrorResponse(c, 400, "Data profil belum lengkap.")
 		}
+		in = request.schoolIdentity
 		version = in.Version
 		in.Name = strings.TrimSpace(in.Name)
 		in.Address = strings.TrimSpace(in.Address)
 		in.PrincipalName = strings.TrimSpace(in.PrincipalName)
 		in.DeputyName = strings.TrimSpace(in.DeputyName)
-		tz, ok := normalizeSchoolTimezone(in.Timezone)
-		if !ok {
-			return utils.ErrorResponse(c, 422, "Pilih zona waktu resmi sekolah (WIB, WITA, atau WIT).")
+		if request.Timezone != nil {
+			var supplied string
+			err := json.Unmarshal(request.Timezone, &supplied)
+			tz, ok := normalizeSchoolTimezone(supplied)
+			if err != nil || !ok {
+				return utils.ErrorResponse(c, 422, "Pilih zona waktu resmi sekolah (WIB, WITA, atau WIT).")
+			}
+			in.Timezone = tz
 		}
-		in.Timezone = tz
 		if !schoolName(in.Name, 140) || strings.EqualFold(in.Name, "Default School") || !validDocumentText(in.Address, 240, false) || !schoolPrintable(in.Address) {
 			return utils.ErrorResponse(c, 422, "Periksa nama dan alamat sekolah.")
 		}
@@ -307,6 +316,9 @@ func schoolSettings(c *fiber.Ctx) error {
 		}
 		if p.DeputyID != in.DeputyID || p.DeputyName != in.DeputyName {
 			p.Deputy = nil
+		}
+		if in.Timezone == "" {
+			in.Timezone = p.Timezone
 		}
 		p.schoolIdentity = in
 	} else {

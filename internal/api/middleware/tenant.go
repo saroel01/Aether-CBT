@@ -38,11 +38,11 @@ func TenantMiddleware() fiber.Handler {
 		p := strings.ToLower(rawPath)
 
 		// Public API exemptions:
-		// 1. GET /api/health (health check service)
+		// 1. GET /api/health and /api/ready (service probes)
 		// 2. GET /api/qrcode (public QR code image generator)
 		// 3. POST /api/ispring/webhook (iSpring result webhook, authenticates tenant from attempt_token)
 		// 4. GET /api/exam/content/* (iSpring quiz assets, authorized by content-session cookie)
-		if p == "/api/health" || p == "/api/health/" ||
+		if p == "/api/health" || p == "/api/health/" || p == "/api/ready" || p == "/api/ready/" ||
 			p == "/api/qrcode" || p == "/api/qrcode/" ||
 			p == "/api/ispring/webhook" || p == "/api/ispring/webhook/" ||
 			p == "/api/exam/content" || strings.HasPrefix(p, "/api/exam/content/") {

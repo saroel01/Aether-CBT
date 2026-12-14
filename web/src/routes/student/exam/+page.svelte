@@ -4,6 +4,9 @@
 	import { apiRequest, apiUrl } from '#lib/api/client.js';
 	import {
 		clearPendingSubmission,
+		classifyWebhookDecline,
+		confirmedSubmissionState,
+		isSupersededExamLease,
 		loadPendingSubmission,
 		parseWebhookResponseMeta,
 		savePendingSubmission,
@@ -58,7 +61,7 @@
 	let supersededMessage = $state('');
 	let lastInfractionAt = 0;
 
-	// Network & zero-data-loss retry state
+	// Connection and retry state for captured final submissions
 	let isOnline = $state(true);
 	let wasOffline = false;
 	let showReconnectedBanner = $state(false);
@@ -214,14 +217,22 @@
 		return `${OFFLINE_INFRACTIONS_PREFIX}:${tenantId}:${pesertaId}:${sessionId}:${attemptToken}`;
 	}
 
-	// ---- Zero-Data-Loss Submission Queue ----
+	function submissionStorage(): Storage | null {
+		try {
+			return typeof window !== 'undefined' ? window.localStorage : null;
+		} catch {
+			return null;
+		}
+	}
+
+	// ---- Local retry for captured final submissions ----
 	function savePendingPayload(
 		rawPayload: string,
 		state: ClientSubmissionState = 'local_only',
 		meta?: { receiptId?: string; payloadHash?: string; lastHttpStatus?: number; lastError?: string }
 	): boolean {
 		if (!rawPayload) return false;
-		const storage = typeof window !== 'undefined' ? window.localStorage : null;
+		const storage = submissionStorage();
 		const res = savePendingSubmission(storage, currentScope(), rawPayload, {
 			state,
 			...meta
@@ -246,7 +257,7 @@
 		}
 		const payloadToKeep = incomingPayload || pendingPayload || '';
 		if (payloadToKeep) {
-			const storage = typeof window !== 'undefined' ? window.localStorage : null;
+			const storage = submissionStorage();
 			const saved = updatePendingSubmissionState(storage, currentScope(), payloadToKeep, {
 				state: 'rejected_permanent',
 				lastHttpStatus: httpStatus,
@@ -302,14 +313,13 @@
 
 	function markAcceptedOrGraded(
 		state: 'accepted' | 'graded',
-		receiptId?: string,
-		payloadHash?: string
+		receiptId?: string
 	): void {
 		if (retryTimer) {
 			clearTimeout(retryTimer);
 			retryTimer = null;
 		}
-		const storage = typeof window !== 'undefined' ? window.localStorage : null;
+		const storage = submissionStorage();
 		clearPendingSubmission(storage, currentScope());
 		pendingPayload = null;
 		submissionPending = false;
@@ -320,9 +330,6 @@
 		localSaveError = '';
 		submissionState = state;
 		if (receiptId) submissionReceiptId = receiptId;
-		if (payloadHash) {
-			// Receipt verified by server hash.
-		}
 		submitted = true;
 		showConfirmExit = false;
 		showResultModal = true;
@@ -338,14 +345,27 @@
 		}
 	}
 
+	function pauseSubmissionForLock(payload?: string, reason?: string): void {
+		if (payload) savePendingPayload(payload, 'local_only', { lastHttpStatus: 403, lastError: reason });
+		if (retryTimer) clearTimeout(retryTimer);
+		retryTimer = null;
+		locked = true;
+		submissionPending = false;
+		startLockPolling();
+	}
+
 	async function retrySubmission(): Promise<void> {
-		if (isSubmitting || !pendingPayload || submitted || !shouldAutoRetry(submissionState)) return;
+		if (locked || isSubmitting || !pendingPayload || submitted || !shouldAutoRetry(submissionState)) return;
 		isSubmitting = true;
 		retryCount++;
+		const controller = new AbortController();
+		const deadline = setTimeout(() => controller.abort(), 12_000);
 
 		try {
 			const res = await fetch(apiUrl('/ispring/webhook'), {
 				method: 'POST',
+				redirect: 'error',
+				signal: controller.signal,
 				headers: {
 					'Content-Type': 'application/x-www-form-urlencoded',
 					'X-Aether-Client-Protocol': '2'
@@ -355,32 +375,23 @@
 			const text = await res.text().catch(() => '');
 			const meta = parseWebhookResponseMeta(res.status, res.headers, text);
 
-			if (res.status === 202 || meta.submissionStatus === 'pending_review') {
+			if (meta.submissionStatus === 'pending_review') {
 				markQuarantinedForReview(meta.receiptId ?? '', meta.payloadHash, pendingPayload, meta.message);
 				return;
 			}
 
-			if (res.ok) {
-				const finalState = meta.submissionStatus === 'graded' ? 'graded' : 'accepted';
-				markAcceptedOrGraded(finalState, meta.receiptId, meta.payloadHash);
+			if (meta.submissionStatus === 'accepted' || meta.submissionStatus === 'graded') {
+				markAcceptedOrGraded(meta.submissionStatus, meta.receiptId);
 				return;
 			}
 
-			if (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429) {
-				if (res.status === 409) {
-					markPermanentRejected(meta.message || text || 'grace period exceeded', pendingPayload, 409);
-					return;
-				}
-				if (res.status === 403 && text.toLowerCase().includes('locked')) {
-					locked = true;
-					submissionPending = false;
-					startLockPolling();
-					return;
-				}
-				if (res.status === 403 || res.status === 400) {
-					markPermanentRejected(meta.message || text || `HTTP ${res.status}`, pendingPayload, res.status);
-					return;
-				}
+			if (meta.decline === 'locked') {
+				pauseSubmissionForLock();
+				return;
+			}
+			if (meta.decline === 'rejected_permanent') {
+				markPermanentRejected(meta.message, pendingPayload, res.status);
+				return;
 			}
 
 			scheduleNextRetry();
@@ -388,21 +399,22 @@
 			isOnline = false;
 			scheduleNextRetry();
 		} finally {
+			clearTimeout(deadline);
 			isSubmitting = false;
 		}
 	}
 
-	function scheduleNextRetry(): void {
+	function scheduleNextRetry(initialDelay?: number): void {
 		if (!shouldAutoRetry(submissionState)) return;
 		if (retryTimer) clearTimeout(retryTimer);
-		const delayMs = Math.min(30_000, 2000 * Math.pow(1.5, Math.min(retryCount, 8)));
+		const delayMs = initialDelay ?? Math.min(30_000, 2000 * Math.pow(1.5, Math.min(retryCount, 8)));
 		retryTimer = setTimeout(() => {
 			void retrySubmission();
 		}, delayMs);
 	}
 
 	function restorePendingSubmission(): void {
-		const storage = typeof window !== 'undefined' ? window.localStorage : null;
+		const storage = submissionStorage();
 		const restored = loadPendingSubmission(storage, currentScope());
 		if (restored.error) {
 			localSaveFailed = true;
@@ -481,16 +493,12 @@
 				startLockPolling();
 			}
 		} catch (err: unknown) {
-			if (isConflictSuperseded(err)) {
+			if (isSupersededExamLease(err)) {
 				markSessionSuperseded(err);
 				return;
 			}
 			queueOfflineInfraction();
 		}
-	}
-
-	function isConflictSuperseded(err: unknown): boolean {
-		return typeof err === 'object' && err !== null && 'status' in err && (err as { status?: number }).status === 409;
 	}
 
 	function markSessionSuperseded(err: unknown): void {
@@ -602,14 +610,19 @@
 				locked = false;
 				stopLockPolling();
 				toastState.success('Kunci sesi Anda telah dibuka oleh pengawas.');
-				reloadIframe();
+				if (pendingPayload && shouldAutoRetry(submissionState)) {
+					submissionPending = true;
+					void retrySubmission();
+				} else {
+					reloadIframe();
+				}
 			}
 
 			if (data.force_submit || data.remaining_seconds <= 0) {
 				triggerForceSubmit();
 			}
 		} catch (err: unknown) {
-			if (isConflictSuperseded(err)) {
+			if (isSupersededExamLease(err)) {
 				markSessionSuperseded(err);
 			} else syncDelayed = true;
 		}
@@ -634,9 +647,11 @@
 	}
 
 	async function pingHealth(): Promise<void> {
+		const controller = new AbortController();
+		const deadline = setTimeout(() => controller.abort(), 4000);
 		try {
-			const res = await fetch(apiUrl('/health'), { cache: 'no-store' });
-			if (res.ok) {
+			const res = await fetch(apiUrl('/health'), { cache: 'no-store', redirect: 'error', signal: controller.signal });
+			if (res.ok && (await res.json())?.status === 'ok') {
 				if (!isOnline || wasOffline) {
 					isOnline = true;
 					wasOffline = false;
@@ -654,13 +669,15 @@
 			}
 		} catch {
 			// Fall through to offline state.
+		} finally {
+			clearTimeout(deadline);
 		}
 		isOnline = false;
 		wasOffline = true;
 	}
 
 	function handleShimMessage(e: MessageEvent): void {
-		if (e.origin !== window.location.origin) return;
+		if (e.origin !== window.location.origin || e.source !== iframeEl?.contentWindow) return;
 		const data = e.data as {
 			aether?: boolean;
 			type?: string;
@@ -671,14 +688,24 @@
 			submissionStatus?: string;
 			payloadHash?: string;
 			error?: string;
+			errorContentType?: string;
 			payload?: string;
 			answered?: number;
 			total?: number;
 		} | null;
 		if (!data || data.aether !== true) return;
 
-		if (data.type === 'aether_result') {
-			if (data.status === 202 || data.quarantined || data.submissionStatus === 'pending_review') {
+		if (data.type === 'aether_submission_started') {
+			if (!data.payload || resultVisible || locked) return;
+			// Preserve a complete final report before relying on the reply.
+			// This does not capture answers while the student is still working.
+			savePendingPayload(data.payload);
+			submissionPending = true;
+			scheduleNextRetry(12_000);
+		} else if (data.type === 'aether_result') {
+			if (submitted) return;
+			const confirmed = confirmedSubmissionState(data.status ?? 0, data.submissionStatus, data.receiptId, data.payloadHash);
+			if (confirmed === 'pending_review') {
 				markQuarantinedForReview(
 					data.receiptId ?? '',
 					data.payloadHash,
@@ -687,22 +714,17 @@
 				);
 				return;
 			}
-			if (data.ok) {
-				const finalState = data.submissionStatus === 'graded' ? 'graded' : 'accepted';
-				markAcceptedOrGraded(finalState, data.receiptId, data.payloadHash);
+			if (confirmed === 'accepted' || confirmed === 'graded') {
+				markAcceptedOrGraded(confirmed, data.receiptId);
 				return;
 			}
-			if (data.status === 409) {
-				markPermanentRejected(data.error, data.payload, 409);
+			const decline = classifyWebhookDecline(data.status ?? 0, data.error, data.errorContentType);
+			if (decline === 'rejected_permanent') {
+				markPermanentRejected(data.error, data.payload, data.status);
 				return;
 			}
-			if (data.status === 403 && (data.error ?? '').toLowerCase().includes('locked')) {
-				if (data.payload) {
-					savePendingPayload(data.payload, 'local_only', { lastHttpStatus: 403, lastError: data.error });
-				}
-				locked = true;
-				submissionPending = false;
-				startLockPolling();
+			if (decline === 'locked') {
+				pauseSubmissionForLock(data.payload, data.error);
 				return;
 			}
 			if (data.payload) {
@@ -740,7 +762,7 @@
 				}
 			});
 		} catch (err: unknown) {
-			if (isConflictSuperseded(err)) {
+			if (isSupersededExamLease(err)) {
 				markSessionSuperseded(err);
 				return;
 			}
@@ -754,7 +776,7 @@
 	}
 
 	async function handleFinishAndExit(): Promise<void> {
-		const storage = typeof window !== 'undefined' ? window.localStorage : null;
+		const storage = submissionStorage();
 		if (shouldClearPendingOnExit(submissionState)) {
 			clearPendingSubmission(storage, currentScope());
 			authState.clearAttempt();
@@ -1023,7 +1045,7 @@
 			</div>
 		{:else}
 			<p class="t-body text-[var(--text-secondary)]">
-				Jawaban tersimpan di perangkat. Server belum mengonfirmasi penerimaan. Sistem mencoba lagi (percobaan ke-<span class="tabular font-semibold">{retryCount}</span>). Jangan tutup halaman ini.
+				Salinan jawaban tersimpan di perangkat, tetapi belum dikonfirmasi oleh server. Jangan tutup halaman ini.
 			</p>
 		{/if}
 	</div>

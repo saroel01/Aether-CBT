@@ -1,220 +1,145 @@
-# PANDUAN DEPLOYMENT LINUX & CLOUD VPS (INTRANET / ONLINE)
-## Aether CBT — Platform Computer-Based Testing Modern
+# Aether CBT di satu VPS Linux
 
-Panduan ini dirancang secara instruksional, langkah-demi-langkah, untuk memandu Anda melakukan deployment platform **Aether CBT** pada server Linux (Ubuntu 20.04/22.04/24.04 LTS atau Debian/Fedora) baik untuk jaringan intranet lokal sekolah maupun online menggunakan Cloud VPS.
+Aether CBT melayani web, API, dan paket soal dari satu proses. Gunakan **satu replika pada satu VPS**, dengan SSD lokal untuk SQLite, WAL, antrean jawaban, dan paket soal. Jangan tempatkan direktori data di NFS/SMB, object storage, atau volume lintas host. Jangan jalankan dua biner terhadap direktori yang sama, termasuk saat pembaruan. [Mengapa SQLite WAL memerlukan host yang sama](https://sqlite.org/wal.html).
 
----
+Panduan ini memakai Docker Engine **28 atau lebih baru**, Docker Compose V2, Nginx di host, dan satu domain HTTPS. Untuk Coolify lihat [panduan terpisah](DEPLOYMENT_COOLIFY.md). Sebagai titik awal uji, gunakan 2 vCPU dan RAM 4 GiB (lebih bila VPS menampung aplikasi lain), bukan jaminan kapasitas peserta. Batas aplikasi saja adalah 1536 MiB pada contoh; bukan sizing seluruh host. OS, runtime container, proxy, build/deploy, Coolify dan aplikasinya membutuhkan RAM, CPU dan disk sendiri. Uji di host/tier yang benar sebelum membeli kapasitas atau menjadwalkan ujian. Paket bermedia berat, kecepatan unggah, ruang SSD, dan hasil gladi harus menentukan ukuran akhir.
 
-## 1. LANGKAH MENYIAPKAN STRUKTUR DIREKTORI (SERVER LINUX)
+## Siapkan direktori dan konfigurasi
 
-Sebelum berkas dikirimkan, Anda harus membuat direktori aplikasi di server Linux dan mengatur hak akses kepemilikan yang tepat agar SQLite dapat beroperasi dalam mode WAL (Write-Ahead Logging).
+Blok pembuatan direktori di bawah ini hanya untuk pemasangan baru. Jika sudah ada volume, jangan ubah kepemilikan atau izin volume sebelum [salinan pra-migrasi diverifikasi](#pembaruan-pertama-dari-instalasi-lama).
 
-1.  Buka terminal server Linux Anda.
-2.  Buat direktori aplikasi dan folder data untuk penyimpanan database SQLite:
-    ```bash
-    sudo mkdir -p /var/www/aether-cbt/data
-    ```
-3.  Ubah kepemilikan direktori tersebut agar dapat diakses penuh oleh pengguna sistem `www-data` (pengguna standar web server di Linux):
-    ```bash
-    sudo chown -R www-data:www-data /var/www/aether-cbt
-    ```
-4.  Atur hak akses direktori agar aman (hanya pemilik yang dapat membaca/menulis):
-    ```bash
-    sudo chmod -R 755 /var/www/aether-cbt
-    ```
+Jalankan dari checkout versi yang sudah direview. Jangan memakai checkout yang berubah otomatis selama ujian. Instal Docker/Compose dan Nginx yang dipelihara oleh distribusi Anda. Aktifkan firewall; SSH dibatasi untuk operator, hanya 80/443 untuk akses web publik. **Jangan buka port 3000 atau 3080 dari Internet.** Docker Engine lama punya pengecualian akses layer-2 untuk port yang dipublikasikan ke localhost; lihat [dokumentasi Docker](https://docs.docker.com/engine/network/port-publishing/).
 
-Struktur direktori produksi di server Anda (direkomendasikan memakai biner tunggal embedded hasil `npm run release`, sehingga tidak perlu menyalin folder `web/build/` terpisah):
-```
-/var/www/aether-cbt/
-├── aether-cbt              (Biner tunggal Linux hasil `npm run release` dengan UI tersemat)
-└── data/
-    ├── cbt_aether.db       (Database SQLite utama - otomatis dibuat saat berjalan)
-    ├── queue/              (Antrean pengiriman hasil iSpring berbasis filesystem)
-    ├── soal/               (Paket soal HTML5 iSpring terekstrak per tenant)
-    └── backups/            (Hasil backup terverifikasi `aether-cbt backup`)
-```
-*(Bila membangun tanpa tag `-tags embedweb`, letakkan pula folder `web/build/` di `/var/www/aether-cbt/web/build/`.)*
-
----
-
-## 2. LANGKAH MENJALANKAN SEBAGAI SERVICE (SYSTEMD)
-
-Agar aplikasi Aether CBT berjalan otomatis di latar belakang (*background service*), tetap aktif setelah terminal ditutup, dan otomatis menyala ketika server Linux di-reboot:
-
-### Langkah A: Membuat Berkas Service Systemd
-1.  Buat file unit service baru menggunakan teks editor nano:
-    ```bash
-    sudo nano /etc/systemd/system/aether-cbt.service
-    ```
-2.  Salin dan tempel baris konfigurasi berikut ke dalam editor:
-    ```ini
-    [Unit]
-    Description=Aether CBT Application Service
-    After=network.target
-
-    [Service]
-    Type=simple
-    User=www-data
-    Group=www-data
-    WorkingDirectory=/var/www/aether-cbt
-    ExecStart=/var/www/aether-cbt/aether-cbt
-    Restart=always
-    RestartSec=5
-    Environment=ENV=production PORT=3000 DATABASE_URL=data/cbt_aether.db
-    # Ganti dengan hasil: openssl rand -hex 32  (min. 32 karakter; nilai lemah ditolak)
-    Environment=JWT_SECRET=GANTI_DENGAN_OUTPUT_OPENSSL_RAND_HEX_32
-    # Wajib di produksi: tanpa ini server berhenti saat start
-    Environment=CORS_ALLOWED_ORIGINS=https://cbt.sekolah.sch.id
-    # Admin pertama (hanya dipakai bila belum ada admin); hapus setelah login pertama
-    Environment=SETUP_ADMIN_PASSWORD=GantiPasswordAdminPertama
-    # Nginx di mesin yang sama: percayai X-Forwarded-For dari loopback (rate limit login per IP klien)
-    Environment=TRUSTED_PROXIES=127.0.0.1
-    # Satu sekolah per server: tenant untuk request tanpa identitas tenant
-    Environment=DEFAULT_TENANT_ID=1
-
-    [Install]
-    WantedBy=multi-user.target
-    ```
-3.  Simpan berkas dengan menekan **Ctrl+O**, lalu tekan **Enter**, dan keluar dengan menekan **Ctrl+X**.
-
-### Langkah B: Mengaktifkan dan Menjalankan Service
-1.  Muat ulang konfigurasi systemd sistem operasi agar membaca service baru:
-    ```bash
-    sudo systemctl daemon-reload
-    ```
-2.  Aktifkan service agar otomatis berjalan saat booting:
-    ```bash
-    sudo systemctl enable aether-cbt.service
-    ```
-3.  Nyalakan service Aether CBT sekarang:
-    ```bash
-    sudo systemctl start aether-cbt.service
-    ```
-4.  Periksa status jalannya service untuk memastikan tidak ada kesalahan:
-    ```bash
-    sudo systemctl status aether-cbt.service
-    ```
-    *(Jika status menampilkan tulisan hijau "active (running)", server Go terintegrasi telah aktif sempurna).*
-
----
-
-## 3. LANGKAH MENYEDIAKAN AKSES ONLINE (NGINX + HTTPS SSL)
-
-Jika server dideploy di Cloud VPS agar dapat diakses dari mana saja menggunakan domain kustom, kita harus menggunakan **Nginx** sebagai *reverse proxy* dan memasang sertifikat **SSL Let's Encrypt**.
-
-### Langkah A: Instalasi Dependensi Server
-Jalankan perintah berikut untuk memasang Nginx dan Certbot di server Ubuntu:
 ```bash
-sudo apt update
-sudo apt install nginx certbot python3-certbot-nginx -y
+sudo install -d -m 0770 -o root -g 10001 /srv/aether-cbt
+sudo install -d -m 0700 -o 10001 -g 10001 /srv/aether-cbt/{data,scratch}
+sudo install -d -m 0700 /etc/aether-cbt
+sudo sh -c 'test -e /etc/aether-cbt/vps.env || install -m 0600 deploy/vps/config.env.example /etc/aether-cbt/vps.env'
+sudoedit /etc/aether-cbt/vps.env
 ```
 
-### Langkah B: Konfigurasi Nginx Server Block (Wildcard Subdomain)
-Guna mendukung pembacaan tenant dinamis berbasis subdomain dinamis (misal: `sekolaha.ujiancbt.id`), kita konfigurasikan Nginx agar menerima subdomain secara wildcard.
+Cocokkan `AETHER_GIT_REV` dengan `git rev-parse HEAD`, dan beri `AETHER_IMAGE` tag unik, misalnya `aether-cbt:git-<commit-lengkap>`. Jangan membangun versi lain ke tag yang sama. Atur `AETHER_ORIGIN` ke alamat publik persis (contoh `https://cbt.sekolah.sch.id`, tanpa garis miring akhir). Isi `JWT_SECRET` dengan hasil `openssl rand -hex 32`. Jangan kirim rahasia ke Git atau log. Jangan menggantinya saat ujian berjalan: peserta/pengawas dapat kehilangan sesi. Simpan cadangan rahasia secara terpisah dan terenkripsi. Untuk penerapan lama, ubah kepemilikan data hanya setelah cadangan diverifikasi dan aplikasi berhenti; jangan memasukkan folder media lain ke operasi tersebut. Direktori `scratch` terpisah untuk unggahan sementara, tidak masuk cadangan. Jangan ubah `DATABASE_URL`, `QUEUE_DIR`, atau `SOAL_DIR` keluar dari volume bila ingin menggunakan prosedur pemulihan ini.
 
-1.  Hapus konfigurasi default Nginx yang tidak digunakan:
-    ```bash
-    sudo rm /etc/nginx/sites-enabled/default
-    ```
-2.  Buat berkas konfigurasi Nginx baru untuk Aether CBT:
-    ```bash
-    sudo nano /etc/nginx/sites-available/aether-cbt
-    ```
-3.  Salin dan tempel blok server Nginx berikut (Ganti `ujiancbt.id` dengan nama domain Anda):
-    ```nginx
-    server {
-        listen 80;
-        server_name *.ujiancbt.id ujiancbt.id;
+Atur DNS domain ke VPS. Di server block HTTPS Nginx untuk domain tersebut, gunakan [`deploy/vps/nginx-location.conf`](deploy/vps/nginx-location.conf); samakan port bila diubah. Pakai sertifikat sah dan pengalihan HTTP ke HTTPS. Untuk Let's Encrypt gunakan satu nama DNS; sertifikat wildcard memerlukan DNS-01, bukan HTTP-01. [Panduan Let's Encrypt](https://letsencrypt.org/docs/challenge-types/).
 
-        location / {
-            proxy_pass http://127.0.0.1:3000;
-            proxy_http_version 1.1;
-            proxy_set_header Upgrade $http_upgrade;
-            proxy_set_header Connection 'upgrade';
-            proxy_set_header Host $host;
-            proxy_cache_bypass $http_upgrade;
-            proxy_set_header X-Real-IP $remote_addr;
-            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-            proxy_set_header X-Forwarded-Proto $scheme;
-        }
-    }
-    ```
-4.  Simpan dan keluar (**Ctrl+O**, **Enter**, **Ctrl+X**).
-5.  Aktifkan konfigurasi dengan membuat symbolic link:
-    ```bash
-    sudo ln -s /etc/nginx/sites-available/aether-cbt /etc/nginx/sites-enabled/
-    ```
-6.  Uji kebenaran sintaks konfigurasi Nginx:
-    ```bash
-    sudo nginx -t
-    ```
-7.  Muat ulang Nginx jika tidak ada pesan error:
-    ```bash
-    sudo systemctl restart nginx
-    ```
+Nginx harus **mengganti** `X-Forwarded-For` dengan alamat klien yang dilihatnya, bukan meneruskan rantai dari klien. Konfigurasi Compose mempercayai satu IP gateway bridge sebagai penghubung dari Nginx host. Bila subnet bertabrakan ubah subnet dan gateway sekaligus. Verifikasi peer proxy dan pengelompokan IP pada gladi; jangan percaya seluruh subnet publik. Topologi contoh belum mencakup CDN/proxy tambahan. [Aturan header Nginx](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_set_header).
 
-### Langkah C: Mengamankan Lalu Lintas Data dengan HTTPS (SSL Gratis)
-Jalankan perintah Certbot untuk mengonfigurasi sertifikat enkripsi otomatis pada domain utama dan wildcard subdomain Anda:
+Proxy dan Go sama-sama membatasi unggahan paket ke **100 MiB badan multipart**, termasuk pembungkus. Contoh: gunakan ZIP di bawah 99 MiB agar ada ruang untuk pembungkus. Go membatasi pembacaan permintaan 60 detik dan penulisan respons 10 menit; proxy tidak boleh memperpendek batas tersebut. Lokasi contoh memakai 65/610 detik untuk upstream. Ukur unggahan dan pengambilan paket terbesar tanpa membebaninya bersama ujian; jika paket gagal, kecilkan medianya dan ukur kecepatan jalur. Batas badan biasa/webhook mengikuti aplikasi dan tidak ikut dilonggarkan.
+
+## Mulai layanan dan lakukan gladi
+
+Contoh berikut untuk **pemasangan baru**, oleh operator yang berwenang memakai Docker dan membaca berkas env. Jika sudah ada data, ikuti [pembaruan dari instalasi lama](#pembaruan-pertama-dari-instalasi-lama) terlebih dahulu. Alias untuk contoh: `aether() { docker compose --env-file /etc/aether-cbt/vps.env -f compose.vps.yaml "$@"; }`
+
 ```bash
-sudo certbot --nginx -d ujiancbt.id -d *.ujiancbt.id
+aether config --quiet || exit 1
+# Bandingkan Git revisi konfigurasi dengan HEAD sebelum membangun.
+git rev-parse HEAD
+aether build || exit 1
+# Masukkan sandi awal kuat; simpan variabel hanya di subshell.
+(
+  read -rs -p 'Sandi admin awal: ' ADMIN_PASS || exit 1
+  printf '\n'
+  aether run --rm --no-deps app /app/server create-admin --username admin --password "$ADMIN_PASS" --role admin
+) || exit 1
+aether up -d --no-build --wait || exit 1
+curl -fsS http://127.0.0.1:3080/api/health
+curl -fsS http://127.0.0.1:3080/api/ready
 ```
-*Ikuti petunjuk di layar (masukkan email dan setujui syarat layanan). Certbot akan secara otomatis mengamankan rute domain dan memperbarui sertifikat SSL secara terjadwal di latar belakang.*
 
----
+Akun dengan peran `admin` cukup untuk satu sekolah. Gunakan `--role superadmin` hanya untuk pengelola beberapa sekolah/tenant. Jangan menjalankan `create-admin` saat pembaruan atas data lama: perintah itu menjalankan migrasi. Pertahankan akun yang sudah ada.
 
-## 4. SISTEM PENCADANGAN DATABASE OTOMATIS (BACKUP CRON JOB)
+Contoh Compose ini memerlukan rilis yang memiliki `GET /api/ready`. Probe `/api/ready` memeriksa folder penyimpanan dan akses baca basis data setelah pemulihan antrean saat startup; tidak membuktikan alur ujian atau kapasitas server. `/api/health` hanya menunjukkan proses HTTP dapat merespons. Container berjalan non-root, root filesystem baca-saja, dengan batas CPU/RAM/proses dan log berotasi. Batas RAM contoh 1,5 GiB untuk container, Go memiliki sasaran lunak 1050 MiB; keduanya bukan batas peserta. Periksa ruang yang cukup di folder data dan scratch, pertumbuhan WAL, antrean tertunda/gagal, penggunaan RAM, dan layanan setelah reboot. Gunakan `docker compose config --quiet`, bukan menyalin keluaran konfigurasi berisi rahasia ke chat atau tiket.
 
-SQLite berkinerja tinggi dalam mode WAL, namun berkas database tidak boleh disalin mentah saat server aktif menulis. Gunakan subperintah bawaan **`aether-cbt backup`** (memakai `VACUUM INTO` atomik + verifikasi `PRAGMA integrity_check` & `foreign_key_check`, tanpa perlu menginstal CLI `sqlite3` eksternal):
+1. Dari jaringan peserta dan dengan akun **simulasi**, uji HTTPS, login, mulai ujian, paket dengan media, simpan jawaban, kirim, dan lihat hasil/unduh. Ulangi setelah restart terkendali; gunakan data uji terpisah.
+2. Uji banyak siswa dari satu IP publik (NAT), termasuk percobaan ulang wajar. Batas per akun 10/menit dan IP staf 100/menit tetap terpisah. Contoh batas khusus IP siswa 500/menit **bukan** hasil uji kapasitas VPS ini; sesuaikan secara terbatas dengan hasil gladi sebelum ujian, bukan selama ujian.
+3. Pakai akun sungguhan hanya setelah gladi dan drill pemulihan berhasil. Jadwalkan pembaruan di luar gelombang; matikan proses lama sebelum mulai yang baru. Jangan menjalankan rolling deploy pada volume yang sama.
 
-1.  Buat berkas skrip pencadangan otomatis:
-    ```bash
-    sudo nano /var/www/aether-cbt/backup.sh
-    ```
-2.  Masukkan kode skrip shell berikut:
-    ```bash
-    #!/bin/bash
-    set -euo pipefail
-    BACKUP_DIR="/var/www/aether-cbt/data/backups"
-    DB_PATH="/var/www/aether-cbt/data/cbt_aether.db"
-    DATE=$(date +%Y-%m-%d_%H%M%S)
+## Pembaruan pertama dari instalasi lama
 
-    mkdir -p "$BACKUP_DIR"
+Ikuti bagian ini bila rilis terpasang belum mengenal `backup-instance` dan `restore-instance`, termasuk bila arsip yang tersedia baru berupa `.db` atau arsip Panel Desktop.
 
-    # Backup atomik + verifikasi integritas & foreign key tanpa menghentikan server
-    /var/www/aether-cbt/aether-cbt backup --db "$DB_PATH" --output "$BACKUP_DIR/backup_${DATE}.db"
+1. **Catat versi dan lokasi data lama.** Catat ID/digest image atau checksum biner lama, konfigurasi, dan letak SQLite, antrean, serta paket soal yang benar-benar dipakai. Periksa sumber mount dan pengaturan `DATABASE_URL`, `QUEUE_DIR`, dan `SOAL_DIR`, bukan hanya nilai bawaan. Simpan biner/image lama yang masih bisa dijalankan. Simpan rahasia, termasuk JWT lama, terpisah dari arsip aplikasi.
+2. **Berhenti lebih dulu.** Selesaikan gelombang dan periksa kiriman tertunda/gagal. Tutup akses peserta di proxy, nonaktifkan deploy otomatis, dan hentikan container/service lama beserta semua penulis lain. Pastikan proses tidak hidup kembali. Jangan jalankan aplikasi baru, `create-admin`, atau migrasi pada data sumber.
+3. **Ambil salinan dingin lengkap.** Buat snapshot disk lokal atau salin seluruh direktori/mount data setelah berhenti ke penyimpanan privat terpisah. Pertahankan struktur, kepemilikan, isi antrean dan paket, serta semua file SQLite termasuk `-wal` dan `-shm` bila masih ada; jangan hapus file pendamping. Jika data tersebar di beberapa volume, cadangkan semuanya saat seluruh penulis berhenti. Uji bahwa snapshot/cadangan dapat dikembalikan ke lokasi baru. Ini juga jalur pemulihan bila skema lama atau ukuran data tidak bisa diproses oleh CLI baru.
+4. **Bila perlu buat arsip portabel**, gunakan biner atau image pemeliharaan **baru yang versinya dipatok**, hanya untuk `backup-instance` pada salinan kerja dingin yang terpisah, bukan pada sumber asli atau snapshot yang harus tetap utuh. CLI membuat snapshot SQLite tanpa menyalakan HTTP/worker atau menjalankan migrasi; ia dapat melakukan checkpoint WAL pada salinan kerja. Susun salinan kerja menjadi `cbt_aether.db`, `queue/`, dan `soal/`, termasuk file pendamping dengan nama DB yang cocok. Bila image baru memerlukan UID 10001, sesuaikan kepemilikan **salinan kerja/tujuan**, bukan volume sumber.
+5. **Jika `soal/` pada rilis lama tidak ada, jangan tebak.** Periksa lokasi soal sebenarnya dan referensi dalam data lama (misalnya tabel `soal_package` dan tautan ujian untuk skema yang memilikinya), serta inventaris penyimpanan lama. Tidak adanya folder atau tabel pada satu lokasi bukan bukti tidak ada paket. Direktori kosong hanya boleh dibuat pada salinan kerja jika sudah dipastikan memang tidak ada paket yang perlu dipertahankan. Bila paket terdaftar tetapi berkas hilang atau lokasi tidak diketahui, hentikan pembaruan. Perlakukan `queue/` yang tidak ada dengan cara yang sama: pastikan tidak ada antrean berkas di lokasi lain, bukan sekadar membuat direktori kosong.
+6. **Uji pemulihan lama sebelum migrasi.** Untuk arsip portabel, pakai CLI pemeliharaan baru yang sama untuk `restore-instance` ke folder baru. Untuk snapshot dingin, pulihkan seluruh struktur serta mount lama pada salinan terisolasi. Periksa SQLite, jumlah peserta/hasil, isi antrean, dan keberadaan berkas paket; lalu buka salinan uji dengan **biner/image aplikasi lama persis** untuk memeriksa login, gelombang, paket soal, status pengiriman dan hasil tanpa trafik nyata. CLI yang memverifikasi arsip bukan pengganti uji pemulihan dengan aplikasi lama.
+7. **Uji pembaruan pada salinan lain.** Pulihkan lagi dari cadangan pra-migrasi yang terverifikasi, baru jalankan versi baru pada salinan terpisah itu agar migrasi terjadi di sana. Periksa `/api/ready` dan alur lengkap. Untuk pemakaian, pasang hanya satu instans baru ke direktori hasil yang lulus; simpan data dan versi lama sebagai jalur pemulihan. Jika sudah ada kiriman baru, jangan berpindah kembali ke DB lama tanpa rekonsiliasi.
 
-    chown -R www-data:www-data "$BACKUP_DIR"
+Contoh langkah 4–6 untuk Docker. `tool_image_id` adalah ID image pemeliharaan baru yang sudah diperiksa; `legacy_copy`, `backup_dir`, dan `restore_parent` adalah path absolut terpisah. Pastikan `backup_dir` berada pada disk cadangan yang benar-benar terpasang, dan ketiganya dapat diakses UID 10001 (tujuan harus dapat ditulis). Jangan memakai folder data aktif sebagai salah satu path.
 
-    # Hapus file cadangan lama yang berusia lebih dari 30 hari
-    find "$BACKUP_DIR" -type f -name "*.db" -mtime +30 -delete
-    ```
-3.  Simpan dan keluar (**Ctrl+O**, **Enter**, **Ctrl+X**).
-4.  Berikan izin eksekusi pada berkas skrip tersebut:
-    ```bash
-    sudo chmod +x /var/www/aether-cbt/backup.sh
-    ```
-5.  Daftarkan skrip ke sistem penjadwalan Linux (**crontab**) agar berjalan otomatis setiap tengah malam (pukul 00:00):
-    ```bash
-    (sudo crontab -l 2>/dev/null; echo "0 0 * * * /var/www/aether-cbt/backup.sh") | sudo crontab -
-    ```
+```bash
+docker run --rm --network none --user 10001:10001 \
+  --mount type=bind,src="$legacy_copy",dst=/work \
+  --mount type=bind,src="$backup_dir",dst=/backup \
+  --entrypoint /app/server "$tool_image_id" \
+  backup-instance --offline --data-dir /work --output /backup/aether-pra-migrasi.tar.gz || exit 1
 
-Untuk pemulihan darurat, hentikan service terlebih dahulu lalu jalankan `aether-cbt restore --from <file>.db --db /var/www/aether-cbt/data/cbt_aether.db --yes` (lihat [docs/backup-restore.md](docs/backup-restore.md)).
+docker run --rm --network none --user 10001:10001 \
+  --mount type=bind,src="$restore_parent",dst=/restore \
+  --mount type=bind,src="$backup_dir",dst=/backup,readonly \
+  --entrypoint /app/server "$tool_image_id" \
+  restore-instance --from /backup/aether-pra-migrasi.tar.gz --data-dir /restore/uji-versi-lama || exit 1
+```
 
----
+Buat checksum arsip dan catat **dua identitas terpisah**: image/biner aplikasi lama yang menghasilkan data dan image/biner pemeliharaan yang menghasilkan arsip. Untuk biner tanpa Docker, jalankan subperintah yang sama dengan path salinan kerja dan path tujuan; jangan jalankan biner tanpa subperintah.
 
-## 5. CATATAN OPERASIONAL
+## Cadangan instans utuh
 
-*   **Pemeriksaan kesehatan sistem**: Jalankan `/var/www/aether-cbt/aether-cbt doctor` untuk memverifikasi integritas SQLite, PRAGMA WAL/FK, izin tulis folder `data/queue` & `data/soal`, ruang disk, dan IP jaringan.
-*   **Migrasi database**: Berjalan otomatis saat start dari 35 berkas embedded (`001`–`037`, tercatat di `schema_migrations`). `MIGRATIONS_DIR` hanya diisi bila ingin memakai folder migrasi di disk.
-*   **Data lama dengan password plaintext**: Tidak bisa login. Jalankan sekali sebelum ujian:
-    ```bash
-    sudo -u www-data /var/www/aether-cbt/aether-cbt migrate-passwords
-    ```
-*   **Pembuatan & reset akun admin/superadmin**:
-    ```bash
-    sudo -u www-data /var/www/aether-cbt/aether-cbt create-admin --username admin --password '<sandi-kuat>' --role superadmin --force
-    ```
-*   **Resolusi tenant (wildcard subdomain)**: Setelah login, tenant diambil dari klaim JWT. Sebelum login, urutannya `X-Tenant-ID`, `X-Tenant-Slug`, subdomain pertama host (harus sama dengan `tenants.slug`), lalu `DEFAULT_TENANT_ID`; tanpa semua itu request ditolak 400 di produksi. Superadmin dapat membuat tenant baru dan akun admin tenant melalui UI **`/admin/tenants`** (atau API `POST /api/tenants`).
-*   **Token ujian**: Dikelola per gelombang pada menu **Jadwal dan gelombang** (`/admin/exam-sessions`).
-*   **Rate limit login**: Dihitung per akun + IP (`AUTH_RATE_LIMIT_PER_MIN`, default 10) dan per IP (`AUTH_IP_RATE_LIMIT_PER_MIN`, default 100). Di balik Nginx, `TRUSTED_PROXIES` wajib diisi agar IP klien terbaca.
-*   **Reset data uji beban**: `scripts/reset_queue.go` wajib menyebut tenant: `go run scripts/reset_queue.go -tenant 1`. Hanya baris uji tenant itu yang dihapus.
+Prosedur rutin ini berlaku jika rilis yang berjalan sudah mendukung `backup-instance`. Untuk rilis lebih lama, ikuti [prosedur pra-migrasi](#pembaruan-pertama-dari-instalasi-lama), bukan menjalankan image lama tanpa subperintah.
+
+`backup` membuat snapshot SQLite saja, aman untuk cadangan DB lebih sering, tetapi **tidak mencadangkan paket soal atau antrean berkas**. `backup-instance` memberi satu arsip yang memuat `cbt_aether.db`, `queue/`, dan `soal/` termasuk folder kosong. Profil/segel/tanda tangan dan kiriman baru yang tersimpan di SQLite ikut tercakup. File env, sertifikat, log, dan scratch tidak disalin. Jangan menyalin DB utama saja saat app aktif. SQLite menyatakan [VACUUM INTO adalah snapshot konsisten untuk DB](https://www.sqlite.org/lang_vacuum.html); konsistensi antar-DB dan folder baru didapat dengan menghentikan penulis.
+
+Di sela ujian, setelah memastikan tidak ada siswa yang masih bekerja, catat hasil/antrean, hentikan aplikasi dan semua pekerja lain yang mengakses direktori. Jaga mode pemeliharaan di proxy agar traffic tidak masuk saat layanan dipindah; bila belum bisa memastikan berhenti, batalkan. **`--offline` adalah konfirmasi dari operator, bukan detektor proses.** WAL yang tertinggal setelah crash bukan alasan untuk menghapusnya. Periksa ruang disk pada sumber, staging, dan tujuan; jangan tunggu hingga volume penuh.
+
+```bash
+# /mnt/cadangan harus volume terpisah yang benar-benar sudah terpasang
+# dan memiliki direktori privat yang dapat ditulis UID 10001.
+mountpoint -q /mnt/cadangan || exit 1
+# Catat identitas image dari container aktual, bukan dari tag "terbaru".
+cid=$(aether ps --status running -q app) || exit 1
+test -n "$cid" || exit 1
+image_id=$(docker inspect --type container --format '{{.Image}}' "$cid") || exit 1
+revision=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image_id") || exit 1
+case "$revision" in ""|unknown|"<no value>") exit 1;; esac
+data_path=$(docker inspect --type container --format '{{range .Mounts}}{{if eq .Destination "/app/data"}}{{.Source}}{{end}}{{end}}' "$cid") || exit 1
+test -n "$data_path" || exit 1
+aether stop app || exit 1
+running=$(aether ps --status running -q app) || exit 1
+test -z "$running" || exit 1
+stamp=$(date -u +%Y%m%d-%H%M%S)
+docker run --rm --network none --user 10001:10001 \
+  --mount type=bind,src="$data_path",dst=/app/data \
+  --mount type=bind,src=/mnt/cadangan/aether,dst=/backup \
+  "$image_id" /app/server backup-instance --offline --data-dir /app/data \
+  --output "/backup/aether-$stamp.tar.gz" || exit 1
+# Simpan checksum dan ID image bersama arsip. Pastikan folder berizin 0700.
+set -o pipefail
+(
+  umask 077
+  cd /mnt/cadangan/aether || exit 1
+  printf 'git_revision=%s\nimage_id=%s\n' "$revision" "$image_id"
+  sha256sum "aether-$stamp.tar.gz"
+) | (umask 077; set -o noclobber; cat > "/mnt/cadangan/aether/aether-$stamp.release.txt") || exit 1
+```
+
+Jika ada kegagalan, jangan mengganti atau menghapus cadangan lama. Simpan rilis lama yang dipakai setiap cadangan: catat digest registry bila ada, atau ekspor image lokal dengan `docker image save -o IMAGE-FILE.tar "$image_id"`; verifikasi checksum file image juga. Jangan hapus image sebelum jalur pemulihan diuji. Simpan konfigurasi dan rahasia terenkripsi di luar arsip. Jangan pakai tag bergerak sebagai identitas pemulihan. Jika pemeriksaan lulus dan tidak sedang pindah data, nyalakan instans asli. Arsip mengandung identitas siswa, jawaban dan kredensial ter-hash. Enkripsi di luar aplikasi, kirim salinan ke penyimpanan terpisah yang operatornya berwenang, dan verifikasi checksum setelah transfer. Manifest mendeteksi kerusakan, bukan autentikasi; cocokkan checksum dengan catatan dari sumber yang dipercaya. Simpan beberapa generasi, ukur usia cadangan terakhir dan waktu pemulihan. Buat cadangan utuh sebelum ujian, setelah tiap sesi/hari sesuai kebutuhan, dan sebelum migrasi. Jangan menjadwalkan stop otomatis tanpa memastikan semua ujian sudah selesai.
+
+CLI mengarsipkan paling banyak 100.000 entri dan 16 GiB isi. Jika batas tercapai, jangan abaikan direktori karena ingin hasil cepat. Gunakan snapshot block volume lokal yang dilakukan dalam keadaan layanan berhenti, dokumentasikan seluruh tiga bagian, dan lakukan uji pemulihan. Jangan menjalankan kloning volume atau Litestream sebagai pengganti cadangan semua bagian tanpa prosedur uji. **Litestream DB-only tidak memulihkan paket/antrean berkas.**
+
+## Pulihkan tanpa menimpa instans lama
+
+Periksa checksum arsip dan siapkan ruang disk. Ambil **ID/digest image dan Git commit dari catatan cadangan**. Bila perlu muat image lama dari salinan terverifikasi. Periksa `docker image inspect` dan cocokkan ID/digest sebelum menyentuh data. Untuk cadangan rutin, pemulihan dan uji pertama memakai rilis yang sama. Untuk cadangan pra-migrasi, ekstrak dengan CLI pemeliharaan yang tercatat dan uji dengan rilis aplikasi lama yang tercatat. Migrasi baru harus menjadi tahap terpisah setelah hasil lama berhasil diuji. Perintah ini menolak direktori yang sudah ada. Bila memakai container, direktori induk hasil pemulihan harus bisa ditulis UID 10001 dan cadangan dapat dibaca olehnya.
+
+```bash
+# uji di direktori baru, bukan direktori data milik instans lama
+docker run --rm --network none --user 10001:10001 \
+  --mount type=bind,src=/srv/aether-cbt,dst=/work \
+  --mount type=bind,src=/mnt/cadangan/aether,dst=/backup,readonly \
+  "$image_id" /app/server restore-instance \
+  --from /backup/aether-TIMESTAMP.tar.gz --data-dir /work/recovered-TIMESTAMP
+```
+
+Biarkan direktori lama utuh. **Sebelum ada akses peserta**, jalankan gladi pemulihan pada instans terisolasi atas salinan pemulihan (jangan mengarahkan siswa atau mentransmisikan data nyata), pastikan paket bisa dibuka, jawaban selesai hadir tepat sekali, dan antrean pulih. Jika data uji lulus, hentikan produksi dan semua penulis, arahkan `AETHER_DATA_PATH` ke direktori hasil pemulihan, pastikan ID dari `docker image inspect --format '{{.Id}}' "$AETHER_IMAGE"` sama dengan yang lulus gladi (tetapkan tag unik kembali ke ID arsip bila perlu), lalu `aether up -d --no-build --force-recreate --wait`. Periksa kesiapan, akun, dokumen, hasil, dan tautan paket sebelum membuka akses proxy kembali. Bila gagal dan belum ada tulisan baru, kembalikan konfigurasi lama. Bila sudah menerima jawaban baru, jangan beralih balik otomatis atau menggabungkan dua antrean; hentikan dan rekonsiliasi dahulu agar hasil tidak hilang.
+
+Untuk biner Linux + systemd, direktori dan urutan sama. Pakai user layanan khusus, `EnvironmentFile=` privat, `UMask=0077`, `ExecStart=/path/aether-cbt serve --data-dir /srv/aether-cbt/data --host 127.0.0.1 --port 3080`, dan `TimeoutStopSec=45`. Ganti perintah Compose stop dengan `systemctl stop aether-cbt` dan pastikan proses berhenti. Perintah backup/restore adalah subperintah biner yang sama. Gunakan `TRUSTED_PROXIES=127.0.0.1` hanya bila proxy lokal betul-betul merupakan peer.

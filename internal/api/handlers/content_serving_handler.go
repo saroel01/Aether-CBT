@@ -91,14 +91,15 @@ func ServeExamContent(c *fiber.Ctx) error {
 		return serveAuthorizedMediaWithRange(c, packageDir, rel)
 	}
 
-	// Non-media asset: ServeContent resolves the path (traversal -> ErrPathTraversal -> 400) and
-	// streams the file (missing -> os.PathError -> 404); mapServeError maps both. One
-	// resolve, one open - the handler does not duplicate that work (Requirement 8.6).
-	c.Set("Content-Type", contentTypeFor(rel))
-	if err := soalpkg.ServeContent(c.Context().Response.BodyWriter(), packageDir, rel); err != nil {
+	// Open the contained file once and give the transport ownership. Fiber's
+	// BodyWriter accumulates bytes in memory; using it would buffer one full
+	// asset for each simultaneous participant.
+	f, info, err := soalpkg.OpenAsset(packageDir, rel)
+	if err != nil {
 		return mapServeError(c, err)
 	}
-	return nil
+	c.Set("Content-Type", contentTypeFor(rel))
+	return streamExamAsset(c, f, info.Size())
 }
 
 func isRangeMediaAsset(relPath string) bool {
@@ -115,8 +116,6 @@ func serveAuthorizedMediaWithRange(c *fiber.Ctx, packageDir, rel string) error {
 	if err != nil {
 		return mapServeError(c, err)
 	}
-	defer f.Close()
-
 	size := info.Size()
 	c.Set("Content-Type", contentTypeFor(rel))
 	c.Set("Accept-Ranges", "bytes")
@@ -124,27 +123,38 @@ func serveAuthorizedMediaWithRange(c *fiber.Ctx, packageDir, rel string) error {
 
 	rangeHeader := strings.TrimSpace(c.Get("Range"))
 	if rangeHeader == "" {
-		c.Set("Content-Length", strconv.FormatInt(size, 10))
-		c.Status(fiber.StatusOK)
-		_, copyErr := io.Copy(c.Context().Response.BodyWriter(), f)
-		return copyErr
+		return streamExamAsset(c, f, size)
 	}
 
 	start, end, ok := parseSingleByteRange(rangeHeader, size)
 	if !ok {
+		_ = f.Close()
 		c.Set("Content-Range", fmt.Sprintf("bytes */%d", size))
 		return c.SendStatus(fiber.StatusRequestedRangeNotSatisfiable)
 	}
 
 	if _, err := f.Seek(start, io.SeekStart); err != nil {
+		_ = f.Close()
 		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to seek media asset")
 	}
 	length := end - start + 1
 	c.Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, size))
-	c.Set("Content-Length", strconv.FormatInt(length, 10))
 	c.Status(fiber.StatusPartialContent)
-	_, copyErr := io.Copy(c.Context().Response.BodyWriter(), io.LimitReader(f, length))
-	return copyErr
+	return streamExamAsset(c, struct {
+		io.Reader
+		io.Closer
+	}{Reader: io.LimitReader(f, length), Closer: f}, length)
+}
+
+// SendStream closes the reader when sent or on a disconnected client. Range
+// readers include the underlying file's Close, unlike io.LimitReader alone.
+func streamExamAsset(c *fiber.Ctx, file io.ReadCloser, length int64) error {
+	size := int(length)
+	if size < 0 || int64(size) != length {
+		_ = file.Close()
+		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "File soal terlalu besar untuk server ini")
+	}
+	return c.SendStream(file, size)
 }
 
 // parseSingleByteRange parses a single RFC 9110 byte range ("bytes=start-end", "bytes=start-",

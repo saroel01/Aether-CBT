@@ -9,7 +9,8 @@
 // to __AETHER__.webhook with attempt_token/tenant_id/sid appended.
 //
 // It also notifies the parent page (the Aether exam screen) via postMessage:
-//   - 'aether_result'  fired when a result submission is intercepted, so the page can show
+//   - 'aether_submission_started'  a serialized final report, before the network responds.
+//   - 'aether_result'  fired for a result submission's response or transport failure, so the page can show
 //                      the completion modal even before the server-side queue processes it.
 //   - 'aether_progress' { answered, total }  a best-effort count of answered questions so the
 //                      page can record periodic progress. The iSpring player markup varies
@@ -77,38 +78,56 @@
     return "";
   }
 
-  function extractResultMeta(status, getHeader, bodyText) {
-    var receiptId = "";
-    var submissionStatus = "";
-    var payloadHash = "";
-    var message = "";
-    try {
-      receiptId = (getHeader("X-Aether-Receipt-Id") || "").trim();
-      submissionStatus = (getHeader("X-Aether-Submission-Status") || "").trim();
-      payloadHash = (getHeader("X-Aether-Payload-Hash") || "").trim();
-    } catch (e) {}
-    if (typeof bodyText === "string" && bodyText.trim().charAt(0) === "{") {
-      try {
-        var parsed = JSON.parse(bodyText);
-        var data = (parsed && parsed.data && typeof parsed.data === "object") ? parsed.data : parsed;
-        if (data && typeof data.receipt_id === "string" && data.receipt_id) { receiptId = data.receipt_id; }
-        if (data && typeof data.payload_sha256 === "string" && data.payload_sha256) { payloadHash = data.payload_sha256; }
-        if (data && typeof data.submission_status === "string" && data.submission_status) { submissionStatus = data.submission_status; }
-        if (parsed && typeof parsed.message === "string") { message = parsed.message; }
-      } catch (e) {}
-    } else if (typeof bodyText === "string" && bodyText.trim()) {
-      message = bodyText.trim();
+  function captureFinalSubmission(payload) {
+    if (!payload || typeof URLSearchParams === "undefined") { return; }
+    var result = new URLSearchParams(payload);
+    if (result.get("dr") && result.get("sp") && result.get("tp")) {
+      notifyParent("aether_submission_started", { payload: payload });
     }
-    if (!submissionStatus) {
-      if (status === 202) { submissionStatus = "pending_review"; }
-      else if (status >= 200 && status < 300) { submissionStatus = "accepted"; }
+  }
+
+  // A TLS proxy can return a 2xx page even when the exam server is unavailable.
+  // A report counts as received only after the protocol v2 JSON receipt is confirmed.
+  function reportSubmission(status, getHeader, bodyText, payload) {
+    var parsed = null;
+    try { parsed = JSON.parse(bodyText); } catch (e) { /* no authoritative receipt */ }
+    var data = parsed && parsed.status === "success" && parsed.data;
+    var result = { ok: false, status: status, payload: payload };
+    if (data && typeof data.receipt_id === "string" && data.receipt_id.trim() &&
+        typeof data.payload_sha256 === "string" && /^[a-f0-9]{64}$/i.test(data.payload_sha256)) {
+      var state = data.submission_status;
+      var received = status === 200 && (state === "accepted" || state === "grading" || state === "graded" || state === "approved");
+      var quarantined = status === 202 && state === "pending_review";
+      if (received || quarantined) {
+        var headers = [
+          ["X-Aether-Receipt-Id", data.receipt_id],
+          ["X-Aether-Payload-Hash", data.payload_sha256],
+          ["X-Aether-Submission-Status", state]
+        ];
+        if (headers.every(function (entry) {
+          var value = (getHeader(entry[0]) || "").trim();
+          return !value || value === entry[1];
+        })) {
+          result.ok = received;
+          result.quarantined = quarantined;
+          result.receiptId = data.receipt_id;
+          result.submissionStatus = state;
+          result.payloadHash = data.payload_sha256;
+          notifyParent("aether_result", result);
+          return;
+        }
+      }
     }
-    return {
-      receiptId: receiptId,
-      submissionStatus: submissionStatus,
-      payloadHash: payloadHash,
-      message: message
-    };
+    // Forward legacy/plaintext declines verbatim for the parent to classify.
+    // Proxy HTML or unrecognized JSON can never declare a lock or rejection.
+    var mime = (getHeader("Content-Type") || "").split(";")[0].trim().toLowerCase();
+    if (status >= 400 && mime === "text/plain") {
+      result.error = (bodyText || "").trim();
+      result.errorContentType = mime;
+    } else {
+      result.error = "Server belum mengonfirmasi penerimaan.";
+    }
+    notifyParent("aether_result", result);
   }
 
   // XMLHttpRequest
@@ -122,43 +141,17 @@
           oOpen.call(this, "POST", A.webhook, true);
           var e = enrich(body);
           var serialized = serializeBody(e);
+          captureFinalSubmission(serialized);
           this.setRequestHeader("X-Aether-Client-Protocol", "2");
           if (typeof e === "string") { this.setRequestHeader("Content-Type", "application/x-www-form-urlencoded"); }
           var self = this;
           this.addEventListener("load", function () {
-            var meta = extractResultMeta(
-              self.status,
-              function (name) { return self.getResponseHeader(name); },
-              self.responseText || ""
-            );
-            if (self.status === 202) {
-              notifyParent("aether_result", {
-                ok: false,
-                quarantined: true,
-                status: 202,
-                receiptId: meta.receiptId,
-                submissionStatus: meta.submissionStatus || "pending_review",
-                payloadHash: meta.payloadHash,
-                error: meta.message || "Menunggu pemeriksaan pengawas",
-                payload: serialized
-              });
-            } else if (self.status >= 200 && self.status < 300) {
-              notifyParent("aether_result", {
-                ok: true,
-                status: self.status,
-                receiptId: meta.receiptId,
-                submissionStatus: meta.submissionStatus || "accepted",
-                payloadHash: meta.payloadHash,
-                payload: serialized
-              });
-            } else {
-              notifyParent("aether_result", {
-                ok: false,
-                status: self.status,
-                error: meta.message || ("HTTP " + self.status),
-                payload: serialized
-              });
-            }
+            var text = "";
+            try {
+              if (self.responseType === "json") { text = JSON.stringify(self.response); }
+              else if (!self.responseType || self.responseType === "text") { text = self.responseText || ""; }
+            } catch (e) {}
+            reportSubmission(self.status, function (name) { return self.getResponseHeader(name); }, text, serialized);
           });
           this.addEventListener("error", function () {
             notifyParent("aether_result", {
@@ -198,55 +191,19 @@
       if (hasResult(init.body)) {
         var enrichedBody = enrich(init.body);
         var serializedFetch = serializeBody(enrichedBody);
+        captureFinalSubmission(serializedFetch);
         var headers = new Headers(init.headers || {});
         headers.set("X-Aether-Client-Protocol", "2");
         if (typeof enrichedBody === "string" && !headers.has("Content-Type")) {
           headers.set("Content-Type", "application/x-www-form-urlencoded");
         }
-        init = Object.assign({}, init, { method: "POST", headers: headers, body: enrichedBody });
+        init = Object.assign({}, init, { method: "POST", redirect: "error", headers: headers, body: enrichedBody });
         return oFetch.call(this, A.webhook, init).then(function (res) {
           var cloned = res.clone();
           cloned.text().then(function (txt) {
-            var meta = extractResultMeta(
-              res.status,
-              function (name) { return res.headers.get(name); },
-              txt || ""
-            );
-            if (res.status === 202) {
-              notifyParent("aether_result", {
-                ok: false,
-                quarantined: true,
-                status: 202,
-                receiptId: meta.receiptId,
-                submissionStatus: meta.submissionStatus || "pending_review",
-                payloadHash: meta.payloadHash,
-                error: meta.message || "Menunggu pemeriksaan pengawas",
-                payload: serializedFetch
-              });
-            } else if (res.ok) {
-              notifyParent("aether_result", {
-                ok: true,
-                status: res.status,
-                receiptId: meta.receiptId,
-                submissionStatus: meta.submissionStatus || "accepted",
-                payloadHash: meta.payloadHash,
-                payload: serializedFetch
-              });
-            } else {
-              notifyParent("aether_result", {
-                ok: false,
-                status: res.status,
-                error: meta.message || ("HTTP " + res.status),
-                payload: serializedFetch
-              });
-            }
+            reportSubmission(res.status, function (name) { return res.headers.get(name); }, txt, serializedFetch);
           }).catch(function () {
-            notifyParent("aether_result", {
-              ok: res.ok && res.status !== 202,
-              quarantined: res.status === 202,
-              status: res.status,
-              payload: serializedFetch
-            });
+            reportSubmission(res.status, function () { return null; }, "", serializedFetch);
           });
           return res;
         }).catch(function (err) {
@@ -270,6 +227,7 @@
       if (hasResult(data)) {
         var enriched = enrich(data);
         var serializedBeacon = serializeBody(enriched);
+        captureFinalSubmission(serializedBeacon);
         var queued = oBeacon(A.webhook, enriched);
         // sendBeacon does not return an HTTP status or server ACK, so never claim server acceptance.
         notifyParent("aether_result", {
@@ -293,80 +251,22 @@
       i.type = "hidden"; i.name = name; i.value = val || "";
       form.appendChild(i);
     }
-    function formDataToQuery(fd) {
-      try {
-        var params = new URLSearchParams();
-        fd.forEach(function (v, k) { params.append(k, String(v)); });
-        return params.toString();
-      } catch (e) {
-        return "";
-      }
-    }
     HTMLFormElement.prototype.submit = function () {
       try {
         var fd = new FormData(this);
         if (hasResult(fd)) {
+          var serialized = serializeBody(fd);
+          if (window.fetch && serialized) {
+            // Use the wrapper so a single observer handles capture and receipt.
+            window.fetch(A.webhook, { method: "POST", body: serialized }).catch(function () { /* notified by wrapper */ });
+            // Prevent native navigation and double POST.
+            return;
+          }
           hidden(this, "attempt_token", A.attemptToken);
           hidden(this, "tenant_id", A.tenantId);
           hidden(this, "sid", A.sid);
           this.action = A.webhook;
-          if (window.fetch) {
-            var backgroundFd = new FormData(this);
-            var serialized = formDataToQuery(backgroundFd);
-            fetch(A.webhook, {
-              method: "POST",
-              headers: {
-                "Content-Type": "application/x-www-form-urlencoded",
-                "X-Aether-Client-Protocol": "2"
-              },
-              body: serialized
-            }).then(function (res) {
-              return res.text().then(function (txt) {
-                var meta = extractResultMeta(
-                  res.status,
-                  function (name) { return res.headers.get(name); },
-                  txt || ""
-                );
-                if (res.status === 202) {
-                  notifyParent("aether_result", {
-                    ok: false,
-                    quarantined: true,
-                    status: 202,
-                    receiptId: meta.receiptId,
-                    submissionStatus: meta.submissionStatus || "pending_review",
-                    payloadHash: meta.payloadHash,
-                    error: meta.message || "Menunggu pemeriksaan pengawas",
-                    payload: serialized
-                  });
-                } else if (res.ok) {
-                  notifyParent("aether_result", {
-                    ok: true,
-                    status: res.status,
-                    receiptId: meta.receiptId,
-                    submissionStatus: meta.submissionStatus || "accepted",
-                    payloadHash: meta.payloadHash,
-                    payload: serialized
-                  });
-                } else {
-                  notifyParent("aether_result", {
-                    ok: false,
-                    status: res.status,
-                    error: meta.message || ("HTTP " + res.status),
-                    payload: serialized
-                  });
-                }
-              });
-            }).catch(function (err) {
-              notifyParent("aether_result", {
-                ok: false,
-                status: 0,
-                error: err && err.message ? err.message : "Form submit network error",
-                payload: serialized
-              });
-            });
-            // Prevent native form navigation (which would double-POST and replace the iframe with raw text).
-            return;
-          }
+          captureFinalSubmission(serializeBody(enrich(fd)));
         }
       } catch (e) { /* fall through */ }
       return oSubmit.apply(this, arguments);

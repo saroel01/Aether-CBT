@@ -4,8 +4,8 @@
 	import Icon from '#lib/components/ui/Icon.svelte';
 	import LinkButton from '#lib/components/ui/LinkButton.svelte';
 
-	let { back, title, action, disabled }: {
-		back: string; title: string; action: string; disabled: boolean;
+	let { back, title, action, disabled, downloading = false, onPrint }: {
+		back: string; title: string; action: string; disabled: boolean; downloading?: boolean; onPrint?: () => void;
 	} = $props();
 </script>
 
@@ -16,9 +16,9 @@
 		</LinkButton>
 		<div class="order-last w-full min-w-0 flex-auto sm:order-none sm:w-40">
 			<h1 class="t-body font-semibold">{title}</h1>
-			<p class="t-sm text-[var(--text-muted)]">A4 potret · {printShortcutLabel()}</p>
+			<p class="t-sm text-[var(--text-muted)]">A4 potret{#if !onPrint} · {printShortcutLabel()}{/if}</p>
 		</div>
-		<Button variant="primary" size="sm" {disabled} onclick={() => window.print()}>
+		<Button variant="primary" size="sm" {disabled} loading={downloading} onclick={() => onPrint ? onPrint() : window.print()}>
 			<Icon name="printer" size={15} /> {action}
 		</Button>
 	</div>

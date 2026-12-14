@@ -209,6 +209,10 @@ func (e *Engine) Start(ctx context.Context, opts Options) error {
 		}
 	}()
 
+	if err := os.MkdirAll(cfg.SoalDir, 0o755); err != nil {
+		return failStart(fmt.Errorf("initialize exam package storage: %w", err))
+	}
+
 	utils.SetJWTSecret(cfg.JWTSecret)
 	handlers.SetSoalStorageDir(cfg.SoalDir)
 	handlers.SetSoalUploadLimits(cfg.SoalUploadMaxBytes, cfg.SoalPackageMaxFiles)
@@ -645,7 +649,7 @@ func buildFiberApp(
 		path := c.Path()
 		tracker.Record(c.IP(), c.Get("User-Agent"), path, time.Now())
 
-		if strings.HasPrefix(path, "/api/") && path != "/api/health" {
+		if strings.HasPrefix(path, "/api/") && path != "/api/health" && (path != "/api/ready" || c.Response().StatusCode() != fiber.StatusOK) {
 			status := c.Response().StatusCode()
 			level := "http"
 			if status >= 500 {
@@ -688,38 +692,27 @@ func buildFiberApp(
 		return c.JSON(fiber.Map{"status": "ok"})
 	})
 
+	api.Get("/ready", readinessProbe(db.DB, cfg.SoalDir, cfg.QueueDir))
+
 	auth := api.Group("/auth")
 
 	loginMax := getEnvInt("AUTH_RATE_LIMIT_PER_MIN", 10)
-	loginLimiter := limiter.New(limiter.Config{
-		Max:          loginMax,
-		Expiration:   1 * time.Minute,
-		KeyGenerator: middleware.LoginRateLimitKey,
-		LimitReached: func(c *fiber.Ctx) error {
-			return c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{
-				"status":  "error",
-				"message": "Terlalu banyak percobaan login. Silakan coba beberapa saat lagi.",
-			})
-		},
-	})
-
+	loginLimiter := newLoginLimiter(loginMax, middleware.LoginRateLimitKey)
 	loginIPMax := getEnvInt("AUTH_IP_RATE_LIMIT_PER_MIN", loginMax*10)
-	loginIPLimiter := limiter.New(limiter.Config{
-		Max:          loginIPMax,
-		Expiration:   1 * time.Minute,
-		KeyGenerator: middleware.LoginIPRateLimitKey,
-		LimitReached: func(c *fiber.Ctx) error {
-			return c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{
-				"status":  "error",
-				"message": "Terlalu banyak percobaan login. Silakan coba beberapa saat lagi.",
-			})
-		},
-	})
+	loginIPLimiter := newLoginLimiter(loginIPMax, middleware.LoginIPRateLimitKey)
+
+	// A school may share one IP across an entire wave. An explicitly configured
+	// student budget still counts every request and is independent of staff logins.
+	// Without that setting, preserve the existing combined budget for compatibility.
+	studentLoginIPLimiter := loginIPLimiter
+	if studentMax := getEnvInt("STUDENT_AUTH_IP_RATE_LIMIT_PER_MIN", 0); studentMax > 0 {
+		studentLoginIPLimiter = newLoginLimiter(studentMax, middleware.LoginIPRateLimitKey)
+	}
 
 	sebGuard := middleware.SEBGuard(cfg.SEBRequiredConfigKeyHash)
 
 	auth.Post("/login", loginIPLimiter, loginLimiter, handlers.Login)
-	auth.Post("/student-login", sebGuard, loginIPLimiter, loginLimiter, handlers.StudentLogin)
+	auth.Post("/student-login", sebGuard, studentLoginIPLimiter, loginLimiter, handlers.StudentLogin)
 	auth.Post("/teacher-login", loginIPLimiter, loginLimiter, handlers.TeacherLogin)
 	auth.Post("/supervisor-login", loginIPLimiter, loginLimiter, handlers.SupervisorLogin)
 

@@ -8,7 +8,7 @@
 
 - **Mandiri (Zero-Dependency)**: Tidak memerlukan XAMPP, Apache, Nginx, MySQL, atau PostgreSQL. Seluruh server, antarmuka web, dan penyimpanan lokal sudah terpaket utuh di dalam **Panel Proktor Desktop** (`aether-cbt-proctor`) atau biner tunggal `aether-cbt` untuk **Windows 10/11** dan **Linux**.
 - **100% Intranet (Tanpa Internet)**: Seluruh fitur berjalan penuh di jaringan lokal sekolah; kabel WAN router dapat dicabut selama ujian berlangsung.
-- **Tahan Lonjakan & Listrik Padam**: Setiap pengumpulan jawaban ditulis ke antrean disk lokal sebelum diproses ke database, sehingga aman saat ratusan peserta mengirim jawaban serentak maupun jika server sempat padam.
+- **Penerimaan dan penilaian terpisah**: Server menyimpan kiriman yang sudah diterima ke SQLite sebelum memproses nilai. Setelah restart, kiriman yang diterima bisa diteruskan. Jika tanda terima belum muncul, jangan anggap jawaban sudah sampai; minta peserta tetap di halaman dan lapor pengawas. Jawaban yang belum pernah dikirim tidak dijamin tersimpan.
 
 ---
 
@@ -88,10 +88,10 @@ Aplikasi **Aether CBT Proctor** tersedia untuk **Windows 10/11** dan **Linux** d
 
 ### Alternatif: Server Tanpa GUI / Mode CLI (`aether-cbt`)
 
-Untuk server headless (Ubuntu Server / Windows Server Core):
+Untuk server headless (Ubuntu Server / Windows Server Core). Jangan jalankan Panel Desktop dan biner CLI bersamaan pada folder data yang sama; kunci satu Panel Desktop tidak menghentikan proses CLI terpisah. Jika sudah ada data dari rilis sebelumnya, [cadangkan dan uji pemulihan](docs/backup-restore.md) sebelum menjalankan biner versi baru:
 
 ```bash
-# 1. Buat akun admin pertama
+# 1. Buat akun admin sekolah (khusus pemasangan baru)
 ./aether-cbt create-admin --username admin --password '<sandi-kuat-min-8>'
 
 # 2. Periksa kesehatan sistem & IP LAN
@@ -137,8 +137,8 @@ Ikuti 7 langkah panduan di Dasbor Admin secara berurutan:
 ### Fase 3: Pasca Ujian & Penutupan
 - [ ] Pastikan seluruh peserta di `/supervisor` berstatus **Selesai** dan panel **Pengiriman gagal** kosong.
 - [ ] Buka `/admin/results` untuk mengunduh **Rekap nilai** (`Excel` / `PDF` / `CSV`), mengoreksi esai di `/admin/results/essays` atau mengunduh **Lembar jawaban esai**, dan meninjau **Analisis butir soal** di `/admin/results/analysis`.
-- [ ] **Buat Backup Terverifikasi**: Klik **Buat backup lengkap (.tar.gz)** di tab **Pemeliharaan** Panel Proktor Desktop (atau jalankan `./aether-cbt backup`), lalu simpan arsip tersebut ke flashdisk/penyimpanan cadangan sekolah.
-- [ ] **Matikan Server dengan Aman**: Klik **Hentikan server** di Panel Proktor Desktop (atau tekan `Ctrl+C` pada mode CLI).
+- [ ] **Hentikan server dengan aman** setelah gelombang selesai: klik **Hentikan server** di Panel Proktor Desktop atau tekan `Ctrl+C` pada mode CLI.
+- [ ] **Buat cadangan** ke penyimpanan lain. Tombol **Buat backup lengkap (.tar.gz)** di Panel Desktop menyertakan database dan paket soal, tetapi bukan antrean berkas. `./aether-cbt backup` hanya mencadangkan SQLite. Untuk memulihkan seluruh instans, termasuk antrean, gunakan `backup-instance` saat semua penulis berhenti dan ikut [panduan cadangan](docs/backup-restore.md).
 
 ---
 

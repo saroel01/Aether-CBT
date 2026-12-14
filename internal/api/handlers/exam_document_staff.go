@@ -11,6 +11,7 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/saroel01/aether-cbt/internal/db"
+	"github.com/saroel01/aether-cbt/internal/utils"
 )
 
 type documentSupervisor struct {
@@ -136,11 +137,38 @@ func servePaperForm(c *fiber.Ctx, kind, filename string) error {
 		return docMissing(c)
 	}
 	if err = s.loadProfile(db.DB, &d); err != nil {
-		return docFailure(c)
+		return utils.ErrorResponse(c, 500, "Profil sekolah gagal dimuat. Coba lagi sebelum mencetak.")
 	}
 	d.Schedule = documentScheduleIn(d.Start, d.End, d.Timezone)
 	if !printableDocument(d) {
 		return snapshotError(c, errDocumentText)
+	}
+	if c.Query("preview") == "1" {
+		// Same resolver and permissions as the PDF; disclose only facts that
+		// the paper form shows, never assignment metadata or stored artwork.
+		names := []string{}
+		for _, supervisor := range d.Supervisors {
+			names = append(names, supervisor.Name)
+		}
+		preview := fiber.Map{
+			"room": d.Room, "school": d.School, "address": d.Address, "title": d.Title, "exam": d.Exam,
+			"subject": d.Subject, "wave": d.Wave, "schedule": d.Schedule,
+			"registered": len(d.Students), "supervisors": names,
+		}
+		if kind == "attendance" {
+			preview["students"] = d.Students
+		}
+		if kind == "report" && d.attendanceKnown {
+			absences := []documentStudent{}
+			for _, s := range d.Students {
+				if s.Present != nil && !*s.Present {
+					absences = append(absences, s)
+				}
+			}
+			preview["present"] = d.Present
+			preview["absences"] = absences
+		}
+		return utils.SuccessResponse(c, preview, "")
 	}
 	pdf, err := renderExamDocument(d, time.Now(), nil, nil)
 	if err != nil {
@@ -157,7 +185,6 @@ func servePaperForm(c *fiber.Ctx, kind, filename string) error {
 
 func (s documentScope) paperBase(q documentDB, w documentWave, kind string) (documentSnapshot, error) {
 	d := documentSnapshot{documentWave: w, Kind: kind, paper: true}
-	d.Schedule = documentScheduleIn(d.Start, d.End, d.Timezone)
 	roster, err := s.roster(q, w.SessionID)
 	d.Students = roster
 	return d, err

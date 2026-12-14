@@ -71,7 +71,7 @@
   paperInProgress = paperKey(g,kind);
   error = '';
   try {
-   await apiDownloadBlob('/exam-documents/'+kind+'-form?session_id='+g.session_id+'&room_id='+g.room_id,labels[kind]+' - '+g.room+' - '+g.wave+'.pdf');
+   await apiDownloadBlob('/exam-documents/'+kind+'-form?session_id='+g.session_id+'&room_id='+g.room_id+'&inline=1',labels[kind]+' - '+g.room+' - '+g.wave+'.pdf');
   } catch (err) {
    error=getErrorMessage(err,labels[kind]+' belum dapat dicetak.');
    await tick();
@@ -170,6 +170,11 @@
           <Button size="sm" variant="secondary" loading={paperInProgress===paperKey(g,'attendance')} disabled={!!downloading || !!paperInProgress} onclick={()=>paper(g,'attendance')}>
            <Icon name="download" size={16}/> Cetak daftar hadir
           </Button>
+          {#if !supervisor}
+           <LinkButton href={`/admin/rooms/print-attendance?room_id=${g.room_id}&session_id=${g.session_id}`} target="_blank" size="sm" variant="ghost">
+            Pratinjau
+           </LinkButton>
+          {/if}
          </div>
         {/if}
         <div>
@@ -177,6 +182,11 @@
          <Button size="sm" variant="secondary" loading={paperInProgress===paperKey(g,'report')} disabled={!!downloading || !!paperInProgress} onclick={()=>paper(g,'report')}>
           <Icon name="download" size={16}/> Cetak untuk tanda tangan manual
          </Button>
+          {#if !supervisor}
+           <LinkButton href={`/admin/rooms/print-report?room_id=${g.room_id}&session_id=${g.session_id}`} target="_blank" size="sm" variant="ghost">
+            Pratinjau
+           </LinkButton>
+          {/if}
         </div>
        </div>
       </section>

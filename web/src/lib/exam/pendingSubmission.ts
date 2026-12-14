@@ -251,61 +251,94 @@ export function clearPendingSubmission(
 	}
 }
 
+export function confirmedSubmissionState(
+	status: number,
+	serverState: unknown,
+	receiptId: unknown,
+	payloadHash: unknown
+): 'accepted' | 'graded' | 'pending_review' | undefined {
+	if (typeof receiptId !== 'string' || !receiptId.trim() ||
+		typeof payloadHash !== 'string' || !/^[a-f0-9]{64}$/i.test(payloadHash)) {
+		return undefined;
+	}
+	if (status === 202 && serverState === 'pending_review') return 'pending_review';
+	if (status !== 200) return undefined;
+	if (serverState === 'accepted' || serverState === 'grading') return 'accepted';
+	if (serverState === 'graded' || serverState === 'approved') return 'graded';
+	return undefined;
+}
+
+type WebhookDecline = 'locked' | 'rejected_permanent';
+
+const permanentWebhookResponses: Record<number, readonly string[]> = {
+	400: [
+		'Missing student identifier (sid / USER_NAME)',
+		'Invalid or missing score (sp)',
+		'Invalid or missing max score (tp)',
+		'Missing iSpring detailed results XML (dr is required)',
+		'Invalid iSpring detailed results XML'
+	],
+	403: ['invalid attempt token', 'active session not found', 'attempt token superseded or reset'],
+	409: ['final submission already recorded; overwrite rejected', 'grace period exceeded']
+};
+
+// These are the webhook's exact plaintext replies, not arbitrary proxy
+// status codes, substrings, or error messages embedded in JSON/HTML.
+export function classifyWebhookDecline(
+	status: number,
+	text: unknown,
+	contentType: string | null | undefined
+): WebhookDecline | undefined {
+	if (contentType?.split(';')[0]?.trim().toLowerCase() !== 'text/plain' || typeof text !== 'string') {
+		return undefined;
+	}
+	const body = text.trim();
+	if (status === 403 && body === 'session is locked') return 'locked';
+	return permanentWebhookResponses[status]?.includes(body) ? 'rejected_permanent' : undefined;
+}
+
 export function parseWebhookResponseMeta(
 	status: number,
 	headers: { get(name: string): string | null },
 	bodyText: string
 ): {
 	submissionStatus?: ClientSubmissionState;
+	decline?: WebhookDecline;
 	receiptId?: string;
 	payloadHash?: string;
 	message?: string;
 } {
-	const out: {
-		submissionStatus?: ClientSubmissionState;
-		receiptId?: string;
-		payloadHash?: string;
-		message?: string;
-	} = {};
-
-	const hReceipt = headers.get('X-Aether-Receipt-Id')?.trim();
-	const hStatus = headers.get('X-Aether-Submission-Status')?.trim();
-	const hHash = headers.get('X-Aether-Payload-Hash')?.trim();
-	if (hReceipt) out.receiptId = hReceipt;
-	if (hHash) out.payloadHash = hHash;
-	if (isValidSubmissionState(hStatus)) out.submissionStatus = hStatus;
-
-	const trimmed = bodyText.trim();
-	if (trimmed.startsWith('{')) {
-		try {
-			const parsed: unknown = JSON.parse(trimmed);
-			if (isRecord(parsed)) {
-				const data = isRecord(parsed.data) ? parsed.data : parsed;
-				if (typeof data.receipt_id === 'string' && data.receipt_id.trim()) {
-					out.receiptId = data.receipt_id.trim();
-				}
-				if (typeof data.payload_sha256 === 'string' && data.payload_sha256.trim()) {
-					out.payloadHash = data.payload_sha256.trim();
-				}
-				const rawStatus = data.submission_status ?? data.status;
-				if (isValidSubmissionState(rawStatus)) {
-					out.submissionStatus = rawStatus;
-				}
-				if (typeof parsed.message === 'string' && parsed.message.trim()) {
-					out.message = parsed.message.trim();
-				}
-			}
-		} catch {
-			// Plain-text legacy body.
-		}
-	} else if (trimmed) {
-		out.message = trimmed;
+	const text = bodyText.trim();
+	const decline = classifyWebhookDecline(status, text, headers.get('Content-Type'));
+	if (decline) return { decline, message: text };
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(text);
+	} catch {
+		return {};
 	}
-
-	if (!out.submissionStatus) {
-		if (status === 202) out.submissionStatus = 'pending_review';
-		else if (status >= 200 && status < 300) out.submissionStatus = 'accepted';
-		else if (status === 409) out.submissionStatus = 'rejected_permanent';
+	if (!isRecord(parsed)) return {};
+	const message = typeof parsed.message === 'string' ? parsed.message : undefined;
+	if (parsed.status !== 'success' || !isRecord(parsed.data)) {
+		return { message };
 	}
-	return out;
+	const { receipt_id: receiptId, payload_sha256: payloadHash, submission_status: serverState } = parsed.data;
+	for (const [name, value] of [
+		['X-Aether-Receipt-Id', receiptId],
+		['X-Aether-Payload-Hash', payloadHash],
+		['X-Aether-Submission-Status', serverState]
+	] as const) {
+		const header = headers.get(name)?.trim();
+		if (header && header !== value) return { message };
+	}
+	const submissionStatus = confirmedSubmissionState(status, serverState, receiptId, payloadHash);
+	if (!submissionStatus) return { message };
+	return { submissionStatus, receiptId: receiptId as string, payloadHash: payloadHash as string, message };
+}
+
+// Only actual lease removal/transfer responses should stop the exam timers.
+export function isSupersededExamLease(err: unknown): boolean {
+	if (!(err instanceof Error) || !('status' in err) || err.status !== 409) return false;
+	const reason = 'Sesi perangkat ini telah dipindahkan ke perangkat lain atau ditutup';
+	return err.message === reason || err.message === reason + ' oleh pengawas';
 }

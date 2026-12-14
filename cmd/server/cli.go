@@ -84,6 +84,10 @@ func dispatchCLI(args []string) (bool, int) {
 	switch cmd {
 	case "serve":
 		return handleServeFlags(rest)
+	case "backup-instance":
+		return false, runInstanceBackupCLI(rest)
+	case "restore-instance":
+		return false, runInstanceRestoreCLI(rest)
 	case "backup":
 		return false, runBackupCLI(rest)
 	case "restore":
@@ -308,6 +312,10 @@ Perintah:
                       Opsi: --data-dir PATH, --host ADDR, --port PORT
   backup              Membuat salinan backup SQLite atomik dan terverifikasi
                       Opsi: --db PATH, --output FILE
+  backup-instance     Cadangkan SQLite, antrean, dan paket sekaligus (server berhenti)
+                      Opsi wajib: --offline --data-dir PATH --output FILE.tar.gz
+  restore-instance    Pulihkan ke folder baru tanpa menimpa data lama
+                      Opsi wajib: --from FILE.tar.gz --data-dir NEW_PATH
   restore             Memulihkan database dari file backup terverifikasi
                       Opsi: --from FILE, --db PATH, --yes
   create-admin        Membuat atau mereset akun admin / superadmin

@@ -9,7 +9,7 @@ import (
 )
 
 var (
-	flagScenario    = flag.String("scenario", "all", "Test scenario: login, start, during-exam, submission, full-cycle, all")
+	flagScenario    = flag.String("scenario", "all", "Test scenario: login, start, during-exam, submission, full-cycle, all, vps-readiness")
 	flagConcurrency = flag.Int("concurrency", 100, "Number of concurrent users")
 	flagDuration    = flag.Duration("duration", 60*time.Second, "Test duration (e.g. 60s, 2m)")
 	flagBaseURL     = flag.String("url", "http://localhost:3000", "Base URL of the Aether CBT server")
@@ -22,13 +22,21 @@ var (
 func main() {
 	flag.Parse()
 
-	if *flagScenario == "lan-readiness" {
-		printBanner()
+	if *flagScenario == "vps-readiness" || *flagScenario == "lan-readiness" {
+		// Bound this scenario to its own child process, temporary database and
+		// loopback proxy. Never accept a target URL or database from the caller.
+		flag.Visit(func(f *flag.Flag) {
+			switch f.Name {
+			case "url", "db", "tenant", "mapel", "no-cleanup":
+				fmt.Fprintf(os.Stderr, "-%s is not allowed with the isolated readiness scenario\n", f.Name)
+				os.Exit(2)
+			}
+		})
 		if err := runLanReadinessScenario(*flagConcurrency); err != nil {
-			fmt.Printf("LAN READINESS FAILED: %v\n", err)
+			fmt.Printf("READINESS FAILED: %v\n", err)
 			os.Exit(1)
 		}
-		fmt.Println("LAN READINESS PASSED.")
+		fmt.Println("READINESS PASSED.")
 		return
 	}
 
