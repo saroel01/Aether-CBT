@@ -2,13 +2,13 @@ package soalpkg
 
 import (
 	"archive/zip"
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -65,21 +65,43 @@ var versionRe = regexp.MustCompile(`(?i)<!--version\s+([^>\s]+)\s*-->`)
 // version best-effort. On any failure it removes the partial package so no corrupt
 // package is left on disk (Requirements 3.1-3.7, 15.3; Properties 2, 3).
 func Store(r io.Reader, baseDir string, opts StoreOptions) (*StoreResult, error) {
-	// Bound the upload and hash it as we read (anti-oversize, Req 3.2).
-	limited := io.LimitReader(r, opts.MaxBytes+1)
-	var buf bytes.Buffer
-	n, err := io.Copy(&buf, limited)
+	if opts.MaxBytes <= 0 || opts.MaxBytes > math.MaxInt64/decompressedBombFactor {
+		return nil, ErrTooLarge
+	}
+	// Multipart files already provide random access. Hash once without a
+	// second archive-sized buffer. Spool only non-seekable readers to disk.
+	hash := sha256.New()
+	var dest io.Writer = hash
+	var archive io.ReaderAt
+	var offset int64
+	if src, ok := r.(interface {
+		io.ReaderAt
+		io.Seeker
+	}); ok {
+		pos, err := src.Seek(0, io.SeekCurrent)
+		if err != nil {
+			return nil, fmt.Errorf("soalpkg: locate upload: %w", err)
+		}
+		archive, offset = src, pos
+	} else {
+		tmp, err := os.CreateTemp("", "aether-soal-*.zip")
+		if err != nil {
+			return nil, fmt.Errorf("soalpkg: stage upload: %w", err)
+		}
+		defer os.Remove(tmp.Name())
+		defer tmp.Close()
+		archive = tmp
+		dest = io.MultiWriter(tmp, hash)
+	}
+	n, err := io.Copy(dest, io.LimitReader(r, opts.MaxBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("soalpkg: read upload: %w", err)
 	}
 	if n > opts.MaxBytes {
 		return nil, ErrTooLarge
 	}
-	archiveBytes := buf.Bytes()
-	sum := sha256.Sum256(archiveBytes)
-	checksum := hex.EncodeToString(sum[:])
-
-	zipReader, err := zip.NewReader(bytes.NewReader(archiveBytes), int64(len(archiveBytes)))
+	checksum := hex.EncodeToString(hash.Sum(nil))
+	zipReader, err := zip.NewReader(io.NewSectionReader(archive, offset, n), n)
 	if err != nil {
 		return nil, ErrNotZip
 	}
@@ -91,7 +113,8 @@ func Store(r io.Reader, baseDir string, opts StoreOptions) (*StoreResult, error)
 	if !ok {
 		return nil, ErrMissingIndex
 	}
-	if decompressedSize(zipReader) > opts.MaxBytes*decompressedBombFactor {
+	budget := opts.MaxBytes * decompressedBombFactor
+	if exceedsExtractionBudget(zipReader, budget) {
 		return nil, ErrTooLarge
 	}
 
@@ -103,7 +126,7 @@ func Store(r io.Reader, baseDir string, opts StoreOptions) (*StoreResult, error)
 		return nil, fmt.Errorf("soalpkg: create package dir: %w", err)
 	}
 	// Any failure after the directory exists triggers cleanup (Property 3).
-	if err := extractZip(zipReader, destDir, stripPrefix); err != nil {
+	if err := extractZip(zipReader, destDir, stripPrefix, budget); err != nil {
 		_ = os.RemoveAll(destDir)
 		return nil, err
 	}
@@ -113,7 +136,7 @@ func Store(r io.Reader, baseDir string, opts StoreOptions) (*StoreResult, error)
 		PackageUUID:        packageUUID,
 		EntryPath:          "index.html",
 		IspringVersion:     version,
-		TotalSize:          int64(len(archiveBytes)),
+		TotalSize:          n,
 		Checksum:           checksum,
 		AnswerKeyJSON:      keyJSON,
 		AnswerKeyStatus:    keyStatus,
@@ -234,14 +257,19 @@ func detectRootPrefix(zr *zip.Reader) (string, bool) {
 	return "", false
 }
 
-func decompressedSize(zr *zip.Reader) int64 {
-	var total int64
+// Compare before converting or adding unsigned ZIP sizes, then enforce
+// the same budget on actual bytes written during extraction.
+func exceedsExtractionBudget(zr *zip.Reader, remaining int64) bool {
 	for _, f := range zr.File {
-		if !f.FileInfo().IsDir() && !strings.HasSuffix(entryName(f), "/") {
-			total += int64(f.UncompressedSize64)
+		if f.FileInfo().IsDir() || strings.HasSuffix(entryName(f), "/") {
+			continue
 		}
+		if f.UncompressedSize64 > uint64(min(remaining, perEntrySizeLimit)) {
+			return true
+		}
+		remaining -= int64(f.UncompressedSize64)
 	}
-	return total
+	return false
 }
 
 // detectVersion reads the head of index.html and returns the iSpring version if the
@@ -270,7 +298,7 @@ func detectVersion(zr *zip.Reader, stripPrefix string) *string {
 
 // extractZip writes every entry under destDir, rejecting any entry that resolves outside
 // it (anti zip-slip, Req 3.3).
-func extractZip(zr *zip.Reader, destDir, stripPrefix string) error {
+func extractZip(zr *zip.Reader, destDir, stripPrefix string, remaining int64) error {
 	cleanDest := filepath.Clean(destDir)
 	for _, f := range zr.File {
 		// Windows Compress-Archive (PowerShell 5.1) writes "data\player.js"; on Linux that
@@ -313,9 +341,11 @@ func extractZip(zr *zip.Reader, destDir, stripPrefix string) error {
 		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 			return err
 		}
-		if err := copyZipEntry(f, target); err != nil {
+		n, err := copyZipEntry(f, target, min(remaining, perEntrySizeLimit))
+		if err != nil {
 			return err
 		}
+		remaining -= n
 	}
 	return nil
 }
@@ -325,25 +355,25 @@ func extractZip(zr *zip.Reader, destDir, stripPrefix string) error {
 // exhausts disk/memory (review iSpring F6, Task 30).
 const perEntrySizeLimit = 256 * 1024 * 1024
 
-func copyZipEntry(f *zip.File, target string) error {
+func copyZipEntry(f *zip.File, target string, limit int64) (int64, error) {
 	rc, err := f.Open()
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer rc.Close()
 	out, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
 	if err != nil {
-		return err
+		return 0, err
 	}
-	defer out.Close()
-	n, err := io.Copy(out, io.LimitReader(rc, perEntrySizeLimit+1))
-	if err != nil {
-		return err
+	n, copyErr := io.Copy(out, io.LimitReader(rc, limit+1))
+	closeErr := out.Close()
+	if n > limit {
+		return 0, ErrTooLarge
 	}
-	if n > perEntrySizeLimit {
-		return fmt.Errorf("entry %s decompressed beyond %d-byte limit", f.Name, perEntrySizeLimit)
+	if copyErr != nil {
+		return 0, copyErr
 	}
-	return nil
+	return n, closeErr
 }
 
 // isWithin reports whether target resolves inside baseDir. It is the anti-traversal guard

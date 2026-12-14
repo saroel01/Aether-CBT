@@ -256,7 +256,8 @@
 		role="combobox"
 		aria-expanded={open}
 		aria-haspopup="listbox"
-		aria-controls={listboxId}
+		aria-controls={open ? listboxId : undefined}
+		aria-activedescendant={open && highlightedIndex >= 0 ? `${listboxId}-${highlightedIndex}` : undefined}
 		aria-label={ariaLabel || label || placeholder}
 		aria-invalid={error ? 'true' : undefined}
 		{disabled}
@@ -264,7 +265,7 @@
 		onkeydown={handleTriggerKeydown}
 		class="ui-transition inline-flex w-full items-center justify-between gap-2 border bg-[var(--bg-surface)] text-left disabled:cursor-not-allowed disabled:opacity-60 {size === 'sm'
 			? 'h-9 rounded-lg px-3 t-sm'
-			: 'h-10 rounded-xl px-3.5 t-body'} {error
+			: 'h-10 rounded-lg px-3.5 t-body'} {error
 			? 'border-[var(--status-danger)]'
 			: open
 				? 'border-[var(--accent)] ring-2 ring-[var(--accent)]/15'
@@ -295,7 +296,7 @@
 		role="listbox"
 		aria-label={ariaLabel || label || placeholder}
 		style={menuStyle}
-		class="fixed z-[70] overflow-y-auto rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-1.5 shadow-[var(--shadow-elevated)] {opensUp
+		class="fixed z-[70] overflow-y-auto rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] p-1.5 shadow-[var(--shadow-elevated)] {opensUp
 			? 'origin-bottom'
 			: 'origin-top'}"
 	>
@@ -305,6 +306,7 @@
 			<button
 				type="button"
 				role="option"
+				id={`${listboxId}-${index}`}
 				aria-selected={isSelected}
 				disabled={opt.disabled}
 				data-option-index={index}

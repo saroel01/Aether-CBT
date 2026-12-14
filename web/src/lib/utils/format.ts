@@ -1,6 +1,13 @@
+// SQLite CURRENT_TIMESTAMP returns UTC without an offset. RFC3339 and form values
+// with a literal T have independent semantics and are left intact.
+function parseStoredDateTime(iso: string): Date {
+	const sqliteUTC = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?$/;
+	return new Date(sqliteUTC.test(iso) ? iso.replace(' ', 'T') + 'Z' : iso);
+}
+
 export function formatDateTime(iso?: string | null): string {
 	if (!iso) return '-';
-	const d = new Date(iso);
+	const d = parseStoredDateTime(iso);
 	if (Number.isNaN(d.getTime())) return iso;
 	return new Intl.DateTimeFormat('id-ID', {
 		day: '2-digit',
@@ -14,7 +21,7 @@ export function formatDateTime(iso?: string | null): string {
 
 export function formatTime(iso?: string | null): string {
 	if (!iso) return '-';
-	const d = new Date(iso);
+	const d = parseStoredDateTime(iso);
 	if (Number.isNaN(d.getTime())) return '-';
 	return new Intl.DateTimeFormat('id-ID', {
 		hour: '2-digit',
@@ -38,7 +45,7 @@ export function formatBytes(bytes: number): string {
 
 export function toLocalDateTimeInput(iso?: string | null): string {
 	if (!iso) return '';
-	const d = new Date(iso);
+	const d = parseStoredDateTime(iso);
 	if (Number.isNaN(d.getTime())) return '';
 	const pad = (n: number) => String(n).padStart(2, '0');
 	return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;

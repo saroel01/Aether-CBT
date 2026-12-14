@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { tick } from 'svelte';
+	import ConfirmDialog from '../lib/components/ConfirmDialog.svelte';
 	import Button from '../lib/components/Button.svelte';
 	import Icon from '../lib/components/Icon.svelte';
 	import Input from '../lib/components/Input.svelte';
@@ -19,6 +20,7 @@
 	type FilterLevel = 'all' | 'info' | 'warn' | 'error' | 'http';
 	let filter = $state<FilterLevel>('all');
 	let query = $state('');
+	let confirmClear = $state(false);
 	let autoScroll = $state(true);
 	let scrollContainer = $state<HTMLDivElement | null>(null);
 
@@ -85,25 +87,25 @@
 <div class="flex h-full flex-col gap-5">
 	<header class="flex flex-wrap items-end justify-between gap-4">
 		<div class="max-w-xl">
-			<h2 class="t-section text-[var(--text-primary)]">Log server langsung</h2>
+			<h2 class="t-section text-[var(--text-primary)]">Log server</h2>
 			<p class="mt-1 t-body text-[var(--text-secondary)]">
-				Pantau aktivitas server, koneksi peserta, dan pesan sistem secara real-time (maksimal 500 baris terakhir).
+				Menyimpan hingga 500 baris terakhir.
 			</p>
 		</div>
 		<div class="flex items-center gap-2">
-			<Button variant="secondary" size="sm" onclick={handleCopyLogs}>
+			<Button variant="secondary" size="sm" disabled={!filteredLogs.length} onclick={handleCopyLogs}>
 				<Icon name="copy" size={15} />
-				<span>Salin log</span>
+				<span>Salin hasil</span>
 			</Button>
-			<Button variant="secondary" size="sm" onclick={onClear}>
+			<Button variant="secondary" size="sm" disabled={!logs.length} onclick={() => (confirmClear = true)}>
 				<Icon name="trash" size={15} />
-				<span>Bersihkan</span>
+				<span>Hapus semua</span>
 			</Button>
 		</div>
 	</header>
 
 	<section
-		class="flex min-h-[420px] flex-1 flex-col overflow-hidden rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)] shadow-[var(--shadow-card)]"
+		class="flex h-[calc(100dvh-10rem)] min-h-[380px] flex-col overflow-hidden rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)] shadow-[var(--shadow-card)]"
 	>
 		<!-- Toolbar -->
 		<div
@@ -145,7 +147,7 @@
 				</div>
 			{:else}
 				{#each filteredLogs as entry (entry.id)}
-					<div class="grid grid-cols-1 gap-1 px-5 py-2.5 t-sm sm:grid-cols-[76px_76px_92px_1fr] sm:items-baseline sm:gap-3">
+					<div class="grid grid-cols-1 gap-1 px-5 py-2.5 t-sm sm:grid-cols-[76px_76px_92px_minmax(0,1fr)] sm:items-baseline sm:gap-3">
 						<span class="tabular text-[var(--text-muted)]">{entry.timestamp}</span>
 						<span class="uppercase t-dense {levelTone(entry.level)}">{entry.level}</span>
 						<span class="truncate t-dense text-[var(--text-muted)]">{entry.source}</span>
@@ -160,3 +162,12 @@
 		</div>
 	</section>
 </div>
+
+<ConfirmDialog
+	open={confirmClear}
+	title="Hapus semua log?"
+	message={`Semua ${logs.length} baris di panel akan dihapus, termasuk yang tidak tampil karena filter.`}
+	confirmLabel="Hapus semua" danger
+	oncancel={() => (confirmClear = false)}
+	onconfirm={() => { confirmClear = false; void onClear(); }}
+/>

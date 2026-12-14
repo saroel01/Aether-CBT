@@ -18,43 +18,7 @@
 (function () {
   "use strict";
 
-  // ---- Layer 3 (mobile-launcher redirect blocker) ----
-  // This MUST run before anything else and before the __AETHER__ check below: iSpring's
-  // mobile-launcher redirect (location.replace("ismplayer.html")) executes synchronously during
-  // parse on iOS/Android, so if we let it through the whole page navigates away before the shim
-  // can do anything. The server-side StripMobileLauncherRedirect (layer 1) removes the script
-  // block entirely; this is defense-in-depth for the case where a future iSpring version changes
-  // the redirect mechanism enough to evade the server regex. We block only navigations to
-  // ismplayer.html; everything else passes through to the original implementation. References to
-  // the original functions are bound BEFORE the override so the wrapper can still call them.
-  (function blockLauncherRedirect() {
-    var loc = window.location;
-    if (!loc) { return; }
-    var origReplace = loc.replace ? loc.replace.bind(loc) : null;
-    var origAssign = loc.assign ? loc.assign.bind(loc) : null;
-    function isLauncher(url) {
-      return typeof url === "string" && url.indexOf("ismplayer.html") >= 0;
-    }
-    if (origReplace) {
-      loc.replace = function (url) {
-        if (isLauncher(url)) {
-          try { console.warn("[CBT shim] blocked mobile launcher redirect to", url); } catch (e) {}
-          return;
-        }
-        return origReplace(url);
-      };
-    }
-    if (origAssign) {
-      loc.assign = function (url) {
-        if (isLauncher(url)) {
-          try { console.warn("[CBT shim] blocked mobile launcher assign to", url); } catch (e) {}
-          return;
-        }
-        return origAssign(url);
-      };
-    }
-  })();
-
+  // The server strips the mobile launcher before injection. Location methods are not writable.
   var A = window.__AETHER__;
   if (!A || !A.webhook) { return; }
 

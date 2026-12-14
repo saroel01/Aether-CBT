@@ -25,39 +25,24 @@
 		oncancel
 	}: Props = $props();
 
-	function handleKeydown(e: KeyboardEvent): void {
-		if (open && e.key === 'Escape' && !loading) {
-			oncancel();
-		}
-	}
+	let dialog: HTMLDialogElement;
+	const id = $props.id();
+
+	$effect(() => {
+		if (open && !dialog.open) dialog.showModal();
+		else if (!open && dialog.open) dialog.close();
+	});
 </script>
 
-<svelte:window onkeydown={handleKeydown} />
-
-{#if open}
-	<div
-		class="fixed inset-0 z-[80] flex items-center justify-center bg-black/45 p-4 backdrop-blur-[2px]"
-		role="dialog"
-		aria-modal="true"
-		aria-labelledby="confirm-dialog-title"
-	>
-		<div
-			class="w-full max-w-md rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-6 shadow-[var(--shadow-overlay)]"
-		>
-			<h3 id="confirm-dialog-title" class="font-display text-[18px] font-bold text-[var(--text-primary)]">
-				{title}
-			</h3>
-			<p class="mt-2.5 t-body text-[var(--text-secondary)]">
-				{message}
-			</p>
-			<div class="mt-6 flex items-center justify-end gap-2.5">
-				<Button variant="secondary" disabled={loading} onclick={oncancel}>
-					{cancelLabel}
-				</Button>
-				<Button variant={danger ? 'danger' : 'primary'} {loading} onclick={onconfirm}>
-					{confirmLabel}
-				</Button>
-			</div>
-		</div>
+<dialog bind:this={dialog}
+	aria-labelledby={id + '-title'} aria-describedby={id + '-detail'}
+	oncancel={(event) => { event.preventDefault(); if (!loading) oncancel(); }}
+	class="m-auto max-h-[90vh] w-[min(92vw,28rem)] overflow-y-auto rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-6 text-[var(--text-primary)] shadow-[var(--shadow-overlay)] backdrop:bg-black/50"
+>
+	<h3 id={id + '-title'} class="text-[18px] font-bold">{title}</h3>
+	<p id={id + '-detail'} class="mt-2.5 t-body text-[var(--text-secondary)]">{message}</p>
+	<div class="mt-6 flex flex-wrap items-center justify-end gap-2.5">
+		<Button variant="secondary" disabled={loading} onclick={oncancel}>{cancelLabel}</Button>
+		<Button variant={danger ? 'danger' : 'primary'} {loading} onclick={onconfirm}>{confirmLabel}</Button>
 	</div>
-{/if}
+</dialog>

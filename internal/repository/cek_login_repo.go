@@ -79,6 +79,54 @@ type ForceCloseResult struct {
 	ClosedStatus        string
 }
 
+// A committed receipt counts immediately, even before the grader has
+// written hasil_tes. Use immutable participant/session IDs, not a mutable NIS.
+// Only pre-session records need the legacy token/mapel fallback.
+type savedSubmission struct {
+	receipt, status string
+}
+
+func findSubmission(q interface{ QueryRow(string, ...any) *sql.Row }, tenantID, pesertaID int, sessionID, mapelID *int, token *string) (*savedSubmission, error) {
+	var saved savedSubmission
+	err := q.QueryRow(`
+		SELECT receipt_id, status FROM submission_intake
+		WHERE tenant_id = ? AND peserta_id = ? AND session_id IS ?
+		  AND (? IS NOT NULL OR attempt_token = ?)
+		  AND status IN ('accepted','grading','graded','approved')
+		UNION ALL
+		SELECT COALESCE(receipt_id, ''), 'graded' FROM hasil_tes
+		WHERE tenant_id = ? AND peserta_id = ? AND exam_session_id IS ?
+		  AND (? IS NOT NULL OR mapel_id = ?) AND status = 'submitted'
+		LIMIT 1`,
+		tenantID, pesertaID, sessionID, sessionID, token,
+		tenantID, pesertaID, sessionID, sessionID, mapelID,
+	).Scan(&saved.receipt, &saved.status)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("check saved submission: %w", err)
+	}
+	return &saved, nil
+}
+
+// HasSubmission uses the same check as start, transfer, reset and force-close.
+func (r *CekLoginRepository) HasSubmission(tenantID, pesertaID, sessionID int) (bool, error) {
+	saved, err := findSubmission(r.db, tenantID, pesertaID, &sessionID, nil, nil)
+	return saved != nil, err
+}
+
+func requireUnsubmitted(tx *sql.Tx, c *models.CekLogin) error {
+	saved, err := findSubmission(tx, c.TenantID, c.PesertaID, c.SessionID, c.MapelID, c.AttemptToken)
+	if err != nil {
+		return err
+	}
+	if saved != nil {
+		return ErrSubmitted
+	}
+	return nil
+}
+
 // Start creates a participant's active session or resumes the existing attempt without
 // silently rotating attempt_token. Prefer StartOrResume when a client device_id is available.
 func (r *CekLoginRepository) Start(tenantID, pesertaID, sessionID int, attemptToken string) error {
@@ -94,6 +142,15 @@ func (r *CekLoginRepository) StartOrResume(
 	tenantID, pesertaID, sessionID int,
 	deviceID, newAttemptID, newAttemptToken string,
 ) (*StartOrResumeResult, error) {
+	return r.StartWithContent(tenantID, pesertaID, sessionID, deviceID, newAttemptID, newAttemptToken, "")
+}
+
+// StartWithContent commits the device lease and its optional content token
+// together. An unsuccessful start must not leave the exam clock running.
+func (r *CekLoginRepository) StartWithContent(
+	tenantID, pesertaID, sessionID int,
+	deviceID, newAttemptID, newAttemptToken, contentToken string,
+) (*StartOrResumeResult, error) {
 	deviceID = strings.TrimSpace(deviceID)
 	newAttemptID = strings.TrimSpace(newAttemptID)
 	if newAttemptID == "" {
@@ -104,151 +161,79 @@ func (r *CekLoginRepository) StartOrResume(
 	if err != nil {
 		return nil, err
 	}
-	committed := false
-	defer func() {
-		if !committed {
-			_ = tx.Rollback()
+	defer tx.Rollback()
+
+	// Serialize against webhook acceptance, grading and supervisor decisions.
+	saved, err := findSubmission(tx, tenantID, pesertaID, &sessionID, nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	if saved != nil {
+		return nil, ErrSubmitted
+	}
+
+	cek, err := scanCekLogin(tx.QueryRow(`SELECT `+cekLoginColumns+` FROM cek_login
+		WHERE tenant_id = ? AND peserta_id = ? AND session_id = ?`, tenantID, pesertaID, sessionID))
+	result := &StartOrResumeResult{AttemptID: newAttemptID, AttemptToken: newAttemptToken, DeviceID: deviceID, LeaseEpoch: 1}
+	switch {
+	case err == nil:
+		if cek.Locked {
+			return nil, ErrAttemptLocked
 		}
-	}()
-
-	var existingID int
-	var existingAttemptID, existingDeviceID, existingStatus string
-	var existingToken sql.NullString
-	var existingEpoch, transferPending int
-	err = tx.QueryRow(`
-		SELECT id, COALESCE(attempt_id, ''), attempt_token, COALESCE(device_id, ''),
-		       COALESCE(lease_epoch, 1), COALESCE(attempt_status, 'active'), COALESCE(transfer_pending, 0)
-		FROM cek_login
-		WHERE tenant_id = ? AND peserta_id = ? AND session_id = ?
-		LIMIT 1
-	`, tenantID, pesertaID, sessionID).Scan(
-		&existingID, &existingAttemptID, &existingToken, &existingDeviceID,
-		&existingEpoch, &existingStatus, &transferPending,
-	)
-
-	if err == nil {
-		if existingStatus != "" && existingStatus != "active" {
+		if cek.AttemptStatus != "" && cek.AttemptStatus != "active" {
 			return nil, ErrAttemptSuperseded
 		}
-		curToken := strings.TrimSpace(existingToken.String)
-		if curToken == "" {
-			curToken = newAttemptToken
+		if !cek.TransferPending && cek.DeviceID != "" && cek.DeviceID != deviceID {
+			return nil, ErrDeviceConflict
 		}
-		if existingAttemptID == "" {
-			existingAttemptID = curToken
+		if cek.AttemptToken != nil && *cek.AttemptToken != "" {
+			result.AttemptToken = *cek.AttemptToken
 		}
-
-		// Explicit supervisor transfer waiting for the new device to claim the lease.
-		if transferPending != 0 {
-			if _, err := tx.Exec(`
-				UPDATE cek_login
-				SET device_id = ?, transfer_pending = 0, last_activity = CURRENT_TIMESTAMP
-				WHERE id = ?
-			`, deviceID, existingID); err != nil {
-				return nil, err
-			}
-			if err := tx.Commit(); err != nil {
-				return nil, err
-			}
-			committed = true
-			return &StartOrResumeResult{
-				AttemptID:       existingAttemptID,
-				AttemptToken:    curToken,
-				DeviceID:        deviceID,
-				LeaseEpoch:      existingEpoch,
-				Resumed:         true,
-				ClaimedTransfer: true,
-			}, nil
+		result.AttemptID = cek.AttemptID
+		if result.AttemptID == "" {
+			result.AttemptID = result.AttemptToken
 		}
-
-		// Existing row bound to a specific device: only that exact device may resume.
-		if existingDeviceID != "" {
-			if deviceID == "" || deviceID != existingDeviceID {
-				return nil, ErrDeviceConflict
-			}
-			if _, err := tx.Exec(`
-				UPDATE cek_login
-				SET last_activity = CURRENT_TIMESTAMP
-				WHERE id = ?
-			`, existingID); err != nil {
-				return nil, err
-			}
-			if err := tx.Commit(); err != nil {
-				return nil, err
-			}
-			committed = true
-			return &StartOrResumeResult{
-				AttemptID:    existingAttemptID,
-				AttemptToken: curToken,
-				DeviceID:     existingDeviceID,
-				LeaseEpoch:   existingEpoch,
-				Resumed:      true,
-			}, nil
-		}
-
-		// Legacy unbound row (device_id == ""): bind deviceID if now provided, KEEP existing attempt_token.
-		if _, err := tx.Exec(`
-			UPDATE cek_login
-			SET attempt_id = CASE WHEN COALESCE(attempt_id, '') = '' THEN ? ELSE attempt_id END,
-			    attempt_token = CASE WHEN COALESCE(attempt_token, '') = '' THEN ? ELSE attempt_token END,
-			    device_id = CASE WHEN ? != '' THEN ? ELSE device_id END,
-			    last_activity = CURRENT_TIMESTAMP
-			WHERE id = ?
-		`, existingAttemptID, curToken, deviceID, deviceID, existingID); err != nil {
+		result.LeaseEpoch = cek.LeaseEpoch
+		result.Resumed = true
+		result.ClaimedTransfer = cek.TransferPending
+		_, err = tx.Exec(`
+			UPDATE cek_login SET attempt_id = ?, attempt_token = ?, device_id = ?,
+			    content_token = COALESCE(NULLIF(?, ''), content_token),
+			    transfer_pending = 0, last_activity = CURRENT_TIMESTAMP
+			WHERE id = ?`, result.AttemptID, result.AttemptToken, deviceID, contentToken, cek.ID)
+		if err != nil {
 			return nil, err
 		}
-		if err := tx.Commit(); err != nil {
+	case errors.Is(err, sql.ErrNoRows):
+		var mapelID sql.NullInt64
+		err = tx.QueryRow(`
+			SELECT e.mapel_id FROM exam_session es
+			JOIN exam e ON es.exam_id = e.id AND es.tenant_id = e.tenant_id
+			WHERE es.id = ? AND es.tenant_id = ?`, sessionID, tenantID).Scan(&mapelID)
+		// Legacy Start callers can register a row without a mapped exam.
+		// A content-bearing HTTP start always requires a matching session.
+		if err != nil && !(contentToken == "" && errors.Is(err, sql.ErrNoRows)) {
 			return nil, err
 		}
-		committed = true
-		return &StartOrResumeResult{
-			AttemptID:    existingAttemptID,
-			AttemptToken: curToken,
-			DeviceID:     deviceID,
-			LeaseEpoch:   existingEpoch,
-			Resumed:      true,
-		}, nil
-	}
-
-	if !errors.Is(err, sql.ErrNoRows) {
-		return nil, err
-	}
-
-	var mapelID sql.NullInt64
-	_ = tx.QueryRow(`
-		SELECT e.mapel_id
-		FROM exam_session es
-		JOIN exam e ON es.exam_id = e.id
-		WHERE es.id = ? AND es.tenant_id = ?
-	`, sessionID, tenantID).Scan(&mapelID)
-
-	_, err = tx.Exec(`
-		INSERT INTO cek_login (
-			tenant_id, peserta_id, mapel_id, session_id,
-			attempt_id, attempt_token, device_id, lease_epoch,
-			attempt_status, transfer_pending, login_time, last_activity
-		) VALUES (?, ?, ?, ?, ?, ?, ?, 1, 'active', 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-	`, tenantID, pesertaID, mapelID, sessionID, newAttemptID, newAttemptToken, deviceID)
-	if err != nil {
-		if strings.Contains(err.Error(), "idx_cek_login_one_active_session") ||
-			strings.Contains(err.Error(), "idx_cek_login_unique_session") ||
-			strings.Contains(err.Error(), "UNIQUE constraint failed: cek_login.tenant_id, cek_login.peserta_id") {
-			return nil, ErrConflict
+		_, err = tx.Exec(`
+			INSERT INTO cek_login (
+				tenant_id, peserta_id, mapel_id, session_id, attempt_id, attempt_token,
+				content_token, device_id, lease_epoch, attempt_status, transfer_pending, login_time, last_activity
+			) VALUES (?, ?, ?, ?, ?, ?, NULLIF(?, ''), ?, 1, 'active', 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+		`, tenantID, pesertaID, mapelID, sessionID, newAttemptID, newAttemptToken, contentToken, deviceID)
+		if err != nil {
+			if strings.Contains(err.Error(), "UNIQUE constraint failed: cek_login.tenant_id, cek_login.peserta_id") {
+				return nil, ErrConflict
+			}
+			return nil, err
 		}
+	default:
 		return nil, err
 	}
-
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
-	committed = true
-	return &StartOrResumeResult{
-		AttemptID:    newAttemptID,
-		AttemptToken: newAttemptToken,
-		DeviceID:     deviceID,
-		LeaseEpoch:   1,
-		Resumed:      false,
-	}, nil
+	return result, nil
 }
 
 // ValidateActiveLease verifies that optional attemptToken / deviceID match the active lease
@@ -318,6 +303,9 @@ func (r *CekLoginRepository) TransferDevice(
 		return nil, err
 	}
 
+	if err := requireUnsubmitted(tx, cek); err != nil {
+		return nil, err
+	}
 	now := time.Now().UTC()
 	if err := insertCekLoginHistoryTx(tx, cek, "transferred", actorID, reason, now); err != nil {
 		return nil, err
@@ -342,7 +330,9 @@ func (r *CekLoginRepository) TransferDevice(
 		"old_lease_epoch": cek.LeaseEpoch,
 		"new_lease_epoch": newEpoch,
 	})
-	_ = writeAuditTx(tx, tenantID, "cek_login", cek.AttemptID, pesertaID, cek.SessionID, actorID, actorRole, "device_transfer", reason, string(meta))
+	if err := writeAuditTx(tx, tenantID, "cek_login", cek.AttemptID, pesertaID, cek.SessionID, actorID, actorRole, "device_transfer", reason, string(meta)); err != nil {
+		return nil, err
+	}
 
 	if err := tx.Commit(); err != nil {
 		return nil, err
@@ -402,6 +392,9 @@ func (r *CekLoginRepository) ArchiveAndReset(
 
 	now := time.Now().UTC()
 	for _, c := range active {
+		if err := requireUnsubmitted(tx, c); err != nil {
+			return err
+		}
 		if err := insertCekLoginHistoryTx(tx, c, "archived_reset", actorID, reason, now); err != nil {
 			return err
 		}
@@ -410,7 +403,9 @@ func (r *CekLoginRepository) ArchiveAndReset(
 			"device_id":   c.DeviceID,
 			"lease_epoch": c.LeaseEpoch,
 		})
-		_ = writeAuditTx(tx, tenantID, "cek_login", c.AttemptID, pesertaID, c.SessionID, actorID, actorRole, "attempt_reset", reason, string(meta))
+		if err := writeAuditTx(tx, tenantID, "cek_login", c.AttemptID, pesertaID, c.SessionID, actorID, actorRole, "attempt_reset", reason, string(meta)); err != nil {
+			return err
+		}
 	}
 
 	if sessionID > 0 {
@@ -465,54 +460,14 @@ func (r *CekLoginRepository) ForceClose(
 		return nil, err
 	}
 
-	var noID string
-	_ = tx.QueryRow(`SELECT no_id FROM peserta WHERE id = ? AND tenant_id = ?`, pesertaID, tenantID).Scan(&noID)
-
-	validasi := ""
-	if noID != "" {
-		if cek.SessionID != nil {
-			validasi = fmt.Sprintf("%d_%s_%d", tenantID, noID, *cek.SessionID)
-		} else if cek.MapelID != nil {
-			validasi = fmt.Sprintf("%d_%s_%d", tenantID, noID, *cek.MapelID)
-		}
+	saved, err := findSubmission(tx, tenantID, pesertaID, cek.SessionID, cek.MapelID, cek.AttemptToken)
+	if err != nil {
+		return nil, err
 	}
-
-	hasServerSubmission := false
-	receiptID := ""
-	subStatus := ""
-
-	attemptTok := ""
-	if cek.AttemptToken != nil {
-		attemptTok = strings.TrimSpace(*cek.AttemptToken)
-	}
-	if validasi != "" || attemptTok != "" {
-		// Check submission_intake first (Single Source of Truth) inside this BEGIN IMMEDIATE tx.
-		var inReceipt, inStatus string
-		inErr := tx.QueryRow(`
-			SELECT receipt_id, status
-			FROM submission_intake
-			WHERE tenant_id = ?
-			  AND ((? != '' AND validasi = ?) OR (? != '' AND attempt_token = ?))
-			  AND status IN ('accepted', 'grading', 'graded', 'approved')
-			LIMIT 1
-		`, tenantID, validasi, validasi, attemptTok, attemptTok).Scan(&inReceipt, &inStatus)
-		if inErr == nil {
-			hasServerSubmission = true
-			receiptID = inReceipt
-			subStatus = inStatus
-		} else if validasi != "" {
-			var htStatus string
-			var htReceipt sql.NullString
-			if htErr := tx.QueryRow(`
-				SELECT status, receipt_id FROM hasil_tes
-				WHERE tenant_id = ? AND validasi = ? AND status = 'submitted'
-				LIMIT 1
-			`, tenantID, validasi).Scan(&htStatus, &htReceipt); htErr == nil {
-				hasServerSubmission = true
-				receiptID = htReceipt.String
-				subStatus = "graded"
-			}
-		}
+	hasServerSubmission := saved != nil
+	var receiptID, subStatus string
+	if hasServerSubmission {
+		receiptID, subStatus = saved.receipt, saved.status
 	}
 
 	closedStatus := "closed_no_submission"
@@ -538,7 +493,9 @@ func (r *CekLoginRepository) ForceClose(
 		"receipt_id":            receiptID,
 		"submission_status":     subStatus,
 	})
-	_ = writeAuditTx(tx, tenantID, "cek_login", cek.AttemptID, pesertaID, cek.SessionID, actorID, actorRole, auditAction, reason, string(meta))
+	if err := writeAuditTx(tx, tenantID, "cek_login", cek.AttemptID, pesertaID, cek.SessionID, actorID, actorRole, auditAction, reason, string(meta)); err != nil {
+		return nil, err
+	}
 
 	if err := tx.Commit(); err != nil {
 		return nil, err
@@ -555,7 +512,10 @@ func (r *CekLoginRepository) ForceClose(
 
 func insertCekLoginHistoryTx(tx *sql.Tx, c *models.CekLogin, status string, closedBy int, reason string, now time.Time) error {
 	var hasHistory int
-	if err := tx.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='cek_login_history'`).Scan(&hasHistory); err != nil || hasHistory == 0 {
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='cek_login_history'`).Scan(&hasHistory); err != nil {
+		return err
+	}
+	if hasHistory == 0 {
 		return nil
 	}
 	tok := ""
@@ -579,7 +539,10 @@ func insertCekLoginHistoryTx(tx *sql.Tx, c *models.CekLogin, status string, clos
 
 func writeAuditTx(tx *sql.Tx, tenantID int, entityType, entityID string, pesertaID int, sessionID *int, actorID int, actorRole, action, reason, metadataJSON string) error {
 	var hasAudit int
-	if err := tx.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='submission_review_audit'`).Scan(&hasAudit); err != nil || hasAudit == 0 {
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='submission_review_audit'`).Scan(&hasAudit); err != nil {
+		return err
+	}
+	if hasAudit == 0 {
 		return nil
 	}
 	_, err := tx.Exec(`

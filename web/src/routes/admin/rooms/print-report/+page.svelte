@@ -4,10 +4,7 @@
 	import type { ExamRoom, ExamSession, ExamSettings, Student } from '#lib/types/api.js';
 	import { getErrorMessage } from '#lib/utils/errors.js';
 	import { formatTime } from '#lib/utils/format.js';
-	import { printShortcutLabel } from '#lib/utils/platform.js';
-	import Button from '#lib/components/ui/Button.svelte';
-	import Icon from '#lib/components/ui/Icon.svelte';
-	import LinkButton from '#lib/components/ui/LinkButton.svelte';
+	import PrintBar from '#lib/components/admin/PrintBar.svelte';
 	import Spinner from '#lib/components/ui/Spinner.svelte';
 
 	let loading = $state(true);
@@ -18,13 +15,13 @@
 	let autoSubjectSession = $state('');
 	let autoTimeRange = $state('');
 
-	const shortcut = $derived(printShortcutLabel());
-	const todayFormatted = new Intl.DateTimeFormat('id-ID', {
+	let reportDate = $state(new Date());
+	const dateFormatter = new Intl.DateTimeFormat('id-ID', {
 		weekday: 'long',
 		day: 'numeric',
 		month: 'long',
 		year: 'numeric'
-	}).format(new Date());
+	});
 
 	onMount(async () => {
 		try {
@@ -64,6 +61,8 @@
 				});
 				if (matchingSessions.length === 1 && matchingSessions[0]) {
 					const single = matchingSessions[0];
+					const start = new Date(single.waktu_mulai);
+					if (!Number.isNaN(start.getTime())) reportDate = start;
 					const examLabel = (single.exam_nama ?? '').trim();
 					const waveLabel = (single.nama ?? '').trim();
 					autoSubjectSession =
@@ -87,101 +86,89 @@
 	<title>Berita Acara {roomName} | Aether CBT</title>
 </svelte:head>
 
-<div class="min-h-dvh bg-[var(--bg-canvas)] text-[var(--text-primary)]">
-	<div class="no-print sticky top-0 z-20 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-default)] bg-[var(--bg-surface)] px-6 py-3">
-		<div class="flex items-center gap-3">
-			<LinkButton href="/admin/rooms" variant="secondary" size="sm">
-				<Icon name="arrow-left" size={15} />
-				<span>Kembali</span>
-			</LinkButton>
-			<div>
-				<h1 class="t-body font-semibold text-[var(--text-primary)]">Berita acara pelaksanaan: {roomName}</h1>
-				<p class="t-sm text-[var(--text-muted)]">Cetak pada kertas A4 potret ({shortcut}).</p>
-			</div>
+<div class="min-h-dvh print:min-h-0 bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+	<PrintBar back="/admin/rooms" title={`Berita acara · ${roomName}`} action="Cetak berita acara"
+		disabled={loading || Boolean(errorMsg)} />
+
+	<div class="sheet-viewport">
+		<div class="sheet mx-auto my-6 max-w-[210mm] bg-white p-10 text-black shadow-[var(--shadow-surface)] print:my-0 print:max-w-none print:p-0 print:shadow-none">
+			{#if loading}
+				<Spinner label="Menyiapkan berita acara..." />
+			{:else if errorMsg}
+				<p class="t-body text-[var(--status-danger)]">{errorMsg}</p>
+			{:else}
+				<header class="border-b-2 border-black pb-4 text-center">
+					<h2 class="text-base font-bold text-black">BERITA ACARA PELAKSANAAN UJIAN BERBASIS KOMPUTER</h2>
+					<p class="mt-1 text-sm font-medium text-gray-800">{settings?.exam_title || 'Ujian Sekolah'}</p>
+				</header>
+
+				<div class="mt-6 space-y-4 text-sm leading-relaxed text-black">
+					<p>
+						Pada hari ini, <strong>{dateFormatter.format(reportDate)}</strong>, telah diselenggarakan ujian berbasis komputer dengan rincian pelaksanaan sebagai berikut:
+					</p>
+
+					<table class="w-full border-collapse text-sm">
+						<tbody>
+							<tr>
+								<td class="w-56 py-1.5">Ruang ujian</td>
+								<td class="py-1.5">: <strong>{roomName}</strong></td>
+							</tr>
+							<tr>
+								<td class="py-1.5">Mata pelajaran / Gelombang</td>
+								<td class="py-1.5">
+									: {#if autoSubjectSession}<strong>{autoSubjectSession}</strong>{:else}......................................................................{/if}
+								</td>
+							</tr>
+							<tr>
+								<td class="py-1.5">Waktu pelaksanaan</td>
+								<td class="py-1.5">
+									: {#if autoTimeRange}<strong>{autoTimeRange}</strong>{:else}Pukul ............ s.d. ............ WIB/WITA/WIT{/if}
+								</td>
+							</tr>
+							<tr>
+								<td class="py-1.5">Jumlah peserta seharusnya</td>
+								<td class="tabular py-1.5">: <strong>{participantCount}</strong> orang</td>
+							</tr>
+							<tr>
+								<td class="py-1.5">Jumlah peserta hadir</td>
+								<td class="py-1.5">: ............ orang</td>
+							</tr>
+							<tr>
+								<td class="py-1.5">Jumlah peserta tidak hadir</td>
+								<td class="py-1.5">: ............ orang</td>
+							</tr>
+						</tbody>
+					</table>
+
+					<div class="pt-2">
+						<p class="font-semibold">Nomor peserta tidak hadir:</p>
+						<div class="mt-2 h-14 border border-black p-2"></div>
+					</div>
+
+					<div class="pt-2">
+						<p class="font-semibold">Catatan kejadian selama ujian berlangsung:</p>
+						<div class="mt-2 h-24 border border-black p-2"></div>
+					</div>
+
+					<p class="pt-2">
+						Demikian berita acara ini dibuat dengan sesungguhnya untuk dipergunakan sebagaimana mestinya.
+					</p>
+				</div>
+
+				<div class="signatures mt-8 grid grid-cols-2 gap-8 text-center text-sm">
+					<div>
+						<p>Proktor Utama,</p>
+						<div class="h-20"></div>
+						<p class="font-semibold">({settings?.proctor_name || '......................................'})</p>
+					</div>
+					<div>
+						<p>Pengawas {roomName},</p>
+						<div class="h-20"></div>
+						<p class="font-semibold">( ...................................... )</p>
+					</div>
+				</div>
+			{/if}
 		</div>
-		<Button variant="primary" size="sm" disabled={loading || Boolean(errorMsg)} onclick={() => window.print()}>
-			<Icon name="printer" size={15} />
-			<span>Cetak berita acara</span>
-		</Button>
-	</div>
-
-	<div class="mx-auto my-6 max-w-[210mm] bg-white p-10 text-black shadow-[var(--shadow-surface)] print:my-0 print:max-w-none print:p-0 print:shadow-none">
-		{#if loading}
-			<Spinner label="Menyiapkan berita acara..." />
-		{:else if errorMsg}
-			<p class="t-body text-[var(--status-danger)]">{errorMsg}</p>
-		{:else}
-			<header class="border-b-2 border-black pb-4 text-center">
-				<h2 class="text-base font-bold text-black">BERITA ACARA PELAKSANAAN UJIAN BERBASIS KOMPUTER</h2>
-				<p class="mt-1 text-sm font-medium text-gray-800">{settings?.exam_title || 'Ujian Sekolah'}</p>
-			</header>
-
-			<div class="mt-6 space-y-4 text-sm leading-relaxed text-black">
-				<p>
-					Pada hari ini, <strong>{todayFormatted}</strong>, telah diselenggarakan ujian berbasis komputer dengan rincian pelaksanaan sebagai berikut:
-				</p>
-
-				<table class="w-full border-collapse text-sm">
-					<tbody>
-						<tr>
-							<td class="w-56 py-1.5">Ruang ujian</td>
-							<td class="py-1.5">: <strong>{roomName}</strong></td>
-						</tr>
-						<tr>
-							<td class="py-1.5">Mata pelajaran / Gelombang</td>
-							<td class="py-1.5">
-								: {#if autoSubjectSession}<strong>{autoSubjectSession}</strong>{:else}......................................................................{/if}
-							</td>
-						</tr>
-						<tr>
-							<td class="py-1.5">Waktu pelaksanaan</td>
-							<td class="py-1.5">
-								: {#if autoTimeRange}<strong>{autoTimeRange}</strong>{:else}Pukul ............ s.d. ............ WIB/WITA/WIT{/if}
-							</td>
-						</tr>
-						<tr>
-							<td class="py-1.5">Jumlah peserta seharusnya</td>
-							<td class="tabular py-1.5">: <strong>{participantCount}</strong> orang</td>
-						</tr>
-						<tr>
-							<td class="py-1.5">Jumlah peserta hadir</td>
-							<td class="py-1.5">: ............ orang</td>
-						</tr>
-						<tr>
-							<td class="py-1.5">Jumlah peserta tidak hadir</td>
-							<td class="py-1.5">: ............ orang</td>
-						</tr>
-					</tbody>
-				</table>
-
-				<div class="pt-2">
-					<p class="font-semibold">Nomor peserta tidak hadir:</p>
-					<div class="mt-2 h-14 border border-black p-2"></div>
-				</div>
-
-				<div class="pt-2">
-					<p class="font-semibold">Catatan kejadian selama ujian berlangsung:</p>
-					<div class="mt-2 h-24 border border-black p-2"></div>
-				</div>
-
-				<p class="pt-2">
-					Demikian berita acara ini dibuat dengan sesungguhnya untuk dipergunakan sebagaimana mestinya.
-				</p>
-			</div>
-
-			<div class="mt-12 grid grid-cols-2 gap-8 text-center text-sm">
-				<div>
-					<p>Proktor Utama,</p>
-					<div class="h-20"></div>
-					<p class="font-semibold">({settings?.proctor_name || '......................................'})</p>
-				</div>
-				<div>
-					<p>Pengawas Ruang {roomName},</p>
-					<div class="h-20"></div>
-					<p class="font-semibold">( ...................................... )</p>
-				</div>
-			</div>
-		{/if}
 	</div>
 </div>
 
@@ -189,5 +176,11 @@
 	@page {
 		size: A4 portrait;
 		margin: 15mm;
+	}
+	.sheet { overflow-wrap: anywhere; }
+	tr, .signatures { break-inside: avoid; }
+	@media screen {
+		.sheet-viewport { overflow-x: auto; }
+		.sheet { min-width: 42rem; }
 	}
 </style>

@@ -467,6 +467,19 @@ func resultsFilterClauses(c *fiber.Ctx) (string, []any) {
 	var b strings.Builder
 	var args []any
 
+	// A link to one exam must not expand to all other exams if malformed.
+	if raw := strings.TrimSpace(c.Query("hasil_tes_id")); raw != "" {
+		id, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || id <= 0 {
+			return " AND 0", nil
+		}
+		b.WriteString(" AND ht.id = ?")
+		args = append(args, id)
+	}
+	if noID := strings.TrimSpace(c.Query("no_id")); noID != "" {
+		b.WriteString(" AND p.no_id = ?")
+		args = append(args, noID)
+	}
 	if sessionID := c.QueryInt("session_id", 0); sessionID > 0 {
 		b.WriteString(" AND ht.exam_session_id = ?")
 		args = append(args, sessionID)
@@ -491,23 +504,29 @@ func resultsFilterClauses(c *fiber.Ctx) (string, []any) {
 	return b.String(), args
 }
 
+// resultSelection keeps lists and all export formats on the same tenant,
+// authorized room, pupil and wave. The extra row detects truncation.
+func resultSelection(c *fiber.Ctx, tenantID, limit int) (string, []any, error) {
+	scope, scopeArgs, err := resultScope(c)
+	if err != nil {
+		return "", nil, err
+	}
+	filter, filterArgs := resultsFilterClauses(c)
+	args := append([]any{tenantID}, scopeArgs...)
+	args = append(args, filterArgs...)
+	return scope + filter, append(args, limit+1), nil
+}
+
 // ListExamResults returns exam results for the unified /admin/results table with optional filters.
 func ListExamResults(c *fiber.Ctx) error {
 	tenantID := c.Locals("tenant_id").(int)
 
-	scope, scopeArgs, err := resultScope(c)
+	selection, args, err := resultSelection(c, tenantID, maxEssayListRows)
 	if err != nil {
 		return utils.ErrorResponse(c, fiber.StatusForbidden, "Unauthorized access")
 	}
-	filterSQL, filterArgs := resultsFilterClauses(c)
 
-	args := make([]any, 0, 1+len(scopeArgs)+len(filterArgs)+1)
-	args = append(args, tenantID)
-	args = append(args, scopeArgs...)
-	args = append(args, filterArgs...)
-	args = append(args, maxEssayListRows+1)
-
-	rows, err := db.DB.Query(`
+	rows, err := db.DB.QueryContext(c.Context(), `
 		SELECT ht.id, ht.peserta_id, p.no_id, p.nama_peserta,
 		       COALESCE(p.kelas_id, 0), COALESCE(k.nama_kelas, '—'),
 		       COALESCE(p.ruang_id, 0), COALESCE(r.nama_ruang, '—'),
@@ -519,16 +538,16 @@ func ListExamResults(c *fiber.Ctx) error {
 		           SELECT 1 FROM hasil_tes_detail htd
 		           WHERE htd.hasil_tes_id = ht.id AND htd.question_type = 'essayQuestion'
 		       ) AS has_essays,
-		       COALESCE(ht.created_at, '')
+		       COALESCE(ht.waktu_selesai, ht.created_at, '')
 		FROM hasil_tes ht
-		JOIN peserta p ON ht.peserta_id = p.id
+		JOIN peserta p ON ht.peserta_id = p.id AND p.tenant_id = ht.tenant_id
 		LEFT JOIN kelas k ON p.kelas_id = k.id
 		LEFT JOIN ruang r ON p.ruang_id = r.id
 		LEFT JOIN exam_session es ON ht.exam_session_id = es.id
 		LEFT JOIN exam e ON es.exam_id = e.id
 		LEFT JOIN mapel m ON ht.mapel_id = m.id
-		WHERE ht.tenant_id = ?`+scope+filterSQL+`
-		ORDER BY ht.created_at DESC, k.nama_kelas ASC, p.no_id ASC
+		WHERE ht.tenant_id = ?`+selection+`
+		ORDER BY COALESCE(ht.waktu_selesai, ht.created_at) DESC, k.nama_kelas ASC, p.no_id ASC, ht.id DESC
 		LIMIT ?
 	`, args...)
 	if err != nil {
@@ -581,29 +600,22 @@ func ExportResultsByFormat(c *fiber.Ctx) error {
 	tenantID := c.Locals("tenant_id").(int)
 	format := strings.ToLower(strings.TrimSpace(c.Params("format")))
 
-	scope, scopeArgs, err := resultScope(c)
+	selection, args, err := resultSelection(c, tenantID, maxExportRows)
 	if err != nil {
 		return utils.ErrorResponse(c, fiber.StatusForbidden, "Unauthorized access")
 	}
-	filterSQL, filterArgs := resultsFilterClauses(c)
 
-	args := make([]any, 0, 1+len(scopeArgs)+len(filterArgs)+1)
-	args = append(args, tenantID)
-	args = append(args, scopeArgs...)
-	args = append(args, filterArgs...)
-	args = append(args, maxExportRows+1)
-
-	rows, err := db.DB.Query(`
+	rows, err := db.DB.QueryContext(c.Context(), `
 		SELECT p.no_id, p.nama_peserta, COALESCE(k.nama_kelas, '—'), COALESCE(r.nama_ruang, '—'),
 		       COALESCE(es.nama, '—'), COALESCE(m.nama_mapel, '—'),
-		       ht.skor, ht.skor_maks, COALESCE(ht.status, ''), COALESCE(ht.created_at, ''), COALESCE(ht.score_source, 'client')
+		       ht.skor, ht.skor_maks, COALESCE(ht.status, ''), COALESCE(ht.waktu_selesai, ht.created_at, ''), COALESCE(ht.score_source, 'client')
 		FROM hasil_tes ht
-		JOIN peserta p ON ht.peserta_id = p.id
+		JOIN peserta p ON ht.peserta_id = p.id AND p.tenant_id = ht.tenant_id
 		LEFT JOIN kelas k ON p.kelas_id = k.id
 		LEFT JOIN ruang r ON p.ruang_id = r.id
 		LEFT JOIN exam_session es ON ht.exam_session_id = es.id
 		LEFT JOIN mapel m ON ht.mapel_id = m.id
-		WHERE ht.tenant_id = ?`+scope+filterSQL+`
+		WHERE ht.tenant_id = ?`+selection+`
 		ORDER BY k.nama_kelas ASC, p.no_id ASC
 		LIMIT ?
 	`, args...)
@@ -630,12 +642,13 @@ func ExportResultsByFormat(c *fiber.Ctx) error {
 			&rec.skor, &rec.skorMaks, &rec.status, &rec.createdAt, &rec.scoreSource,
 		); err != nil {
 			log.Printf("[export-results] scan error: %v", err)
-			continue
+			return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Ekspor dibatalkan karena ada hasil yang tidak dapat dibaca.")
 		}
 		records = append(records, rec)
 	}
 	if err := rows.Err(); err != nil {
 		log.Printf("[export-results] row iteration error: %v", err)
+		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Ekspor dibatalkan karena data tidak terbaca lengkap.")
 	}
 
 	markTruncated := func() {
@@ -645,6 +658,7 @@ func ExportResultsByFormat(c *fiber.Ctx) error {
 		}
 	}
 
+	rows.Close() // Free the connection before querying the institution.
 	var tenantName string
 	_ = db.DB.QueryRow("SELECT name FROM tenants WHERE id = ?", tenantID).Scan(&tenantName)
 	if tenantName == "" {
@@ -862,22 +876,22 @@ func ExportResultsByFormat(c *fiber.Ctx) error {
 func ExportResultsCSV(c *fiber.Ctx) error {
 	tenantID := c.Locals("tenant_id").(int)
 
-	scope, scopeArgs, err := resultScope(c)
+	selection, args, err := resultSelection(c, tenantID, maxExportRows)
 	if err != nil {
 		return utils.ErrorResponse(c, fiber.StatusForbidden, "Unauthorized access")
 	}
 
-	rows, err := db.DB.Query(`
+	rows, err := db.DB.QueryContext(c.Context(), `
 		SELECT p.no_id, p.nama_peserta, COALESCE(k.nama_kelas, '—'), COALESCE(m.nama_mapel, '—'),
 		       ht.skor, ht.skor_maks, ht.status, ht.created_at, COALESCE(ht.score_source, 'client')
 		FROM hasil_tes ht
-		JOIN peserta p ON ht.peserta_id = p.id
+		JOIN peserta p ON ht.peserta_id = p.id AND p.tenant_id = ht.tenant_id
 		LEFT JOIN kelas k ON p.kelas_id = k.id
 		LEFT JOIN mapel m ON ht.mapel_id = m.id
-		WHERE ht.tenant_id = ?`+scope+`
+		WHERE ht.tenant_id = ?`+selection+`
 		ORDER BY k.nama_kelas ASC, p.no_id ASC
 		LIMIT ?
-	`, append(append([]any{tenantID}, scopeArgs...), maxExportRows+1)...)
+	`, args...)
 
 	if err != nil {
 		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to load exam results")
@@ -903,7 +917,7 @@ func ExportResultsCSV(c *fiber.Ctx) error {
 		err = rows.Scan(&noID, &namaPeserta, &namaKelas, &namaMapel, &skor, &skorMaks, &status, &createdAt, &scoreSource)
 		if err != nil {
 			log.Printf("[export-csv] scan error: %v", err)
-			continue
+			return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Ekspor dibatalkan karena ada hasil yang tidak dapat dibaca.")
 		}
 
 		skorStr := "—"
@@ -929,6 +943,7 @@ func ExportResultsCSV(c *fiber.Ctx) error {
 	}
 	if err := rows.Err(); err != nil {
 		log.Printf("[export-csv] row iteration error: %v", err)
+		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Ekspor dibatalkan karena data tidak terbaca lengkap.")
 	}
 	writer.Flush()
 
@@ -947,28 +962,27 @@ func ExportEssayResults(c *fiber.Ctx) error {
 	tenantID := c.Locals("tenant_id").(int)
 	format := strings.ToLower(c.Params("format"))
 
-	scope, scopeArgs, err := resultScope(c)
+	selection, args, err := resultSelection(c, tenantID, maxExportRows)
 	if err != nil {
 		return utils.ErrorResponse(c, fiber.StatusForbidden, "Unauthorized access")
 	}
 
-	filterSQL, filterArgs := resultsFilterClauses(c)
-	args := make([]any, 0, 1+len(scopeArgs)+len(filterArgs)+1)
-	args = append(args, tenantID)
-	args = append(args, scopeArgs...)
-	args = append(args, filterArgs...)
-	args = append(args, maxExportRows+1)
+	// Get Tenant Name for headers
+	var tenantName string
+	db.DB.QueryRow("SELECT name FROM tenants WHERE id = ?", tenantID).Scan(&tenantName)
+	if tenantName == "" {
+		tenantName = "Aether CBT Platform"
+	}
 
-	// Fetch student essay answers (capped at maxExportRows; L4 flags truncation).
-	rows, err := db.DB.Query(`
+	rows, err := db.DB.QueryContext(c.Context(), `
 		SELECT p.no_id, p.nama_peserta, COALESCE(k.nama_kelas, '—'), COALESCE(m.nama_mapel, '—'),
-		       hd.question_id, hd.question_text, hd.user_answer, hd.awarded_points, hd.max_points
+		       hd.question_id, COALESCE(hd.question_text, ''), COALESCE(hd.user_answer, ''), COALESCE(hd.awarded_points, 0), COALESCE(hd.max_points, 0)
 		FROM hasil_tes_detail hd
 		JOIN hasil_tes ht ON hd.hasil_tes_id = ht.id
-		JOIN peserta p ON ht.peserta_id = p.id
+		JOIN peserta p ON ht.peserta_id = p.id AND p.tenant_id = ht.tenant_id
 		LEFT JOIN kelas k ON p.kelas_id = k.id
 		LEFT JOIN mapel m ON ht.mapel_id = m.id
-		WHERE ht.tenant_id = ? AND hd.question_type = 'essayQuestion'`+scope+filterSQL+`
+		WHERE ht.tenant_id = ? AND hd.question_type = 'essayQuestion'`+selection+`
 		ORDER BY k.nama_kelas ASC, p.no_id ASC
 		LIMIT ?
 	`, args...)
@@ -998,13 +1012,6 @@ func ExportEssayResults(c *fiber.Ctx) error {
 		}
 	}
 
-	// Get Tenant Name for headers
-	var tenantName string
-	db.DB.QueryRow("SELECT name FROM tenants WHERE id = ?", tenantID).Scan(&tenantName)
-	if tenantName == "" {
-		tenantName = "Aether CBT Platform"
-	}
-
 	switch format {
 	case "csv":
 		var buf bytes.Buffer
@@ -1016,7 +1023,7 @@ func ExportEssayResults(c *fiber.Ctx) error {
 			var score, maxScore float64
 			if err := rows.Scan(&noID, &name, &className, &mapelName, &qID, &qText, &userAns, &score, &maxScore); err != nil {
 				log.Printf("[export-essay-csv] scan error: %v", err)
-				continue
+				return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Ekspor dibatalkan karena ada hasil yang tidak dapat dibaca.")
 			}
 
 			writer.Write([]string{
@@ -1033,6 +1040,7 @@ func ExportEssayResults(c *fiber.Ctx) error {
 		}
 		if err := rows.Err(); err != nil {
 			log.Printf("[export-essay-csv] iteration error: %v", err)
+			return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Ekspor dibatalkan karena data tidak terbaca lengkap.")
 		}
 		writer.Flush()
 
@@ -1069,7 +1077,7 @@ func ExportEssayResults(c *fiber.Ctx) error {
 			var score, maxScore float64
 			if err := rows.Scan(&noID, &name, &className, &mapelName, &qID, &qText, &userAns, &score, &maxScore); err != nil {
 				log.Printf("[export-essay-xlsx] scan error: %v", err)
-				continue
+				return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Ekspor dibatalkan karena ada hasil yang tidak dapat dibaca.")
 			}
 
 			f.SetCellValue(sheetName, fmt.Sprintf("A%d", rowIdx), SanitizeFormulaField(noID))
@@ -1086,6 +1094,7 @@ func ExportEssayResults(c *fiber.Ctx) error {
 		}
 		if err := rows.Err(); err != nil {
 			log.Printf("[export-essay-xlsx] iteration error: %v", err)
+			return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Ekspor dibatalkan karena data tidak terbaca lengkap.")
 		}
 
 		// Apply grid borders and auto wrap on long columns
@@ -1186,7 +1195,7 @@ func ExportEssayResults(c *fiber.Ctx) error {
 			var score, maxScore float64
 			if err := rows.Scan(&noID, &name, &className, &mapelName, &qID, &qText, &userAns, &score, &maxScore); err != nil {
 				log.Printf("[export-essay-pdf] scan error: %v", err)
-				continue
+				return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Ekspor dibatalkan karena ada hasil yang tidak dapat dibaca.")
 			}
 			hasData = true
 
@@ -1235,6 +1244,7 @@ func ExportEssayResults(c *fiber.Ctx) error {
 		}
 		if err := rows.Err(); err != nil {
 			log.Printf("[export-essay-pdf] iteration error: %v", err)
+			return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Ekspor dibatalkan karena data tidak terbaca lengkap.")
 		}
 
 		if !hasData {

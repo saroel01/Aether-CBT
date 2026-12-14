@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import { apiRequest, studentLoginQrUrl } from '#lib/api/client.js';
 	import { authState } from '#lib/stores/auth.svelte.js';
 	import { toastState } from '#lib/stores/toast.svelte.js';
@@ -18,27 +19,16 @@
 	import LoginPortal from '#lib/components/domain/LoginPortal.svelte';
 	import SubmissionFailuresBanner from '#lib/components/domain/SubmissionFailuresBanner.svelte';
 	import Button from '#lib/components/ui/Button.svelte';
-	import Icon from '#lib/components/ui/Icon.svelte';
+	import Icon, { type IconName } from '#lib/components/ui/Icon.svelte';
 	import LinkButton from '#lib/components/ui/LinkButton.svelte';
 	import Select, { type SelectOption } from '#lib/components/ui/Select.svelte';
 	import Spinner from '#lib/components/ui/Spinner.svelte';
 	import StatusBadge from '#lib/components/ui/StatusBadge.svelte';
 
-	type NextStepAction =
-		| {
-				kind: 'todo';
-				stepNumber: number;
-				title: string;
-				description: string;
-				ctaLabel: string;
-				href: string;
-		  }
-		| {
-				kind: 'ready';
-				session: ExamSession;
-		  };
-
-	let loading = $state(false);
+	let loading = $state(true);
+	let loadError = $state('');
+	let now = $state(Date.now());
+	let banner = $state<ReturnType<typeof SubmissionFailuresBanner>>();
 	let students = $state<Student[]>([]);
 	let classes = $state<ClassRoom[]>([]);
 	let rooms = $state<ExamRoom[]>([]);
@@ -59,13 +49,12 @@
 		const eligible = sessions.filter(
 			(s) =>
 				(s.status === 'aktif' || s.status === 'terjadwal') &&
+				!s.blocking_reason && Date.parse(s.waktu_selesai) > now &&
 				s.has_package !== false &&
 				(s.kelas_ids?.length ?? 0) > 0
 		);
 		return eligible.sort((a, b) => {
-			if (a.status === 'aktif' && b.status !== 'aktif') return -1;
-			if (b.status === 'aktif' && a.status !== 'aktif') return 1;
-			return a.waktu_mulai.localeCompare(b.waktu_mulai);
+			return Date.parse(a.waktu_mulai) - Date.parse(b.waktu_mulai);
 		});
 	});
 
@@ -76,10 +65,9 @@
 	const handoverSessionOptions = $derived<SelectOption<number>[]>(
 		readySessions.map((s) => ({
 			value: s.id,
-			label:
-				s.exam_nama && s.nama && s.exam_nama.toLowerCase() !== s.nama.toLowerCase()
+			label: (s.exam_nama && s.nama && s.exam_nama.toLowerCase() !== s.nama.toLowerCase()
 					? `${s.exam_nama} (${s.nama})`
-					: s.exam_nama || s.nama || `Gelombang #${s.id}`
+					: s.exam_nama || s.nama || 'Gelombang') + ' · ' + formatDateTime(s.waktu_mulai)
 		}))
 	);
 
@@ -100,81 +88,34 @@
 		return rooms.filter((r) => usedRoomIds.has(r.id));
 	});
 
-	const nextStep = $derived.by<NextStepAction>(() => {
-		if (subjects.length === 0) {
-			return {
-				kind: 'todo',
-				stepNumber: 1,
-				title: 'Buat mata pelajaran yang akan diujikan',
-				description: 'Mulai dengan mendaftarkan mata pelajaran agar dapat ditautkan ke kelas dan definisi ujian.',
-				ctaLabel: 'Tambah mapel',
-				href: '/admin/mapel'
-			};
-		}
-		if (classes.length === 0) {
-			return {
-				kind: 'todo',
-				stepNumber: 2,
-				title: 'Buat kelas, lalu centang mapelnya',
-				description: 'Kelompokkan peserta berdasarkan kelas agar jadwal gelombang bisa diarahkan dengan tepat.',
-				ctaLabel: 'Buka kelas',
-				href: '/admin/classes'
-			};
-		}
-		if (rooms.length === 0) {
-			return {
-				kind: 'todo',
-				stepNumber: 3,
-				title: 'Buat ruang dan akun pengawasnya',
-				description: 'Setiap ruang memiliki nama pengguna pengawas sendiri untuk memproyeksikan token dan memantau meja.',
-				ctaLabel: 'Buka ruang',
-				href: '/admin/rooms'
-			};
-		}
-		if (students.length === 0) {
-			return {
-				kind: 'todo',
-				stepNumber: 4,
-				title: 'Masukkan peserta ke kelas dan ruang',
-				description: 'Tambah peserta satu per satu atau impor sekaligus lewat berkas CSV.',
-				ctaLabel: 'Tambah atau impor',
-				href: '/admin/students'
-			};
-		}
-		if (packages.length === 0) {
-			return {
-				kind: 'todo',
-				stepNumber: 5,
-				title: 'Unggah paket soal',
-				description: 'Unggah arsip ZIP hasil terbit HTML5 agar bisa dipasang ke definisi ujian.',
-				ctaLabel: 'Unggah paket',
-				href: '/admin/soal-packages'
-			};
-		}
-		if (linkedExams.length === 0) {
-			return {
-				kind: 'todo',
-				stepNumber: 6,
-				title: 'Hubungkan paket ke mata pelajaran',
-				description: 'Buat definisi ujian dan tempelkan paket soal yang sudah diunggah.',
-				ctaLabel: 'Buat ujian',
-				href: '/admin/exams'
-			};
-		}
-		if (!activeHandoverSession) {
-			return {
-				kind: 'todo',
-				stepNumber: 7,
-				title: 'Buat gelombang, masukkan kelas, baru aktifkan',
-				description: 'Jadwalkan gelombang dari ujian yang sudah berpakaian paket soal, tautkan minimal satu kelas, lalu aktifkan.',
-				ctaLabel: 'Buat gelombang',
-				href: '/admin/exam-sessions'
-			};
-		}
-		return {
-			kind: 'ready',
-			session: activeHandoverSession
-		};
+	const activeCount = $derived(readySessions.filter((s) => Date.parse(s.waktu_mulai) <= now).length);
+	const needsAttention = $derived(sessions.filter((s) => s.blocking_reason && !['selesai','dibatalkan'].includes(s.status)).length);
+	const dataLinks = $derived<{ href: string; icon: IconName; label: string; count: number; step: string }[]>([
+		{ href: '/admin/mapel', icon: 'book', label: 'Mata pelajaran', count: subjects.length, step: 'Tambahkan mata pelajaran' },
+		{ href: '/admin/classes', icon: 'layers', label: 'Kelas', count: classes.length, step: 'Buat kelas dan pilih mata pelajaran' },
+		{ href: '/admin/rooms', icon: 'building', label: 'Ruang ujian', count: rooms.length, step: 'Siapkan ruang dan akun pengawas' },
+		{ href: '/admin/students', icon: 'users', label: 'Peserta', count: students.length, step: 'Daftarkan peserta atau impor dari CSV' },
+		{ href: '/admin/soal-packages', icon: 'archive', label: 'Paket soal', count: packages.length, step: 'Unggah paket soal' },
+		{ href: '/admin/exams', icon: 'file-text', label: 'Ujian dengan paket', count: linkedExams.length, step: 'Pilih paket untuk ujian' }
+	]);
+	const nextStep = $derived(dataLinks.find((link) => !link.count) ?? {
+		href: '/admin/exam-sessions', step: needsAttention ? 'Periksa gelombang yang belum lengkap' : 'Jadwalkan gelombang dan pilih kelas'
+	});
+	const session = $derived(activeHandoverSession);
+	const summaryLinks = [
+		{ href: '/admin/results', label: 'Rekap nilai', icon: 'file-text' },
+		{ href: '/admin/results/essays', label: 'Koreksi esai', icon: 'edit' },
+		{ href: '/admin/results/analysis', label: 'Analisis butir soal', icon: 'bar-chart' }
+	] as const;
+
+	function timeRange(s: ExamSession) {
+		const sameDay = new Date(s.waktu_mulai).toDateString() === new Date(s.waktu_selesai).toDateString();
+		return formatDateTime(s.waktu_mulai) + ' – ' + (sameDay ? formatTime(s.waktu_selesai).slice(0, 5) : formatDateTime(s.waktu_selesai));
+	}
+
+	onMount(() => {
+		const timer = setInterval(() => (now = Date.now()), 15000);
+		return () => clearInterval(timer);
 	});
 
 	let loadedForToken = '';
@@ -189,6 +130,8 @@
 
 	async function loadDashboard(): Promise<void> {
 		loading = true;
+		loadError = '';
+		const requestToken = authState.token;
 		try {
 			const [stRes, clRes, rmRes, mpRes, pkgRes, exRes, sessRes, setRes] = await Promise.all([
 				apiRequest<Student[]>('/students'),
@@ -200,6 +143,8 @@
 				apiRequest<ExamSession[]>('/admin/exam-sessions'),
 				apiRequest<ExamSettings>('/admin/settings')
 			]);
+			if (authState.token !== requestToken) return;
+			now = Date.now();
 			students = Array.isArray(stRes.data) ? stRes.data : [];
 			classes = Array.isArray(clRes.data) ? clRes.data : [];
 			rooms = Array.isArray(rmRes.data) ? rmRes.data : [];
@@ -212,9 +157,9 @@
 				selectedSessionId = readySessions[0].id;
 			}
 		} catch (err: unknown) {
-			toastState.error(getErrorMessage(err, 'Gagal memuat ringkasan dasbor.'));
+			if (authState.token === requestToken) loadError = getErrorMessage(err, 'Dasbor belum dapat dimuat.');
 		} finally {
-			loading = false;
+			if (authState.token === requestToken) loading = false;
 		}
 	}
 
@@ -222,7 +167,9 @@
 		const tok = activeHandoverSession?.token;
 		if (!tok) return;
 		if (await copyText(tok)) {
-			toastState.success('Token ujian disalin ke papan klip.');
+			toastState.success('Token ujian disalin.');
+		} else {
+			toastState.error('Salin token secara manual.');
 		}
 	}
 </script>
@@ -232,169 +179,127 @@
 </svelte:head>
 
 {#if !isLoggedIn}
-	<LoginPortal initialRole="admin" onAdminSuccess={() => void loadDashboard()} />
+	<LoginPortal initialRole="admin" />
 {:else}
-	<div class="flex flex-col gap-6">
-		<div class="flex flex-wrap items-end justify-between gap-4">
-			<div>
-				<h1 class="t-section text-[var(--text-primary)]">
-					{settings?.exam_title || 'Dasbor ujian'}
-				</h1>
-				<p class="t-sm mt-1 text-[var(--text-muted)]">
-					Status kesiapan ujian dan serah-terima token ke pengawas ruang.
-				</p>
-			</div>
-			<Button variant="secondary" size="sm" onclick={loadDashboard} disabled={loading}>
-				<Icon name="refresh" size={15} />
-				<span>Segarkan</span>
+	<div class="flex flex-col gap-5">
+		<div class="flex flex-wrap items-center justify-between gap-3">
+			<h1 class="t-section">{settings?.exam_title || 'Dasbor ujian'}</h1>
+			<Button variant="secondary" size="sm" onclick={() => { void loadDashboard(); void banner?.refresh(); }} disabled={loading}>
+				<Icon name="refresh" size={16} /> Segarkan
 			</Button>
 		</div>
-
-		<SubmissionFailuresBanner />
-
+		{#if authState.role === 'admin'}
+			<SubmissionFailuresBanner bind:this={banner} />
+		{/if}
 		{#if loading}
-			<Spinner label="Memeriksa kesiapan ujian..." />
+			<Spinner label="Memuat data ujian…" />
+		{:else if loadError}
+			<p role="alert" class="text-[var(--status-danger)]">{loadError}</p>
 		{:else}
-			<!-- Primary Next-Step or Handover Card -->
-			{#if nextStep.kind === 'todo'}
-				<section class="rounded-2xl border border-[var(--accent)]/35 bg-[var(--bg-surface)] p-6 shadow-[var(--shadow-card)]">
-					<div class="flex flex-col justify-between gap-5 sm:flex-row sm:items-center">
-						<div class="min-w-0">
-							<p class="t-sm font-medium text-[var(--accent)]">Langkah persiapan berikutnya ({nextStep.stepNumber} dari 7)</p>
-							<h2 class="t-section mt-1 text-[var(--text-primary)]">{nextStep.title}</h2>
-							<p class="t-body prose-measure mt-1.5 text-[var(--text-secondary)]">{nextStep.description}</p>
-						</div>
-						<div class="shrink-0">
-							<LinkButton href={nextStep.href} variant="primary" size="lg">
-								<span>{nextStep.ctaLabel}</span>
-								<Icon name="arrow-right" size={16} />
-							</LinkButton>
-						</div>
-					</div>
-				</section>
-			{:else}
-				<section class="rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-6 shadow-[var(--shadow-card)]">
-					<div class="flex flex-wrap items-start justify-between gap-4 border-b border-[var(--border-default)] pb-4">
-						<div>
-							<div class="flex flex-wrap items-center gap-2.5">
-								<h2 class="t-section text-[var(--text-primary)]">
-									{nextStep.session.exam_nama || nextStep.session.nama || 'Gelombang siap'}
-								</h2>
-								<StatusBadge tone={nextStep.session.status === 'aktif' ? 'success' : 'accent'}>
-									{nextStep.session.status === 'aktif' ? 'Aktif' : 'Terjadwal'}
-								</StatusBadge>
-							</div>
-							<p class="t-sm tabular mt-1 text-[var(--text-muted)]">
-								{#if nextStep.session.nama && nextStep.session.nama !== nextStep.session.exam_nama}
-									{nextStep.session.nama} ·
-								{/if}
-								{formatDateTime(nextStep.session.waktu_mulai)} sampai {formatTime(nextStep.session.waktu_selesai)}
-							</p>
-						</div>
-
-						{#if readySessions.length > 1}
-							<div class="w-64">
-								<Select
-									options={handoverSessionOptions}
-									value={activeHandoverSession?.id ?? 0}
-									onchange={(id) => (selectedSessionId = id)}
-									placeholder="Pilih gelombang"
-								/>
-							</div>
-						{/if}
-					</div>
-
-					<div class="mt-5 grid grid-cols-1 gap-6 lg:grid-cols-12">
-						<div class="flex flex-col justify-between gap-4 lg:col-span-7">
-							<div>
-								<p class="t-sm text-[var(--text-muted)]">Token ujian</p>
-								<div class="mt-1.5 flex flex-wrap items-center gap-3">
-									<span class="tabular font-display text-4xl font-extrabold tracking-[0.2em] text-[var(--accent)]">
-										{nextStep.session.token}
-									</span>
-									<Button variant="primary" size="sm" onclick={copyHandoverToken}>
-										<Icon name="copy" size={15} />
-										<span>Salin token ujian</span>
-									</Button>
-									<LinkButton href="/admin/exam-sessions" variant="secondary" size="sm">
-										Kelola gelombang
-									</LinkButton>
-								</div>
-								<p class="t-sm prose-measure mt-3 text-[var(--text-secondary)]">
-									Serahkan token ujian ini kepada pengawas ruang. Alamat LAN untuk komputer peserta tersedia di Panel Proktor.
-								</p>
-							</div>
-
-							<div class="border-t border-[var(--border-default)] pt-4">
-								<p class="t-sm font-medium text-[var(--text-primary)]">Ruang tertaut dan akun pengawas</p>
-								{#if handoverRooms.length === 0}
-									<p class="t-sm mt-1 text-[var(--text-muted)]">
-										Kelas tertaut: {(nextStep.session.kelas_names ?? []).join(', ') || '-'}. Pastikan peserta kelas tersebut sudah ditempatkan di ruang ujian.
-									</p>
-								{:else}
-									<div class="mt-2 flex flex-wrap gap-2">
-										{#each handoverRooms as rm (rm.id)}
-											<span class="t-sm rounded-lg border border-[var(--border-default)] bg-[var(--bg-subtle)]/60 px-3 py-1 text-[var(--text-primary)]">
-												{rm.nama_ruang} · <span class="text-[var(--text-muted)]">{rm.username}</span>
-											</span>
-										{/each}
-									</div>
-								{/if}
-							</div>
-						</div>
-
-						<div class="flex flex-col items-center justify-center rounded-xl border border-[var(--border-default)] bg-[var(--bg-subtle)]/35 p-4 lg:col-span-5">
-							<div class="rounded-lg border border-[var(--border-default)] bg-white p-3">
-								<img
-									src={studentLoginQrUrl(nextStep.session.token)}
-									alt="Kode QR token ujian"
-									class="h-36 w-36 object-contain"
-								/>
-							</div>
-							<p class="t-sm mt-2 text-center text-[var(--text-muted)]">
-								Token yang sama tampil di Panel Proktor dan meja Pengawas.
-							</p>
-						</div>
-					</div>
-				</section>
+			{#if settings?.is_exam_active === false}
+				<a class="attention" href="/admin/settings"><Icon name="lock" size={16} />Peserta baru belum diizinkan masuk. Buka pengaturan <Icon name="arrow-right" size={15} /></a>
 			{/if}
-
-			<!-- Clickable Master Data summary rail in workflow order -->
-			<section
-				aria-label="Ringkasan master data"
-				class="grid grid-cols-2 divide-y divide-[var(--border-default)] overflow-hidden rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)] shadow-[var(--shadow-card)] sm:grid-cols-4 sm:divide-x sm:divide-y-0"
-			>
-				<a href="/admin/mapel" class="ui-transition block px-6 py-5 no-underline hover:bg-[var(--bg-subtle)]/50">
-					<p class="t-sm text-[var(--text-muted)]">Mata pelajaran</p>
-					<p class="t-section tabular mt-1.5 text-[var(--text-primary)]">{subjects.length}</p>
-				</a>
-				<a href="/admin/classes" class="ui-transition block px-6 py-5 no-underline hover:bg-[var(--bg-subtle)]/50">
-					<p class="t-sm text-[var(--text-muted)]">Kelas aktif</p>
-					<p class="t-section tabular mt-1.5 text-[var(--text-primary)]">{classes.length}</p>
-				</a>
-				<a href="/admin/rooms" class="ui-transition block px-6 py-5 no-underline hover:bg-[var(--bg-subtle)]/50">
-					<p class="t-sm text-[var(--text-muted)]">Ruang ujian</p>
-					<p class="t-section tabular mt-1.5 text-[var(--text-primary)]">{rooms.length}</p>
-				</a>
-				<a href="/admin/students" class="ui-transition block px-6 py-5 no-underline hover:bg-[var(--bg-subtle)]/50">
-					<p class="t-sm text-[var(--text-muted)]">Peserta terdaftar</p>
-					<p class="t-section tabular mt-1.5 text-[var(--text-primary)]">{students.length}</p>
-				</a>
-			</section>
-
-			<!-- Direct link to unified Results page (exports live in /admin/results) -->
-			<section class="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)] px-6 py-5 shadow-[var(--shadow-card)]">
-				<div>
-					<h2 class="t-body font-semibold text-[var(--text-primary)]">Hasil ujian dan unduhan</h2>
-					<p class="t-sm mt-1 text-[var(--text-muted)]">
-						Lihat daftar nilai peserta, koreksi esai, dan unduh rekap CSV, Excel, atau PDF di halaman Hasil ujian.
-					</p>
+			{#if needsAttention}
+				<a class="attention" href="/admin/exam-sessions"><Icon name="alert" size={16} />{needsAttention} gelombang perlu diperiksa <Icon name="arrow-right" size={15} /></a>
+			{/if}
+			<div class="workspace">
+				<section class="panel">
+					<div class="flex flex-wrap items-center justify-between gap-3">
+						<h2>Gelombang ujian</h2>
+						<a class="jump" href="/admin/exam-sessions">Kelola jadwal <Icon name="arrow-right" size={15} /></a>
+					</div>
+					{#if session}
+						<div class="t-sm mb-5 mt-1 flex flex-wrap gap-3 text-[var(--text-secondary)]">
+							<span>{activeCount} dalam waktu ujian</span><span>·</span><span>{readySessions.length - activeCount} akan datang</span>
+						</div>
+						{#if readySessions.length > 1}
+							<Select ariaLabel="Pilih gelombang" options={handoverSessionOptions}
+								value={session.id} onchange={(id) => (selectedSessionId = id)} />
+						{/if}
+						<div class="mt-5 flex flex-wrap items-center gap-2">
+							<h3 class="text-xl font-semibold">{session.exam_nama || session.nama}</h3>
+							<StatusBadge tone={session.status === 'aktif' ? 'success' : 'accent'}>
+								{session.status === 'aktif' ? 'Aktif' : 'Terjadwal'}
+							</StatusBadge>
+						</div>
+						{#if session.nama && session.nama !== session.exam_nama}
+							<p class="t-sm mt-1 text-[var(--text-secondary)]">{session.nama}</p>
+						{/if}
+						<p class="t-sm tabular mt-2 flex items-center gap-2 text-[var(--text-secondary)]"><Icon name="clock" size={15} />{timeRange(session)}</p>
+						<div class="token">
+							<div>
+								<span class="t-sm font-medium">Token ujian</span>
+								<strong class="tabular mb-3 block">{session.token}</strong>
+								<Button variant="secondary" size="sm" onclick={copyHandoverToken}>
+									<Icon name="copy" size={15} /> Salin token
+								</Button>
+							</div>
+							{#key session.token}
+								<img src={studentLoginQrUrl(session.token)} alt="Kode QR token ujian" class="size-32 rounded-lg bg-white p-1" />
+							{/key}
+						</div>
+						<p class="t-sm font-semibold">Kelas peserta</p>
+						<p class="t-sm mt-1 text-[var(--text-secondary)]">{session.kelas_names?.join(', ') || 'Nama kelas belum tersedia'}</p>
+						<div class="mt-5 flex items-center justify-between border-b border-[var(--border-default)] pb-2">
+							<h3 class="t-sm font-semibold">Ruang ({handoverRooms.length})</h3>
+							<span class="t-sm text-[var(--text-muted)]">Akun pengawas</span>
+						</div>
+						<ul class="max-h-48 divide-y divide-[var(--border-default)] overflow-y-auto">
+							{#each handoverRooms as room (room.id)}
+								<li class="t-sm flex justify-between gap-3 py-2"><span>{room.nama_ruang}</span><span class="text-[var(--text-secondary)]">{room.username}</span></li>
+							{:else}
+								<li class="t-sm mt-3"><a class="jump" href="/admin/students">Tentukan ruang peserta <Icon name="arrow-right" size={15} /></a></li>
+							{/each}
+						</ul>
+					{:else}
+						<div class="next-step">
+							<Icon name="calendar" size={30} />
+							<p class="t-sm mt-5">Belum ada gelombang aktif atau mendatang yang siap.</p>
+							<h3 class="mb-5 mt-1 text-xl font-semibold">{nextStep.step}</h3>
+							<LinkButton href={nextStep.href}>Lanjutkan <Icon name="arrow-right" size={16} /></LinkButton>
+						</div>
+					{/if}
+				</section>
+				<div class="grid content-start gap-5">
+					<section class="panel">
+						<h2 class="mb-3">Persiapan</h2>
+						{#each dataLinks as item (item.href)}
+							<a class="data-link" href={item.href}>
+								<Icon name={item.icon} size={17} />{item.label}
+								<strong class="ml-auto tabular text-[var(--text-primary)]">{item.count}</strong>
+							</a>
+						{/each}
+					</section>
+					<section class="panel">
+						<h2 class="mb-3">Penilaian</h2>
+						{#each summaryLinks as item (item.href)}
+							<a class="data-link" href={item.href}>
+								<Icon name={item.icon} size={17} />{item.label}
+								<Icon name="arrow-right" size={16} class="ml-auto" />
+							</a>
+						{/each}
+					</section>
 				</div>
-				<LinkButton href="/admin/results" variant="secondary">
-					<span>Buka Hasil ujian</span>
-					<Icon name="arrow-right" size={16} />
-				</LinkButton>
-			</section>
+			</div>
 		{/if}
 	</div>
 {/if}
+
+<style>
+	.workspace { display: grid; align-items: start; gap: 1.25rem; }
+	@media (min-width: 52rem) {
+		.workspace { grid-template-columns: minmax(0, 1.8fr) minmax(17rem, 1fr); }
+	}
+	.panel { min-width: 0; border: 1px solid var(--border-default); border-radius: .875rem; padding: clamp(1rem, 2vw, 1.65rem); background: var(--bg-surface); }
+	h2 { font-size: 1.075rem; line-height: 1.3; font-weight: 650; letter-spacing: -.02em; }
+	.jump, .data-link, .attention { display: flex; align-items: center; gap: .6rem; font-size: .875rem; font-weight: 550; }
+	.jump { color: var(--accent); }
+	.jump:hover { text-decoration: underline; }
+	.data-link { min-height: 2.88rem; color: var(--text-secondary); border-top: 1px solid var(--border-default); }
+	.data-link:hover { color: var(--accent); background: var(--accent-soft); }
+	.attention { background: var(--status-warning-soft); color: var(--status-warning); padding: .8rem 1rem; border-radius: .5rem; }
+	.token, .next-step { background: var(--accent-soft); color: var(--accent); border-radius: .625rem; margin: 1.3rem 0; padding: clamp(1rem, 2vw, 1.6rem); }
+	.token { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 1rem; }
+	.token strong { font-size: clamp(1.55rem, 3vw, 2.4rem); letter-spacing: .12em; }
+	.next-step { margin-bottom: 0; }
+</style>

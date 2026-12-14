@@ -1,12 +1,6 @@
 @import 'tailwindcss';
 
-/* ============================================================================
-   Aether CBT Design System — Architectural Stone, Carbon Ink & Aegean Petrol
-   - Light & Dark semantic tokens (100% WCAG 2.1 AA/AAA verified)
-   - Strict 2-font discipline: Plus Jakarta Sans (display) + Inter (body/tabular)
-   - Strict 3-step body typography scale (+ 1 compact step for dense data tables)
-   ============================================================================ */
-
+/* Atlas: cool neutral surfaces, a restrained teal action color, and local fonts. */
 /* Local offline variable fonts (100% air-gapped school LAN ready) */
 @font-face {
 	font-family: 'Inter';
@@ -62,30 +56,32 @@
 }
 
 :root {
-	/* Light Mode: Architectural Stone + Aegean Petrol */
-	--bg-canvas: #F4F5F7;
+	color-scheme: light;
+	--bg-canvas: #F3F6F8;
 	--bg-surface: #FFFFFF;
 	--bg-glass: rgba(255, 255, 255, 0.86);
-	--bg-subtle: #EBECEF;
-	--bg-exam-stage: #E6E8EC;
-	--stage-glow: rgba(11, 93, 107, 0.08);
-	--border-default: #D8DBE2;
-	--border-strong: #B8BCC6;
+	--bg-subtle: #E8EEF2;
+	--bg-exam-stage: #E4EDF1;
+	--stage-glow: rgba(8, 102, 101, 0.08);
+	--border-default: #D3DFE6;
+	--border-strong: #8C9FAC;
+	--border-control: #748B9A;
 
-	--text-primary: #141619;
-	--text-secondary: #3A3F47;
-	--text-muted: #585E69;
+	--text-primary: #14283C;
+	--text-secondary: #374D60;
+	--text-muted: #536879;
 
-	--accent: #0B5D6B;
-	--accent-hover: #084853;
+	--accent: #086665;
+	--accent-hover: #064F4F;
 	--accent-fg: #FFFFFF;
-	--accent-soft: #E4F2F5;
+	--accent-soft: #E0F2EF;
 
 	--status-success: #146C43;
 	--status-success-soft: #E6F4EC;
 	--status-warning: #945605;
 	--status-warning-soft: #FCF2DF;
 	--status-danger: #B42334;
+	--status-danger-fg: #FFFFFF;
 	--status-danger-soft: #FCEBEE;
 
 	--shadow-surface: 0 1px 2px rgba(20, 22, 25, 0.04);
@@ -104,30 +100,32 @@
 }
 
 :root[data-theme='dark'] {
-	/* Dark Mode: Carbon Ink + Luminous Aegean */
-	--bg-canvas: #0D1014;
-	--bg-surface: #15191E;
-	--bg-glass: rgba(21, 25, 30, 0.84);
-	--bg-subtle: #1E232B;
-	--bg-exam-stage: #090B0E;
-	--stage-glow: rgba(67, 189, 210, 0.11);
-	--border-default: #29303A;
-	--border-strong: #3E4754;
+	color-scheme: dark;
+	--bg-canvas: #101821;
+	--bg-surface: #16232D;
+	--bg-glass: rgba(22, 35, 45, 0.84);
+	--bg-subtle: #20313D;
+	--bg-exam-stage: #0C151E;
+	--stage-glow: rgba(107, 213, 200, 0.11);
+	--border-default: #304653;
+	--border-strong: #627D8C;
+	--border-control: #718B9B;
 
-	--text-primary: #F1F3F5;
-	--text-secondary: #C6CBD3;
-	--text-muted: #929AA6;
+	--text-primary: #EEF5F9;
+	--text-secondary: #C3D3DC;
+	--text-muted: #A3B7C3;
 
-	--accent: #43BDD2;
-	--accent-hover: #62CCE0;
-	--accent-fg: #07171B;
-	--accent-soft: #122C33;
+	--accent: #6BD5C8;
+	--accent-hover: #90E7DD;
+	--accent-fg: #0C2628;
+	--accent-soft: #1D3B40;
 
 	--status-success: #3ECF8E;
 	--status-success-soft: #102B22;
 	--status-warning: #F2B649;
 	--status-warning-soft: #2E2311;
 	--status-danger: #F46B7A;
+	--status-danger-fg: #270C16;
 	--status-danger-soft: #33141B;
 
 	--shadow-surface: 0 1px 2px rgba(0, 0, 0, 0.32);

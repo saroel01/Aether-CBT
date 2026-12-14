@@ -66,12 +66,12 @@ func getSettingsForTenant(tenantID int) (SettingsResponse, error) {
 			}
 			if _, err := db.DB.Exec(`
 				INSERT INTO settings (tenant_id, exam_title, token, is_exam_active)
-				VALUES (?, 'Ujian Akhir Semester 2025/2026', ?, TRUE)
+				VALUES (?, 'Ujian Sekolah', ?, TRUE)
 			`, tenantID, randomToken); err != nil {
 				return SettingsResponse{}, fmt.Errorf("seed default settings: %w", err)
 			}
 
-			s.ExamTitle = "Ujian Akhir Semester 2025/2026"
+			s.ExamTitle = "Ujian Sekolah"
 			s.Token = randomToken
 			s.IsExamActive = true
 		} else {

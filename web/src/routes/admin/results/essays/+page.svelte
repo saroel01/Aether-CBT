@@ -1,4 +1,6 @@
 <script lang="ts">
+	import LoadIssue from '#lib/components/admin/LoadIssue.svelte';
+	import PageWindow from '#lib/components/admin/PageWindow.svelte';
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
@@ -16,12 +18,15 @@
 	type ExportFormat = 'xlsx' | 'pdf' | 'csv';
 
 	let loading = $state(true);
+	let loadError = $state('');
 	let essays = $state<EssayAnswer[]>([]);
 	let classes = $state<ClassRoom[]>([]);
 	let subjects = $state<Subject[]>([]);
 	let filterKelasId = $state<number>(0);
 	let filterMapelId = $state<number>(0);
 	let filterNoId = $state<string>('');
+	let filterResultId = $state('');
+	let requestNumber = 0;
 	let exportFormat = $state<ExportFormat>('xlsx');
 	let exporting = $state(false);
 
@@ -46,6 +51,7 @@
 
 	async function loadFiltersAndEssays(): Promise<void> {
 		loading = true;
+		loadError = '';
 		try {
 			const [clRes, mpRes] = await Promise.all([
 				apiRequest<ClassRoom[]>('/classes'),
@@ -55,20 +61,28 @@
 			subjects = Array.isArray(mpRes.data) ? mpRes.data : [];
 			await fetchEssays();
 		} catch (err: unknown) {
-			toastState.error(getErrorMessage(err, 'Gagal memuat halaman koreksi esai.'));
+			loadError = getErrorMessage(err, 'Gagal memuat halaman koreksi esai.');
 			loading = false;
 		}
 	}
 
+	function essayQuery() {
+		const params = new URLSearchParams();
+		if (filterKelasId > 0) params.set('kelas_id', String(filterKelasId));
+		if (filterMapelId > 0) params.set('mapel_id', String(filterMapelId));
+		if (filterNoId) params.set('no_id', filterNoId);
+		if (filterResultId) params.set('hasil_tes_id', filterResultId);
+		return params.size ? `?${params.toString()}` : '';
+	}
+
 	async function fetchEssays(): Promise<void> {
+		const request = ++requestNumber;
 		loading = true;
+		loadError = '';
 		try {
-			const params = new URLSearchParams();
-			if (filterKelasId > 0) params.set('kelas_id', String(filterKelasId));
-			if (filterMapelId > 0) params.set('mapel_id', String(filterMapelId));
-			if (filterNoId.trim()) params.set('no_id', filterNoId.trim());
-			const query = params.toString() ? `?${params.toString()}` : '';
+			const query = essayQuery();
 			const res = await apiRequest<EssayAnswer[]>(`/admin/results/essays${query}`);
+			if (request !== requestNumber) return;
 			essays = Array.isArray(res.data) ? res.data : [];
 			const nextDrafts: Record<number, string> = {};
 			for (const item of essays) {
@@ -76,22 +90,24 @@
 			}
 			draftScores = nextDrafts;
 		} catch (err: unknown) {
-			toastState.error(getErrorMessage(err, 'Gagal memuat jawaban esai peserta.'));
+			if (request === requestNumber) loadError = getErrorMessage(err, 'Gagal memuat jawaban esai peserta.');
 		} finally {
-			loading = false;
+			if (request === requestNumber) loading = false;
 		}
 	}
 
 	function clearStudentFilter(): void {
 		filterNoId = '';
+		filterResultId = '';
 		void goto('/admin/results/essays', { replaceState: true });
 		void fetchEssays();
 	}
 
 	async function saveGrade(item: EssayAnswer): Promise<void> {
-		const raw = draftScores[item.detail_id] ?? '0';
+		if (savingDetailId !== null) return;
+		const raw = draftScores[item.detail_id] ?? '';
 		const pts = Number(raw);
-		if (Number.isNaN(pts) || pts < 0 || pts > item.max_points) {
+		if (!raw.trim() || !Number.isFinite(pts) || pts < 0 || pts > item.max_points) {
 			toastState.error(`Nilai harus berada antara 0 sampai ${item.max_points}.`);
 			return;
 		}
@@ -118,10 +134,7 @@
 	async function handleExport(): Promise<void> {
 		exporting = true;
 		try {
-			const params = new URLSearchParams();
-			if (filterKelasId > 0) params.set('kelas_id', String(filterKelasId));
-			if (filterMapelId > 0) params.set('mapel_id', String(filterMapelId));
-			const query = params.toString() ? `?${params.toString()}` : '';
+			const query = essayQuery();
 			await apiDownloadBlob(`/admin/results/export-essay/${exportFormat}${query}`, `rekap_esai.${exportFormat}`);
 			toastState.success(`Dokumen esai (${exportFormat.toUpperCase()}) berhasil diunduh.`);
 		} catch (err: unknown) {
@@ -133,6 +146,7 @@
 
 	onMount(() => {
 		filterNoId = page.url.searchParams.get('no_id')?.trim() ?? '';
+		filterResultId = page.url.searchParams.get('hasil_tes_id')?.trim() ?? '';
 		void loadFiltersAndEssays();
 	});
 </script>
@@ -153,108 +167,114 @@
 			</a>
 			<h1 class="t-section mt-1 text-[var(--text-primary)]">Koreksi jawaban esai</h1>
 			<p class="t-sm prose-measure mt-1 text-[var(--text-muted)]">
-				Berikan nilai per butir soal esai secara langsung. Skor akhir peserta akan dihitung ulang otomatis oleh server.
+				Skor akhir peserta dihitung ulang setiap kali nilai disimpan.
 			</p>
 		</div>
 		<div class="flex flex-wrap items-center gap-2.5">
 			<SegmentedControl options={formatOptions} bind:value={exportFormat} ariaLabel="Format unduhan esai" compact />
-			<Button variant="secondary" size="sm" loading={exporting} onclick={handleExport}>
+			<Button variant="secondary" size="sm" disabled={loading || Boolean(loadError) || !essays.length || savingDetailId !== null} loading={exporting} onclick={handleExport}>
 				<Icon name="download" size={15} />
 				<span>Unduh</span>
 			</Button>
 		</div>
 	</div>
 
-	{#if filterNoId}
+	{#if filterNoId || filterResultId}
 		<div class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--accent)]/30 bg-[var(--accent-soft)] px-4 py-2.5">
 			<p class="t-sm text-[var(--text-primary)]">
-				Menampilkan jawaban esai khusus peserta <span class="tabular font-semibold">{filterNoId}</span>.
+				{filterResultId ? 'Satu hasil ujian' : 'Peserta'}{#if filterNoId} · <span class="tabular font-semibold">{filterNoId}</span>{/if}
 			</p>
-			<Button variant="ghost" size="sm" onclick={clearStudentFilter}>Tampilkan semua peserta</Button>
+			<Button variant="ghost" size="sm" disabled={savingDetailId !== null} onclick={clearStudentFilter}>Tampilkan semua peserta</Button>
 		</div>
 	{/if}
 
-	<div class="grid grid-cols-1 gap-4 rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)] shadow-[var(--shadow-card)] p-4 sm:grid-cols-3 sm:items-end">
-		<Select label="Filter kelas" options={classOptions} bind:value={filterKelasId} onchange={() => void fetchEssays()} />
-		<Select label="Filter mata pelajaran" options={subjectOptions} bind:value={filterMapelId} onchange={() => void fetchEssays()} />
+	<div class="grid grid-cols-1 gap-4 rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-4 sm:grid-cols-3 sm:items-end">
+		<Select disabled={savingDetailId !== null} label="Kelas" options={classOptions} bind:value={filterKelasId} onchange={() => void fetchEssays()} />
+		<Select disabled={savingDetailId !== null} label="Mata pelajaran" options={subjectOptions} bind:value={filterMapelId} onchange={() => void fetchEssays()} />
 		<div class="flex justify-end">
-			<Button variant="secondary" onclick={() => void fetchEssays()}>
+			<Button variant="secondary" disabled={loading || savingDetailId !== null} onclick={() => void fetchEssays()}>
 				<Icon name="refresh" size={15} />
-				<span>Terapkan filter</span>
+				<span>Segarkan</span>
 			</Button>
 		</div>
 	</div>
 
 	{#if loading}
 		<Spinner label="Memuat jawaban esai siswa..." />
+	{:else if loadError}
+		<LoadIssue message={loadError} retry={loadFiltersAndEssays} />
 	{:else if essays.length === 0}
-		<div class="rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)] shadow-[var(--shadow-card)]">
+		<div class="rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)]">
 			<EmptyState
 				icon="edit"
-				title="Belum ada jawaban esai"
+				title={filterNoId || filterResultId || filterKelasId || filterMapelId ? "Tidak ada jawaban yang cocok" : "Belum ada jawaban esai"}
 				description="Jawaban esai akan muncul otomatis setelah siswa mengumpulkan ujian yang memuat soal uraian."
 			/>
 		</div>
 	{:else}
-		<div class="overflow-hidden rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)] shadow-[var(--shadow-card)] divide-y divide-[var(--border-default)]">
-			{#each essays as item (item.detail_id)}
-				<article class="flex flex-col gap-4 p-5 sm:p-6">
-					<div class="flex flex-wrap items-baseline justify-between gap-2">
-						<div>
-							<h2 class="t-body font-semibold text-[var(--text-primary)]">
-								{item.nama_peserta} <span class="tabular font-normal text-[var(--text-muted)]">({item.no_id})</span>
-							</h2>
-							<p class="t-sm text-[var(--text-muted)]">
-								{item.nama_kelas} · {item.nama_mapel} · Kode soal {item.question_id}
-							</p>
-						</div>
-						<p class="t-sm tabular font-medium text-[var(--text-secondary)]">
-							Nilai saat ini: {item.awarded_points} / {item.max_points}
-						</p>
-					</div>
+		<div class="overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] divide-y divide-[var(--border-default)]">
+			<PageWindow items={essays} unit="jawaban" size={8}>
+				{#snippet children(visible)}
+					{#each visible as item (item.detail_id)}
+						<article class="flex flex-col gap-4 border-b border-[var(--border-default)] p-4 sm:p-6">
+							<div class="flex flex-wrap items-baseline justify-between gap-2">
+								<div>
+									<h2 class="t-body font-semibold text-[var(--text-primary)]">
+										{item.nama_peserta} <span class="tabular font-normal text-[var(--text-muted)]">({item.no_id})</span>
+									</h2>
+									<p class="t-sm text-[var(--text-muted)]">
+										{item.nama_kelas} · {item.nama_mapel} · Kode soal {item.question_id}
+									</p>
+								</div>
+								<p class="t-sm tabular font-medium text-[var(--text-secondary)]">
+									Nilai saat ini: {item.awarded_points} / {item.max_points}
+								</p>
+							</div>
 
-					<div class="rounded-lg bg-[var(--bg-subtle)]/60 p-3.5">
-						<p class="t-sm font-medium text-[var(--text-muted)]">Pertanyaan</p>
-						<p class="t-body prose-measure mt-1 text-[var(--text-primary)]">{item.question_text}</p>
-					</div>
+							<div class="rounded-lg bg-[var(--bg-subtle)]/60 p-3.5">
+								<p class="t-sm font-medium text-[var(--text-muted)]">Pertanyaan</p>
+								<p class="t-body prose-measure mt-1 text-[var(--text-primary)]">{item.question_text}</p>
+							</div>
 
-					<div>
-						<p class="t-sm font-medium text-[var(--text-muted)]">Jawaban siswa</p>
-						<p class="t-body prose-measure mt-1 whitespace-pre-wrap text-[var(--text-primary)]">
-							{item.user_answer || 'Siswa tidak mengisi jawaban.'}
-						</p>
-					</div>
+							<div>
+								<p class="t-sm font-medium text-[var(--text-muted)]">Jawaban siswa</p>
+								<p class="t-body prose-measure mt-1 whitespace-pre-wrap text-[var(--text-primary)]">
+									{item.user_answer || 'Siswa tidak mengisi jawaban.'}
+								</p>
+							</div>
 
-					<div class="flex flex-wrap items-end justify-end gap-3 border-t border-[var(--border-default)] pt-3">
-						<div class="w-36">
-							<label for={`score-${item.detail_id}`} class="t-sm mb-1 block font-medium text-[var(--text-secondary)]">
-								Skor (maks {item.max_points})
-							</label>
-							<input
-								id={`score-${item.detail_id}`}
-								type="number"
-								min="0"
-								max={item.max_points}
-								step="0.5"
-								value={draftScores[item.detail_id] ?? String(item.awarded_points)}
-								oninput={(e) => {
-									draftScores = { ...draftScores, [item.detail_id]: e.currentTarget.value };
-								}}
-								class="ui-transition tabular h-9 w-full rounded-lg border border-[var(--border-default)] bg-[var(--bg-canvas)] px-3 t-sm text-[var(--text-primary)] focus:border-[var(--accent)]"
-							/>
-						</div>
-						<Button
-							variant="primary"
-							size="sm"
-							loading={savingDetailId === item.detail_id}
-							onclick={() => void saveGrade(item)}
-						>
-							<Icon name="check" size={15} />
-							<span>Simpan nilai</span>
-						</Button>
-					</div>
-				</article>
-			{/each}
+							<div class="flex flex-wrap items-end justify-end gap-3 border-t border-[var(--border-default)] pt-3">
+								<div class="w-36">
+									<label for={`score-${item.detail_id}`} class="t-sm mb-1 block font-medium text-[var(--text-secondary)]">
+										Skor (maks {item.max_points})
+									</label>
+									<input
+										id={`score-${item.detail_id}`}
+										type="number" disabled={savingDetailId === item.detail_id}
+										min="0"
+										max={item.max_points}
+										step="0.5"
+										value={draftScores[item.detail_id] ?? String(item.awarded_points)}
+										oninput={(e) => {
+											draftScores = { ...draftScores, [item.detail_id]: e.currentTarget.value };
+										}}
+										class="ui-transition tabular h-9 w-full rounded-lg border border-[var(--border-default)] bg-[var(--bg-canvas)] px-3 t-sm text-[var(--text-primary)] focus:border-[var(--accent)]"
+									/>
+								</div>
+								<Button
+									variant="primary"
+									size="sm"
+									disabled={savingDetailId !== null} loading={savingDetailId === item.detail_id}
+									onclick={() => void saveGrade(item)}
+								>
+									<Icon name="check" size={15} />
+									<span>Simpan nilai</span>
+								</Button>
+							</div>
+						</article>
+					{/each}
+				{/snippet}
+			</PageWindow>
 		</div>
 	{/if}
 </div>

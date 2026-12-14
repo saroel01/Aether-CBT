@@ -115,3 +115,41 @@ func TestRestoreArchive_RejectsPathTraversal(t *testing.T) {
 		t.Fatal("expected path traversal archive to be rejected")
 	}
 }
+
+func TestRestoreArchive_KeepsPreviousSoalWhenSnapshotFails(t *testing.T) {
+	dir := t.TempDir()
+	dbPath, soal := filepath.Join(dir, "live.db"), filepath.Join(dir, "soal")
+	if err := db.Connect(dbPath, db.DefaultPoolConfig()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.DB.Exec("CREATE TABLE fixture(id INTEGER); INSERT INTO fixture VALUES(1)"); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
+	if _, err := BackupDatabase(dbPath, dbPath); err == nil {
+		t.Fatal("cannot overwrite source")
+	}
+	if err := os.MkdirAll(soal, 0700); err != nil {
+		t.Fatal(err)
+	}
+	item := filepath.Join(soal, "item.txt")
+	if err := os.WriteFile(item, []byte("archived"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	archive := filepath.Join(dir, "backup.tar.gz")
+	if _, err := BackupArchive(dbPath, soal, archive, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(item, []byte("current"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "backups"), []byte("file"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RestoreArchive(archive, dbPath, soal); err == nil {
+		t.Fatal("expected failed pre-restore snapshot")
+	}
+	if data, err := os.ReadFile(item); err != nil || string(data) != "current" {
+		t.Fatalf("old soal not restored: %q, %v", data, err)
+	}
+}

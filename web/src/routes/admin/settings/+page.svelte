@@ -1,4 +1,5 @@
 <script lang="ts">
+	import LoadIssue from '#lib/components/admin/LoadIssue.svelte';
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { apiRequest } from '#lib/api/client.js';
@@ -14,10 +15,13 @@
 	import Switch from '#lib/components/ui/Switch.svelte';
 
 	let loading = $state(true);
+	let loadError = $state('');
 	let examTitle = $state('');
 	let proctorName = $state('');
 	let footerText = $state('');
 	let isExamActive = $state(true);
+	let savedAccess = $state(false);
+	let confirmAccess = $state(false);
 	let savingSettings = $state(false);
 
 	let newUsername = $state('');
@@ -28,23 +32,30 @@
 
 	async function loadSettings(): Promise<void> {
 		loading = true;
+		loadError = '';
 		try {
 			const res = await apiRequest<ExamSettings>('/admin/settings');
 			const s = res.data;
 			examTitle = s.exam_title ?? '';
 			proctorName = s.proctor_name ?? '';
 			footerText = s.footer_text ?? '';
-			isExamActive = Boolean(s.is_exam_active);
+			isExamActive = savedAccess = Boolean(s.is_exam_active);
 			newUsername = authState.user?.username ?? '';
 		} catch (err: unknown) {
-			toastState.error(getErrorMessage(err, 'Gagal memuat pengaturan.'));
+			loadError = getErrorMessage(err, 'Gagal memuat pengaturan.');
 		} finally {
 			loading = false;
 		}
 	}
 
-	async function handleSaveSettings(e: SubmitEvent): Promise<void> {
+	function handleSaveSettings(e: SubmitEvent) {
 		e.preventDefault();
+		if (savedAccess !== isExamActive) confirmAccess = true;
+		else void persistSettings();
+	}
+
+	async function persistSettings(): Promise<void> {
+		const requestedAccess = isExamActive;
 		savingSettings = true;
 		try {
 			await apiRequest('/admin/settings', {
@@ -56,6 +67,8 @@
 					is_exam_active: isExamActive
 				}
 			});
+			savedAccess = requestedAccess;
+			confirmAccess = false;
 			toastState.success('Pengaturan ujian berhasil disimpan.');
 		} catch (err: unknown) {
 			toastState.error(getErrorMessage(err, 'Gagal menyimpan pengaturan ujian.'));
@@ -88,7 +101,7 @@
 					new_password: newPassword
 				}
 			});
-			toastState.success('Kredensial akun diperbarui. Silakan masuk kembali.');
+			toastState.success('Akun diperbarui. Silakan masuk kembali.');
 			showProfileConfirm = false;
 			authState.logout();
 			await goto('/admin', { replaceState: true });
@@ -111,45 +124,44 @@
 <div class="flex flex-col gap-6">
 	<div>
 		<h1 class="t-section text-[var(--text-primary)]">Pengaturan dan akun</h1>
-		<p class="t-sm mt-1 text-[var(--text-muted)]">
-			Kelola identitas ujian sekolah, status akses masuk peserta, serta kredensial akun administrator Anda. Token ujian diatur langsung pada masing-masing gelombang.
-		</p>
 	</div>
 
 	{#if loading}
 		<Spinner label="Memuat pengaturan..." />
+	{:else if loadError}
+		<LoadIssue message={loadError} retry={loadSettings} />
 	{:else}
 		<div class="grid grid-cols-1 gap-6 lg:grid-cols-12">
 			<form
 				onsubmit={handleSaveSettings}
-				class="flex flex-col gap-4 rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-6 shadow-[var(--shadow-card)] lg:col-span-7"
+				class="flex flex-col gap-4 rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-6 lg:col-span-6"
 			>
-				<h2 class="t-body font-semibold text-[var(--text-primary)]">Konfigurasi umum ujian</h2>
+				<h2 class="text-lg font-semibold text-[var(--text-primary)]">Identitas ujian</h2>
 
 				<Input label="Judul ujian" bind:value={examTitle} placeholder="Ujian Akhir Semester 2026" required />
 				<Input label="Nama proktor utama" bind:value={proctorName} placeholder="Proktor Utama" />
-				<Input label="Teks catatan kaki dokumen" bind:value={footerText} placeholder="Aether CBT" />
+				<Input label="Catatan kaki kartu peserta" bind:value={footerText} placeholder="Aether CBT" />
 
 				<div class="border-t border-[var(--border-default)] pt-4">
 					<Switch
 						bind:checked={isExamActive}
-						label="Izinkan login peserta baru"
-						description="Jika dimatikan, peserta baru tidak dapat masuk. Peserta yang sedang mengerjakan tetap dapat menyelesaikan dan mengirim jawaban."
+						label="Izinkan peserta masuk"
+						description="Jika ditutup, peserta yang sudah masuk tetap bisa menyelesaikan ujian."
 					/>
 				</div>
 
-				<div class="pt-2">
+				<div class="mt-auto pt-2">
 					<Button type="submit" variant="primary" loading={savingSettings}>Simpan pengaturan</Button>
 				</div>
 			</form>
 
 			<form
 				onsubmit={promptProfileUpdate}
-				class="flex flex-col gap-4 rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-6 shadow-[var(--shadow-card)] lg:col-span-5"
+				class="flex flex-col gap-4 rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-6 lg:col-span-6"
 			>
-				<h2 class="t-body font-semibold text-[var(--text-primary)]">Keamanan akun administrator</h2>
+				<h2 class="text-lg font-semibold text-[var(--text-primary)]">Akun saya</h2>
 				<p class="t-sm text-[var(--text-muted)]">
-					Mengubah nama pengguna atau kata sandi akan mencabut sesi lama secara otomatis.
+					Sesudah disimpan, Anda perlu masuk kembali.
 				</p>
 
 				<Input label="Nama pengguna" bind:value={newUsername} required />
@@ -168,8 +180,8 @@
 					hint="Kosongkan jika hanya mengganti nama pengguna."
 				/>
 
-				<div class="pt-2">
-					<Button type="submit" variant="secondary">Perbarui kredensial</Button>
+				<div class="mt-auto pt-2">
+					<Button type="submit" variant="secondary">Simpan akun</Button>
 				</div>
 			</form>
 		</div>
@@ -178,10 +190,20 @@
 
 <ConfirmDialog
 	bind:open={showProfileConfirm}
-	title="Simpan perubahan kredensial?"
-	message="Anda akan otomatis keluar setelah perubahan tersimpan dan perlu masuk kembali memakai kredensial baru."
+	title="Simpan perubahan akun?"
+	message="Anda akan otomatis keluar setelah perubahan tersimpan dan perlu masuk kembali dengan akun yang diperbarui."
 	confirmLabel="Simpan dan keluar"
 	variant="warning"
 	loading={savingProfile}
 	onconfirm={executeProfileUpdate}
+/>
+
+<ConfirmDialog
+	bind:open={confirmAccess}
+	title={isExamActive ? 'Buka akses masuk peserta?' : 'Tutup akses masuk peserta?'}
+	message={isExamActive ? 'Peserta dapat masuk sesuai jadwal ujian.' : 'Peserta baru tidak dapat masuk. Ujian yang sedang berjalan tetap berlanjut.'}
+	confirmLabel={isExamActive ? 'Simpan dan buka' : 'Simpan dan tutup'}
+	variant="warning"
+	loading={savingSettings}
+	onconfirm={persistSettings}
 />

@@ -494,6 +494,12 @@ func (e *Engine) Status() StatusSnapshot {
 			}
 		}
 	}
+	// Snapshot the handle while the engine is still running. Stop may
+	// detach the global DB while the desktop is rendering this heartbeat.
+	var database *sql.DB
+	if e.state == StateRunning {
+		database = db.DB
+	}
 	if e.state == StateRunning && !e.startedAt.IsZero() {
 		snap.StartedAt = e.startedAt.Format(time.RFC3339)
 		snap.UptimeSeconds = int64(time.Since(e.startedAt).Seconds())
@@ -506,13 +512,10 @@ func (e *Engine) Status() StatusSnapshot {
 		}
 	}
 
-	if snap.State == StateRunning && db.DB != nil {
-		if err := db.DB.Ping(); err == nil {
-			snap.DatabaseOK = true
-		}
-		if sessions, err := QueryActiveExamSessions(db.DB); err == nil {
-			snap.ActiveStudents = len(sessions)
-		}
+	if database != nil {
+		// The heartbeat only needs a count. Do not join and materialize the
+		// entire roster for each poll; a successful query also checks health.
+		snap.DatabaseOK = database.QueryRow("SELECT COUNT(*) FROM cek_login").Scan(&snap.ActiveStudents) == nil
 	}
 
 	snap.LANDevices = len(e.tracker.Snapshot(time.Now()))
@@ -523,11 +526,14 @@ func (e *Engine) Status() StatusSnapshot {
 func (e *Engine) ConnectedClients() ConnectedClientsSnapshot {
 	sessions := []ActiveParticipant{}
 	e.mu.Lock()
-	running := e.state == StateRunning
+	var database *sql.DB
+	if e.state == StateRunning {
+		database = db.DB
+	}
 	e.mu.Unlock()
 
-	if running && db.DB != nil {
-		if queried, err := QueryActiveExamSessions(db.DB); err == nil {
+	if database != nil {
+		if queried, err := QueryActiveExamSessions(database); err == nil {
 			sessions = queried
 		}
 	}

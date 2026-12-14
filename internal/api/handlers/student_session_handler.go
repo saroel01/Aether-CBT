@@ -106,6 +106,7 @@ func MySessions(c *fiber.Ctx) error {
 	}
 	svc := newSchedulingService()
 	examRepo := repository.NewExamRepository(db.DB)
+	cekRepo := repository.NewCekLoginRepository(db.DB)
 
 	type sessionItem struct {
 		models.ExamSession
@@ -138,12 +139,10 @@ func MySessions(c *fiber.Ctx) error {
 			}
 		}
 
-		var submittedFlag int
-		submitted := db.DB.QueryRow(`
-			SELECT 1 FROM hasil_tes
-			WHERE tenant_id = ? AND peserta_id = ? AND exam_session_id = ? AND status = 'submitted'
-			LIMIT 1
-		`, tenantID, pesertaID, sessions[i].ID).Scan(&submittedFlag) == nil && submittedFlag == 1
+		submitted, err := cekRepo.HasSubmission(tenantID, pesertaID, sessions[i].ID)
+		if err != nil {
+			return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Status pengiriman jawaban belum dapat diperiksa.")
+		}
 
 		enterable := svc.EffectiveEnterable(&sessions[i]) && hasPackage && !submitted
 		// M1: never disclose session tokens to students; the token is the entry secret.

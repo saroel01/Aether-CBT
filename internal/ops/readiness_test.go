@@ -101,3 +101,37 @@ func TestCheckExamReadiness_DetectsUnlinkedPackageAndClasses(t *testing.T) {
 		t.Errorf("expected >= 2 blocking reasons, got %v", r.BlockingReasons)
 	}
 }
+
+func TestReadinessCountsEverySessionAndExcludesArchivedLinks(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "exam.db")
+	if err := db.Connect(p, db.DefaultPoolConfig()); err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := db.RunMigrations(db.DB, ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, sql := range []string{
+		"INSERT INTO kelas (id, tenant_id, nama_kelas, tingkat) VALUES (1, 1, 'XI 1', 'XI')",
+		"INSERT INTO mapel (id, tenant_id, nama_mapel, kode_mapel) VALUES (1, 1, 'Kimia', 'KIM')",
+		"INSERT INTO soal_package (id, tenant_id, nama, package_uuid, entry_path) VALUES (1, 1, 'Paket Kimia', 'uuid-1', 'index.html')",
+		"INSERT INTO exam (id, tenant_id, mapel_id, soal_package_id, nama) VALUES (1, 1, 1, 1, 'Kimia')",
+		"WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<21) INSERT INTO exam_session (id, tenant_id, exam_id, nama, waktu_mulai, waktu_selesai, token, status) SELECT i, 1, 1, 'Sesi '||i, '2026-12-03 08:00:00', '2026-12-03 10:00:00', printf('%06d', i), 'aktif' FROM n",
+		"INSERT INTO exam_session_kelas (session_id, kelas_id) SELECT id, 1 FROM exam_session WHERE id < 21",
+	} {
+		if _, err := db.DB.Exec(sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r, err := CheckExamReadiness(p)
+	if err != nil || r.SessionsMissingClasses != 1 || r.ReadyActiveCount != 20 || len(r.Sessions) != 21 {
+		t.Fatalf("incomplete session totals: %+v, %v", r, err)
+	}
+	if _, err := db.DB.Exec("UPDATE kelas SET deleted_at=CURRENT_TIMESTAMP; UPDATE soal_package SET deleted_at=CURRENT_TIMESTAMP"); err != nil {
+		t.Fatal(err)
+	}
+	r, err = CheckExamReadiness(p)
+	if err != nil || r.SessionsMissingClasses != 21 || r.SessionsMissingPackage != 21 || r.ReadyActiveCount != 0 {
+		t.Fatalf("archived links counted as active: %+v, %v", r, err)
+	}
+}

@@ -9,6 +9,7 @@
 	import { toastState } from '../lib/stores/toast.svelte';
 	import type {
 		ActionResult,
+		ServerStatus,
 		ConnectedClientsSnapshot,
 		NetworkOverview,
 		RouterTestResult
@@ -19,11 +20,13 @@
 		network: NetworkOverview | null;
 		clients: ConnectedClientsSnapshot;
 		serverPort: number;
+		clientError: boolean;
+		status: ServerStatus;
 		onRefreshNetwork: () => Promise<void>;
 		onRefreshClients: () => Promise<void>;
 	}
 
-	let { network, clients, serverPort, onRefreshNetwork, onRefreshClients }: Props = $props();
+	let { network, clients, clientError, serverPort, status, onRefreshNetwork, onRefreshClients }: Props = $props();
 
 	let refreshing = $state(false);
 	let testingGateway = $state('');
@@ -40,27 +43,43 @@
 	let staticDnsPrimary = $state('');
 	let staticDnsSecondary = $state('');
 	let staticBusy = $state(false);
-	let confirmMode = $state<'none' | 'static' | 'dhcp' | 'close-port'>('none');
-	let updatedLanUrl = $state('');
+	let confirmMode = $state<'none' | 'static' | 'dhcp' | 'close-port' | 'open-port' | 'relaunch'>('none');
+	let updatedIp = $state('');
+	const updatedLanUrl = $derived(updatedIp && status.state === 'running' &&
+		(!status.host || status.host === '0.0.0.0' || status.host === updatedIp) &&
+		network?.interfaces.some(it => it.ipv4 === updatedIp && it.name === selectedIface)
+		? `http://${updatedIp}:${serverPort}` : '');
+	const currentIface = $derived(network?.interfaces.find(it => it.name === selectedIface));
 	let copiedNewUrl = $state(false);
 
 	// Connected clients tab
 	let clientTab = $state<'sessions' | 'devices'>('sessions');
+	let section = $state<'monitor' | 'manage'>('monitor');
+	let query = $state('');
+	let pageIndex = $state(0);
+	const filter = $derived(query.trim().toLowerCase());
+	const sessions = $derived(clients.activeSessions.filter(row => [
+		row.noId, row.fullName, row.className, row.roomName, row.sessionName, row.subjectName,
+		row.locked ? 'terkunci' : row.tabSwitchCount ? 'pindah tab' : 'aktif'
+	].join(' ').toLowerCase().includes(filter)));
+	const devices = $derived(clients.lanDevices.filter(row =>
+		[row.ip, row.clientLabel, row.lastPath].join(' ').toLowerCase().includes(filter)));
+	const rowCount = $derived(clientTab === 'sessions' ? sessions.length : devices.length);
+	const pageCount = $derived(Math.ceil(rowCount / 10));
+	const page = $derived(Math.max(0, Math.min(pageCount - 1, pageIndex)));
 	const clientTabs: ReadonlyArray<SegmentOption<'sessions' | 'devices'>> = [
-		{ value: 'sessions', label: 'Peserta ujian aktif', icon: 'users' },
-		{ value: 'devices', label: 'Perangkat LAN terhubung', icon: 'laptop' }
+		{ value: 'sessions', label: 'Peserta aktif', icon: 'users' },
+		{ value: 'devices', label: 'Perangkat LAN', icon: 'laptop' }
 	];
 
-	const prefixOptions: ReadonlyArray<SelectOption<string>> = [
-		{ value: '24', label: '/24 (255.255.255.0 - Umum di sekolah)' },
-		{ value: '23', label: '/23 (255.255.254.0 - Hingga 510 host)' },
-		{ value: '22', label: '/22 (255.255.252.0 - Hingga 1022 host)' },
-		{ value: '16', label: '/16 (255.255.0.0 - Jaringan besar)' },
-		{ value: '25', label: '/25 (255.255.255.128 - Hingga 126 host)' }
-	];
+	const prefixOptions: ReadonlyArray<SelectOption<string>> = Array.from({length:23}, (_, i) => {
+		const bits = i + 8;
+		const mask = [0,8,16,24].map(start => 256 - 2 ** (8 - Math.min(8,Math.max(0, bits - start))));
+		return {value:String(bits), label:`/${bits} · ${mask.join('.')}`};
+	});
 
 	const ifaceOptions = $derived<SelectOption<string>[]>(
-		(network?.interfaces ?? []).map((it) => ({
+		(network?.interfaces ?? []).filter((it,i,all) => all.findIndex(other => it.name === other.name) === i).map((it) => ({
 			value: it.name,
 			label: `${it.name} (${it.ipv4})`
 		}))
@@ -69,11 +88,12 @@
 	function prefillFromInterface(name: string): void {
 		const found = (network?.interfaces ?? []).find((it) => it.name === name);
 		if (!found) return;
+		updatedIp = '';
 		staticIp = found.ipv4;
 		staticPrefix = String(found.prefixLen || 24);
 		staticGateway = found.gateway || '';
-		staticDnsPrimary = found.dnsServers[0] ?? found.gateway ?? '';
-		staticDnsSecondary = found.dnsServers[1] ?? '';
+		staticDnsPrimary = found.dnsServers?.[0] ?? found.gateway ?? '';
+		staticDnsSecondary = found.dnsServers?.[1] ?? '';
 	}
 
 	$effect(() => {
@@ -91,6 +111,8 @@
 		refreshing = true;
 		try {
 			await Promise.all([onRefreshNetwork(), onRefreshClients()]);
+		} catch (err) {
+			toastState.error(getErrorMessage(err, 'Jaringan tidak dapat diperbarui.'));
 		} finally {
 			refreshing = false;
 		}
@@ -150,7 +172,7 @@
 
 	async function executeConfirmedStaticAction(): Promise<void> {
 		const mode = confirmMode;
-		if (mode === 'none') return;
+		if ((mode !== 'static' && mode !== 'dhcp') || !currentIface) { confirmMode = 'none'; return; }
 		staticBusy = true;
 		lastActionNote = null;
 		try {
@@ -172,9 +194,7 @@
 				await onRefreshNetwork();
 				const updatedIface = (network?.interfaces ?? []).find((it) => it.name === selectedIface);
 				const nextIp = mode === 'static' ? staticIp.trim() : updatedIface?.ipv4 ?? '';
-				if (nextIp) {
-					updatedLanUrl = `http://${nextIp}:${serverPort}`;
-				}
+				updatedIp = nextIp;
 			} else {
 				toastState.warning(res.message);
 			}
@@ -212,12 +232,12 @@
 	}
 </script>
 
-<div class="flex flex-col gap-6">
+<div class="flex flex-col gap-4">
 	<header class="flex flex-wrap items-end justify-between gap-4">
 		<div>
-			<h2 class="t-section text-[var(--text-primary)]">Jaringan, firewall, dan perangkat</h2>
+			<h2 class="t-section text-[var(--text-primary)]">Jaringan & peserta</h2>
 			<p class="mt-1 t-body text-[var(--text-secondary)]">
-				Periksa antarmuka LAN/Wi-Fi, uji koneksi router, buka port firewall, atur IP statis aman, dan pantau klien terhubung.
+				{status.state === 'running' ? 'Port ' + serverPort + ' · ' + status.activeStudents + ' peserta aktif' : 'Server belum aktif'}
 			</p>
 		</div>
 		<Button variant="secondary" size="sm" loading={refreshing} onclick={handleRefreshAll}>
@@ -226,11 +246,15 @@
 		</Button>
 	</header>
 
+	<SegmentedControl ariaLabel="Bagian jaringan"
+		options={[{value:'monitor',label:'Pemantauan'},{value:'manage',label:'Koneksi & firewall'}] as const}
+		value={section} onchange={(next) => (section = next)} />
+	{#if section === 'manage'}
 	<!-- Active Network Interfaces & Router Diagnostics -->
 	<section class="rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)] shadow-[var(--shadow-card)]">
 		<div class="border-b border-[var(--border-default)] px-6 py-4">
 			<h3 class="font-display text-[17px] font-bold text-[var(--text-primary)]">
-				Antarmuka jaringan dan router aktif
+				Koneksi jaringan
 			</h3>
 		</div>
 
@@ -265,7 +289,7 @@
 									<span>IP LAN: <strong class="text-[var(--text-primary)]">{iface.ipv4}</strong></span>
 									<span>Subnet: {iface.subnetMask} (/{iface.prefixLen})</span>
 									<span>Router: <strong class="text-[var(--text-primary)]">{iface.gateway || '-'}</strong></span>
-									{#if iface.dnsServers.length > 0}
+									{#if iface.dnsServers?.length > 0}
 										<span>DNS: {iface.dnsServers.join(', ')}</span>
 									{/if}
 								</div>
@@ -299,7 +323,7 @@
 	</section>
 
 	<!-- Firewall & Static IP Grid -->
-	<div class="grid grid-cols-1 gap-6 lg:grid-cols-12">
+	<div class="grid grid-cols-1 gap-4 lg:grid-cols-12">
 		<!-- Firewall & OS Privileges -->
 		<section
 			class="flex flex-col justify-between gap-5 rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-6 shadow-[var(--shadow-card)] lg:col-span-5"
@@ -308,10 +332,10 @@
 				<div class="flex items-start justify-between gap-3">
 					<div>
 						<h3 class="font-display text-[17px] font-bold text-[var(--text-primary)]">
-							Firewall dan hak akses OS
+							Firewall
 						</h3>
 						<p class="mt-1 t-sm text-[var(--text-secondary)]">
-							Buka port TCP {serverPort} agar perangkat peserta dapat mengakses server dari jaringan lokal.
+							Periksa izin koneksi masuk pada port TCP {serverPort}.
 						</p>
 					</div>
 					<Icon
@@ -344,7 +368,7 @@
 						variant="primary"
 						size="sm"
 						loading={firewallBusy}
-						onclick={() => handleFirewallAction(true)}
+						disabled={!network || staticBusy} onclick={() => (confirmMode = 'open-port')}
 					>
 						<Icon name="unlock" size={15} />
 						<span>Buka port {serverPort}</span>
@@ -353,13 +377,13 @@
 						variant="secondary"
 						size="sm"
 						loading={firewallBusy}
-						onclick={() => (confirmMode = 'close-port')}
+						disabled={!network || staticBusy} onclick={() => (confirmMode = 'close-port')}
 					>
 						<Icon name="lock" size={15} />
 						<span>Tutup port</span>
 					</Button>
 					{#if network?.privilege.os === 'windows' && !network.privilege.isElevated}
-						<Button variant="warning" size="sm" onclick={handleRelaunchAdmin}>
+						<Button variant="warning" size="sm" onclick={() => (confirmMode = 'relaunch')}>
 							<Icon name="shield" size={15} />
 							<span>Jalankan sebagai Admin (UAC)</span>
 						</Button>
@@ -392,7 +416,7 @@
 			class="rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-6 shadow-[var(--shadow-card)] lg:col-span-7"
 		>
 			<h3 class="font-display text-[17px] font-bold text-[var(--text-primary)]">
-				Pengaturan IP statis aman
+				Alamat IP
 			</h3>
 			<p class="mt-1 t-sm text-[var(--text-secondary)]">
 				Menetapkan alamat IP tetap mencegah alamat server berubah saat router dihidupkan ulang.
@@ -400,10 +424,10 @@
 
 			<div class="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
 				<Select
-					label="Adapter jaringan"
+					label="Adaptor jaringan"
 					options={ifaceOptions}
 					bind:value={selectedIface}
-					placeholder="Pilih adapter aktif"
+					placeholder="Pilih adaptor aktif"
 					onchange={(val) => prefillFromInterface(val)}
 					class="sm:col-span-2"
 				/>
@@ -445,7 +469,7 @@
 			{#if updatedLanUrl}
 				<div class="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--status-success)]/40 bg-[var(--status-success-soft)] px-4 py-3">
 					<div class="min-w-0">
-						<div class="t-sm font-semibold text-[var(--status-success)]">Alamat LAN terbaru siap dibagikan</div>
+						<div class="t-sm font-semibold text-[var(--status-success)]">Alamat LAN baru</div>
 						<div class="mt-0.5 t-body tabular truncate font-semibold text-[var(--text-primary)]">{updatedLanUrl}</div>
 					</div>
 					<Button variant="secondary" size="sm" onclick={copyUpdatedLanUrl}>
@@ -478,7 +502,7 @@
 				<Button
 					variant="secondary"
 					size="sm"
-					disabled={!selectedIface || staticBusy}
+					disabled={firewallBusy || !currentIface || staticBusy}
 					onclick={() => (confirmMode = 'dhcp')}
 				>
 					<Icon name="refresh" size={15} />
@@ -487,7 +511,7 @@
 				<Button
 					variant="primary"
 					size="sm"
-					disabled={!selectedIface || !staticIp || !staticGateway || staticBusy}
+					disabled={firewallBusy || !currentIface || !staticIp || !staticGateway || staticBusy}
 					onclick={() => (confirmMode = 'static')}
 				>
 					<Icon name="check" size={15} />
@@ -497,34 +521,51 @@
 		</section>
 	</div>
 
+	{:else}
 	<!-- Connected Clients & Active Exam Sessions -->
 	<section class="rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)] shadow-[var(--shadow-card)]">
 		<div class="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--border-default)] px-6 py-4">
 			<div>
 				<h3 class="font-display text-[17px] font-bold text-[var(--text-primary)]">
-					Klien dan perangkat terhubung
+					Pemantauan
 				</h3>
 				<p class="mt-0.5 t-sm tabular text-[var(--text-muted)]">
-					{clients.activeSessions.length} sesi ujian aktif · {clients.lanDevices.length} perangkat LAN terdeteksi dalam 10 menit terakhir
+					{clientError ? 'Tidak dapat membaca daftar terbaru.' : clients.activeSessions.length + ' peserta · ' + clients.lanDevices.length + ' perangkat dalam 10 menit terakhir'}
 				</p>
 			</div>
 			<SegmentedControl
 				options={clientTabs}
 				value={clientTab}
-				onchange={(next) => (clientTab = next)}
+				onchange={(next) => { clientTab = next; query = ''; pageIndex = 0; }}
 				ariaLabel="Tampilan daftar klien"
 				compact
 			/>
 		</div>
 
-		{#if clientTab === 'sessions'}
+		<div class="flex flex-wrap items-center justify-between gap-2 px-5 py-3">
+			<Input aria-label="Cari peserta atau perangkat" class="w-full sm:w-64" bind:value={query}
+				oninput={() => (pageIndex = 0)}
+				placeholder={clientTab === 'sessions' ? 'Nama, ruang, kelas, status…' : 'Alamat IP atau peramban…'} />
+			{#if pageCount > 1 && !clientError}
+				<div class="flex items-center gap-2">
+					<Button size="sm" variant="secondary" disabled={page === 0} onclick={() => (pageIndex = page - 1)}>Sebelumnya</Button>
+					<span class="muted">{page + 1} / {pageCount}</span>
+					<Button size="sm" variant="secondary" disabled={page + 1 >= pageCount} onclick={() => (pageIndex = page + 1)}>Berikutnya</Button>
+				</div>
+			{/if}
+		</div>
+		{#if clientError}
+			<p class="notice mx-5 mb-4">Coba muat ulang daftar.</p>
+		{:else if !rowCount && filter}
+			<p class="muted p-5">Tidak ada hasil untuk “{query}”.</p>
+		{:else if clientTab === 'sessions'}
 			{#if clients.activeSessions.length === 0}
 				<div class="px-6 py-8 text-center t-body text-[var(--text-muted)]">
 					Belum ada peserta yang sedang mengerjakan ujian saat ini.
 				</div>
 			{:else}
 				<div class="overflow-x-auto">
-					<table class="w-full border-collapse text-left">
+					<table class="w-full min-w-[630px] border-collapse text-left">
 						<thead>
 							<tr class="border-b border-[var(--border-default)] t-sm text-[var(--text-muted)]">
 								<th class="px-6 py-3 font-medium">Peserta</th>
@@ -535,24 +576,24 @@
 							</tr>
 						</thead>
 						<tbody class="divide-y divide-[var(--border-default)]">
-							{#each clients.activeSessions as sess (sess.participantId + sess.noId)}
+							{#each sessions.slice(10 * page, 10 * page + 10) as sess}
 								<tr class="t-sm">
-									<td class="px-6 py-3.5">
+									<td class="px-6 py-2.5">
 										<div class="font-medium text-[var(--text-primary)]">{sess.fullName}</div>
 										<div class="t-dense tabular text-[var(--text-muted)]">{sess.noId}</div>
 									</td>
-									<td class="px-4 py-3.5 text-[var(--text-secondary)]">
+									<td class="px-4 py-2.5 text-[var(--text-secondary)]">
 										<div>{sess.roomName}</div>
 										<div class="t-dense text-[var(--text-muted)]">{sess.className}</div>
 									</td>
-									<td class="px-4 py-3.5 text-[var(--text-secondary)]">
+									<td class="px-4 py-2.5 text-[var(--text-secondary)]">
 										<div>{sess.subjectName}</div>
 										<div class="t-dense text-[var(--text-muted)]">{sess.sessionName}</div>
 									</td>
-									<td class="px-4 py-3.5 tabular text-[var(--text-primary)]">
+									<td class="px-4 py-2.5 tabular text-[var(--text-primary)]">
 										{sess.answeredCount}/{sess.totalQuestions}
 									</td>
-									<td class="px-6 py-3.5">
+									<td class="px-6 py-2.5">
 										{#if sess.locked}
 											<span class="font-medium text-[var(--status-danger)]">Terkunci ({sess.tabSwitchCount}x)</span>
 										{:else if sess.tabSwitchCount > 0}
@@ -573,7 +614,7 @@
 			</div>
 		{:else}
 			<div class="overflow-x-auto">
-				<table class="w-full border-collapse text-left">
+				<table class="w-full min-w-[630px] border-collapse text-left">
 					<thead>
 						<tr class="border-b border-[var(--border-default)] t-sm text-[var(--text-muted)]">
 							<th class="px-6 py-3 font-medium">Alamat IP perangkat</th>
@@ -584,13 +625,13 @@
 						</tr>
 					</thead>
 					<tbody class="divide-y divide-[var(--border-default)]">
-						{#each clients.lanDevices as dev (dev.ip)}
+						{#each devices.slice(10 * page, 10 * page + 10) as dev (dev.ip)}
 							<tr class="t-sm">
-								<td class="px-6 py-3.5 tabular font-medium text-[var(--text-primary)]">{dev.ip}</td>
-								<td class="px-4 py-3.5 text-[var(--text-secondary)]">{dev.clientLabel}</td>
-								<td class="px-4 py-3.5 text-[var(--text-secondary)]">{dev.lastPath}</td>
-								<td class="px-4 py-3.5 tabular text-[var(--text-secondary)]">{dev.requestCount}</td>
-								<td class="px-6 py-3.5 tabular text-[var(--text-muted)]">
+								<td class="px-6 py-2.5 tabular font-medium text-[var(--text-primary)]">{dev.ip}</td>
+								<td class="px-4 py-2.5 text-[var(--text-secondary)]">{dev.clientLabel}</td>
+								<td class="px-4 py-2.5 text-[var(--text-secondary)]">{dev.lastPath}</td>
+								<td class="px-4 py-2.5 tabular text-[var(--text-secondary)]">{dev.requestCount}</td>
+								<td class="px-6 py-2.5 tabular text-[var(--text-muted)]">
 									{formatRelativeSeconds(dev.lastSeenUnix)}
 								</td>
 							</tr>
@@ -600,12 +641,13 @@
 			</div>
 		{/if}
 	</section>
+	{/if}
 </div>
 
 <ConfirmDialog
 	open={confirmMode === 'static'}
 	title="Terapkan IP statis?"
-	message={`Adapter "${selectedIface}" akan diatur ke ${staticIp}/${staticPrefix} dengan gateway ${staticGateway}. Koneksi jaringan komputer ini dapat terputus beberapa detik selama perubahan berlangsung.`}
+	message={`Adaptor "${selectedIface}" akan diatur ke ${staticIp}/${staticPrefix} dengan gateway ${staticGateway}. Koneksi jaringan komputer ini dapat terputus beberapa detik selama perubahan berlangsung.`}
 	confirmLabel="Ya, terapkan IP statis"
 	loading={staticBusy}
 	onconfirm={executeConfirmedStaticAction}
@@ -614,8 +656,8 @@
 
 <ConfirmDialog
 	open={confirmMode === 'dhcp'}
-	title="Kembalikan adapter ke DHCP?"
-	message={`Adapter "${selectedIface}" akan dikembalikan untuk menerima alamat IP dan DNS secara otomatis dari router (DHCP).`}
+	title="Kembalikan adaptor ke DHCP?"
+	message={`Adaptor "${selectedIface}" akan dikembalikan untuk menerima alamat IP dan DNS secara otomatis dari router (DHCP).`}
 	confirmLabel="Ya, kembalikan ke DHCP"
 	loading={staticBusy}
 	onconfirm={executeConfirmedStaticAction}
@@ -630,5 +672,23 @@
 	danger
 	loading={firewallBusy}
 	onconfirm={executeConfirmedClosePort}
+	oncancel={() => (confirmMode = 'none')}
+/>
+
+<ConfirmDialog
+	open={confirmMode === 'open-port'}
+	title={`Izinkan koneksi ke port ${serverPort}?`}
+	message="Aturan firewall akan mengizinkan koneksi masuk ke port ini. Pastikan komputer terhubung ke jaringan tepercaya."
+	confirmLabel="Buka port"
+	onconfirm={() => { confirmMode = 'none'; void handleFirewallAction(true); }}
+	oncancel={() => (confirmMode = 'none')}
+/>
+
+<ConfirmDialog
+	open={confirmMode === 'relaunch'}
+	title="Jalankan ulang sebagai administrator?"
+	message="Panel akan ditutup dan server akan berhenti. Akses peserta serta pengawas dapat terputus."
+	confirmLabel="Jalankan ulang" danger
+	onconfirm={() => { confirmMode = 'none'; void handleRelaunchAdmin(); }}
 	oncancel={() => (confirmMode = 'none')}
 />

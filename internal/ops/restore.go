@@ -34,8 +34,16 @@ func RestoreDatabase(backupPath, targetPath string) (*RestoreResult, error) {
 	if strings.TrimSpace(targetPath) == "" {
 		return nil, fmt.Errorf("target database path is required")
 	}
-	if _, err := os.Stat(backupPath); err != nil {
+	source, err := os.Stat(backupPath)
+	if err != nil {
 		return nil, fmt.Errorf("backup file not found (%s): %w", backupPath, err)
+	}
+
+	if !source.Mode().IsRegular() || source.Size() == 0 {
+		return nil, fmt.Errorf("berkas cadangan kosong atau tidak valid")
+	}
+	if dest, err := os.Stat(targetPath); err == nil && os.SameFile(source, dest) {
+		return nil, fmt.Errorf("sumber pemulihan tidak boleh sama dengan basis data tujuan")
 	}
 
 	// Step 1: Verify the backup before touching the live database.
@@ -54,15 +62,42 @@ func RestoreDatabase(backupPath, targetPath string) (*RestoreResult, error) {
 
 	// Step 2: If an existing database exists, checkpoint WAL and create a pre-restore safety snapshot.
 	if _, err := os.Stat(targetPath); err == nil {
-		if existingDB, openErr := sql.Open("sqlite", db.DSN(targetPath)); openErr == nil {
-			_, _ = existingDB.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`)
-			_ = existingDB.Close()
+		existingDB, err := sql.Open("sqlite", db.DSN(targetPath))
+		if err != nil {
+			return nil, fmt.Errorf("open existing database: %w", err)
 		}
-		stamp := time.Now().Format("20060102-150405")
+		var busy, frames, checkpointed int
+		err = existingDB.QueryRow("PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &frames, &checkpointed)
+		_ = existingDB.Close()
+		if err != nil {
+			return nil, fmt.Errorf("checkpoint before restore: %w", err)
+		}
+		if busy != 0 || frames != checkpointed {
+			return nil, fmt.Errorf("basis data masih digunakan; hentikan server sebelum pemulihan")
+		}
+		stamp := time.Now().Format("20060102-150405.000000000")
 		safetyPath := filepath.Join(filepath.Dir(targetPath), "backups", fmt.Sprintf("pre_restore_%s.db", stamp))
-		if bRes, bErr := BackupDatabase(targetPath, safetyPath); bErr == nil {
-			res.SafetyBackup = bRes.BackupPath
+		bRes, err := BackupDatabase(targetPath, safetyPath)
+		if err != nil {
+			return nil, fmt.Errorf("pemulihan dibatalkan karena salinan pengaman gagal dibuat: %w", err)
 		}
+		res.SafetyBackup = bRes.BackupPath
+	} else if !os.IsNotExist(err) {
+		return nil, fmt.Errorf("stat target database: %w", err)
+	}
+
+	// Prepare and validate on the destination volume before touching live sidecars.
+	stage, err := os.MkdirTemp(filepath.Dir(targetPath), ".db-restore-*")
+	if err != nil {
+		return nil, fmt.Errorf("prepare restore: %w", err)
+	}
+	defer os.RemoveAll(stage)
+	tmpPath := filepath.Join(stage, "verified.db")
+	if err := copyFileDurable(backupPath, tmpPath); err != nil {
+		return nil, fmt.Errorf("stage restored database: %w", err)
+	}
+	if err := VerifySQLiteFile(tmpPath); err != nil {
+		return nil, fmt.Errorf("verify staged database: %w", err)
 	}
 
 	// Step 3: Remove stale WAL/SHM sidecar files so SQLite does not replay old WAL frames onto the restored DB.
@@ -76,12 +111,6 @@ func RestoreDatabase(backupPath, targetPath string) (*RestoreResult, error) {
 		}
 	}
 
-	// Step 4: Copy backup to a temporary sibling file, fsync, then rename into place.
-	tmpPath := targetPath + ".restoring"
-	if err := copyFileDurable(backupPath, tmpPath); err != nil {
-		_ = os.Remove(tmpPath)
-		return nil, fmt.Errorf("stage restored database: %w", err)
-	}
 	if err := os.Rename(tmpPath, targetPath); err != nil {
 		_ = os.Remove(tmpPath)
 		return nil, fmt.Errorf("replace target database (ensure server is stopped): %w", err)
@@ -89,7 +118,7 @@ func RestoreDatabase(backupPath, targetPath string) (*RestoreResult, error) {
 
 	// Step 5: Verify the restored file opens cleanly with WAL + FK + integrity_check.
 	if err := VerifySQLiteFile(targetPath); err != nil {
-		return nil, fmt.Errorf("post-restore verification failed: %w", err)
+		return res, fmt.Errorf("post-restore verification failed: %w", err)
 	}
 
 	return res, nil

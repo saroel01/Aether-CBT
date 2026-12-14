@@ -1,12 +1,71 @@
 package handlers
 
 import (
+	"encoding/json"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
 
+	"github.com/saroel01/aether-cbt/internal/api/middleware"
 	"github.com/saroel01/aether-cbt/internal/testutil"
 )
+
+func TestGetAllTenants_ListsTenantsWithOptionalLogo(t *testing.T) {
+	app, _, database, cleanup := newAdminTestApp(t, "superadmin")
+	defer cleanup()
+	superadminOnly := middleware.RequireRoles("superadmin")
+	app.Get("/api/tenants", superadminOnly, GetAllTenants)
+	app.Post("/api/tenants", superadminOnly, CreateTenant)
+
+	created := doJSON(t, app, http.MethodPost, "/api/tenants", strings.NewReader(`{"slug":"new-school","name":"New School"}`))
+	defer created.Body.Close()
+	if created.StatusCode != http.StatusOK {
+		t.Fatalf("provision new school: status = %d, want 200", created.StatusCode)
+	}
+	if _, err := database.Exec(`
+		INSERT INTO tenants (slug, name, logo) VALUES ('branded-school', 'Branded School', '/school.png');
+		INSERT INTO tenants (slug, name, deleted_at) VALUES ('retired-school', 'Retired School', CURRENT_TIMESTAMP);
+	`); err != nil {
+		t.Fatal(err)
+	}
+
+	resp := doJSON(t, app, http.MethodGet, "/api/tenants", nil)
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		raw, _ := io.ReadAll(resp.Body)
+		t.Fatalf("list tenants: status = %d, want 200; response: %s", resp.StatusCode, raw)
+	}
+	var result struct {
+		Data []struct {
+			Slug string  `json:"slug"`
+			Name string  `json:"name"`
+			Logo *string `json:"logo"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		t.Fatal(err)
+	}
+	wantNames := map[string]string{
+		"default": "Default School", "new-school": "New School", "branded-school": "Branded School",
+	}
+	if len(result.Data) != len(wantNames) {
+		t.Fatalf("list returned %d tenants, want %d: %+v", len(result.Data), len(wantNames), result.Data)
+	}
+	for _, tenant := range result.Data {
+		if want, ok := wantNames[tenant.Slug]; !ok || tenant.Name != want {
+			t.Errorf("unexpected tenant: %+v", tenant)
+		}
+		delete(wantNames, tenant.Slug)
+		if tenant.Slug == "branded-school" {
+			if tenant.Logo == nil || *tenant.Logo != "/school.png" {
+				t.Errorf("branded school did not retain its logo")
+			}
+		} else if tenant.Logo != nil {
+			t.Errorf("tenant %q unexpectedly returned a logo: %q", tenant.Slug, *tenant.Logo)
+		}
+	}
+}
 
 // TestCreateTenantValidatesSlug (audit L10): slug must be a DNS label, name non-empty,
 // duplicates are 409.

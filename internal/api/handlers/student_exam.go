@@ -21,19 +21,22 @@ func GetActiveExamInfo(c *fiber.Ctx) error {
 	var title, proctor, footer string
 	var isActive bool
 	err := db.DB.QueryRow(`
-		SELECT exam_title, proctor_name, footer_text, is_exam_active
+		SELECT exam_title, COALESCE(proctor_name, ''), COALESCE(footer_text, ''), is_exam_active
 		FROM settings
 		WHERE tenant_id = ?
 	`, tenantID).Scan(&title, &proctor, &footer, &isActive)
 
-	if err != nil {
-		// Return friendly defaults if no custom settings exist yet
+	if errors.Is(err, sql.ErrNoRows) {
+		// A new school has no configured exam title yet.
 		return utils.SuccessResponse(c, fiber.Map{
-			"exam_title":     "Ujian Akhir Semester 2025/2026",
-			"proctor_name":   "Proktor Utama",
-			"footer_text":    "Aether CBT - Modern Testing System",
+			"exam_title":     "",
+			"proctor_name":   "",
+			"footer_text":    "",
 			"is_exam_active": true,
 		}, "Default settings retrieved")
+	}
+	if err != nil {
+		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to retrieve active exam settings")
 	}
 
 	return utils.SuccessResponse(c, fiber.Map{
@@ -188,19 +191,6 @@ func StartExamSession(c *fiber.Ctx) error {
 	if !eligible {
 		return utils.ErrorResponse(c, fiber.StatusForbidden, "You are not eligible for this session")
 	}
-	if locked, _ := cekRepo.IsLocked(tenantID, req.PesertaID, req.SessionID); locked {
-		return utils.ErrorResponse(c, fiber.StatusForbidden, "Session is locked; contact your supervisor")
-	}
-	// Check if student has already submitted this exam session (P0-2)
-	var sessionAlreadySubmitted bool
-	err = db.DB.QueryRowContext(c.Context(), `
-		SELECT 1 FROM hasil_tes
-		WHERE tenant_id = ? AND peserta_id = ? AND exam_session_id = ? AND status = 'submitted'
-		LIMIT 1
-	`, tenantID, req.PesertaID, req.SessionID).Scan(&sessionAlreadySubmitted)
-	if err == nil && sessionAlreadySubmitted {
-		return utils.ErrorResponse(c, fiber.StatusForbidden, "Exam session has already been submitted")
-	}
 	examRepo := repository.NewExamRepository(db.DB)
 	exam, err := examRepo.GetByID(tenantID, session.ExamID)
 	if err != nil {
@@ -220,8 +210,18 @@ func StartExamSession(c *fiber.Ctx) error {
 		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to verify soal package")
 	}
 
-	startRes, err := cekRepo.StartOrResume(tenantID, req.PesertaID, req.SessionID, req.DeviceID, "att_"+attemptID, attemptToken)
+	contentToken, err := utils.GenerateSecureToken(32)
 	if err != nil {
+		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Gagal menyiapkan akses soal.")
+	}
+	startRes, err := cekRepo.StartWithContent(tenantID, req.PesertaID, req.SessionID, req.DeviceID, "att_"+attemptID, attemptToken, contentToken)
+	if err != nil {
+		if errors.Is(err, repository.ErrAttemptLocked) {
+			return utils.ErrorResponse(c, fiber.StatusForbidden, "Sesi terkunci. Hubungi pengawas ruang.")
+		}
+		if errors.Is(err, repository.ErrSubmitted) {
+			return utils.ErrorResponse(c, fiber.StatusForbidden, "Jawaban untuk sesi ini sudah diterima.")
+		}
 		if errors.Is(err, repository.ErrDeviceConflict) {
 			return utils.ErrorResponse(c, fiber.StatusConflict, "Sesi ujian sedang aktif di perangkat lain. Hubungi pengawas ruang untuk transfer perangkat.")
 		}
@@ -234,11 +234,7 @@ func StartExamSession(c *fiber.Ctx) error {
 		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to register exam session")
 	}
 
-	// Issue the content-serving cookie (Requirement 8.1, AD-2).
-	if contentToken, err := utils.GenerateSecureToken(32); err == nil {
-		_ = cekRepo.SetContentToken(tenantID, req.PesertaID, req.SessionID, contentToken)
-		setContentCookie(c, contentToken)
-	}
+	setContentCookie(c, contentToken)
 	return utils.SuccessResponse(c, fiber.Map{
 		"attempt_id":       startRes.AttemptID,
 		"attempt_token":    startRes.AttemptToken,

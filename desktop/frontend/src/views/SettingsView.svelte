@@ -5,15 +5,13 @@
 	import Input from '../lib/components/Input.svelte';
 	import Select, { type SelectOption } from '../lib/components/Select.svelte';
 	import Switch from '../lib/components/Switch.svelte';
-	import ThemeToggle from '../lib/components/ThemeToggle.svelte';
 	import { desktopApi } from '../lib/bridge';
 	import { toastState } from '../lib/stores/toast.svelte';
 	import type {
 		AutostartStatus,
 		NetworkOverview,
 		PortCheckResult,
-		PublicConfig,
-		ThemePreference
+		PublicConfig
 	} from '../lib/types';
 	import { getErrorMessage } from '../lib/utils/format';
 
@@ -22,11 +20,13 @@
 		autostart: AutostartStatus | null;
 		network: NetworkOverview | null;
 		serverRunning: boolean;
+		themeBusy: boolean;
+		dirty?: boolean;
 		onConfigSaved: (next: PublicConfig, restartNow: boolean) => Promise<void>;
 		onAutostartChanged: (next: AutostartStatus) => void;
 	}
 
-	let { config, autostart, network, serverRunning, onConfigSaved, onAutostartChanged }: Props =
+	let { config, autostart, network, serverRunning, themeBusy, dirty = $bindable(false), onConfigSaved, onAutostartChanged }: Props =
 		$props();
 
 	let host = $state('');
@@ -34,7 +34,14 @@
 	let dataDir = $state('');
 	let soalDir = $state('');
 	let autoStartServer = $state(false);
-	let theme = $state<ThemePreference>('system');
+	const changed = $derived(host !== config.host || portText !== String(config.port) ||
+		dataDir !== config.dataDir || soalDir !== config.soalDir || autoStartServer !== config.autoStartServer);
+	$effect(() => { dirty = changed; });
+
+	function readPort() {
+		const value = portText.trim();
+		return /^\d{1,5}$/.test(value) ? Number(value) : NaN;
+	}
 
 	let portCheck = $state<PortCheckResult | null>(null);
 	let checkingPort = $state(false);
@@ -53,33 +60,43 @@
 		dataDir = config.dataDir;
 		soalDir = config.soalDir;
 		autoStartServer = config.autoStartServer;
-		theme = config.theme;
+	});
+
+	$effect(() => {
+		// Invalidate obsolete availability results.
+		void host;
+		void portText;
+		portCheck = null;
 	});
 
 	const hostOptions = $derived<SelectOption<string>[]>([
-		{ value: '', label: 'Semua antarmuka LAN (0.0.0.0 - Disarankan)' },
-		{ value: '127.0.0.1', label: 'Hanya komputer ini (127.0.0.1 / Localhost)' },
-		...(network?.interfaces ?? []).map((it) => ({
+		{ value: '', label: 'Semua jaringan (0.0.0.0)' },
+		{ value: '127.0.0.1', label: 'Hanya komputer ini (127.0.0.1)' },
+		...(host && host !== '127.0.0.1' && !network?.interfaces.some(it => it.ipv4 === host)
+			? [{value:host, label:host === '0.0.0.0' ? 'Semua jaringan (0.0.0.0)' : host}] : []),
+		...(network?.interfaces ?? []).filter((it,i,all) => it.ipv4 !== '127.0.0.1' && all.findIndex(other => other.ipv4 === it.ipv4) === i).map((it) => ({
 			value: it.ipv4,
 			label: `Khusus ${it.name} (${it.ipv4})`
 		}))
 	]);
 
 	async function runPortCheck(): Promise<void> {
-		const portNum = Number.parseInt(portText.trim(), 10);
+		const portNum = readPort();
 		if (!Number.isFinite(portNum)) {
 			portCheck = {
 				port: 0,
 				available: false,
 				usedBySelf: false,
-				suggestedPort: 3000,
+				suggestedPort: 0,
 				message: 'Masukkan nomor port angka yang valid (misal 3000).'
 			};
 			return;
 		}
 		checkingPort = true;
 		try {
-			portCheck = await desktopApi.checkPort(host, portNum);
+			const address = host;
+			const result = await desktopApi.checkPort(address, portNum);
+			if (host === address && readPort() === portNum) portCheck = result;
 		} catch (err) {
 			toastState.error(getErrorMessage(err, 'Gagal memeriksa ketersediaan port.'));
 		} finally {
@@ -110,7 +127,7 @@
 	}
 
 	async function handleSave(restartNow: boolean): Promise<void> {
-		const portNum = Number.parseInt(portText.trim(), 10);
+		const portNum = readPort();
 		if (!Number.isFinite(portNum)) {
 			toastState.error('Nomor port harus berupa angka.');
 			return;
@@ -123,7 +140,7 @@
 				dataDir: dataDir.trim(),
 				soalDir: soalDir.trim(),
 				autoStartServer,
-				theme
+				theme: config.theme
 			});
 			await onConfigSaved(saved, restartNow);
 		} catch (err) {
@@ -151,36 +168,35 @@
 	}
 </script>
 
-<div class="flex flex-col gap-6">
+<div class="flex flex-col gap-4">
 	<header>
-		<h2 class="t-section text-[var(--text-primary)]">Pengaturan server dan aplikasi</h2>
+		<h2 class="t-section text-[var(--text-primary)]">Pengaturan</h2>
 		<p class="mt-1 t-body text-[var(--text-secondary)]">
-			Sesuaikan port layanan, lokasi penyimpanan database dan paket soal, serta perilaku autostart komputer.
+			{serverRunning ? 'Perubahan alamat dan port berlaku setelah server dimulai ulang.' : 'Pengaturan berlaku saat server berikutnya dinyalakan.'}
 		</p>
 	</header>
 
 	<!-- Server Port & Storage -->
 	<section class="rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-6 shadow-[var(--shadow-card)]">
 		<h3 class="font-display text-[17px] font-bold text-[var(--text-primary)]">
-			Server, port, dan folder penyimpanan
+			Akses dan penyimpanan
 		</h3>
 
 		<div class="mt-5 grid grid-cols-1 gap-5 sm:grid-cols-2">
 			<Select
-				label="Alamat jaringan (Host)"
+				label="Alamat server"
 				options={hostOptions}
 				bind:value={host}
-				hint="Pilih Semua antarmuka LAN agar seluruh komputer siswa dapat terhubung."
 			/>
 
 			<div class="flex flex-col gap-1.5">
-				<div class="flex items-end gap-2">
+				<div class="flex flex-wrap items-end gap-2">
 					<Input
 						label="Port server"
 						bind:value={portText}
 						inputmode="numeric"
 						placeholder="3000"
-						class="flex-1"
+						class="min-w-[130px] flex-1"
 					/>
 					<Button variant="secondary" loading={checkingPort} onclick={runPortCheck}>
 						Periksa port
@@ -210,37 +226,37 @@
 						{/if}
 					</div>
 				{:else}
-					<p class="t-sm text-[var(--text-muted)]">Default 3000 (mendukung 80, 443, atau 1024-65535).</p>
+					<p class="t-sm text-[var(--text-muted)]">Port bawaan 3000. Pilihan lain: 80, 443 atau 1024–65535.</p>
 				{/if}
 			</div>
 
 			<div class="sm:col-span-2">
-				<div class="flex items-end gap-2">
+				<div class="flex flex-wrap items-end gap-2">
 					<Input
-						label="Folder data utama (database & antrean)"
-						bind:value={dataDir}
+						label="Folder data dan antrean jawaban"
+						bind:value={dataDir} disabled={serverRunning || saving}
 						placeholder="/path/to/data"
-						class="flex-1"
+						class="min-w-[130px] flex-1"
 					/>
-					<Button variant="secondary" onclick={browseDataDir}>
+					<Button variant="secondary" disabled={serverRunning || saving} onclick={browseDataDir}>
 						<Icon name="folder" size={16} />
 						<span>Pilih folder</span>
 					</Button>
 				</div>
 				<p class="mt-1 t-sm text-[var(--text-muted)]">
-					Menyimpan file cbt_aether.db (SQLite WAL) dan direktori antrean pengiriman jawaban.
+					{serverRunning ? 'Hentikan server sebelum mengganti folder.' : 'Memilih folder lain tidak memindahkan data lama.'}
 				</p>
 			</div>
 
 			<div class="sm:col-span-2">
-				<div class="flex items-end gap-2">
+				<div class="flex flex-wrap items-end gap-2">
 					<Input
 						label="Folder paket soal"
-						bind:value={soalDir}
+						bind:value={soalDir} disabled={serverRunning || saving}
 						placeholder="/path/to/data/soal"
-						class="flex-1"
+						class="min-w-[130px] flex-1"
 					/>
-					<Button variant="secondary" onclick={browseSoalDir}>
+					<Button variant="secondary" disabled={serverRunning || saving} onclick={browseSoalDir}>
 						<Icon name="folder" size={16} />
 						<span>Pilih folder</span>
 					</Button>
@@ -248,18 +264,23 @@
 			</div>
 		</div>
 
+		<div class="mt-4 border-t border-[var(--border-default)] pt-4">
+			<Switch checked={autoStartServer} disabled={saving}
+				label="Nyalakan server saat panel dibuka"
+				onchange={(next) => (autoStartServer = next)} />
+		</div>
 		<div class="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border-default)] pt-4">
 			<span class="t-sm text-[var(--text-muted)]">
-				Berkas konfigurasi: {config.configPath}
+				{changed ? 'Perubahan belum disimpan' : config.configPath}
 			</span>
 			<div class="flex flex-wrap gap-2.5">
-				<Button variant="secondary" loading={saving} onclick={() => handleSave(false)}>
+				<Button variant="primary" disabled={!changed || themeBusy} loading={saving} onclick={() => handleSave(false)}>
 					Simpan pengaturan
 				</Button>
 				{#if serverRunning}
-					<Button variant="primary" loading={saving} onclick={() => (confirmRestartOpen = true)}>
+					<Button variant="secondary" disabled={themeBusy} loading={saving} onclick={() => (confirmRestartOpen = true)}>
 						<Icon name="refresh" size={15} />
-						<span>Simpan & mulai ulang server</span>
+						<span>Simpan & mulai ulang</span>
 					</Button>
 				{/if}
 			</div>
@@ -269,16 +290,16 @@
 	<!-- Startup & Appearance -->
 	<section class="rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-6 shadow-[var(--shadow-card)]">
 		<h3 class="font-display text-[17px] font-bold text-[var(--text-primary)]">
-			Otomatisasi dan tampilan
+			Saat masuk ke komputer
 		</h3>
 
 		<div class="mt-4 flex flex-col divide-y divide-[var(--border-default)]">
 			<div class="py-4">
 				<Switch
 					checked={autostart?.enabled ?? false}
-					disabled={autostartBusy}
-					label="Jalankan otomatis saat komputer menyala"
-					description={autostart?.detail ?? 'Mengaktifkan autostart pengguna tanpa memerlukan hak Administrator.'}
+					disabled={autostartBusy || !autostart}
+					label="Buka panel proktor secara otomatis"
+					description={autostart?.detail ?? 'Status tidak dapat dibaca.'}
 					onchange={handleToggleAutostart}
 				/>
 				{#if autostart?.location}
@@ -286,32 +307,6 @@
 				{/if}
 			</div>
 
-			<div class="py-4">
-				<Switch
-					checked={autoStartServer}
-					label="Otomatis nyalakan server saat panel dibuka"
-					description="Langsung menyalakan server ujian begitu aplikasi Panel Proktor dijalankan."
-					onchange={(next) => {
-						autoStartServer = next;
-						void handleSave(false);
-					}}
-				/>
-			</div>
-
-			<div class="flex flex-wrap items-center justify-between gap-4 pt-4">
-				<div>
-					<div class="t-body font-medium text-[var(--text-primary)]">Tema antarmuka</div>
-					<p class="mt-0.5 t-sm text-[var(--text-muted)]">
-						Sesuaikan tampilan Terang, Gelap, atau mengikuti tema sistem operasi.
-					</p>
-				</div>
-				<ThemeToggle
-					onSelect={(pref) => {
-						theme = pref;
-						void handleSave(false);
-					}}
-				/>
-			</div>
 		</div>
 	</section>
 </div>

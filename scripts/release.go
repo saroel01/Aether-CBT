@@ -24,6 +24,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -39,21 +40,43 @@ var defaultTargets = []target{
 }
 
 func main() {
+	if err := run(); err != nil {
+		fmt.Fprintf(os.Stderr, "release error: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+var releaseVersion = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?(\+[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$`)
+
+func run() error {
 	version := flag.String("version", "2.0.0", "Release version string")
 	outDir := flag.String("out", "release", "Output directory for release archives")
 	targetList := flag.String("targets", "", "Comma-separated GOOS/GOARCH list (default: windows/amd64,linux/amd64,linux/arm64)")
 	skipWeb := flag.Bool("skip-web", false, "Skip `npm run build` in web/ (use existing web/build)")
 	flag.Parse()
+	if flag.NArg() != 0 || !releaseVersion.MatchString(*version) {
+		return fmt.Errorf("expected a semantic version such as 2.0.0 or 2.0.0-rc.1 and no positional arguments")
+	}
 
 	targets := defaultTargets
 	if strings.TrimSpace(*targetList) != "" {
 		targets = nil
+		seen := map[target]bool{}
 		for _, item := range strings.Split(*targetList, ",") {
 			parts := strings.Split(strings.TrimSpace(item), "/")
-			if len(parts) != 2 {
-				fatalf("invalid target %q (expected GOOS/GOARCH)", item)
+			if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+				return fmt.Errorf("invalid target %q (expected GOOS/GOARCH)", item)
 			}
-			targets = append(targets, target{goos: parts[0], goarch: parts[1]})
+			t := target{goos: parts[0], goarch: parts[1]}
+			if t != (target{"windows", "amd64"}) && t != (target{"windows", "arm64"}) &&
+				t != (target{"linux", "amd64"}) && t != (target{"linux", "arm64"}) {
+				return fmt.Errorf("unsupported target %q", item)
+			}
+			if seen[t] {
+				return fmt.Errorf("duplicate target %q", item)
+			}
+			seen[t] = true
+			targets = append(targets, t)
 		}
 	}
 
@@ -64,31 +87,36 @@ func main() {
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
 		if err := cmd.Run(); err != nil {
-			fatalf("frontend build failed: %v", err)
+			return fmt.Errorf("frontend build failed: %v", err)
 		}
 	}
 
 	if _, err := os.Stat(filepath.Join("web", "build", "index.html")); err != nil {
-		fatalf("web/build/index.html missing: %v", err)
+		return fmt.Errorf("web/build/index.html missing: %v", err)
 	}
 
 	// Stage web/build into internal/webui/dist for //go:embed.
 	stageDir := filepath.Join("internal", "webui", "dist")
 	fmt.Println("[2/4] Staging embedded frontend assets...")
-	_ = os.RemoveAll(stageDir)
+	if err := os.Mkdir(stageDir, 0o755); err != nil {
+		return fmt.Errorf("reserve embed directory %s (existing files are left intact): %w", stageDir, err)
+	}
+	defer os.RemoveAll(stageDir)
 	if err := copyDir(filepath.Join("web", "build"), stageDir); err != nil {
-		fatalf("stage web assets: %v", err)
+		return fmt.Errorf("stage web assets: %v", err)
 	}
-	defer func() {
-		_ = os.RemoveAll(stageDir)
-	}()
-
 	if err := os.MkdirAll(*outDir, 0o755); err != nil {
-		fatalf("create out dir: %v", err)
+		return fmt.Errorf("create out dir: %v", err)
 	}
+
+	workDir, err := os.MkdirTemp(*outDir, ".aether-release-")
+	if err != nil {
+		return fmt.Errorf("create release workspace: %w", err)
+	}
+	defer os.RemoveAll(workDir)
 
 	fmt.Printf("[3/4] Cross-compiling single-binary releases (%d targets)...\n", len(targets))
-	var checksumLines []string
+	var checksumLines, archiveNames []string
 	ldflags := fmt.Sprintf("-s -w -X main.AppVersion=%s", *version)
 
 	for _, t := range targets {
@@ -96,44 +124,52 @@ func main() {
 		if t.goos == "windows" {
 			binName += ".exe"
 		}
-		tmpBin := filepath.Join(*outDir, fmt.Sprintf(".tmp-%s-%s-%s", t.goos, t.goarch, binName))
+		tmpBin := filepath.Join(workDir, fmt.Sprintf(".tmp-%s-%s-%s", t.goos, t.goarch, binName))
 		buildCmd := exec.Command("go", "build", "-tags", "embedweb", "-ldflags", ldflags, "-o", tmpBin, "./cmd/server")
 		buildCmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS="+t.goos, "GOARCH="+t.goarch)
 		buildCmd.Stdout = os.Stdout
 		buildCmd.Stderr = os.Stderr
 		fmt.Printf("  -> %s/%s\n", t.goos, t.goarch)
 		if err := buildCmd.Run(); err != nil {
-			fatalf("build %s/%s failed: %v", t.goos, t.goarch, err)
+			return fmt.Errorf("build %s/%s failed: %v", t.goos, t.goarch, err)
 		}
 
 		archiveBase := fmt.Sprintf("aether-cbt-%s-%s-%s", *version, t.goos, t.goarch)
 		var archivePath string
 		if t.goos == "windows" {
-			archivePath = filepath.Join(*outDir, archiveBase+".zip")
+			archivePath = filepath.Join(workDir, archiveBase+".zip")
 			if err := packageZip(archivePath, tmpBin, binName); err != nil {
-				fatalf("zip %s: %v", archivePath, err)
+				return fmt.Errorf("zip %s: %v", archivePath, err)
 			}
 		} else {
-			archivePath = filepath.Join(*outDir, archiveBase+".tar.gz")
+			archivePath = filepath.Join(workDir, archiveBase+".tar.gz")
 			if err := packageTarGz(archivePath, tmpBin, binName); err != nil {
-				fatalf("tar.gz %s: %v", archivePath, err)
+				return fmt.Errorf("tar.gz %s: %v", archivePath, err)
 			}
 		}
 		_ = os.Remove(tmpBin)
 
 		sum, err := fileSHA256(archivePath)
 		if err != nil {
-			fatalf("checksum %s: %v", archivePath, err)
+			return fmt.Errorf("checksum %s: %v", archivePath, err)
 		}
-		checksumLines = append(checksumLines, fmt.Sprintf("%s  %s", sum, filepath.Base(archivePath)))
+		name := filepath.Base(archivePath)
+		archiveNames = append(archiveNames, name)
+		checksumLines = append(checksumLines, fmt.Sprintf("%s  %s", sum, name))
 	}
 
 	fmt.Println("[4/4] Writing SHA256SUMS.txt...")
-	sumFile := filepath.Join(*outDir, "SHA256SUMS.txt")
+	sumFile := filepath.Join(workDir, "SHA256SUMS.txt")
 	if err := os.WriteFile(sumFile, []byte(strings.Join(checksumLines, "\n")+"\n"), 0o644); err != nil {
-		fatalf("write checksums: %v", err)
+		return fmt.Errorf("write checksums: %v", err)
+	}
+	for _, name := range append(archiveNames, "SHA256SUMS.txt") {
+		if err := os.Rename(filepath.Join(workDir, name), filepath.Join(*outDir, name)); err != nil {
+			return fmt.Errorf("publish %s: %w", name, err)
+		}
 	}
 	fmt.Printf("Release complete! Artifacts in %s/\n", *outDir)
+	return nil
 }
 
 func copyDir(src, dst string) error {
@@ -270,9 +306,4 @@ func fileSHA256(path string) (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
-}
-
-func fatalf(format string, args ...any) {
-	fmt.Fprintf(os.Stderr, "release error: "+format+"\n", args...)
-	os.Exit(1)
 }

@@ -92,30 +92,18 @@ type LiveStudentStatus struct {
 
 // fetchRoomStatus queries the per-student room overview, optionally scoped to a single
 // exam_session (Requirement 11.1). Shared by GetRoomStatus and GetSupervisorCockpit so the
-// two never drift apart. Each cek_login subquery is tenant-scoped (and session-scoped when
-// sessionID > 0); the result stays one row per student.
+// two never drift apart. Select at most one attempt and one result each.
+// Older databases can still have multiple legacy, mapel-only login rows.
 func fetchRoomStatus(tenantID, ruangID, sessionID int) ([]LiveStudentStatus, error) {
-	// sub is the per-student cek_login predicate fragment; subArgs are its bind values.
-	sub := "cl.peserta_id = p.id AND cl.tenant_id = ?"
-	subArgs := []any{tenantID}
+	leaseScope := ""
+	args := []any{sessionID}
 	if sessionID > 0 {
-		sub += " AND cl.session_id = ?"
-		subArgs = append(subArgs, sessionID)
+		leaseScope = " AND a.session_id = ?"
+		args = append(args, sessionID)
 	}
 
-	// hasilScope constrains which hasil_tes row may supply skor/status/waktu_selesai.
-	//
-	// hasil_tes holds one row per submitted exam, so joining it on peserta_id alone both
-	// multiplied a participant into one output row per exam they had ever sat (breaking the
-	// one-row-per-student contract above) and let the score shown for the requested session
-	// come from a different exam entirely — while every cek_login subquery in the same
-	// statement was already session-scoped (codebase-bug-sweep clause 2.7).
-	//
-	// Historical rows are handled explicitly: migration 031 added exam_session_id via ALTER
-	// TABLE ADD COLUMN, so pre-031 rows carry NULL. A NULL-attributed row belongs to no known
-	// session, so `h.exam_session_id = ?` correctly excludes it from a session-scoped request —
-	// admitting it would reinstate the very leak this scope closes. An unscoped request
-	// (sessionID == 0, the legacy mapel-based dashboard) still considers those rows.
+	// Session-specific results never include a historical row with a NULL
+	// session. Without a selection, restrict results to live waves for this room.
 	hasilScope := ""
 	var hasilArgs []any
 	if sessionID > 0 {
@@ -146,18 +134,21 @@ func fetchRoomStatus(tenantID, ruangID, sessionID int) ([]LiveStudentStatus, err
 
 	query := `
 		SELECT p.id, p.no_id, p.nama_peserta, COALESCE(p.kelas_id, 0), COALESCE(k.nama_kelas, '—'),
-		       EXISTS(SELECT 1 FROM cek_login cl WHERE ` + sub + `) AS is_logged_in,
-		       (SELECT cl.login_time FROM cek_login cl WHERE ` + sub + `) AS login_time,
-		       (SELECT cl.mapel_id FROM cek_login cl WHERE ` + sub + `) AS mapel_id,
-		       (SELECT cl.session_id FROM cek_login cl WHERE ` + sub + `) AS session_id,
-		       COALESCE((SELECT cl.locked FROM cek_login cl WHERE ` + sub + `), 0) AS locked,
-		       (SELECT m.nama_mapel FROM mapel m WHERE m.id = (SELECT cl.mapel_id FROM cek_login cl WHERE ` + sub + `)) AS nama_mapel,
+		       cl.id IS NOT NULL, cl.login_time, cl.mapel_id, cl.session_id, COALESCE(cl.locked, 0), m.nama_mapel,
 		       ht.skor, ht.skor_maks, ht.status, ht.score_source, ht.waktu_selesai,
-		       COALESCE((SELECT cl.tab_switch_count FROM cek_login cl WHERE ` + sub + `), 0) AS tab_switches,
-		       COALESCE((SELECT cl.answered_count FROM cek_login cl WHERE ` + sub + `), 0) AS answered_count,
-		       COALESCE((SELECT cl.total_questions FROM cek_login cl WHERE ` + sub + `), 0) AS total_questions
+		       COALESCE(cl.tab_switch_count, 0), COALESCE(cl.answered_count, 0), COALESCE(cl.total_questions, 0),
+		       EXISTS(SELECT 1 FROM submission_intake si
+		              WHERE si.tenant_id = p.tenant_id AND si.peserta_id = p.id
+		                AND si.session_id = COALESCE(NULLIF(?, 0), cl.session_id)
+		                AND si.status IN ('accepted','grading'))
 		FROM peserta p
-		LEFT JOIN kelas k ON p.kelas_id = k.id` + hasilJoin + `
+		LEFT JOIN kelas k ON p.kelas_id = k.id AND k.tenant_id = p.tenant_id
+		LEFT JOIN cek_login cl ON cl.id = (
+			SELECT a.id FROM cek_login a
+			WHERE a.peserta_id = p.id AND a.tenant_id = p.tenant_id` + leaseScope + `
+			ORDER BY a.id DESC LIMIT 1
+		)
+		LEFT JOIN mapel m ON m.id = cl.mapel_id AND m.tenant_id = p.tenant_id` + hasilJoin + `
 		WHERE p.tenant_id = ? AND p.deleted_at IS NULL
 		  AND (
 			p.ruang_id = ?
@@ -172,13 +163,6 @@ func fetchRoomStatus(tenantID, ruangID, sessionID int) ([]LiveStudentStatus, err
 			)
 		  )
 	`
-	// Bind order follows the order the placeholders appear in the statement: 9 cek_login
-	// subqueries in the SELECT list, then the hasil_tes join scope, then the trailing
-	// tenant/ruang of the WHERE clause.
-	args := make([]any, 0, 9*len(subArgs)+len(hasilArgs)+5)
-	for i := 0; i < 9; i++ {
-		args = append(args, subArgs...)
-	}
 	args = append(args, hasilArgs...)
 	args = append(args, tenantID, ruangID, ruangID, sessionID, sessionID)
 
@@ -191,6 +175,7 @@ func fetchRoomStatus(tenantID, ruangID, sessionID int) ([]LiveStudentStatus, err
 	var list []LiveStudentStatus
 	for rows.Next() {
 		var s LiveStudentStatus
+		var awaitingGrade bool
 		var loginTimeNull, waktuSelesaiNull sql.NullTime
 		var mapelIDNull, sessionIDNull sql.NullInt64
 		var lockedInt int
@@ -202,7 +187,7 @@ func fetchRoomStatus(tenantID, ruangID, sessionID int) ([]LiveStudentStatus, err
 			&s.ID, &s.NoID, &s.NamaPeserta, &s.KelasID, &s.NamaKelas,
 			&s.IsLoggedIn, &loginTimeNull, &mapelIDNull, &sessionIDNull, &lockedInt, &namaMapelNull,
 			&skorNull, &skorMaksNull, &hasilStatusNull, &scoreSourceNull, &waktuSelesaiNull,
-			&s.TabSwitches, &s.AnsweredCount, &s.TotalQuestions,
+			&s.TabSwitches, &s.AnsweredCount, &s.TotalQuestions, &awaitingGrade,
 		); err != nil {
 			return nil, err
 		}
@@ -239,9 +224,15 @@ func fetchRoomStatus(tenantID, ruangID, sessionID int) ([]LiveStudentStatus, err
 		}
 		s.Locked = lockedInt != 0
 		s.Status = computeStudentStatus(s.IsLoggedIn, s.Locked, s.HasilStatus)
+		if awaitingGrade {
+			// A receipt is proof of submission, not a grade. Do not show
+			// an earlier wave's score while the current answer is queued.
+			s.Status = "submitted"
+			s.Skor, s.SkorMaks, s.ScoreSource, s.HasilStatus, s.WaktuSelesai = nil, nil, nil, nil, nil
+		}
 		list = append(list, s)
 	}
-	return list, nil
+	return list, rows.Err()
 }
 
 // computeStudentStatus derives the effective state: submitted beats locked beats in-progress;
@@ -548,6 +539,9 @@ func TransferStudentDevice(c *fiber.Ctx) error {
 		tenantID, req.PesertaID, req.SessionID, actorID, role, req.Reason, newAttemptToken, newContentToken,
 	)
 	if err != nil {
+		if errors.Is(err, repository.ErrSubmitted) {
+			return utils.ErrorResponse(c, fiber.StatusConflict, "Jawaban sudah diterima. Sesi tidak dapat diubah.")
+		}
 		if errors.Is(err, repository.ErrNotFound) {
 			return utils.ErrorResponse(c, fiber.StatusNotFound, "No active session found to transfer")
 		}
@@ -593,6 +587,9 @@ func ResetStudentSession(c *fiber.Ctx) error {
 	if err := repository.NewCekLoginRepository(db.DB).ArchiveAndReset(
 		tenantID, req.PesertaID, req.SessionID, actorID, role, req.Reason,
 	); err != nil {
+		if errors.Is(err, repository.ErrSubmitted) {
+			return utils.ErrorResponse(c, fiber.StatusConflict, "Jawaban sudah diterima. Sesi tidak dapat diubah.")
+		}
 		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to reset student session")
 	}
 	return utils.SuccessResponse(c, nil, "Student session reset successful")

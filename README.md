@@ -6,6 +6,15 @@ Aether CBT adalah platform ujian berbasis komputer mandiri yang dirancang untuk 
 
 ---
 
+## Atlas: alur ujian dari persiapan sampai hasil
+
+- **Admin** menyiapkan data sekolah, paket soal dan jadwal, kemudian menangani hasil, koreksi esai, dan ekspor. Filter peserta dan sesi tetap terbawa ke rincian terkait.
+- **Pengawas** melihat status ruang dan bisa menayangkan token ujian. Tindakan yang mengubah sesi peserta tetap memerlukan konfirmasi.
+- **Peserta** memasukkan kata sandi sendiri, termasuk ketika kode QR sudah mengisi nomor peserta atau token. Layar ujian membedakan status tersimpan, pengiriman yang belum dikonfirmasi, dan koneksi terputus.
+- **Proktor desktop** memantau kesiapan pelaksanaan, perangkat, cadangan, dan log tanpa perlu berpindah ke portal admin untuk mengelola server.
+
+Lihat [panduan verifikasi Atlas](docs/atlas-review.md) untuk cara menjalankan tes dan menyiapkan uji coba sebelum ujian sekolah.
+
 ## Empat Peran Utama
 
 | Peran | Antarmuka | Tanggung Jawab |
@@ -45,7 +54,7 @@ Aether CBT adalah platform ujian berbasis komputer mandiri yang dirancang untuk 
 ## Tech Stack
 
 - **Backend & Ops**: Go `1.26` (`CGO_ENABLED=0`), Fiber `v2`, pure-Go SQLite 3 (`modernc.org/sqlite`, WAL mode + `PRAGMA foreign_keys = ON`)
-- **Web Frontend (`web/`)**: SvelteKit `3`, Svelte `5` (Runes & Snippets), TypeScript `6` (`strict: true`), Tailwind CSS `v4`, Vite `8`, Three.js
+- **Web Frontend (`web/`)**: SvelteKit `3`, Svelte `5` (Runes & Snippets), TypeScript `6` (`strict: true`), Tailwind CSS `v4`, Vite `8`
 - **Desktop Proctor Panel (`desktop/`)**: Wails `v2` (Go + Svelte 5 + TypeScript + Tailwind CSS v4), target Windows 10/11 (WebView2) dan Linux (WebKitGTK 4.1)
 - **Ekspor & Cetak**: `excelize/v2` (XLSX), `gofpdf` (PDF), `skip2/go-qrcode` (QR PNG)
 

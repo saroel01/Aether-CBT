@@ -1,13 +1,12 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	import { onDestroy, onMount } from 'svelte';
-	import { goto } from '$app/navigation';
+	import { onMount } from 'svelte';
+	import { goto, afterNavigate } from '$app/navigation';
 	import { page } from '$app/state';
 	import { apiUrl } from '#lib/api/client.js';
 	import { authState } from '#lib/stores/auth.svelte.js';
 	import { lockBodyScroll } from '#lib/utils/platform.js';
 	import BrandMark from '#lib/components/ui/BrandMark.svelte';
-	import Button from '#lib/components/ui/Button.svelte';
 	import ConfirmDialog from '#lib/components/ui/ConfirmDialog.svelte';
 	import Icon, { type IconName } from '#lib/components/ui/Icon.svelte';
 	import ThemeToggle from '#lib/components/ui/ThemeToggle.svelte';
@@ -30,10 +29,12 @@
 
 	let { children }: Props = $props();
 
+	let drawer = $state<HTMLDialogElement>();
 	let mobileNavOpen = $state(false);
 	let showLogoutConfirm = $state(false);
 	let serverOffline = $state(false);
-	let healthTimer: ReturnType<typeof setInterval> | null = null;
+	let date = $state(new Date());
+	const calendar = new Intl.DateTimeFormat('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
 
 	const pathname = $derived(page.url.pathname);
 	const isPrintRoute = $derived(pathname.includes('/print-'));
@@ -44,11 +45,11 @@
 
 	const navGroups: NavGroup[] = [
 		{
-			title: 'Ringkasan',
+			title: '',
 			items: [{ href: '/admin', label: 'Dasbor', icon: 'monitor' }]
 		},
 		{
-			title: 'Master data',
+			title: 'Data sekolah',
 			items: [
 				{ href: '/admin/mapel', label: 'Mata pelajaran', icon: 'book' },
 				{ href: '/admin/classes', label: 'Kelas dan kurikulum', icon: 'layers' },
@@ -57,15 +58,20 @@
 			]
 		},
 		{
-			title: 'Operasional ujian',
+			title: 'Persiapan',
 			items: [
 				{ href: '/admin/soal-packages', label: 'Paket soal', icon: 'archive' },
-				{ href: '/admin/exams', label: 'Definisi ujian', icon: 'file-text' },
+				{ href: '/admin/exams', label: 'Daftar ujian', icon: 'file-text' }
+			]
+		},
+		{
+			title: 'Pelaksanaan',
+			items: [
 				{ href: '/admin/exam-sessions', label: 'Jadwal dan gelombang', icon: 'calendar' }
 			]
 		},
 		{
-			title: 'Hasil dan penilaian',
+			title: 'Penilaian',
 			items: [
 				{ href: '/admin/results', label: 'Hasil ujian', icon: 'file-text' },
 				{ href: '/admin/results/essays', label: 'Koreksi esai', icon: 'edit' },
@@ -76,15 +82,18 @@
 			title: 'Sistem',
 			items: [
 				{ href: '/admin/settings', label: 'Pengaturan dan akun', icon: 'settings' },
-				{ href: '/admin/tenants', label: 'Manajemen tenant', icon: 'globe', superadminOnly: true }
+				{ href: '/admin/tenants', label: 'Daftar sekolah', icon: 'globe', superadminOnly: true }
 			]
 		}
 	];
 
-	function isActive(href: string): boolean {
-		if (href === '/admin' || href === '/admin/results') return pathname === href;
-		return pathname === href || pathname.startsWith(`${href}/`);
-	}
+	const visibleGroups = $derived(navGroups.map((group) => ({
+		...group,
+		items: group.items.filter((item) => !item.superadminOnly || isSuperadmin)
+	})));
+	const currentGroup = $derived(visibleGroups.find((group) => group.items.some((item) => item.href === pathname)));
+	const restricted = $derived(!isAdminSession || (pathname === '/admin/tenants' && !isSuperadmin));
+	const displayName = $derived(authState.user?.full_name || authState.user?.username || 'Administrator');
 
 	async function checkHealth(): Promise<void> {
 		try {
@@ -102,193 +111,170 @@
 	}
 
 	$effect(() => {
-		if (!isAdminSession && pathname !== '/admin') {
+		if (restricted && pathname !== '/admin') {
 			void goto('/admin', { replaceState: true });
 		}
 	});
 
 	$effect(() => {
-		if (!mobileNavOpen) return;
+		if (!mobileNavOpen || !drawer) return;
+		drawer.showModal();
 		const unlock = lockBodyScroll();
-		return () => unlock();
+		return () => {
+			drawer?.close();
+			unlock();
+		};
 	});
 
+	afterNavigate(() => { mobileNavOpen = false; });
+
 	onMount(() => {
+		const desktop = window.matchMedia('(min-width: 64rem)');
+		const closeOnResize = () => {
+			if (desktop.matches) mobileNavOpen = false;
+		};
+		desktop.addEventListener('change', closeOnResize);
 		void checkHealth();
-		healthTimer = setInterval(() => {
+		const timer = setInterval(() => {
 			if (!document.hidden && isAdminSession) {
+				date = new Date();
 				void checkHealth();
 			}
 		}, 30_000);
-	});
-
-	onDestroy(() => {
-		if (healthTimer) clearInterval(healthTimer);
+		return () => {
+			clearInterval(timer);
+			desktop.removeEventListener('change', closeOnResize);
+		};
 	});
 </script>
 
-{#if isPrintRoute}
-	<!-- Print routes render outside flex shell so Firefox/Safari never clip multi-page printouts -->
-	{@render children()}
-{:else if !isAdminSession}
+{#snippet navigation(mobile: boolean)}
+	<div class="flex h-16 shrink-0 items-center justify-between px-5">
+		<a href="/admin" onclick={() => (mobileNavOpen = false)}><BrandMark /></a>
+		{#if mobile}
+			<button type="button" class="icon-action" aria-label="Tutup menu" onclick={() => (mobileNavOpen = false)}>
+				<Icon name="x" size={21} />
+			</button>
+		{/if}
+	</div>
+	<nav aria-label="Navigasi administrator" class="min-h-0 flex-1 overflow-y-auto px-3 pb-5">
+		{#each visibleGroups as group (group.title)}
+			{#if group.title}
+				<h2 class="nav-title">{group.title}</h2>
+			{/if}
+			{#each group.items as item (item.href)}
+				<a href={item.href} aria-current={pathname === item.href ? 'page' : undefined}
+					onclick={() => (mobileNavOpen = false)} class="route ui-transition">
+					<Icon name={item.icon} size={17} />
+					{item.label}
+				</a>
+			{/each}
+		{/each}
+	</nav>
+	<div class="flex shrink-0 items-center gap-3 border-t border-[var(--border-default)] px-4 py-3">
+		<a href="/admin/settings" class="flex min-w-0 flex-1 items-center gap-3" onclick={() => (mobileNavOpen = false)}>
+			<span class="grid size-9 shrink-0 place-items-center rounded-lg bg-[var(--bg-subtle)] font-semibold" aria-hidden="true">{displayName.slice(0, 1).toUpperCase()}</span>
+			<div class="min-w-0">
+				<p class="t-sm truncate font-semibold">{displayName}</p>
+				<p class="t-sm text-[var(--text-muted)]">{isSuperadmin ? 'Superadmin' : 'Admin sekolah'}</p>
+			</div>
+		</a>
+		<button type="button" title="Keluar" aria-label="Keluar" class="icon-action" onclick={() => {
+			mobileNavOpen = false;
+			showLogoutConfirm = true;
+		}}><Icon name="logout" /></button>
+	</div>
+{/snippet}
+
+{#if restricted}
+	{#if pathname === '/admin'}
+		{@render children()}
+	{/if}
+{:else if isPrintRoute}
 	{@render children()}
 {:else}
-	<div class="flex min-h-dvh bg-[var(--bg-canvas)] text-[var(--text-primary)]">
-		<!-- Desktop Sidebar -->
-		<aside class="no-print hidden w-64 shrink-0 flex-col border-r border-[var(--border-default)] bg-[var(--bg-surface)] lg:flex">
-			<div class="flex h-16 items-center border-b border-[var(--border-default)] px-5">
-				<a href="/admin" class="no-underline">
-					<BrandMark size="sm" />
-				</a>
-			</div>
-
-			<nav aria-label="Navigasi administrator" class="flex-1 overflow-y-auto px-3 py-4">
-				{#each navGroups as group (group.title)}
-					{@const visibleItems = group.items.filter((i) => !i.superadminOnly || isSuperadmin)}
-					{#if visibleItems.length > 0}
-						<div class="mb-5">
-							<p class="t-sm px-3 pb-1.5 font-medium text-[var(--text-muted)]">{group.title}</p>
-							<div class="flex flex-col gap-0.5">
-								{#each visibleItems as item (item.href)}
-									{@const active = isActive(item.href)}
-									<a
-										href={item.href}
-										class="ui-transition flex items-center gap-2.5 rounded-lg px-3 py-2 t-sm font-medium no-underline {active
-											? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-											: 'text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]'}"
-									>
-										<Icon name={item.icon} size={17} />
-										<span>{item.label}</span>
-									</a>
-								{/each}
-							</div>
-						</div>
-					{/if}
-				{/each}
-			</nav>
-
-			<div class="border-t border-[var(--border-default)] p-4">
-				<p class="t-sm truncate font-medium text-[var(--text-primary)]">
-					{authState.user?.full_name || authState.user?.username || 'Administrator'}
-				</p>
-				<p class="t-sm text-[var(--text-muted)]">
-					{isSuperadmin ? 'Superadmin' : 'Admin sekolah'}
-				</p>
-				<div class="mt-3">
-					<Button variant="secondary" size="sm" fullWidth onclick={() => (showLogoutConfirm = true)}>
-						<Icon name="logout" size={15} />
-						<span>Keluar</span>
-					</Button>
-				</div>
-			</div>
+	<a class="skip" href="#admin-content">Ke isi halaman</a>
+	<div class="flex min-h-dvh text-[var(--text-primary)]">
+		<aside class="no-print sticky top-0 hidden h-dvh w-64 shrink-0 flex-col border-r border-[var(--border-default)] bg-[var(--bg-surface)] lg:flex">
+			{@render navigation(false)}
 		</aside>
-
-		<!-- Mobile Drawer -->
-		{#if mobileNavOpen}
-			<div class="no-print fixed inset-0 z-50 flex lg:hidden" role="dialog" aria-modal="true" aria-label="Menu navigasi">
-				<button
-					type="button"
-					tabindex="-1"
-					aria-label="Tutup menu"
-					onclick={() => (mobileNavOpen = false)}
-					class="fixed inset-0 bg-black/50"
-				></button>
-				<aside class="relative z-10 flex w-72 max-w-[85vw] flex-col bg-[var(--bg-surface)] shadow-[var(--shadow-overlay)]">
-					<div class="flex h-16 items-center justify-between border-b border-[var(--border-default)] px-5">
-						<BrandMark size="sm" />
-						<button
-							type="button"
-							aria-label="Tutup menu"
-							onclick={() => (mobileNavOpen = false)}
-							class="inline-flex h-8 w-8 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-subtle)]"
-						>
-							<Icon name="x" size={18} />
-						</button>
-					</div>
-					<nav class="flex-1 overflow-y-auto px-3 py-4">
-						{#each navGroups as group (group.title)}
-							{@const visibleItems = group.items.filter((i) => !i.superadminOnly || isSuperadmin)}
-							{#if visibleItems.length > 0}
-								<div class="mb-5">
-									<p class="t-sm px-3 pb-1.5 font-medium text-[var(--text-muted)]">{group.title}</p>
-									<div class="flex flex-col gap-0.5">
-										{#each visibleItems as item (item.href)}
-											{@const active = isActive(item.href)}
-											<a
-												href={item.href}
-												onclick={() => (mobileNavOpen = false)}
-												class="ui-transition flex items-center gap-2.5 rounded-lg px-3 py-2 t-sm font-medium no-underline {active
-													? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-													: 'text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]'}"
-											>
-												<Icon name={item.icon} size={17} />
-												<span>{item.label}</span>
-											</a>
-										{/each}
-									</div>
-								</div>
-							{/if}
-						{/each}
-					</nav>
-					<div class="border-t border-[var(--border-default)] p-4">
-						<Button variant="secondary" size="sm" fullWidth onclick={() => { mobileNavOpen = false; showLogoutConfirm = true; }}>
-							<Icon name="logout" size={15} />
-							<span>Keluar</span>
-						</Button>
-					</div>
-				</aside>
-			</div>
-		{/if}
-
-		<!-- Main content shell -->
-		<div class="flex min-w-0 flex-1 flex-col">
-			<header class="no-print sticky top-0 z-20 flex h-16 items-center justify-between gap-4 border-b border-[var(--border-default)] bg-[var(--bg-surface)] px-4 sm:px-8">
-				<div class="flex items-center gap-3">
-					<button
-						type="button"
-						aria-label="Buka menu navigasi"
-						onclick={() => (mobileNavOpen = true)}
-						class="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--border-default)] text-[var(--text-primary)] lg:hidden"
-					>
-						<Icon name="menu" size={18} />
-					</button>
-					<div class="lg:hidden">
+		<dialog bind:this={drawer} aria-label="Menu navigasi" onclose={() => (mobileNavOpen = false)}
+			onclick={(event) => { if (event.target === drawer) mobileNavOpen = false; }}>
+			<div class="flex h-full flex-col">{@render navigation(true)}</div>
+		</dialog>
+		<div class="min-w-0 flex-1">
+			<header class="no-print sticky top-0 z-20 border-b border-[var(--border-default)] bg-[var(--bg-surface)]">
+				<div class="mx-auto flex h-16 max-w-[86rem] items-center justify-between gap-2 px-3 sm:px-8">
+					<div class="flex items-center gap-2 lg:hidden">
+						<button type="button" class="icon-action" aria-label="Buka menu navigasi" aria-expanded={mobileNavOpen}
+							onclick={() => (mobileNavOpen = true)}><Icon name="menu" size={21} /></button>
 						<BrandMark size="sm" />
 					</div>
-					<span class="t-sm hidden text-[var(--text-muted)] lg:inline">
-						Panel administrasi
-					</span>
-				</div>
-
-				<div class="flex items-center gap-3">
-					<div class="sm:hidden">
+					<div class="t-sm hidden items-center gap-3 text-[var(--text-muted)] lg:flex">
+						<a class="hover:underline" href="/admin">Administrasi</a>
+						<span aria-hidden="true">/</span>
+						<span class="font-medium text-[var(--text-primary)]">{currentGroup?.title || 'Dasbor'}</span>
+					</div>
+					<div class="flex items-center gap-5">
+						<span class="t-sm hidden text-[var(--text-secondary)] md:inline">{calendar.format(date)}</span>
 						<ThemeToggle iconOnly />
-					</div>
-					<div class="hidden sm:block">
-						<ThemeToggle />
 					</div>
 				</div>
 			</header>
-
 			{#if serverOffline}
-				<div class="no-print flex items-center gap-2.5 border-b border-[var(--status-danger)]/35 bg-[var(--status-danger-soft)] px-6 py-2.5 text-[var(--status-danger)]">
+				<div role="status" class="no-print flex items-center gap-2 bg-[var(--status-danger-soft)] px-6 py-2.5 text-[var(--status-danger)]">
 					<Icon name="wifi-off" size={16} />
-					<p class="t-sm font-medium">Koneksi ke server Aether CBT terputus. Memeriksa ulang secara berkala.</p>
+					<p class="t-sm font-medium">Koneksi ke server terputus. Mencoba menghubungkan kembali.</p>
 				</div>
 			{/if}
-
-			<main class="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-8 sm:py-8">
+			<main id="admin-content" tabindex="-1" class="mx-auto max-w-[86rem] px-4 py-6 sm:px-8 sm:py-8">
 				{@render children()}
 			</main>
 		</div>
 	</div>
-
-	<ConfirmDialog
-		bind:open={showLogoutConfirm}
-		title="Keluar dari panel administrasi?"
-		message="Sesi masuk Anda akan diakhiri pada perangkat ini."
-		confirmLabel="Keluar"
-		variant="primary"
-		onconfirm={handleLogout}
-	/>
+	<ConfirmDialog bind:open={showLogoutConfirm} title="Keluar dari panel administrasi?"
+		message="Anda perlu masuk lagi untuk mengelola ujian." confirmLabel="Keluar" variant="primary" onconfirm={handleLogout} />
 {/if}
+
+<style>
+	.skip { position: fixed; z-index: 80; left: 1rem; top: -6rem; padding: .75rem; background: var(--bg-surface); }
+	.skip:focus { top: 1rem; }
+	dialog {
+		position: fixed;
+		inset: 0 auto 0 0;
+		margin: 0;
+		width: min(20rem, 92vw);
+		height: 100dvh;
+		max-height: none;
+		border: 0;
+		color: var(--text-primary);
+		background: var(--bg-surface);
+	}
+	dialog::backdrop { background: rgb(8 26 43 / 55%); }
+	.nav-title {
+		padding: 1.1rem .8rem .3rem;
+		color: var(--text-muted);
+		font: 620 .72rem/1.4 var(--font-sans);
+		letter-spacing: .075em;
+		text-transform: uppercase;
+	}
+	.icon-action, .route {
+		display: flex;
+		align-items: center;
+		border-radius: .48rem;
+		color: var(--text-secondary);
+	}
+	.route { gap: .75rem; padding: .5rem .8rem; min-height: 2.55rem; font-size: .875rem; font-weight: 500; }
+	.icon-action { justify-content: center; width: 2.65rem; height: 2.65rem; }
+	.icon-action:hover, .route:hover { background: var(--bg-subtle); }
+	.route[aria-current] { background: var(--accent-soft); color: var(--accent); font-weight: 650; }
+	.route[aria-current]::after { content: ''; margin-left: auto; height: 1rem; width: 3px; background: currentColor; border-radius: 2px; }
+	main { scroll-margin-top: 4rem; overflow-wrap: anywhere; }
+	main :global(button), main :global(a), main :global(input) { scroll-margin-block-start: 5rem; }
+	main :global(form), main :global(section), main :global(form > div) { min-width: 0; }
+	main :global(label:has(input[type=file]:focus-visible)) { outline: 2px solid var(--accent); outline-offset: 2px; }
+	@media (max-height: 25rem) { header { position: static; } }
+	@media (max-width: 40rem) {
+		main :global(form.p-5), main :global(form.p-6) { padding: 1rem; }
+	}
+</style>

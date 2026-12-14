@@ -1,4 +1,6 @@
 <script lang="ts">
+	import LoadIssue from '#lib/components/admin/LoadIssue.svelte';
+	import PageWindow from '#lib/components/admin/PageWindow.svelte';
 	import { onMount } from 'svelte';
 	import { apiRequest } from '#lib/api/client.js';
 	import { toastState } from '#lib/stores/toast.svelte.js';
@@ -14,6 +16,7 @@
 	import Spinner from '#lib/components/ui/Spinner.svelte';
 
 	let loading = $state(true);
+	let loadError = $state('');
 	let subjects = $state<Subject[]>([]);
 	let kode = $state('');
 	let nama = $state('');
@@ -29,11 +32,12 @@
 
 	async function loadSubjects(): Promise<void> {
 		loading = true;
+		loadError = '';
 		try {
 			const res = await apiRequest<Subject[]>('/mapel');
 			subjects = Array.isArray(res.data) ? res.data : [];
 		} catch (err: unknown) {
-			toastState.error(getErrorMessage(err, 'Gagal memuat mata pelajaran.'));
+			loadError = getErrorMessage(err, 'Gagal memuat mata pelajaran.');
 		} finally {
 			loading = false;
 		}
@@ -112,17 +116,16 @@
 	<div class="flex flex-wrap items-end justify-between gap-4">
 		<div>
 			<h1 class="t-section text-[var(--text-primary)]">Mata pelajaran</h1>
-			<p class="t-sm mt-1 text-[var(--text-muted)]">Daftar mata pelajaran yang diujikan pada sekolah ini.</p>
 		</div>
 		<LinkButton href="/admin/classes" variant="secondary" size="sm">
-			<span>Atur di Kelas dan kurikulum</span>
+			<span>Atur kurikulum</span>
 			<Icon name="arrow-right" size={15} />
 		</LinkButton>
 	</div>
 
 	<form
 		onsubmit={handleCreate}
-		class="grid grid-cols-1 gap-4 rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-5 shadow-[var(--shadow-card)] sm:grid-cols-12 sm:items-end"
+		class="grid grid-cols-1 gap-4 rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-5 sm:grid-cols-12 sm:items-end"
 	>
 		<div class="sm:col-span-3">
 			<Input label="Kode" bind:value={kode} placeholder="Contoh: MTK" required />
@@ -138,49 +141,59 @@
 		</div>
 	</form>
 
-	<section class="overflow-hidden rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)] shadow-[var(--shadow-card)]">
+	<section class="overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)]">
 		{#if loading}
 			<Spinner label="Memuat mata pelajaran..." />
+		{:else if loadError}
+			<LoadIssue message={loadError} retry={loadSubjects} />
 		{:else if subjects.length === 0}
 			<EmptyState icon="book" title="Belum ada mata pelajaran" description="Tambahkan mata pelajaran pertama di atas." />
 		{:else}
-			<div class="overflow-x-auto">
-				<table class="w-full border-collapse text-left">
-					<thead>
-						<tr class="border-b border-[var(--border-default)] bg-[var(--bg-subtle)]/50 text-[var(--text-muted)]">
-							<th class="t-sm px-5 py-2.5 font-medium">Kode</th>
-							<th class="t-sm px-4 py-2.5 font-medium">Nama mata pelajaran</th>
-							<th class="t-sm px-4 py-2.5 font-medium">Pemetaan kelas</th>
-							<th class="t-sm px-5 py-2.5 text-right font-medium">Tindakan</th>
-						</tr>
-					</thead>
-					<tbody class="divide-y divide-[var(--border-default)]">
-						{#each subjects as m (m.id)}
-							<tr class="ui-transition hover:bg-[var(--bg-subtle)]/45">
-								<td class="t-dense px-5 py-2.5 font-semibold text-[var(--accent)]">{m.kode_mapel}</td>
-								<td class="t-dense px-4 py-2.5 text-[var(--text-primary)]">{m.nama_mapel}</td>
-								<td class="t-dense px-4 py-2.5">
-									{#if (m.unlinked_class_count ?? 0) > 0}
-										<a href="/admin/classes" class="text-[var(--accent)] hover:underline">
-											Belum masuk di {m.unlinked_class_count} kelas
-										</a>
-									{:else}
-										<span class="text-[var(--text-muted)]">Sudah masuk ke semua kelas</span>
-									{/if}
-								</td>
-								<td class="px-5 py-2.5 text-right">
-									<div class="inline-flex items-center gap-1.5">
-										<Button variant="ghost" size="sm" onclick={() => openEdit(m)}>Ubah</Button>
-										<Button variant="ghost" size="sm" onclick={() => (toDelete = m)}>
-											<span class="text-[var(--status-danger)]">Nonaktifkan</span>
-										</Button>
-									</div>
-								</td>
-							</tr>
-						{/each}
-					</tbody>
-				</table>
-			</div>
+			<PageWindow items={subjects} unit="mata pelajaran"
+				placeholder="Cari kode atau mata pelajaran"
+				searchText={(row) => [row.kode_mapel, row.nama_mapel].join(' ')}>
+				{#snippet children(visible)}
+					<div class="overflow-x-auto">
+						<table aria-label="Daftar mata pelajaran" class="w-full border-collapse text-left">
+							<thead>
+								<tr class="border-b border-[var(--border-default)] bg-[var(--bg-subtle)]/50 text-[var(--text-muted)]">
+									<th scope="col" class="t-sm px-5 py-2.5 font-medium">Kode</th>
+									<th scope="col" class="t-sm px-4 py-2.5 font-medium">Nama mata pelajaran</th>
+									<th scope="col" class="t-sm px-4 py-2.5 font-medium">Pemetaan kelas</th>
+									<th scope="col" class="t-sm px-5 py-2.5 text-right font-medium">Tindakan</th>
+								</tr>
+							</thead>
+							<tbody class="divide-y divide-[var(--border-default)]">
+								{#each visible as m (m.id)}
+									<tr class="ui-transition hover:bg-[var(--bg-subtle)]/45">
+										<td data-label="Kode" class="t-dense px-5 py-2.5 font-semibold text-[var(--accent)]">{m.kode_mapel}</td>
+										<td data-label="Nama mata pelajaran" class="t-dense px-4 py-2.5 text-[var(--text-primary)]">{m.nama_mapel}</td>
+										<td data-label="Pemetaan kelas" class="t-dense px-4 py-2.5">
+											{#if m.unlinked_class_count == null}
+												<a href="/admin/classes" class="text-[var(--accent)] hover:underline">Lihat kurikulum</a>
+											{:else if m.unlinked_class_count > 0}
+												<a href="/admin/classes" class="text-[var(--accent)] hover:underline">
+													Belum dipilih di {m.unlinked_class_count} kelas
+												</a>
+											{:else}
+												<span class="text-[var(--text-muted)]">Tidak ada kelas tertunda</span>
+											{/if}
+										</td>
+										<td class="px-5 py-2.5 text-right">
+											<div class="inline-flex items-center gap-1.5">
+												<Button variant="ghost" size="sm" onclick={() => openEdit(m)}>Ubah</Button>
+												<Button variant="ghost" size="sm" onclick={() => (toDelete = m)}>
+													<span class="text-[var(--status-danger)]">Nonaktifkan</span>
+												</Button>
+											</div>
+										</td>
+									</tr>
+								{/each}
+							</tbody>
+						</table>
+					</div>
+				{/snippet}
+			</PageWindow>
 		{/if}
 	</section>
 </div>
