@@ -787,6 +787,11 @@ func buildFiberApp(
 	protected.Get("/admin/curriculum/class/:kelas_id", adminOnly, handlers.GetClassSubjects)
 
 	supervisorOrSuperadmin := middleware.RequireRoles("supervisor", "admin", "superadmin")
+	protected.Get("/exam-documents", supervisorOrSuperadmin, handlers.ListExamDocuments)
+	protected.Get("/exam-documents/roster", middleware.RequireRoles("supervisor"), handlers.ExamDocumentRoster)
+	protected.Post("/exam-documents/preview", middleware.RequireRoles("supervisor"), handlers.PreviewExamDocument)
+	protected.Post("/exam-documents/sign", middleware.RequireRoles("supervisor"), handlers.SignExamDocument)
+	protected.Get("/exam-documents/:id/pdf", supervisorOrSuperadmin, handlers.DownloadExamDocument)
 	protected.Post("/admin/students/import-csv", adminOnly, handlers.ImportStudentsCSV)
 	protected.Get("/admin/students/import-template", adminOnly, handlers.DownloadStudentsCSVTemplate)
 	protected.Get("/admin/results", supervisorOrSuperadmin, handlers.ListExamResults)

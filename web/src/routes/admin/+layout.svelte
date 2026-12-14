@@ -67,7 +67,8 @@
 		{
 			title: 'Pelaksanaan',
 			items: [
-				{ href: '/admin/exam-sessions', label: 'Jadwal dan gelombang', icon: 'calendar' }
+				{ href: '/admin/exam-sessions', label: 'Jadwal dan gelombang', icon: 'calendar' },
+				{ href: '/admin/documents', label: 'Dokumen ujian', icon: 'file-text' }
 			]
 		},
 		{

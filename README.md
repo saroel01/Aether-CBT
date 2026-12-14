@@ -38,6 +38,7 @@ Lihat [panduan verifikasi Atlas](docs/atlas-review.md) untuk cara menjalankan te
   - Dasbor menampilkan **7 langkah persiapan berurutan** dan beralih ke **Kartu Serah Terima (Siap Ujian)** setelah minimal satu gelombang aktif/terjadwal memiliki paket soal dan kelas tertaut.
   - CRUD penuh untuk mata pelajaran, kelas & kurikulum, ruang & pengawas, serta peserta ujian — lengkap dengan **impor CSV berbasis nama** (kolom `kelas` dan `ruang` menerima nama langsung, mendukung pemisah `,`/`;`, template unduhan, dan laporan error per baris secara atomik).
   - Cetak **Kartu Peserta** (QR mengisi nomor peserta otomatis; token diambil dari pengawas), **Daftar Hadir**, dan **Berita Acara** (pengisian otomatis gelombang & jadwal ruang) dengan mode cetak kontras tinggi.
+- **[Dokumen ujian](docs/DOKUMEN_PENGAWAS.md)**: pengawas mengisi dan menandatangani daftar hadir dan berita acara di perangkatnya. Admin dapat memeriksa penerimaan per ruang dan gelombang, lalu mengunduh PDF.
 - **Kokpit Pengawas & Kirim Paksa 2 Mode**:
   - Pemantauan ruang real-time (refresh 4 detik di pengawas, sinkronisasi 15 detik di peserta) dengan **Mode proyektor**, **Buka kunci**, **Reset**, dan **Kirim paksa** 2 mode (*kirim dari perangkat peserta yang masih terbuka* atau *tutup sesi saat perangkat mati/hang*).
 - **Integrasi iSpring QuizMaker & Penilaian Server**:

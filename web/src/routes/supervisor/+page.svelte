@@ -17,6 +17,7 @@
 	import SubmissionFailuresBanner from '#lib/components/domain/SubmissionFailuresBanner.svelte';
 	import BrandMark from '#lib/components/ui/BrandMark.svelte';
 	import Button from '#lib/components/ui/Button.svelte';
+	import LinkButton from '#lib/components/ui/LinkButton.svelte';
 	import ConfirmDialog from '#lib/components/ui/ConfirmDialog.svelte';
 	import EmptyState from '#lib/components/ui/EmptyState.svelte';
 	import Icon from '#lib/components/ui/Icon.svelte';
@@ -407,6 +408,7 @@
 	<div class="flex flex-wrap items-center justify-between gap-3">
 		<h1 class="t-section">{roomName || authState.user?.room_name || 'Ruang ujian'}</h1>
 		<div class="flex flex-wrap items-center gap-3">
+			<LinkButton href="/supervisor/documents" size="sm"><Icon name="file-text" size={16} /> Dokumen ujian</LinkButton>
 			{#if lastUpdated !== '-'}
 				<span class="t-sm tabular text-[var(--text-muted)]">Diperbarui {lastUpdated}</span>
 			{/if}
