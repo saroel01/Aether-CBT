@@ -85,13 +85,13 @@
 		flex-wrap: wrap;
 		align-items: center;
 		justify-content: space-between;
-		gap: .7rem;
-		padding: .85rem 1rem;
+		gap: var(--listing-toolbar-space, .7rem);
+		padding: var(--listing-toolbar-space, .85rem) 1rem;
 		border-bottom: 1px solid var(--border-default);
 		scroll-margin-top: 4.75rem;
 	}
 	.listing :global(th) { background: var(--bg-subtle); color: var(--text-secondary); font-weight: 600; }
-	.listing :global(td), .listing :global(th) { padding-inline: .85rem; overflow-wrap: break-word; }
+	.listing :global(td), .listing :global(th) { padding-inline: var(--listing-cell-inset, .85rem); overflow-wrap: break-word; }
 	.listing :global(td .inline-flex), .listing :global(td .flex) { flex-wrap: wrap; }
 	.listing :global(td .whitespace-nowrap) { white-space: normal; }
 	.listing :global(td:first-child) { font-weight: 600; }
@@ -99,7 +99,7 @@
 		.toolbar > :global(div.relative) { flex-basis: 100%; max-width: none; }
 		.listing :global(table), .listing :global(tbody) { display: block; }
 		.listing :global(thead) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-		.listing :global(tr) { display: grid; gap: .35rem; padding: 1rem; }
+		.listing :global(tr) { display: grid; gap: var(--listing-stack-gap, .35rem); padding: 1rem; }
 		.listing :global(td) { display: block; max-width: none; min-width: 0; text-align: left; padding: 0; overflow-wrap: anywhere; }
 		.listing :global(td[data-label]::before) {
 			content: attr(data-label) '  ';
@@ -108,7 +108,7 @@
 			color: var(--text-muted);
 			font-size: .78rem;
 			font-weight: 500;
-			padding-right: .6rem;
+			padding-right: var(--listing-stack-gap, .6rem);
 		}
 		.listing :global(td[data-label] > div:first-child:not(.flex)) { display: inline; }
 		.listing :global(td[data-label] > div.flex:first-child) { display: inline-flex; }

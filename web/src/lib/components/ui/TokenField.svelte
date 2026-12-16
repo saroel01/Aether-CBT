@@ -53,33 +53,35 @@
 	}
 </script>
 
-<div class="flex flex-col gap-2.5">
-	<label for={inputId} class="t-sm font-medium text-[var(--text-secondary)]">{label}</label>
+<div class="flex flex-col gap-related">
+	<div class="flex flex-col gap-label">
+		<label for={inputId} class="t-sm font-medium text-[var(--text-secondary)]">{label}</label>
 
-	<div class="flex items-center gap-2">
-		<input
-			id={inputId}
-			type="text"
-			{value}
-			oninput={handleInput}
-			maxlength={7}
-			{required}
-			placeholder="Contoh: K7M4P9"
-			autocomplete="off"
-			class="ui-transition t-body tabular h-11 flex-1 rounded-xl border border-[var(--border-control)] bg-[var(--bg-surface)] px-3.5 font-semibold tracking-[0.2em] text-[var(--text-primary)] uppercase placeholder:font-normal placeholder:tracking-normal placeholder:normal-case placeholder:text-[var(--text-muted)] hover:border-[var(--border-strong)] focus:border-[var(--accent)]"
-		/>
-		<Button variant="secondary" onclick={handleGenerate} title="Buat token acak">
-			<Icon name="refresh" size={15} />
-			<span>Acak</span>
-		</Button>
-		{#if value}
-			<Button variant="secondary" onclick={handleCopy} title="Salin token">
-				<Icon name="copy" size={15} />
+		<div class="flex flex-wrap items-center gap-related">
+			<input
+				id={inputId}
+				type="text"
+				{value}
+				oninput={handleInput}
+				maxlength={7}
+				{required}
+				placeholder="Contoh: K7M4P9"
+				autocomplete="off"
+				class="ui-transition t-body tabular h-11 min-w-0 grow basis-full min-[24rem]:basis-0 rounded-xl border border-[var(--border-control)] bg-[var(--bg-surface)] px-compact font-semibold tracking-[0.2em] text-[var(--text-primary)] uppercase placeholder:font-normal placeholder:tracking-normal placeholder:normal-case placeholder:text-[var(--text-muted)] hover:border-[var(--border-strong)] focus:border-[var(--accent)]"
+			/>
+			<Button variant="secondary" class="min-h-11 max-[24rem]:grow" onclick={handleGenerate} title="Buat token acak">
+				<Icon name="refresh" size={15} />
+				<span>Acak</span>
 			</Button>
-		{/if}
+			{#if value}
+				<Button variant="secondary" class="min-h-11" onclick={handleCopy} title="Salin token">
+					<Icon name="copy" size={15} />
+				</Button>
+			{/if}
+		</div>
 	</div>
 
-	<div class="flex flex-wrap items-center gap-2">
+	<div class="flex flex-wrap items-center gap-related">
 		<SegmentedControl
 			options={modeOptions}
 			bind:value={mode}

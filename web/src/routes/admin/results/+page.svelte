@@ -195,25 +195,25 @@
 	<title>Hasil Ujian | Aether CBT</title>
 </svelte:head>
 
-<div class="flex flex-col gap-4">
+<div class="flex flex-col gap-group">
 	<div class="flex flex-wrap items-center justify-between gap-4">
 		<div>
 			<h1 class="t-section text-[var(--text-primary)]">Hasil ujian</h1>
 		</div>
-		<div class="flex flex-wrap items-center gap-2.5">
+		<div class="flex flex-wrap items-center gap-related">
 			{#if hasActiveFilters}
 				<Button variant="secondary" onclick={resetFilters} disabled={loading} size="sm">Hapus filter</Button>
 			{/if}
 			<a
 				href="/admin/results/essays"
-				class="ui-transition inline-flex h-9 items-center gap-2 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-3.5 t-sm font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
+				class="ui-transition inline-flex h-9 items-center gap-2 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-field t-sm font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
 			>
 				<Icon name="edit" size={15} />
 				<span>Koreksi esai</span>
 			</a>
 			<a
 				href="/admin/results/analysis"
-				class="ui-transition inline-flex h-9 items-center gap-2 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-3.5 t-sm font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
+				class="ui-transition inline-flex h-9 items-center gap-2 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-field t-sm font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
 			>
 				<Icon name="bar-chart" size={15} />
 				<span>Analisis butir soal</span>
@@ -231,22 +231,16 @@
 			e.preventDefault();
 			void fetchResults();
 		}}
-		class="grid grid-cols-1 gap-4 rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-4 sm:grid-cols-2 xl:grid-cols-12 xl:items-end"
+		class="grid grid-cols-1 gap-field rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-field [--field-label-gap:var(--spacing-label)] sm:px-group xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] xl:items-end xl:gap-group"
 	>
-		<div class="xl:col-span-3">
+		<div class="grid grid-cols-1 gap-compact sm:grid-cols-3">
 			<Select label="Gelombang" options={sessionOptions} bind:value={filterSessionId} onchange={() => void fetchResults()} />
-		</div>
-		<div class="xl:col-span-3">
 			<Select label="Kelas" options={classOptions} bind:value={filterKelasId} onchange={() => void fetchResults()} />
-		</div>
-		<div class="xl:col-span-2">
 			<Select label="Ruang" options={roomOptions} bind:value={filterRuangId} onchange={() => void fetchResults()} />
 		</div>
-		<div class="xl:col-span-3">
+		<div class="grid grid-cols-1 items-end gap-related min-[24rem]:grid-cols-[minmax(0,1fr)_auto]">
 			<Input label="Cari peserta" bind:value={searchQuery} placeholder="No. peserta atau nama" />
-		</div>
-		<div class="flex items-center justify-end gap-2 xl:col-span-1 sm:col-span-2">
-			<Button type="submit" variant="secondary" size="sm" fullWidth>
+			<Button type="submit" variant="secondary" size="sm" class="min-h-11">
 				<Icon name="search" size={14} />
 				<span>Cari</span>
 			</Button>
@@ -275,7 +269,12 @@
 	</details>
 
 	<!-- Results Table -->
-	<section class="overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)]">
+	<section
+		class="overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)]"
+		style:--listing-cell-inset="var(--spacing-field)"
+		style:--listing-toolbar-space="var(--spacing-compact)"
+		style:--listing-stack-gap="var(--spacing-related)"
+	>
 		{#if loading}
 			<Spinner label="Memuat hasil ujian peserta..." />
 		{:else if loadError}
@@ -305,24 +304,24 @@
 						<table aria-label="Daftar hasil" class="w-full border-collapse text-left">
 							<thead>
 								<tr class="border-b border-[var(--border-default)] bg-[var(--bg-subtle)]/50 text-[var(--text-muted)]">
-									<th scope="col" class="t-sm px-4 py-2.5 font-medium">Nama peserta</th>
-									<th scope="col" class="t-sm px-4 py-2.5 font-medium">Kelas &amp; ruang</th>
-									<th scope="col" class="t-sm px-4 py-2.5 font-medium">Ujian / gelombang</th>
-									<th scope="col" class="t-sm px-4 py-2.5 text-right font-medium">Skor</th>
-									<th scope="col" class="t-sm px-4 py-2.5 font-medium">Sumber nilai</th>
-									<th scope="col" class="t-sm px-4 py-2.5 font-medium">Status</th>
-									<th scope="col" class="t-sm px-4 py-2.5 font-medium">Waktu kirim</th>
-									<th scope="col" class="t-sm px-5 py-2.5 text-right font-medium">Esai</th>
+									<th scope="col" class="t-sm py-compact font-medium">Nama peserta</th>
+									<th scope="col" class="t-sm py-compact font-medium">Kelas &amp; ruang</th>
+									<th scope="col" class="t-sm py-compact font-medium">Ujian / gelombang</th>
+									<th scope="col" class="t-sm py-compact text-right font-medium">Skor</th>
+									<th scope="col" class="t-sm py-compact font-medium">Sumber nilai</th>
+									<th scope="col" class="t-sm py-compact font-medium">Status</th>
+									<th scope="col" class="t-sm py-compact font-medium">Waktu kirim</th>
+									<th scope="col" class="t-sm py-compact text-right font-medium">Esai</th>
 								</tr>
 							</thead>
 							<tbody class="divide-y divide-[var(--border-default)]">
 								{#each visible as row (row.id)}
 									<tr class="ui-transition hover:bg-[var(--bg-subtle)]/45">
-										<td data-label="Nama peserta" class="t-dense px-4 py-2.5 text-[var(--text-primary)]">{row.nama_peserta}<span class="tabular block font-normal text-[var(--text-muted)]">{row.no_id}</span></td>
-										<td data-label="Kelas &amp; ruang" class="t-dense px-4 py-2.5 text-[var(--text-secondary)]">
+										<td data-label="Nama peserta" class="t-dense py-compact text-[var(--text-primary)]">{row.nama_peserta}<span class="tabular block font-normal text-[var(--text-muted)]">{row.no_id}</span></td>
+										<td data-label="Kelas &amp; ruang" class="t-dense py-compact text-[var(--text-secondary)]">
 											{row.nama_kelas} · {row.nama_ruang}
 										</td>
-										<td data-label="Ujian / gelombang" class="t-dense px-4 py-2.5 text-[var(--text-secondary)]">
+										<td data-label="Ujian / gelombang" class="t-dense py-compact text-[var(--text-secondary)]">
 											<div class="font-medium text-[var(--text-primary)]">
 												{row.exam_nama || row.nama_mapel}
 											</div>
@@ -330,23 +329,23 @@
 												<div class="text-[var(--text-muted)]">{row.session_nama}</div>
 											{/if}
 										</td>
-										<td data-label="Skor" class="t-dense tabular px-4 py-2.5 text-right font-semibold text-[var(--text-primary)]">
+										<td data-label="Skor" class="t-dense tabular py-compact text-right font-semibold text-[var(--text-primary)]">
 											{row.skor.toFixed(1)}{#if row.skor_maks > 0} <span class="font-normal text-[var(--text-muted)]">/ {row.skor_maks.toFixed(1)}</span>{/if}
 										</td>
-										<td data-label="Sumber nilai" class="px-4 py-2.5">
+										<td data-label="Sumber nilai" class="py-compact">
 											<StatusBadge tone={scoreSourceTone(row.score_source)}>
 												{scoreSourceLabel(row.score_source)}
 											</StatusBadge>
 										</td>
-										<td data-label="Status" class="px-4 py-2.5">
+										<td data-label="Status" class="py-compact">
 											<StatusBadge tone={statusTone(row.status)}>
 												{statusLabel(row.status)}
 											</StatusBadge>
 										</td>
-										<td data-label="Waktu kirim" class="t-dense tabular px-4 py-2.5 text-[var(--text-muted)]">
+										<td data-label="Waktu kirim" class="t-dense tabular py-compact text-[var(--text-muted)]">
 											{row.waktu_selesai ? formatDateTime(row.waktu_selesai) : '—'}
 										</td>
-										<td data-label="Esai" class="px-5 py-2.5 text-right">
+										<td data-label="Esai" class="py-compact text-right">
 											{#if row.has_essays}
 												<a
 													href={`/admin/results/essays?no_id=${encodeURIComponent(row.no_id)}&hasil_tes_id=${row.id}`}

@@ -502,49 +502,53 @@
 			e.preventDefault();
 			requestSave(editingId ? formStatus : selectedExamHasPackage ? 'terjadwal' : 'draft');
 		}}
-		class="flex flex-col gap-4"
+		class="flex flex-col gap-compact [--field-label-gap:var(--spacing-label)]"
 	>
-		<Select label="Ujian" options={examOptions} bind:value={formExamId} required />
+		<div class="flex flex-col gap-related">
+			<Select label="Ujian" options={examOptions} bind:value={formExamId} required />
 
-		{#if formExamId > 0 && !selectedExamHasPackage}
-			<p class="t-sm rounded-lg border border-[var(--status-warning)]/35 bg-[var(--status-warning-soft)] px-3.5 py-2.5 text-[var(--status-warning)]">
-				Pilih paket soal di Daftar ujian sebelum menjadwalkan gelombang ini.
-			</p>
-		{:else if selectedPackage}
-			<div class="flex flex-col gap-1.5 rounded-lg border border-[var(--border-default)] bg-[var(--bg-subtle)] px-3.5 py-3">
-				<div class="flex flex-wrap items-center gap-2">
-					<StatusBadge tone={selectedPackage.answer_key_status === 'full' ? 'success' : selectedPackage.answer_key_status === 'partial' ? 'warning' : 'neutral'}>
-						{selectedPackage.answer_key_status === 'full'
-							? 'Penilaian server penuh'
-							: selectedPackage.answer_key_status === 'partial'
-								? 'Penilaian server sebagian'
-								: 'Nilai dari perangkat peserta'}
-					</StatusBadge>
-					<StatusBadge tone={selectedPackage.client_key_exposure === 'server_only' ? 'success' : 'warning'}>
-						{selectedPackage.client_key_exposure === 'server_only'
-							? 'Kunci khusus server'
-							: 'Kunci tidak terjamin rahasia'}
-					</StatusBadge>
+			{#if formExamId > 0 && !selectedExamHasPackage}
+				<p class="t-sm rounded-lg border border-[var(--status-warning)]/35 bg-[var(--status-warning-soft)] px-compact py-related text-[var(--status-warning)]">
+					Pilih paket soal di Daftar ujian sebelum menjadwalkan gelombang ini.
+				</p>
+			{:else if selectedPackage}
+				<div class="flex flex-col gap-related rounded-lg border border-[var(--border-default)] bg-[var(--bg-subtle)] p-compact">
+					<div class="flex flex-wrap items-center gap-2">
+						<StatusBadge tone={selectedPackage.answer_key_status === 'full' ? 'success' : selectedPackage.answer_key_status === 'partial' ? 'warning' : 'neutral'}>
+							{selectedPackage.answer_key_status === 'full'
+								? 'Penilaian server penuh'
+								: selectedPackage.answer_key_status === 'partial'
+									? 'Penilaian server sebagian'
+									: 'Nilai dari perangkat peserta'}
+						</StatusBadge>
+						<StatusBadge tone={selectedPackage.client_key_exposure === 'server_only' ? 'success' : 'warning'}>
+							{selectedPackage.client_key_exposure === 'server_only'
+								? 'Kunci khusus server'
+								: 'Kunci tidak terjamin rahasia'}
+						</StatusBadge>
+					</div>
+					{#if selectedPackage.client_key_exposure !== 'server_only'}
+						<p class="t-dense text-[var(--text-secondary)]">
+							Paket ini mungkin memuat kunci jawaban di perangkat peserta, meskipun penilaian dilakukan di server.
+						</p>
+					{/if}
 				</div>
-				{#if selectedPackage.client_key_exposure !== 'server_only'}
-					<p class="t-dense text-[var(--text-secondary)]">
-						Paket ini mungkin memuat kunci jawaban di perangkat peserta, meskipun penilaian dilakukan di server.
-					</p>
-				{/if}
-			</div>
-		{/if}
+			{/if}
+		</div>
 
-		<Select label="Kerahasiaan kunci jawaban" options={keyPolicyOptions} bind:value={formKeyPolicy} />
+		<div class="flex flex-col gap-related">
+			<Select label="Kerahasiaan kunci jawaban" options={keyPolicyOptions} bind:value={formKeyPolicy} />
 
-		{#if selectedPolicyBlocked}
-			<p class="t-sm rounded-lg border border-[var(--status-danger)]/40 bg-[var(--status-danger-soft)] px-3.5 py-2.5 text-[var(--status-danger)]">
-				Gelombang tidak bisa diaktifkan. Paket ini tidak memenuhi kebijakan kerahasiaan kunci.
-			</p>
-		{:else if formKeyPolicy === 'unspecified'}
-			<p class="t-dense text-[var(--text-muted)]">
-				Gelombang tetap dapat diaktifkan dengan peringatan.
-			</p>
-		{/if}
+			{#if selectedPolicyBlocked}
+				<p class="t-sm rounded-lg border border-[var(--status-danger)]/40 bg-[var(--status-danger-soft)] px-compact py-related text-[var(--status-danger)]">
+					Gelombang tidak bisa diaktifkan. Paket ini tidak memenuhi kebijakan kerahasiaan kunci.
+				</p>
+			{:else if formKeyPolicy === 'unspecified'}
+				<p class="t-dense text-[var(--text-muted)]">
+					Gelombang tetap dapat diaktifkan dengan peringatan.
+				</p>
+			{/if}
+		</div>
 
 		<Input
 			label="Nama gelombang (opsional)"
@@ -552,25 +556,25 @@
 			placeholder={selectedExam ? `Kosongkan untuk memakai: ${selectedExam.nama}` : 'Contoh: Gelombang 1 Pagi'}
 		/>
 
-		<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+		<div class="grid grid-cols-1 gap-field sm:grid-cols-2">
 			<Input label="Waktu mulai" type="datetime-local" bind:value={formStart} required />
 			<Input label="Waktu selesai" type="datetime-local" bind:value={formEnd} required />
 		</div>
 
 		<TokenField label="Token ujian" bind:value={formToken} required />
 
-		<div class="grid grid-cols-1 gap-5 border-t border-[var(--border-default)] pt-4 sm:grid-cols-2">
+		<div class="grid grid-cols-1 gap-field border-t border-[var(--border-default)] pt-field sm:grid-cols-2">
 			<div>
 				<p class="t-sm font-semibold text-[var(--text-primary)]">Kelas peserta (pilih minimal satu)</p>
-				<div class="mt-2 max-h-44 divide-y divide-[var(--border-default)] overflow-y-auto rounded-lg border border-[var(--border-default)] px-3">
+				<div class="mt-related max-h-44 divide-y divide-[var(--border-default)] overflow-y-auto rounded-lg border border-[var(--border-default)] px-compact">
 					{#each classes as c (c.id)}
-						<label class="flex cursor-pointer items-center justify-between py-2">
-							<span class="t-sm text-[var(--text-primary)]">{c.nama_kelas}</span>
+						<label class="flex min-h-10 cursor-pointer items-center justify-between gap-related py-related">
+							<span class="t-sm wrap-anywhere text-[var(--text-primary)]">{c.nama_kelas}</span>
 							<input
 								type="checkbox"
 								checked={formClassIds.has(c.id)}
 								onchange={() => (formClassIds = toggleSet(formClassIds, c.id))}
-								class="h-4 w-4 accent-[var(--accent)]"
+								class="h-4 w-4 shrink-0 accent-[var(--accent)]"
 							/>
 						</label>
 					{/each}
@@ -580,15 +584,15 @@
 			<div>
 				<p class="t-sm font-semibold text-[var(--text-primary)]">Batasi ruang (opsional)</p>
 				<p class="t-sm text-[var(--text-muted)]">Kosongkan agar berlaku untuk semua ruang kelas terpilih.</p>
-				<div class="mt-2 max-h-40 divide-y divide-[var(--border-default)] overflow-y-auto rounded-lg border border-[var(--border-default)] px-3">
+				<div class="mt-related max-h-40 divide-y divide-[var(--border-default)] overflow-y-auto rounded-lg border border-[var(--border-default)] px-compact">
 					{#each rooms as r (r.id)}
-						<label class="flex cursor-pointer items-center justify-between py-2">
-							<span class="t-sm text-[var(--text-primary)]">{r.nama_ruang}</span>
+						<label class="flex min-h-10 cursor-pointer items-center justify-between gap-related py-related">
+							<span class="t-sm wrap-anywhere text-[var(--text-primary)]">{r.nama_ruang}</span>
 							<input
 								type="checkbox"
 								checked={formRoomIds.has(r.id)}
 								onchange={() => (formRoomIds = toggleSet(formRoomIds, r.id))}
-								class="h-4 w-4 accent-[var(--accent)]"
+								class="h-4 w-4 shrink-0 accent-[var(--accent)]"
 							/>
 						</label>
 					{/each}

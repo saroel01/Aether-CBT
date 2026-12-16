@@ -240,7 +240,7 @@
 	});
 </script>
 
-<div class="flex flex-col gap-1.5 {className}">
+<div class="flex flex-col gap-[var(--field-label-gap,0.375rem)] {className}">
 	{#if label}
 		<label for={triggerId} class="t-sm font-medium text-[var(--text-secondary)]">
 			{label}
