@@ -50,6 +50,17 @@
 		U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
 }
 
+@theme static {
+	/* Atlas spacing: one 4px step at the default root font size. */
+	--spacing: 0.25rem;
+	--spacing-label: var(--spacing);
+	--spacing-related: calc(2 * var(--spacing));
+	--spacing-compact: calc(3 * var(--spacing));
+	--spacing-field: calc(4 * var(--spacing));
+	--spacing-group: calc(6 * var(--spacing));
+	--spacing-section: calc(8 * var(--spacing));
+}
+
 @theme {
 	--font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
 	--font-display: 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;

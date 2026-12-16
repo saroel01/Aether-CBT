@@ -22,7 +22,7 @@
 	const inputId = $derived(id ?? fallbackId);
 </script>
 
-<div class="flex flex-col gap-1.5">
+<div class="flex flex-col gap-[var(--field-label-gap,0.375rem)]">
 	{#if label}
 		<label for={inputId} class="t-sm font-medium text-[var(--text-secondary)]">
 			{label}

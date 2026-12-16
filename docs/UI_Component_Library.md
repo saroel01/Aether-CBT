@@ -8,6 +8,21 @@ Dokumen ini merupakan inventaris akurat dari sistem desain, token CSS, dan selur
 
 Sistem desain menggunakan pendekatan **Architectural Stone, Carbon Ink & Aegean Petrol** berbasis Tailwind CSS v4 dengan dukungan **Light Mode**, **Dark Mode**, **System**, dan **Forced Light Mode** untuk cetak (`@media print` pada web).
 
+### Jarak antarelemen (web)
+
+Di `web/src/app.css`, skala Tailwind memakai `--spacing: 0.25rem` (4 px pada ukuran huruf dasar 16 px). Pilih token menurut hubungan elemen, bukan menurut halaman atau tema.
+
+| Token | Langkah | Contoh penggunaan |
+| :--- | ---: | :--- |
+| `--spacing-label` | 1 | Label dengan kolom yang dijelaskannya |
+| `--spacing-related` | 2 | Petunjuk, peringatan, tombol pasangan |
+| `--spacing-compact` | 3 | Filter berdekatan, isi sel tabel |
+| `--spacing-field` | 4 | Antarkolom formulir, tepi panel sempit |
+| `--spacing-group` | 6 | Kelompok data dengan aksi utama |
+| `--spacing-section` | 8 | Bagian halaman yang berdiri sendiri |
+
+**Satu batas, satu pemilik.** Pakai `gap` pada wadah untuk elemen setara. Jika jarak berbeda menurut fungsi, pakai margin awal pada elemen berikutnya tanpa menambah `gap` di wadah yang sama. Komponen bersarang mengatur jarak internalnya saja. Contoh: pada portal peserta, label berjarak 4 px dari kolom token, petunjuk 8 px dari kolom, tombol masuk 24 px dari petunjuk. Komponen formulir bersama dapat menerima `--field-label-gap` dari wadah; halaman lama tetap memakai jarak awal sampai dimigrasikan. Uji juga saat pesan panjang membungkus dan saat papan ketik digunakan.
+
 ### Palet Warna Semantik
 
 | Token | Light Mode (`:root`) | Dark Mode (`[data-theme='dark']`) | Penggunaan |

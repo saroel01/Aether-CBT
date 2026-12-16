@@ -234,12 +234,12 @@
 			</header>
 			<div class="my-auto py-6">
 				<h1 class="t-section">{headingText}</h1>
-				<fieldset class="mt-5 grid grid-cols-4 border-b border-[var(--border-default)]" disabled={loading}>
+				<fieldset class="mt-field grid grid-cols-4 border-b border-[var(--border-default)]" disabled={loading}>
 					<legend class="sr-only">Pilih peran masuk</legend>
 					{#each roleOptions as role}
 						<label class="cursor-pointer">
 							<input type="radio" name="role" class="peer sr-only" checked={activeRole === role.value} onchange={() => handleRoleSwitch(role.value)} />
-							<span class="t-sm block border-b-2 border-transparent py-2.5 text-center font-medium text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] peer-checked:border-[var(--accent)] peer-checked:text-[var(--accent)] peer-focus-visible:outline-2 peer-focus-visible:outline-[var(--accent)]">
+							<span class="t-sm block border-b-2 border-transparent min-h-11 py-compact text-center font-medium text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] peer-checked:border-[var(--accent)] peer-checked:text-[var(--accent)] peer-focus-visible:outline-2 peer-focus-visible:outline-[var(--accent)]">
 								{role.label}
 							</span>
 						</label>
@@ -248,14 +248,14 @@
 				{#if errorMsg}
 					<div
 						role="alert"
-						class="mt-5 flex items-start gap-2.5 rounded-xl border border-[var(--status-danger)]/35 bg-[var(--status-danger-soft)] px-3.5 py-3 text-[var(--status-danger)]"
+						class="mt-field flex items-start gap-related rounded-xl border border-[var(--status-danger)]/35 bg-[var(--status-danger-soft)] px-field py-compact text-[var(--status-danger)]"
 					>
 						<Icon name="alert" size={16} class="mt-0.5 shrink-0" />
 						<p class="t-sm">{errorMsg}</p>
 					</div>
 				{/if}
 
-				<form onsubmit={handleSubmit} class="mt-5 flex flex-col gap-4" aria-busy={loading}>
+				<form onsubmit={handleSubmit} class="mt-group flex flex-col [--field-label-gap:var(--spacing-label)]" aria-busy={loading}>
 					{#if activeRole === 'student'}
 						<Input
 							label="Nomor peserta"
@@ -265,7 +265,7 @@
 							required
 						/>
 
-						<div class="flex flex-col gap-1.5">
+						<div class="mt-field flex flex-col gap-label">
 							<label for="portal-student-pw" class="t-sm font-medium text-[var(--text-secondary)]">Kata sandi</label>
 							<div class="relative">
 								<input
@@ -288,10 +288,11 @@
 							</div>
 						</div>
 
-						<div class="flex flex-col gap-1.5">
+						<div class="mt-field flex flex-col gap-label">
 							<label for="portal-student-token" class="t-sm font-medium text-[var(--text-secondary)]">Token ujian</label>
 							<input
 								id="portal-student-token"
+								aria-describedby="portal-student-token-note"
 								type="text"
 								value={studentToken}
 								oninput={handleStudentTokenInput}
@@ -303,11 +304,11 @@
 							/>
 						</div>
 
-						<p class="t-sm text-[var(--text-secondary)]">
+						<p id="portal-student-token-note" class="t-sm mt-related text-[var(--text-secondary)]">
 							Gunakan token dari pengawas ruang.
 						</p>
 
-						<div class="pt-1">
+						<div class="mt-group">
 							<Button type="submit" variant="primary" size="lg" fullWidth {loading}>
 								<span>Masuk ujian</span>
 								<Icon name="arrow-right" size={17} />
@@ -322,7 +323,7 @@
 							required
 						/>
 
-						<div class="flex flex-col gap-1.5">
+						<div class="mt-field flex flex-col gap-label">
 							<label for="portal-sup-pw" class="t-sm font-medium text-[var(--text-secondary)]">Kata sandi</label>
 							<div class="relative">
 								<input
@@ -345,7 +346,7 @@
 							</div>
 						</div>
 
-						<div class="pt-2">
+						<div class="mt-group">
 							<Button type="submit" variant="primary" size="lg" fullWidth {loading}>
 								<span>{activeRole === 'teacher' ? 'Masuk sebagai guru' : 'Buka ruang pantau'}</span>
 								<Icon name="arrow-right" size={17} />
@@ -360,7 +361,7 @@
 							required
 						/>
 
-						<div class="flex flex-col gap-1.5">
+						<div class="mt-field flex flex-col gap-label">
 							<label for="portal-admin-pw" class="t-sm font-medium text-[var(--text-secondary)]">Kata sandi</label>
 							<div class="relative">
 								<input
@@ -383,7 +384,7 @@
 							</div>
 						</div>
 
-						<div class="pt-2">
+						<div class="mt-group">
 							<Button type="submit" variant="primary" size="lg" fullWidth {loading}>
 								<span>Masuk dasbor</span>
 								<Icon name="arrow-right" size={17} />
@@ -423,7 +424,7 @@
 	@media (max-width: 32rem) {
 		.portal { display: block; background: var(--bg-surface); padding: 0; }
 		.panel { border: none; border-radius: 0; box-shadow: none; max-width: 100%; }
-		.portal-body { padding-inline: clamp(.875rem, 5vw, 1.5rem); }
+		.portal-body { padding-inline: var(--spacing-field); }
 	}
 	@media (max-width: 51rem) and (max-height: 44rem) {
 		.art { display: none; }
