@@ -37,7 +37,7 @@
 	const calendar = new Intl.DateTimeFormat('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
 
 	const pathname = $derived(page.url.pathname);
-	const navPath = $derived(pathname === '/admin/supervisor-schedule' ? '/admin/staffing' : pathname);
+	const navPath = $derived(['/admin/supervisor-schedule', '/admin/staffing/attendance'].includes(pathname) ? '/admin/staffing' : pathname);
 	const isPrintRoute = $derived(pathname.includes('/print-'));
 	const isAdminSession = $derived(
 		authState.isAuthenticated && (authState.role === 'admin' || authState.role === 'superadmin')

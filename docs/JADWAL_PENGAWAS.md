@@ -24,13 +24,21 @@ Admin dapat mengunduh PDF yang sudah diterima dari **Pelaksanaan → Dokumen uji
 
 ## Meminta pengganti atau menukar jadwal pengawas
 
-Ajukan penggantian setelah jadwal terbit dan sebelum ujian dimulai. Pilih **Minta pengganti** bila guru lain hanya mengambil satu tugas Anda, atau **Tukar jadwal** bila Anda juga akan mengambil satu tugas guru tersebut. Untuk menukar jadwal, pilih dua tugas ruang yang sudah terbit, belum dimulai dan tidak bertumpang tindih. Jadwal piket tidak bisa dijadikan pertukaran.
+Ajukan perubahan setelah jadwal terbit dan sebelum tugas dimulai. **Cari pengganti** berarti guru lain mengambil satu tugas Anda. **Tukar jadwal** berarti Anda dan guru lain saling mengambil satu tugas di ruang ujian. Kedua tugas harus berbeda, sudah terbit, belum dimulai, dan tidak bertumpang tindih. Piket tidak termasuk.
 
-1. **Guru yang berhalangan:** di **Mengawas → Jadwal saya**, buka pilihan perubahan pada jadwal yang dimaksud. Pilih jenis permintaan dan guru yang tersedia. Untuk pertukaran, pilih juga satu jadwal guru tersebut. Isi alasan bila perlu, lalu pilih **Kirim permintaan**.
-2. **Guru yang diminta:** di **Mengawas → Penggantian pengawas**, periksa tanggal, jam, dan ruang. Untuk pertukaran, periksa kedua jadwal sebelum menyetujui atau menolak.
-3. **Admin:** setelah calon pengganti bersedia, buka **Pelaksanaan → Jadwal pengawas → Penugasan**. Di bagian **Penggantian pengawas**, pilih **Setujui** atau **Tolak**.
+1. **Guru yang mengajukan:** di **Mengawas → Jadwal saya**, pilih **Ajukan perubahan** pada tugas yang dimaksud. Pilih guru pengganti atau jadwal yang akan ditukar. Isi alasan bila perlu, lalu pilih **Kirim permintaan**.
+2. **Guru yang diminta:** di **Mengawas → Perubahan jadwal pengawas**, periksa tanggal, jam, dan ruang. Pilih **Bersedia** untuk penggantian, **Setuju tukar** untuk pertukaran, atau **Tolak**.
+3. **Admin:** setelah guru yang diminta bersedia, buka **Pelaksanaan → Jadwal pengawas → Penugasan**. Di bagian **Perubahan jadwal pengawas**, pilih **Setujui**, **Setujui pertukaran**, atau **Tolak**.
 
 **Jadwal baru berlaku hanya setelah admin menyetujui.** Untuk pertukaran, kedua tugas berubah sekaligus. Selama menunggu, jadwal terbit tetap berlaku dan guru yang mengajukan dapat membatalkan. Jika salah satu jadwal berubah, sudah dimulai, atau bentrok dengan tugas lain, pertukaran tidak berlaku. Dokumen yang sudah diarsipkan tidak berubah.
+
+## Mencatat kehadiran pengawas
+
+Saat ujian berlangsung, salah satu guru yang ditugaskan memilih **Buka ruang → Kehadiran pengawas**. Pilih **Hadir** atau **Tidak hadir** untuk masing-masing pengawas, lalu **Simpan**. Tidak perlu tanda tangan atau persetujuan admin. Jika belum dicatat, statusnya **Belum diisi**, bukan **Tidak hadir**.
+
+Setelah gelombang selesai, admin membuka **Pelaksanaan → Jadwal pengawas → Rekap kehadiran**. Saring menurut tanggal atau gelombang, lalu buka **Pengawas ruang** atau **Piket**. Kehadiran dihitung dari catatan yang tersimpan, bukan dari jadwal atau tanda tangan pada berita acara. Admin dapat mengisi atau mengoreksi catatan melalui **Rincian guru** dan mencatat kehadiran piket di sana. Pilih **Unduh PDF** pada tab yang diperlukan; PDF piket terpisah dari PDF pengawas ruang.
+
+Rekap bertanda **Sementara** jika ada catatan yang belum diisi atau tersimpan di server lain. Pada [ujian gabungan VPS dan server lokal](runbooks/exam-handoff.md), kehadiran tidak ikut terkirim bersama berkas hasil atau dokumen ujian. Jika rincian di VPS menunjukkan **Di server pelaksana**, unduh rekap dari server tersebut sebelum menutupnya.
 
 ## Cetak jadwal resmi
 

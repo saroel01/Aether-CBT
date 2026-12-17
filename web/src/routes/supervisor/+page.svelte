@@ -16,6 +16,7 @@
 	import { getErrorMessage } from '#lib/utils/errors.js';
 	import { loadSchoolTimezone } from '#lib/api/school.js';
 	import { formatDateTime, formatTime, toLocalDateTimeInput, schoolZoneLabel, type SchoolTimezone } from '#lib/utils/format.js';
+	import ProctorAttendance from '#lib/components/staffing/ProctorAttendance.svelte';
 	import SubmissionFailuresBanner from '#lib/components/domain/SubmissionFailuresBanner.svelte';
 	import BrandMark from '#lib/components/ui/BrandMark.svelte';
 	import Button from '#lib/components/ui/Button.svelte';
@@ -50,6 +51,7 @@
 	let roomName = $state('');
 	let actionsFor = $state<number | null>(null);
 	let switching = $state(false);
+	let savingPresence = $state(false);
 	let qrFailed = $state(false);
 	const selectedStudent = $derived(students.find((s) => s.id === actionsFor));
 	const canAct = $derived(!roomError && !switching);
@@ -460,7 +462,7 @@
 		<section aria-label="Sesi yang dipantau" class="session">
 			<div class="min-w-0">
 				{#if activeSessions.length > 1}
-					<Select options={sessionOptions} ariaLabel="Pilih gelombang" value={selectedSessionId} disabled={switching} onchange={handleSessionChange} />
+					<Select options={sessionOptions} ariaLabel="Pilih gelombang" value={selectedSessionId} disabled={switching || savingPresence} onchange={handleSessionChange} />
 				{:else}
 					<h2 class="text-lg font-semibold">{sessionOptions[0]?.label}</h2>
 				{/if}
@@ -489,6 +491,11 @@
 	{/if}
 
 	{#if hasLinkedSession && !roomError}
+		{#if activeSession}
+			{#key activeSession.id}
+				<ProctorAttendance session={activeSession.id} locked={switching} bind:busy={savingPresence} />
+			{/key}
+		{/if}
 		<SubmissionFailuresBanner zone={zone ?? undefined} bind:this={failuresBanner} ondecided={() => void fetchLiveRoom()} />
 	{/if}
 

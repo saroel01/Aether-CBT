@@ -20,6 +20,7 @@ import (
 var staffLock sync.RWMutex
 
 func RegisterStaffingRoutes(api fiber.Router, admin fiber.Handler) {
+	registerProctorAttendance(api, admin)
 	api.Get("/admin/teachers", admin, ListTeachers)
 	api.Post("/admin/teachers", admin, SaveTeacher)
 	api.Put("/admin/teachers/:id", admin, SaveTeacher)

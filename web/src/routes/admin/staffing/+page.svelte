@@ -202,6 +202,7 @@
  <div class="flex flex-wrap items-center justify-between gap-3">
   <h1 class="t-section">Jadwal pengawas</h1>
   <div class="flex flex-wrap items-center gap-2">
+   <LinkButton variant="secondary" href="/admin/staffing/attendance"><Icon name="bar-chart" size={16} />Rekap kehadiran</LinkButton>
    <LinkButton variant="secondary" href="/admin/supervisor-schedule"><Icon name="file-text" size={16} />Cetak jadwal</LinkButton>
    <Button onclick={() => edit()} disabled={saving || busy || !!loadError}><Icon name="plus" size={16} />Tambah guru</Button>
   </div>
