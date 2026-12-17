@@ -32,6 +32,7 @@ export interface Duty {
  reason?: string;
  scope?: string;
  published_before?: boolean;
+ can_request_change?: boolean;
 }
 
 export type PiketDuty = Pick<Duty,'session_id' | 'exam_name' | 'subject' | 'wave' | 'start_at' |
@@ -94,16 +95,16 @@ export interface SuggestResponse {
 const day = (timeZone: SchoolTimezone) => new Intl.DateTimeFormat('id-ID', { timeZone, weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
 const hour = (timeZone: SchoolTimezone) => new Intl.DateTimeFormat('id-ID', { timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 
-export function dutyDate(row: PersonalDuty, zone: SchoolTimezone = 'Asia/Jakarta') {
+export function dutyDate(row: Pick<Duty, 'start_at'>, zone: SchoolTimezone = 'Asia/Jakarta') {
  return day(zone).format(new Date(row.start_at));
 }
-export function dutyTime(row: PersonalDuty, zone: SchoolTimezone = 'Asia/Jakarta') {
+export function dutyTime(row: Pick<Duty, 'start_at' | 'end_at'>, zone: SchoolTimezone = 'Asia/Jakarta') {
  const start = new Date(row.start_at);
  const end = new Date(row.end_at);
  const date = day(zone), clock = hour(zone);
  return clock.format(start) + ' – ' + (date.format(start) !== date.format(end) ? date.format(end) + ', ' : '') + clock.format(end);
 }
-export function dutyTitle(row: PersonalDuty) {
+export function dutyTitle(row: Pick<Duty, 'subject' | 'exam_name' | 'wave'>) {
  return [...new Set([row.subject, row.exam_name, row.wave].filter(Boolean))].join(' · ');
 }
 export function isOver(row: PersonalDuty, now: number) {

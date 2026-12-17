@@ -1,0 +1,51 @@
+import type { Duty } from '../types/staffing.js';
+
+export type ChangeDecision = 'cancel' | 'accept' | 'decline' | 'approve' | 'reject';
+export type ChangeStatus = 'pending_teacher' | 'pending_admin' | 'approved' | 'rejected' | 'declined' | 'cancelled';
+export interface ChangeCandidate {
+ id: number;
+ full_name: string;
+ code: string;
+}
+export interface StaffingChange {
+ id: number;
+ assignment_id: number;
+ session_id: number;
+ exam_name: string;
+ subject: string;
+ session_name: string;
+ room_name: string;
+ start_time: string;
+ end_time: string;
+ requester_teacher_id: number;
+ requester_name: string;
+ requester_code: string;
+ replacement_teacher_id: number;
+ replacement_name: string;
+ replacement_code: string;
+ reason?: string;
+ status: ChangeStatus;
+ available_actions: readonly ChangeDecision[] | null;
+ unavailable_reason?: string;
+}
+
+type Room = Pick<Duty, 'id' | 'state' | 'status' | 'start_at' | 'teacher1_id' | 'teacher2_id' | 'inactive' | 'stale' | 'can_request_change'>;
+export function canRequestChange(room: Room, teacher: number, now: number) {
+ return room.can_request_change === true && room.id > 0 && teacher > 0 &&
+  (teacher === room.teacher1_id || teacher === room.teacher2_id) &&
+  room.state === 'published' && !room.inactive && !room.stale &&
+  room.status !== 'selesai' && Date.parse(room.start_at) > now;
+}
+
+// Recheck stage as well as the current viewer. The server can narrow the
+// actions further, e.g. if a conflict arose since the request was submitted.
+type RequestState = Pick<StaffingChange, 'requester_teacher_id' | 'replacement_teacher_id' | 'status' | 'available_actions'>;
+export function permittedDecisions(row: RequestState, viewer: number | 'admin'): ChangeDecision[] {
+ const choices: ChangeDecision[] = [];
+ if (row.status === 'pending_teacher' || row.status === 'pending_admin') {
+  if (viewer === 'admin' && row.status === 'pending_admin') choices.push('reject', 'approve');
+  else if (viewer === row.requester_teacher_id) choices.push('cancel');
+  else if (viewer === row.replacement_teacher_id && row.status === 'pending_teacher') choices.push('decline', 'accept');
+ }
+ return choices.filter(choice => row.available_actions?.includes(choice));
+}

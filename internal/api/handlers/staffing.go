@@ -15,30 +15,31 @@ import (
 )
 
 type staffRoom struct {
-	ID              int       `json:"id"`
-	Session         int       `json:"session_id"`
-	Room            int       `json:"room_id"`
-	RoomName        string    `json:"room_name"`
-	Exam            string    `json:"exam_name"`
-	Wave            string    `json:"wave"`
-	Subject         string    `json:"subject"`
-	Start           time.Time `json:"start_at"`
-	End             time.Time `json:"end_at"`
-	Status          string    `json:"status"`
-	First           int       `json:"teacher1_id"`
-	Second          int       `json:"teacher2_id"`
-	Name1           string    `json:"teacher1_name"`
-	Name2           string    `json:"teacher2_name"`
-	Code1           string    `json:"teacher1_code"`
-	Code2           string    `json:"teacher2_code"`
-	State           string    `json:"state"`
-	Stale           bool      `json:"stale"`
-	Inactive        bool      `json:"inactive"`
-	Reason          string    `json:"reason,omitempty"`
-	PublishedBefore bool      `json:"published_before,omitempty"`
-	Scope           string    `json:"scope,omitempty"`
-	examID          int
-	classes, rooms  string
+	ID               int       `json:"id"`
+	Session          int       `json:"session_id"`
+	Room             int       `json:"room_id"`
+	RoomName         string    `json:"room_name"`
+	Exam             string    `json:"exam_name"`
+	Wave             string    `json:"wave"`
+	Subject          string    `json:"subject"`
+	Start            time.Time `json:"start_at"`
+	End              time.Time `json:"end_at"`
+	Status           string    `json:"status"`
+	First            int       `json:"teacher1_id"`
+	Second           int       `json:"teacher2_id"`
+	Name1            string    `json:"teacher1_name"`
+	Name2            string    `json:"teacher2_name"`
+	Code1            string    `json:"teacher1_code"`
+	Code2            string    `json:"teacher2_code"`
+	State            string    `json:"state"`
+	Stale            bool      `json:"stale"`
+	Inactive         bool      `json:"inactive"`
+	Reason           string    `json:"reason,omitempty"`
+	CanRequestChange bool      `json:"can_request_change"`
+	PublishedBefore  bool      `json:"published_before,omitempty"`
+	Scope            string    `json:"scope,omitempty"`
+	examID           int
+	classes, rooms   string
 }
 
 type staffDB interface {
@@ -164,6 +165,16 @@ func MySchedule(c *fiber.Ctx) error {
 	rs, err := readStaffing(db.DB, tenant, 0, user)
 	if err != nil {
 		return staffError(c)
+	}
+	if len(rs) > 0 {
+		slots, err := changeSlots(db.DB, tenant, user, 0)
+		if err != nil {
+			return staffError(c)
+		}
+		for i := range rs {
+			slot, ok := slots[rs[i].ID]
+			rs[i].CanRequestChange = ok && slot.Open == 0
+		}
 	}
 	piket, err := readPersonalPiket(db.DB, tenant, user)
 	if err != nil {

@@ -8,6 +8,7 @@
  import { latestStaffingRequest } from '#lib/utils/staffingSuggestion.js';
  import { toastState } from '#lib/stores/toast.svelte.js';
  import { dutyDate, dutyTime, dutyTitle, isOver, type Teacher, type Duty, type Timetable, type SuggestResponse } from '#lib/types/staffing.js';
+ import StaffingChanges from '#lib/components/staffing/StaffingChanges.svelte';
  import PageWindow from '#lib/components/admin/PageWindow.svelte';
  import Button from '#lib/components/ui/Button.svelte';
  import LinkButton from '#lib/components/ui/LinkButton.svelte';
@@ -25,6 +26,7 @@
  let session = $state(0);
  let now = $state(Date.now());
  let accounts = $state(typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('tab') === 'guru');
+ let revision = $state(0);
  let busy = $state(true);
  let saving = $state(false);
  let loadError = $state('');
@@ -87,6 +89,7 @@
   loadError = '';
   try {
    const [a,b,loadedZone] = await Promise.all([apiRequest<Timetable>('/admin/staffing'),apiRequest<Teacher[]>('/admin/teachers'),loadSchoolTimezone()]);
+   revision++;
    zone = loadedZone;
    rooms = a.data.rooms;
    teachers = b.data;
@@ -209,6 +212,9 @@
    Akun guru{#if missingCodeCount > 0} ({missingCodeCount} tanpa kode){/if}
   </button>
  </div>
+ {#if !accounts}
+  <StaffingChanges viewer="admin" {zone} {revision} refresh={load} locked={saving || busy || !!loadError} unsaved={changed} />
+ {/if}
  {#if busy}
   <Spinner label="Memuat jadwal…" />
  {:else if loadError}

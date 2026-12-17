@@ -26,7 +26,14 @@ func RegisterStaffingRoutes(api fiber.Router, admin fiber.Handler) {
 	api.Get("/admin/staffing", admin, AdminStaffing)
 	api.Put("/admin/staffing", admin, SaveStaffing)
 	api.Post("/admin/staffing/suggest", admin, SuggestStaffing)
-	api.Get("/teacher/schedule", middleware.RequireRoles("teacher"), MySchedule)
+	teacher := middleware.RequireRoles("teacher")
+	api.Get("/teacher/schedule", teacher, MySchedule)
+	api.Get("/teacher/staffing-changes", teacher, listStaffingChanges)
+	api.Get("/teacher/staffing-changes/candidates", teacher, staffingChangeCandidates)
+	api.Post("/teacher/staffing-changes", teacher, createStaffingChange)
+	api.Post("/teacher/staffing-changes/:id/decision", teacher, decideStaffingChange)
+	api.Get("/admin/staffing-changes", admin, listStaffingChanges)
+	api.Post("/admin/staffing-changes/:id/decision", admin, decideStaffingChange)
 }
 
 func staffError(c *fiber.Ctx) error {

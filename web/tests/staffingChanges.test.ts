@@ -1,0 +1,43 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { canRequestChange, permittedDecisions } from '../src/lib/utils/staffingChanges.ts';
+
+const now = Date.parse('2027-01-04T07:00:00+07:00');
+const room = {
+ id: 31, state: 'published', status: 'terjadwal', start_at: '2027-01-04T09:00:00+08:00',
+ teacher1_id: 12, teacher2_id: 14, inactive: false, stale: false, can_request_change: true
+} as const;
+
+test('only the two assigned teachers can ask for a replacement before the start', () => {
+ for (const id of [12, 14]) assert.equal(canRequestChange(room, id, now), true);
+ assert.equal(canRequestChange(room, 17, now), false);
+ assert.equal(canRequestChange(room, 12, now + 3600000), false);
+ for (const changed of [{ stale: true }, { inactive: true }, { state: 'draft' }, { status: 'selesai' },
+  { can_request_change: false }, { can_request_change: undefined }] as const) {
+  assert.equal(canRequestChange({ ...room, ...changed }, 12, now), false);
+ }
+});
+
+const request = {
+ requester_teacher_id: 12, replacement_teacher_id: 17, status: 'pending_teacher',
+ available_actions: ['approve', 'reject', 'accept', 'decline', 'cancel']
+} as const;
+
+test('each person only sees their own decisions at the appropriate stage', () => {
+ assert.deepEqual(permittedDecisions(request, 12), ['cancel']);
+ assert.deepEqual(permittedDecisions(request, 17), ['decline', 'accept']);
+ assert.deepEqual(permittedDecisions(request, 14), []);
+ assert.deepEqual(permittedDecisions(request, 'admin'), []);
+ const accepted = { ...request, status: 'pending_admin' } as const;
+ assert.deepEqual(permittedDecisions(accepted, 17), []);
+ assert.deepEqual(permittedDecisions(accepted, 'admin'), ['reject', 'approve']);
+ for (const status of ['rejected', 'declined', 'cancelled', 'approved'] as const) {
+  for (const role of [12, 17, 'admin'] as const) assert.deepEqual(permittedDecisions({ ...request, status }, role), []);
+ }
+});
+
+test('never offer decisions omitted by the server even on pending requests', () => {
+ assert.deepEqual(permittedDecisions({ ...request, available_actions: ['decline'] }, 17), ['decline']);
+ assert.deepEqual(permittedDecisions({ ...request, status: 'pending_admin', available_actions: ['reject'] }, 'admin'), ['reject']);
+ assert.deepEqual(permittedDecisions({ ...request, available_actions: null }, 12), []);
+});

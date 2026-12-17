@@ -22,6 +22,16 @@ Di **Dokumen ujian** ada dua cara menangani daftar hadir:
 
 Admin dapat mengunduh PDF yang sudah diterima dari **Pelaksanaan → Dokumen ujian**. Perubahan pada dokumen yang ditandatangani memerlukan versi baru. Arsip yang sudah diterima tetap utuh.
 
+## Meminta pengganti pengawas
+
+Ajukan penggantian setelah jadwal terbit dan sebelum ujian dimulai. Satu permintaan hanya berlaku untuk satu tugas di ruang ujian, bukan piket atau pertukaran dua jadwal.
+
+1. **Guru yang berhalangan:** di **Mengawas → Jadwal saya**, pilih **Ajukan pengganti** pada jadwal yang dimaksud. Pilih guru yang tersedia, isi alasan bila perlu, lalu pilih **Kirim permintaan**.
+2. **Guru yang diminta:** di **Mengawas → Penggantian pengawas**, periksa tanggal, jam, dan ruang. Pilih **Bersedia** atau **Tolak**.
+3. **Admin:** setelah calon pengganti bersedia, buka **Pelaksanaan → Jadwal pengawas → Penugasan**. Di bagian **Penggantian pengawas**, pilih **Setujui** atau **Tolak**.
+
+**Jadwal baru berlaku setelah admin menyetujui penggantian.** Selama menunggu, guru yang mengajukan tetap bertugas dan dapat memilih **Batalkan**. Dokumen yang sudah diarsipkan tidak berubah.
+
 ## Cetak jadwal resmi
 
 1. Isi **Data sekolah → Profil sekolah**. Periksa nama sekolah serta nama Kepala Sekolah dan Wakil Kepala Sekolah Bidang Kesiswaan. Pengunggahan logo, tanda tangan pejabat, dan stempel hanya dilakukan oleh admin yang berwenang mengelola aset sekolah.

@@ -3,6 +3,10 @@
  import { schoolZoneLabel, type SchoolTimezone } from '#lib/utils/format.js';
  import { onMount } from 'svelte';
  import { page } from '$app/state';
+ import StaffingChanges from '#lib/components/staffing/StaffingChanges.svelte';
+ import RequestReplacement from '#lib/components/staffing/RequestReplacement.svelte';
+ import { canRequestChange } from '#lib/utils/staffingChanges.js';
+ import { latestStaffingRequest } from '#lib/utils/staffingSuggestion.js';
  import TeachingWorkspace from '#lib/components/teaching/TeachingWorkspace.svelte';
  import EssayGrading from '#lib/components/admin/EssayGrading.svelte';
  import ItemAnalysis from '#lib/components/admin/ItemAnalysis.svelte';
@@ -37,6 +41,12 @@
  const allowed = $derived(authState.isAuthenticated && authState.role === 'teacher');
 
  let rows = $state<PersonalDuty[]>([]);
+ const scheduleRequest = latestStaffingRequest();
+ let revision = $state(0);
+ let requested = $state<Duty>();
+ const viewer = $derived(authState.user?.id ?? 0);
+ const eligible = $derived(rows.some(r => 'id' in r && r.id === requested?.id &&
+  r.start_at === requested.start_at && r.end_at === requested.end_at && canRequestChange(r, viewer, now)));
  let busy = $state(false);
  let zone = $state<SchoolTimezone>('Asia/Jakarta');
  let error = $state('');
@@ -65,10 +75,12 @@
  });
 
  async function refresh() {
-  if (busy) return;
+  const currentRequest = scheduleRequest.begin();
   busy = true;
   try {
    const [{ data }, loadedZone] = await Promise.all([apiRequest<Timetable>('/teacher/schedule'), loadSchoolTimezone()]);
+   if (!scheduleRequest.isCurrent(currentRequest)) return;
+   revision++;
    zone = loadedZone;
    rows = [...(data.rooms ?? []), ...(data.piket ?? [])]
     .sort((a, b) => Date.parse(a.start_at) - Date.parse(b.start_at) || a.session_id - b.session_id);
@@ -80,8 +92,8 @@
    }
    error = '';
   } catch (e) {
-   error = getErrorMessage(e);
-  } finally { busy = false; }
+   if (scheduleRequest.isCurrent(currentRequest)) error = getErrorMessage(e);
+  } finally { if (scheduleRequest.isCurrent(currentRequest)) busy = false; }
  }
 
  function open(row: Duty, live: boolean) {
@@ -110,7 +122,7 @@
   if (!allowed || tab.id !== 'mengawas') return;
   queueMicrotask(() => void refresh());
   const tick = setInterval(() => now = Date.now() + offset, 1000);
-  const poll = setInterval(() => { if (!document.hidden) void refresh(); }, 30000);
+  const poll = setInterval(() => { if (!document.hidden && !busy) void refresh(); }, 30000);
   return () => { clearInterval(tick); clearInterval(poll); };
  });
 </script>
@@ -160,6 +172,10 @@
      <h1 class="t-section">Jadwal saya</h1>
      <Button variant="secondary" size="sm" aria-label="Segarkan" disabled={busy} onclick={() => void refresh()}><Icon name="refresh" size={16} /><span class="hidden sm:inline">Segarkan</span></Button>
     </div>
+    <StaffingChanges {viewer} {zone} {revision} {refresh} locked={busy || !!error} />
+    {#if requested}
+     <RequestReplacement room={requested} {zone} eligible={eligible && !error} {refresh} close={() => requested = undefined} />
+    {/if}
     <div class="switcher" role="group" aria-label="Status jadwal">
      {#each ['Jadwal mengawas', 'Selesai'] as title, i}
       <button class="t-sm ui-transition" aria-pressed={past === !!i} onclick={() => past = !!i}>{title}</button>
@@ -196,9 +212,14 @@
            {/if}
           </div>
           {#if 'id' in row}
-           <Button variant={live ? 'primary' : 'secondary'} onclick={() => open(row, live)}>
-            {live ? 'Buka ruang' : 'Dokumen ujian'}<Icon name={live ? 'arrow-right' : 'file-text'} size={16} />
-           </Button>
+           <div class="grid grid-cols-1 gap-related">
+            <Button variant={live ? 'primary' : 'secondary'} onclick={() => open(row, live)}>
+             {live ? 'Buka ruang' : 'Dokumen ujian'}<Icon name={live ? 'arrow-right' : 'file-text'} size={16} />
+            </Button>
+            {#if canRequestChange(row, viewer, now)}
+             <Button variant="ghost" size="sm" onclick={() => requested = row}>Ajukan pengganti</Button>
+            {/if}
+           </div>
           {/if}
          </article>
         {/each}
