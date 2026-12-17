@@ -79,6 +79,7 @@
 	let iframeEl = $state<HTMLIFrameElement | null>(null);
 	let iframeLoaded = $state(false);
 	let iframeError = $state(false);
+	let reopenedPage = $state(false);
 
 	// Fullscreen & orientation
 	let viewportWidth = $state(0);
@@ -136,13 +137,7 @@
 	function reloadIframe(): void {
 		iframeError = false;
 		iframeLoaded = false;
-		if (iframeEl) {
-			const src = iframeEl.src;
-			iframeEl.src = 'about:blank';
-			requestAnimationFrame(() => {
-				if (iframeEl) iframeEl.src = src;
-			});
-		}
+		reopenedPage = true;
 		armIframeTimeout();
 	}
 
@@ -582,9 +577,10 @@
 				if (pendingPayload && shouldAutoRetry(submissionState)) {
 					submissionPending = true;
 					void retrySubmission();
-				} else {
-					reloadIframe();
 				}
+				// Keep the already-open iSpring document. Replacing it discards in-progress
+				// answers in packages without resume support. The existing load-error
+				// screen offers a manual retry if the player really isn't available.
 			}
 
 			if (data.force_submit || data.remaining_seconds <= 0) {
@@ -774,6 +770,7 @@
 		attemptToken = authState.attempt.attemptToken;
 		examLabel = authState.attempt.examLabel?.trim() || 'Ruang ujian';
 
+		reopenedPage = Boolean(authState.attempt.resumed) || performance.getEntriesByType('navigation').some((entry) => (entry as PerformanceNavigationTiming).type === 'reload');
 		canFullscreen = supportsFullscreen();
 		armIframeTimeout();
 		restorePendingSubmission();
@@ -903,6 +900,11 @@
 	{:else if showReconnectedBanner}
 		<p role="status" class="t-sm bg-[var(--status-success-soft)] px-4 py-2 text-[var(--status-success)]">
 			Koneksi tersambung kembali.
+		</p>
+	{/if}
+	{#if reopenedPage && iframeLoaded && !iframeError && !resultVisible && !locked}
+		<p role="status" class="t-sm bg-[var(--status-warning-soft)] px-4 py-2 text-[var(--status-warning)]">
+			Periksa jawaban sebelum melanjutkan. Jawaban yang belum dikirim belum tentu dipulihkan.
 		</p>
 	{/if}
 	{#if needsManualSubmit && !resultVisible}

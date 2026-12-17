@@ -77,6 +77,7 @@
 				attemptId: res.data.attempt_id,
 				attemptToken: res.data.attempt_token,
 				leaseEpoch: res.data.lease_epoch,
+				resumed: res.data.resumed || res.data.claimed_transfer,
 				examLabel: sessionTitle(sess),
 				pesertaId: user.id,
 				pesertaNoId: user.no_id ?? ''

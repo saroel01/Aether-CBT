@@ -17,6 +17,7 @@ export interface StoredAttempt {
 	attemptId?: string;
 	attemptToken: string;
 	leaseEpoch?: number;
+	resumed?: boolean;
 	examLabel: string;
 	pesertaId: number;
 	pesertaNoId: string;
