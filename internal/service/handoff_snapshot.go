@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/saroel01/aether-cbt/internal/ispring"
+	"github.com/saroel01/aether-cbt/internal/models"
 )
 
 const snapshotVersion = 1
@@ -20,6 +21,8 @@ const snapshotVersion = 1
 // tokens. Binary package content is verified separately against the manifest
 // and must not be inferred from mutable app paths.
 type WaveSnapshot struct {
+	SchoolName                                                         string
+	Blueprint                                                          json.RawMessage `json:"blueprint,omitempty"`
 	Version                                                            int
 	School, Subject, SubjectCode, Exam, Level, Wave                    string
 	Start, End, Minutes                                                int64
@@ -37,6 +40,7 @@ type HandoffStudent struct{ Number, Name, Class, Room string }
 // SnapshotLocalIDs is never sent as wave metadata; it translates validated
 // natural identities into installation-specific IDs for the persistence layer.
 type SnapshotLocalIDs struct {
+	PackageUUID              string
 	Exam, Package, Subject   int64
 	Classes, Rooms, Students map[string]int64
 }
@@ -59,20 +63,20 @@ func ReadWaveSnapshot(ctx context.Context, tx *sql.Tx, tenantID, sessionID int64
 	s := WaveSnapshot{Version: snapshotVersion, Classes: []HandoffNamedClass{}, Rooms: []string{}, Students: []HandoffStudent{}}
 	ids := SnapshotLocalIDs{Classes: map[string]int64{}, Rooms: map[string]int64{}, Students: map[string]int64{}}
 	var answerKey, status string
-	err := tx.QueryRowContext(ctx, `SELECT t.slug, m.nama_mapel, coalesce(m.kode_mapel,''),
+	err := tx.QueryRowContext(ctx, `SELECT t.slug,t.name,m.nama_mapel, coalesce(m.kode_mapel,''),
 		coalesce(e.nama,''),coalesce(e.tingkat,''),coalesce(s.nama,''),unixepoch(s.waktu_mulai),unixepoch(s.waktu_selesai),
 		e.durasi_menit,e.kkm,e.shuffle_questions,e.shuffle_answers,s.key_exposure_policy,coalesce(p.checksum,''),
 		coalesce(p.answer_key,''),p.client_key_exposure,coalesce(p.answer_key_status,''),s.status,
-		e.id,p.id,m.id
+		e.id,p.id,m.id,p.package_uuid
 		FROM exam_session s
 		JOIN tenants t ON t.id=s.tenant_id AND t.deleted_at IS NULL AND t.is_active=1
 		JOIN exam e ON e.id=s.exam_id AND e.tenant_id=s.tenant_id AND e.deleted_at IS NULL
 		JOIN mapel m ON m.id=e.mapel_id AND m.tenant_id=s.tenant_id AND m.deleted_at IS NULL
 		JOIN soal_package p ON p.id=e.soal_package_id AND p.tenant_id=s.tenant_id AND p.deleted_at IS NULL
 		WHERE s.tenant_id=? AND s.id=? AND s.deleted_at IS NULL`, tenantID, sessionID).Scan(
-		&s.School, &s.Subject, &s.SubjectCode, &s.Exam, &s.Level, &s.Wave, &s.Start, &s.End,
+		&s.School, &s.SchoolName, &s.Subject, &s.SubjectCode, &s.Exam, &s.Level, &s.Wave, &s.Start, &s.End,
 		&s.Minutes, &s.Minimum, &s.ShuffleQuestions, &s.ShuffleAnswers, &s.KeyPolicy, &s.PackageChecksum, &answerKey,
-		&s.KeyExposure, &s.PackageAssurance, &status, &ids.Exam, &ids.Package, &ids.Subject)
+		&s.KeyExposure, &s.PackageAssurance, &status, &ids.Exam, &ids.Package, &ids.Subject, &ids.PackageUUID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return s, ids, fmt.Errorf("%w: ujian dan paket soal harus tersedia", ErrHandoffConflict)
 	}
@@ -83,6 +87,9 @@ func ReadWaveSnapshot(ctx context.Context, tx *sql.Tx, tenantID, sessionID int64
 		answerKey == "" || s.Start >= s.End ||
 		(status != "draft" && status != "terjadwal" && status != "aktif" && status != "selesai") {
 		return s, ids, fmt.Errorf("%w: paket harus memiliki kunci yang dapat diperiksa dan jadwal yang valid", ErrHandoffConflict)
+	}
+	if s.KeyPolicy == models.KeyExposurePolicyForbidClientKey && s.KeyExposure != models.ClientKeyExposureServerOnly {
+		return s, ids, fmt.Errorf("%w: kebijakan ujian tidak mengizinkan kunci tertanam di paket iSpring", ErrHandoffConflict)
 	}
 	var key ispring.AnswerKey
 	if err := json.Unmarshal([]byte(answerKey), &key); err != nil ||
@@ -96,6 +103,18 @@ func ReadWaveSnapshot(ctx context.Context, tx *sql.Tx, tenantID, sessionID int64
 	}
 	keyHash := sha256.Sum256([]byte(answerKey))
 	s.KeyHash = hex.EncodeToString(keyHash[:])
+	var labels string
+	err = tx.QueryRowContext(ctx, `SELECT labels FROM question_blueprint WHERE tenant_id=? AND package_id=? AND revision=?`,
+		tenantID, ids.Package, handoffBlueprintRevision(tenantID, ids.Package, ids.PackageUUID, s.PackageChecksum, s.KeyHash)).Scan(&labels)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return s, ids, err
+	}
+	if err == nil {
+		s.Blueprint, err = normalizeHandoffBlueprint([]byte(labels), &key)
+		if err != nil {
+			return s, ids, err
+		}
+	}
 	if err := snapshotRows(ctx, tx, `SELECT k.id,k.nama_kelas,coalesce(k.tingkat,'')
 		FROM exam_session_kelas lk LEFT JOIN kelas k ON k.id=lk.kelas_id AND k.tenant_id=? AND k.deleted_at IS NULL
 		WHERE lk.session_id=? ORDER BY k.nama_kelas COLLATE BINARY`, tenantID, sessionID, func(rows *sql.Rows) error {
@@ -127,6 +146,15 @@ func ReadWaveSnapshot(ctx context.Context, tx *sql.Tx, tenantID, sessionID int64
 	if len(s.Rooms) == 0 || len(s.Classes) == 0 {
 		return s, ids, fmt.Errorf("%w: tautkan kelas dan ruang terlebih dahulu", ErrHandoffConflict)
 	}
+	var missingRoom bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM peserta p JOIN exam_session_kelas lk
+		ON lk.kelas_id=p.kelas_id AND lk.session_id=? WHERE p.tenant_id=? AND p.deleted_at IS NULL AND coalesce(p.ruang_id,0)=0)`,
+		sessionID, tenantID).Scan(&missingRoom); err != nil {
+		return s, ids, err
+	}
+	if missingRoom {
+		return s, ids, fmt.Errorf("%w: peserta di kelas sesi masih ada yang belum memiliki ruang", ErrHandoffConflict)
+	}
 	if err := snapshotRows(ctx, tx, `SELECT p.id,p.no_id,p.nama_peserta,k.nama_kelas,r.nama_ruang
 		FROM peserta p
 		JOIN exam_session_kelas lk ON lk.kelas_id=p.kelas_id AND lk.session_id=?
@@ -153,6 +181,44 @@ func ReadWaveSnapshot(ctx context.Context, tx *sql.Tx, tenantID, sessionID int64
 		return s, ids, fmt.Errorf("%w: peserta harus berjumlah 1–5000", ErrHandoffConflict)
 	}
 	return s, ids, nil
+}
+
+func handoffBlueprintRevision(tenantID, packageID int64, packageUUID, checksum, keyHash string) string {
+	sum := sha256.Sum256([]byte(fmt.Sprintf("v1:%d:%d:%q:%q:%s", tenantID, packageID, packageUUID, checksum, keyHash)))
+	return hex.EncodeToString(sum[:])
+}
+
+func normalizeHandoffBlueprint(raw []byte, key *ispring.AnswerKey) (json.RawMessage, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	if len(raw) > 8<<20 {
+		return nil, ErrHandoffConflict
+	}
+	type label struct {
+		Material  string `json:"material"`
+		TP        string `json:"tp"`
+		Indicator string `json:"indicator"`
+	}
+	var labels map[string]label
+	d := json.NewDecoder(strings.NewReader(string(raw)))
+	d.DisallowUnknownFields()
+	if err := d.Decode(&labels); err != nil || labels == nil {
+		return nil, ErrHandoffConflict
+	}
+	valid := make(map[string]bool, len(key.Questions))
+	for _, q := range key.Questions {
+		valid[q.ID] = true
+	}
+	for id := range labels {
+		if !valid[id] {
+			return nil, ErrHandoffConflict
+		}
+	}
+	if len(labels) == 0 {
+		return nil, nil
+	}
+	return json.Marshal(labels)
 }
 
 func snapshotRows(ctx context.Context, tx *sql.Tx, q string, tenantOrSession, sessionOrTenant int64, iterate func(*sql.Rows) error) error {

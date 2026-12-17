@@ -778,6 +778,9 @@ func buildFiberApp(
 	handlers.RegisterStaffingRoutes(protected, adminOnly)
 	handlers.RegisterTeachingRoutes(protected, adminOnly)
 	handlers.RegisterSchoolRoutes(protected, adminOnly)
+	handlers.RegisterHandoffRoutes(protected, adminOnly, true, service.HandoffCoordinator{
+		DB: db.DB, PackageRoot: cfg.SoalDir, QueueRoot: cfg.QueueDir,
+	})
 	protected.Get("/admin/settings", adminOnly, handlers.GetSettings)
 	protected.Post("/admin/settings", adminOnly, handlers.UpdateSettings)
 	protected.Post("/admin/curriculum/link", adminOnly, handlers.LinkClassSubject)

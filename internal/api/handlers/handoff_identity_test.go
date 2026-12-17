@@ -34,7 +34,7 @@ func TestHandoffIdentityPairing(t *testing.T) {
 			c.Locals("user_id", 7)
 			return c.Next()
 		})
-		RegisterHandoffIdentityRoutes(app, middleware.RequireRoles("admin", "superadmin"), ready)
+		RegisterHandoffRoutes(app, middleware.RequireRoles("admin", "superadmin"), ready, service.HandoffCoordinator{DB: conn})
 		method, path := "GET", "/admin/handoff/identity"
 		if payload != "" {
 			method, path = "POST", "/admin/handoff/peers"

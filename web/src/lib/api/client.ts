@@ -136,10 +136,13 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
 	}
 }
 
-export async function apiDownloadBlob(path: string, fallbackFilename: string): Promise<void> {
+export async function apiDownloadBlob(path: string, fallbackFilename: string,
+	post?: { body: unknown; contentType: string }): Promise<void> {
 	const res = await fetch(apiUrl(path), {
-		method: 'GET',
-		headers: buildHeaders(true)
+		method: post ? 'POST' : 'GET',
+		headers: buildHeaders(!post),
+		body: post ? JSON.stringify(post.body) : undefined,
+		signal: post ? AbortSignal.timeout(120_000) : undefined
 	});
 	if (res.status === 401) {
 		redirectOnUnauthorized();
@@ -159,7 +162,15 @@ export async function apiDownloadBlob(path: string, fallbackFilename: string): P
 	const match = /filename="?([^";]+)"?/i.exec(disposition);
 	const filename = match?.[1] ?? fallbackFilename;
 
+	if (post && res.headers.get('content-type')?.split(';')[0]?.trim() !== post.contentType) {
+		throw new ApiError('Server tidak mengirim berkas yang diminta. Periksa status sebelum mengulang.', 502);
+	}
 	const blob = await res.blob();
+	if (post && !blob.size) throw new ApiError('Berkas yang diterima kosong. Periksa status sebelum mengulang.', 502);
+	saveBlob(blob, filename);
+}
+
+export function saveBlob(blob: Blob, filename: string): void {
 	const objectUrl = URL.createObjectURL(blob);
 	try {
 		const anchor = document.createElement('a');

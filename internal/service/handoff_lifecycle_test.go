@@ -69,6 +69,9 @@ func TestHandoffLifecycleDifferentLocalIDsAndReturnIsIdempotent(t *testing.T) {
 	if _, err := source.Exec(`UPDATE exam_session SET status='aktif' WHERE id=?`, hS.SessionID); err == nil {
 		t.Fatal("legacy source session write was not blocked")
 	}
+	if _, err := source.Exec(`UPDATE mapel SET nama_mapel='Mapel lain' WHERE id=?`, hS.SessionID); err == nil {
+		t.Fatal("source subject could change before return")
+	}
 	handoffExec(t, source, `INSERT INTO exam_session(id,tenant_id,exam_id,waktu_mulai,waktu_selesai,token,status)
 		VALUES(90,1,?,'2030-01-02T01:00:00Z','2030-01-02T03:00:00Z','DEMO2','aktif')`, hS.SessionID)
 	if sessions, err := repository.NewExamSessionRepository(source).FindByToken(1, "DEMO2"); err != nil || len(sessions) != 1 {
@@ -102,4 +105,5 @@ func TestHandoffLifecycleDifferentLocalIDsAndReturnIsIdempotent(t *testing.T) {
 	}
 	ok(s.AcceptReturn(ctx, hS, digest, func(context.Context, *sql.Tx) error { return fmt.Errorf("must not write twice") }))
 	conflict(s.AcceptReturn(ctx, hS, strings.Repeat("d", 64), noOperation))
+	handoffExec(t, source, `UPDATE mapel SET nama_mapel='Mapel lain' WHERE id=?`, hS.SessionID)
 }

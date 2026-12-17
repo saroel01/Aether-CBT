@@ -23,7 +23,7 @@ type handoffCard struct {
 
 // ready must only be set when the complete transfer route set and authority
 // guards are enabled. A single-server deployment creates no keys when disabled.
-func RegisterHandoffIdentityRoutes(r fiber.Router, adminOnly fiber.Handler, ready bool) {
+func RegisterHandoffRoutes(r fiber.Router, adminOnly fiber.Handler, ready bool, coordinator service.HandoffCoordinator) {
 	gate := func(c *fiber.Ctx) error {
 		c.Set("Cache-Control", "private, no-store")
 		tenant, _ := c.Locals("tenant_id").(int)
@@ -35,12 +35,18 @@ func RegisterHandoffIdentityRoutes(r fiber.Router, adminOnly fiber.Handler, read
 			if c.Method() == fiber.MethodGet {
 				return utils.SuccessResponse(c, fiber.Map{"ready": false}, "Serah terima tidak aktif.")
 			}
+			c.Context().SetConnectionClose()
 			return utils.ErrorResponse(c, 503, "Serah terima tidak aktif.")
 		}
 		return c.Next()
 	}
 	r.Get("/admin/handoff/identity", adminOnly, gate, getHandoffIdentity)
 	r.Post("/admin/handoff/peers", adminOnly, gate, pairHandoffPeer)
+	r.Post("/admin/handoff/sessions/:id/abandon", adminOnly, gate, abandonPreparation)
+	r.Post("/admin/handoff/import", adminOnly, gate, importHandoff(coordinator))
+	for _, action := range []string{"prepare", "receipt", "activate", "return"} {
+		r.Post("/admin/handoff/sessions/:id/"+action, adminOnly, gate, exportHandoff(coordinator, action))
+	}
 }
 
 func handoffIdentityError(c *fiber.Ctx) error {
@@ -95,22 +101,22 @@ func getHandoffIdentity(c *fiber.Ctx) error {
 	}
 	sessions := []fiber.Map{}
 	actions := map[string]string{"prepared": "prepare", "imported": "receipt", "assigned": "activate", "active": "return", "sealed": "return", "returned": ""}
-	rows, err = tx.QueryContext(ctx, "SELECT session_id,peer_id,state FROM exam_handoff WHERE tenant_id=? AND state<>'abandoned' ORDER BY session_id", tenant)
+	rows, err = tx.QueryContext(ctx, "SELECT session_id,peer_id,state,id FROM exam_handoff WHERE tenant_id=? AND state<>'abandoned' ORDER BY session_id", tenant)
 	if err != nil {
 		return handoffIdentityError(c)
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var sid int64
-		var peerID, state string
-		if err = rows.Scan(&sid, &peerID, &state); err != nil {
+		var peerID, state, transferID string
+		if err = rows.Scan(&sid, &peerID, &state, &transferID); err != nil {
 			return handoffIdentityError(c)
 		}
 		action, ok := actions[state]
 		if !ok {
 			return handoffIdentityError(c)
 		}
-		sessions = append(sessions, fiber.Map{"session_id": sid, "peer_id": peerID, "state": state, "action": action})
+		sessions = append(sessions, fiber.Map{"transfer_id": transferID, "session_id": sid, "peer_id": peerID, "state": state, "action": action})
 	}
 	if rows.Err() != nil {
 		return handoffIdentityError(c)
@@ -121,11 +127,14 @@ func getHandoffIdentity(c *fiber.Ctx) error {
 func pairHandoffPeer(c *fiber.Ctx) error {
 	tenant := c.Locals("tenant_id").(int)
 	actor := c.Locals("user_id").(int)
-	if len(c.Body()) > 4096 {
+	if c.Get("Content-Encoding") != "" {
+		return utils.ErrorResponse(c, 415, "Gunakan berkas identitas tanpa kompresi.")
+	}
+	if len(c.BodyRaw()) > 4096 {
 		return utils.ErrorResponse(c, 413, "Identitas terlalu besar.")
 	}
 	var peer handoffCard
-	decoder := json.NewDecoder(bytes.NewReader(c.Body()))
+	decoder := json.NewDecoder(bytes.NewReader(c.BodyRaw()))
 	decoder.DisallowUnknownFields()
 	if decoder.Decode(&peer) != nil || decoder.Decode(new(json.RawMessage)) != io.EOF {
 		return utils.ErrorResponse(c, 400, "Periksa kembali berkas identitas.")

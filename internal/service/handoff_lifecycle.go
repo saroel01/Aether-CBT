@@ -250,6 +250,14 @@ func (s HandoffLifecycle) advance(ctx context.Context, h Handoff, step handoffSt
 			return err
 		}
 	}
+	if step.after == "assigned" {
+		// A stale student page must not offer a scheduled window on the
+		// source. The persisted authority lock also blocks old write paths.
+		if _, err := tx.ExecContext(ctx, `UPDATE exam_session SET status='draft',updated_at=CURRENT_TIMESTAMP
+			WHERE id=? AND tenant_id=? AND status<>'draft'`, h.SessionID, h.TenantID); err != nil {
+			return err
+		}
+	}
 	result, err := tx.ExecContext(ctx, `UPDATE exam_handoff SET state=?,return_digest=nullif(?,''),updated_at=CURRENT_TIMESTAMP
 		WHERE id=? AND state=?`, step.after, digest, h.ID, step.before)
 	if err != nil {

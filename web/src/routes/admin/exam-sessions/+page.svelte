@@ -1,4 +1,7 @@
 <script lang="ts">
+	import HandoffDialog from '#lib/components/admin/HandoffDialog.svelte';
+	import { authState } from '#lib/stores/auth.svelte.js';
+	import { canShareToken, handoffStep, readDirectory, type Directory } from '#lib/utils/handoff.js';
 	import LoadIssue from '#lib/components/admin/LoadIssue.svelte';
 	import PageWindow from '#lib/components/admin/PageWindow.svelte';
 	import { onMount } from 'svelte';
@@ -37,6 +40,27 @@
 	let classes = $state<ClassRoom[]>([]);
 	let rooms = $state<ExamRoom[]>([]);
 
+	let handoff = $state.raw<Directory>();
+	let selectedWave = $state<number | null>(null);
+	const transfers = $derived(new Map(handoff?.sessions.map(t => [t.session_id, t])));
+
+	async function loadHandoff() {
+		if (authState.role !== 'admin' && authState.role !== 'superadmin') return;
+		try {
+			const { data } = await apiRequest<unknown>('/admin/handoff/identity');
+			handoff = readDirectory(data);
+		} catch {
+			// Older and single-server installations need no transfer controls.
+			handoff = undefined;
+		}
+	}
+
+	function closeHandoff(changed: boolean) {
+		selectedWave = null;
+		if (changed) void loadAll();
+		else void loadHandoff();
+	}
+
 	let showModal = $state(false);
 	let editingId = $state<number | null>(null);
 	let formExamId = $state<number>(0);
@@ -50,6 +74,7 @@
 	let formRoomIds = $state<Set<number>>(new Set());
 	let saving = $state(false);
 
+	let finishing = $state<ExamSession | null>(null);
 	let activating = $state<number | null>(null);
 	let pendingLongWindowSubmit = $state<SessionStatus | null>(null);
 
@@ -149,7 +174,8 @@
 				apiRequest<Exam[]>('/admin/exams'),
 				apiRequest<SoalPackage[]>('/admin/soal-packages'),
 				apiRequest<ClassRoom[]>('/classes'),
-				apiRequest<ExamRoom[]>('/rooms')
+				apiRequest<ExamRoom[]>('/rooms'),
+				loadHandoff()
 			]);
 			sessions = Array.isArray(sRes.data) ? sRes.data : [];
 			exams = Array.isArray(eRes.data) ? eRes.data : [];
@@ -261,7 +287,7 @@
 		}
 	}
 
-	async function activateSessionRow(s: ExamSession): Promise<void> {
+	async function setSessionStatus(s: ExamSession, target: 'aktif' | 'selesai'): Promise<void> {
 		if (activating !== null) return;
 		activating = s.id;
 		try {
@@ -269,18 +295,19 @@
 				method: 'PUT',
 				body: {
 					exam_id: s.exam_id,
-					nama: displaySessionName(s),
+					nama: transfers.has(s.id) ? s.nama : displaySessionName(s),
 					waktu_mulai: s.waktu_mulai,
 					waktu_selesai: s.waktu_selesai,
 					token: s.token,
-					status: 'aktif',
+					status: target,
 					key_exposure_policy: s.key_exposure_policy ?? 'unspecified'
 				}
 			});
-			toastState.success(`Gelombang ${displaySessionName(s)} kini aktif.`);
+			finishing = null;
+			toastState.success(`Gelombang ${displaySessionName(s)} ${target === 'aktif' ? 'kini aktif' : 'selesai'}.`);
 			await loadAll();
 		} catch (err: unknown) {
-			toastState.error(getErrorMessage(err, 'Gagal mengaktifkan gelombang.'));
+			toastState.error(getErrorMessage(err, 'Gagal mengubah status gelombang.'));
 		} finally {
 			activating = null;
 		}
@@ -384,10 +411,17 @@
 		<div>
 			<h1 class="t-section text-[var(--text-primary)]">Jadwal dan gelombang</h1>
 		</div>
-		<Button variant="primary" size="sm" disabled={loading || Boolean(loadError)} onclick={openCreate}>
-			<Icon name="plus" size={15} />
-			<span>Buat gelombang</span>
-		</Button>
+		<div class="flex flex-wrap gap-related">
+			{#if handoff}
+				<Button variant="secondary" size="sm" disabled={loading || Boolean(loadError)} onclick={() => selectedWave = 0}>
+					<Icon name="monitor" size={15} />Pindah server
+				</Button>
+			{/if}
+			<Button variant="primary" size="sm" disabled={loading || Boolean(loadError)} onclick={openCreate}>
+				<Icon name="plus" size={15} />
+				<span>Buat gelombang</span>
+			</Button>
+		</div>
 	</div>
 
 	<section class="overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)]">
@@ -415,6 +449,8 @@
 							</thead>
 							<tbody class="divide-y divide-[var(--border-default)]">
 								{#each visible as s (s.id)}
+									{@const transfer = transfers.get(s.id)}
+									{@const locked = transfer && transfer.state !== 'active'}
 									<tr class="ui-transition hover:bg-[var(--bg-subtle)]/45">
 										<td data-label="Gelombang dan peserta" class="px-5 py-3">
 											<div class="t-dense font-medium text-[var(--text-primary)]">{displaySessionName(s)}</div>
@@ -451,37 +487,56 @@
 											<div class="text-[var(--text-muted)]">sampai {formatDateTime(s.waktu_selesai)}</div>
 										</td>
 										<td data-label="Token ujian" class="px-4 py-3">
-											<div class="flex items-center gap-2">
-												<button
-													type="button"
-													onclick={async () => {
-														if (await copyText(s.token)) toastState.success('Token ujian disalin.');
-													}}
-													aria-label={`Salin token ${displaySessionName(s)}`} class="t-sm min-h-10 tabular inline-flex items-center gap-1.5 font-semibold text-[var(--accent)] hover:underline"
-												>
-													<span>{s.token}</span>
-													<Icon name="copy" size={13} />
-												</button>
-												<Button variant="ghost" size="sm" onclick={() => (toRotate = s)}>Acak</Button>
-											</div>
+											{#if canShareToken(transfer?.state, s.status)}
+												<div class="flex items-center gap-2">
+													<button
+														type="button"
+														onclick={async () => {
+															if (await copyText(s.token)) toastState.success('Token ujian disalin.');
+														}}
+														aria-label={`Salin token ${displaySessionName(s)}`} class="t-sm min-h-10 tabular inline-flex items-center gap-1.5 font-semibold text-[var(--accent)] hover:underline"
+													>
+														<span>{s.token}</span>
+														<Icon name="copy" size={13} />
+													</button>
+													{#if !transfer}<Button variant="ghost" size="sm" onclick={() => (toRotate = s)}>Acak</Button>{/if}
+												</div>
+											{:else}
+												<span class="t-sm text-[var(--text-muted)]">{transfer?.state === 'assigned' ? 'Di server tujuan' : '—'}</span>
+											{/if}
 										</td>
 										<td data-label="Status" class="px-4 py-3">
-											<StatusBadge tone={statusTone(s.status)}>
-												{statusLabel(s.status)}
-											</StatusBadge>
+											{#if !locked}
+												<StatusBadge tone={statusTone(s.status)}>{statusLabel(s.status)}</StatusBadge>
+											{/if}
+											{#if transfer}
+												<p class="t-sm text-[var(--text-secondary)]">{handoffStep(transfer, s.status)?.label}</p>
+											{/if}
 										</td>
 										<td class="px-5 py-3 text-right">
 											<div class="inline-flex flex-wrap items-center justify-end gap-1">
-												{#if (s.status === 'terjadwal' || s.status === 'draft') && !s.blocking_reason}
-													<Button variant="primary" size="sm" disabled={activating !== null} loading={activating === s.id} onclick={() => void activateSessionRow(s)}>
+												{#if transfer}
+													<Button variant="secondary" size="sm" onclick={() => selectedWave = s.id}>
+														Serah terima
+													</Button>
+												{/if}
+												{#if !locked && (s.status === 'terjadwal' || s.status === 'draft') && !s.blocking_reason}
+													<Button variant="primary" size="sm" disabled={activating !== null} loading={activating === s.id} onclick={() => void setSessionStatus(s, 'aktif')}>
 														Aktifkan
 													</Button>
 												{/if}
-												<Button variant="secondary" size="sm" onclick={() => openLinkModal(s)}>Peserta</Button>
-												<Button variant="ghost" size="sm" onclick={() => openEdit(s)}>Ubah</Button>
-												<Button variant="ghost" size="sm" onclick={() => (toDelete = s)}>
-													<span class="text-[var(--status-danger)]">Nonaktifkan</span>
-												</Button>
+												{#if !transfer}
+													<Button variant="secondary" size="sm" onclick={() => openLinkModal(s)}>Peserta</Button>
+												{/if}
+												{#if transfer?.state === 'active' && s.status === 'aktif'}
+													<Button variant="primary" size="sm" disabled={activating !== null} onclick={() => finishing = s}>Selesaikan</Button>
+												{/if}
+												{#if !transfer}
+													<Button variant="ghost" size="sm" onclick={() => openEdit(s)}>Ubah</Button>
+													<Button variant="ghost" size="sm" onclick={() => (toDelete = s)}>
+														<span class="text-[var(--status-danger)]">Nonaktifkan</span>
+													</Button>
+												{/if}
 											</div>
 										</td>
 									</tr>
@@ -494,6 +549,17 @@
 		{/if}
 	</section>
 </div>
+
+{#if finishing}
+	<ConfirmDialog open title="Selesaikan gelombang?"
+		message={displaySessionName(finishing) + ' akan ditutup. Pastikan semua peserta sudah selesai mengirim jawaban.'}
+		confirmLabel="Selesaikan" variant="primary" loading={activating !== null}
+		onconfirm={() => { if (finishing) void setSessionStatus(finishing, 'selesai'); }} oncancel={() => finishing = null} />
+{/if}
+
+{#if selectedWave !== null}
+	<HandoffDialog {sessions} initial={selectedWave} onclose={closeHandoff} />
+{/if}
 
 <Modal bind:open={showModal} title={editingId ? 'Ubah gelombang ujian' : 'Buat gelombang ujian'} size="lg">
 	<form

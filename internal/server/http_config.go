@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v2"
+
+	"github.com/saroel01/aether-cbt/internal/handoff"
 )
 
 // GlobalBodyLimit is the transport-level cap for every request that is fully buffered (audit
@@ -125,6 +127,16 @@ func BodyLimitGuard(uploadMax int64) fiber.Handler {
 		p := strings.ToLower(c.Path())
 		cl := c.Request().Header.ContentLength()
 
+		if c.Method() == fiber.MethodPost && strings.TrimSuffix(p, "/") == "/api/admin/handoff/import" {
+			if cl < 0 {
+				c.Context().SetConnectionClose()
+				return c.Status(fiber.StatusLengthRequired).JSON(fiber.Map{"error": "Ukuran berkas wajib dicantumkan."})
+			}
+			if cl > handoff.MaxEnvelope+(64<<10) {
+				return payloadTooLarge(c, "Berkas serah terima terlalu besar.")
+			}
+			return c.Next()
+		}
 		if isUploadPath(p) {
 			if cl < 0 {
 				return c.Status(fiber.StatusLengthRequired).JSON(fiber.Map{
