@@ -414,7 +414,11 @@ func TestSchoolOfficialTimezonesAndDayCrossover(t *testing.T) {
 		t.Fatalf("WIT conversion mismatch: %q", got)
 	}
 
-	// Seed published wave at utcStart..utcEnd + 10 rooms to verify natural room sort and default school timezone in /admin/supervisor-schedule.
+	// Publishing requires an unexpired wave. Repeat the same midnight crossover
+	// next year, keeping the fixed 2026 document examples independent of today.
+	waveYear := time.Now().UTC().Year() + 1
+	waveStart := time.Date(waveYear, time.December, 16, 16, 30, 0, 0, time.UTC)
+	waveEnd := waveStart.Add(90 * time.Minute)
 	seed := defaultTenant1Seed("tz-crossover")
 	sid := seedContentGraph(t, database, seed)
 	if _, err := database.Exec("INSERT INTO exam_session_kelas(session_id,kelas_id) VALUES(?,1)", sid); err != nil {
@@ -429,7 +433,7 @@ func TestSchoolOfficialTimezonesAndDayCrossover(t *testing.T) {
 	if _, err := database.Exec("INSERT INTO exam_session_ruang(session_id,ruang_id) VALUES(?,1),(?,2),(?,10)", sid, sid, sid); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := database.Exec("UPDATE exam_session SET waktu_mulai=?,waktu_selesai=?,status='terjadwal' WHERE id=?", utcStart.Format(time.RFC3339), utcEnd.Format(time.RFC3339), sid); err != nil {
+	if _, err := database.Exec("UPDATE exam_session SET waktu_mulai=?,waktu_selesai=?,status='terjadwal' WHERE id=?", waveStart.Format(time.RFC3339), waveEnd.Format(time.RFC3339), sid); err != nil {
 		t.Fatal(err)
 	}
 	// Verify natural room ordering in GET /admin/staffing: Ruang 1, Ruang 2, Ruang 10 (not Ruang 1, Ruang 10, Ruang 2).
@@ -453,9 +457,9 @@ func TestSchoolOfficialTimezonesAndDayCrossover(t *testing.T) {
 		wantDate string
 		wantZone string
 	}{
-		{0, "Asia/Jakarta", "2026-12-16", "WIB"},
-		{1, "Asia/Makassar", "2026-12-17", "WITA"},
-		{2, "Asia/Jayapura", "2026-12-17", "WIT"},
+		{0, "Asia/Jakarta", fmt.Sprintf("%04d-12-16", waveYear), "WIB"},
+		{1, "Asia/Makassar", fmt.Sprintf("%04d-12-17", waveYear), "WITA"},
+		{2, "Asia/Jayapura", fmt.Sprintf("%04d-12-17", waveYear), "WIT"},
 	}
 	for _, tc := range cases {
 		call("PUT", "/admin/school-profile", fmt.Sprintf(`{"version":%d,"name":"SMA Zona Uji","timezone":%q}`, tc.ver, tc.tz), 200)
