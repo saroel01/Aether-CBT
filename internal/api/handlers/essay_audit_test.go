@@ -2,28 +2,49 @@ package handlers
 
 import (
 	"bytes"
-	"compress/zlib"
-	"io"
-	"regexp"
+	"strings"
 	"testing"
+
+	"github.com/jung-kurt/gofpdf"
+	"golang.org/x/image/font/gofont/goregular"
 )
 
-// Gofpdf compresses page content with zlib. Inspect labels in the generated
-// document without adding an operating-system PDF tool to the tests.
-func testPDFContains(raw []byte, text string) bool {
-	streams := regexp.MustCompile(`(?s)stream\r?\n(.*?)\r?\nendstream`).FindAllSubmatch(raw, -1)
-	for _, stream := range streams {
-		r, err := zlib.NewReader(bytes.NewReader(stream[1]))
-		if err != nil {
-			continue
-		}
-		decoded, err := io.ReadAll(r)
-		r.Close()
-		if err == nil && bytes.Contains(decoded, []byte(text)) {
-			return true
+// Check the rendered page text, not arbitrary bytes in a compressed stream.
+// The same extractor supports legacy core fonts and embedded Unicode fonts.
+func testPDFContains(t *testing.T, raw []byte, text string) bool {
+	t.Helper()
+	for _, page := range extractPDF(t, raw).Pages {
+		for _, run := range page.TextRuns {
+			if strings.Contains(run, text) {
+				return true
+			}
 		}
 	}
 	return false
+}
+
+func TestPDFContainsSupportsLegacyAndUnicodeFonts(t *testing.T) {
+	for _, tc := range []struct{ family, text string }{
+		{"Arial", "Penilaian: Perlu dikoreksi"},
+		{"Go", "Penilaian: Perlu dikoreksi (H₂O, ΔH →, ∊)"},
+	} {
+		t.Run(tc.family, func(t *testing.T) {
+			pdf := gofpdf.New("P", "mm", "A4", "")
+			if tc.family == "Go" {
+				pdf.AddUTF8FontFromBytes(tc.family, "", goregular.TTF)
+			}
+			pdf.AddPage()
+			pdf.SetFont(tc.family, "", 10)
+			pdf.Cell(150, 6, tc.text)
+			var buf bytes.Buffer
+			if err := pdf.Output(&buf); err != nil {
+				t.Fatal(err)
+			}
+			if !testPDFContains(t, buf.Bytes(), tc.text) || testPDFContains(t, buf.Bytes(), "Sudah dikoreksi") {
+				t.Fatal("PDF text assertion ignored or misread a page label")
+			}
+		})
+	}
 }
 
 func TestEssayExportPointsKeepsPendingDistinctFromGradedZero(t *testing.T) {

@@ -6,7 +6,7 @@ Dokumen ini menjadi gerbang evaluasi teknis dan operasional sebelum Aether CBT d
 
 ## 1. Jaminan Arsitektur & Pengujian Terverifikasi
 
-- **Integritas Pengiriman Skala Besar**: Antrean filesystem (`data/queue/`) + batch worker SQLite WAL telah lulus uji E2E skala 50, 100, 200, dan **500 peserta serentak** dengan **0 kehilangan data dan 0 file gagal** (lihat [tests/load/E2E_RESULTS.md](../tests/load/E2E_RESULTS.md)).
+- **Integritas pengiriman**: jalankan [simulasi terisolasi](../tests/load/README.md) dari revisi yang akan dipakai dan cocokkan jumlah peserta, bukti penerimaan, dan hasil tersimpan. Angka 500 peserta pada [laporan lama](../tests/load/E2E_RESULTS.md) berasal dari skenario yang telah dihentikan, bukan batas kapasitas yang dijamin.
 - **Keamanan Hardened**:
   - `JWT_SECRET` wajib (≥ 32 karakter acak di produksi, menolak nilai lemah).
   - Revokasi token instan berbasis `token_version` di `users`, `teacher_account`, dan `peserta`.

@@ -809,6 +809,7 @@ func buildFiberApp(
 
 	protected.Put("/students/:id", adminOnly, handlers.UpdateStudent)
 	protected.Delete("/students/:id", adminOnly, handlers.DeleteStudent)
+	protected.Post("/students/:id/restore", adminOnly, handlers.RestoreStudent)
 	protected.Put("/classes/:id", adminOnly, handlers.UpdateClass)
 	protected.Delete("/classes/:id", adminOnly, handlers.DeleteClass)
 	protected.Put("/mapel/:id", adminOnly, handlers.UpdateMapel)

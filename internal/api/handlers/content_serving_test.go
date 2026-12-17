@@ -562,3 +562,37 @@ func TestAuthorizedPackageAssetStreamsAndPreservesExactBytes(t *testing.T) {
 		}
 	}
 }
+
+func TestServeExamContent_PackageOwnsQuestionAndChoiceOrder(t *testing.T) {
+	app, database, dir, cleanup := newContentTestAppReal(t)
+	defer cleanup()
+	fixture := defaultTenant1Seed("ordered-fixture")
+	seedContentGraph(t, database, fixture)
+	const ordered = `<ol><li>First question<ol><li>Choice Z</li><li>Choice A</li></ol></li><li>Second question</li></ol>`
+	writePackage(t, dir, fixture.slug, fixture.packageUUID, ordered)
+	get := func() string {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/api/exam/content/index.html", nil)
+		req.AddCookie(&http.Cookie{Name: "aether_exam", Value: fixture.contentToken})
+		resp, err := app.Test(req, -1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		if err != nil || resp.StatusCode != http.StatusOK {
+			t.Fatalf("reading package: %d, %v", resp.StatusCode, err)
+		}
+		return string(body)
+	}
+	before := get()
+	if !strings.Contains(before, ordered) {
+		t.Fatal("fixture order did not reach browser response")
+	}
+	if _, err := database.Exec("UPDATE exam SET shuffle_questions=TRUE,shuffle_answers=TRUE WHERE id=?", fixture.examID); err != nil {
+		t.Fatal(err)
+	}
+	if after := get(); before != after {
+		t.Fatal("legacy flags changed the published iSpring entry bytes")
+	}
+}

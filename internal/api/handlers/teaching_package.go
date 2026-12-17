@@ -16,14 +16,15 @@ import (
 
 type teachingPackage struct {
 	*models.SoalPackage
-	TeacherID       int    `json:"teacher_id"`
-	TeacherName     string `json:"teacher_name"`
-	SubjectID       int    `json:"subject_id"`
-	SubjectName     string `json:"subject_name"`
-	AcademicYear    string `json:"academic_year"`
-	Semester        int    `json:"semester"`
-	AssignmentIDs   []int  `json:"assignment_ids"`
-	BlueprintLocked bool   `json:"blueprint_locked"`
+	TeacherID          int      `json:"teacher_id"`
+	TeacherName        string   `json:"teacher_name"`
+	SubjectID          int      `json:"subject_id"`
+	SubjectName        string   `json:"subject_name"`
+	AcademicYear       string   `json:"academic_year"`
+	Semester           int      `json:"semester"`
+	AssignmentIDs      []int    `json:"assignment_ids"`
+	OriginalClassNames []string `json:"original_class_names,omitempty"`
+	BlueprintLocked    bool     `json:"blueprint_locked"`
 }
 
 var errTeachingGrant = errors.New("teaching assignment unavailable")
@@ -123,15 +124,19 @@ func listTeachingPackages(c *fiber.Ctx) error {
 	tenant, actor, role := teachingActor(c)
 	c.Set("Cache-Control", "private, no-store")
 	lockCondition := teachingBlueprintPending
+	classNames := `COALESCE((SELECT json_group_array(k.nama_kelas)
+	  FROM teaching_package_class pc JOIN kelas k ON k.id=pc.class_id AND k.tenant_id=tp.tenant_id
+	  WHERE pc.package_id=tp.package_id),'[]')`
 	if role == "teacher" {
 		lockCondition += " OR " + missingOwnerGrant
+		classNames = "'[]'"
 	}
 	q := `SELECT tp.package_id,tp.tenant_id,p.nama,p.package_uuid,p.entry_path,p.ispring_version,p.total_size,p.checksum,p.uploaded_by,
  p.answer_key_status,COALESCE(p.client_key_exposure,'embedded_in_package'),p.grading_summary_json,p.created_at,p.updated_at,
  tp.teacher_id,t.name,tp.subject_id,m.nama_mapel,tp.academic_year,tp.semester,
  COALESCE((SELECT json_group_array(pc.assignment_id) FROM teaching_package_class pc
     WHERE pc.package_id=tp.package_id),'[]'),
- ` + lockCondition + `
+ ` + classNames + `, ` + lockCondition + `
  FROM teaching_package tp JOIN soal_package p ON p.id=tp.package_id AND p.tenant_id=tp.tenant_id AND p.deleted_at IS NULL
  JOIN teacher_account t ON t.id=tp.teacher_id AND t.tenant_id=tp.tenant_id
  JOIN mapel m ON m.id=tp.subject_id AND m.tenant_id=tp.tenant_id
@@ -156,11 +161,11 @@ func listTeachingPackages(c *fiber.Ctx) error {
 	out := []teachingPackage{}
 	for rows.Next() {
 		p := teachingPackage{SoalPackage: &models.SoalPackage{}}
-		var ids string
+		var ids, names string
 		var summary *string
 		if err := rows.Scan(&p.ID, &p.TenantID, &p.Nama, &p.PackageUUID, &p.EntryPath, &p.IspringVersion, &p.TotalSize, &p.Checksum, &p.UploadedBy,
 			&p.AnswerKeyStatus, &p.ClientKeyExposure, &summary, &p.CreatedAt, &p.UpdatedAt, &p.TeacherID, &p.TeacherName, &p.SubjectID, &p.SubjectName,
-			&p.AcademicYear, &p.Semester, &ids, &p.BlueprintLocked); err != nil {
+			&p.AcademicYear, &p.Semester, &ids, &names, &p.BlueprintLocked); err != nil {
 			return teachingError(c)
 		}
 		if summary != nil {
@@ -169,7 +174,7 @@ func listTeachingPackages(c *fiber.Ctx) error {
 				p.GradingSummary = &gs
 			}
 		}
-		if json.Unmarshal([]byte(ids), &p.AssignmentIDs) != nil {
+		if json.Unmarshal([]byte(ids), &p.AssignmentIDs) != nil || json.Unmarshal([]byte(names), &p.OriginalClassNames) != nil {
 			return teachingError(c)
 		}
 		out = append(out, p)

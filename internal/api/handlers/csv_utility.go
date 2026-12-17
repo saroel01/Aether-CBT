@@ -14,6 +14,9 @@ import (
 	"github.com/gofiber/fiber/v2"
 	"github.com/jung-kurt/gofpdf"
 	"github.com/xuri/excelize/v2"
+	"golang.org/x/image/font/gofont/gobold"
+	"golang.org/x/image/font/gofont/goitalic"
+	"golang.org/x/image/font/gofont/goregular"
 
 	"github.com/saroel01/aether-cbt/internal/db"
 	"github.com/saroel01/aether-cbt/internal/utils"
@@ -81,18 +84,23 @@ func ImportStudentsCSV(c *fiber.Ctx) error {
 
 	// Phase 1 (no transaction): load existing students, class/room lookups, validate all rows,
 	// and bcrypt-hash every password up front so the write lock is never held during hashing (M10).
-	existing := map[string]bool{}
-	exRows, err := db.DB.QueryContext(c.Context(), `SELECT no_id FROM peserta WHERE tenant_id = ?`, tenantID)
+	existing, archived := map[string]bool{}, map[string]bool{}
+	exRows, err := db.DB.QueryContext(c.Context(), `SELECT no_id, deleted_at IS NOT NULL FROM peserta WHERE tenant_id = ?`, tenantID)
 	if err != nil {
 		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to load existing students")
 	}
 	for exRows.Next() {
 		var n string
-		if err := exRows.Scan(&n); err != nil {
+		var inactive bool
+		if err := exRows.Scan(&n, &inactive); err != nil {
 			exRows.Close()
 			return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to load existing students")
 		}
-		existing[n] = true
+		if inactive {
+			archived[n] = true
+		} else {
+			existing[n] = true
+		}
 	}
 	exRows.Close()
 	if err := exRows.Err(); err != nil {
@@ -131,7 +139,7 @@ func ImportStudentsCSV(c *fiber.Ctx) error {
 	}
 	rRows.Close()
 
-	students, rowErrors, ierr := prepareCSVImportWithLookups(raw, existing, kelasByName, kelasByID, ruangByName, ruangByID)
+	students, rowErrors, ierr := prepareCSVImportWithLookups(raw, existing, archived, kelasByName, kelasByID, ruangByName, ruangByID)
 	if ierr != nil {
 		return utils.ErrorResponse(c, ierr.status, ierr.msg)
 	}
@@ -165,7 +173,7 @@ func ImportStudentsCSV(c *fiber.Ctx) error {
 		if s.passwordHash != "" {
 			hasExplicitPassword = 1
 		}
-		_, err = tx.ExecContext(c.Context(), `
+		res, err := tx.ExecContext(c.Context(), `
 			INSERT INTO peserta (tenant_id, no_id, password, nama_peserta, kelas_id, ruang_id, jenis_kelamin)
 			VALUES (?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(tenant_id, no_id) DO UPDATE SET
@@ -181,9 +189,13 @@ func ImportStudentsCSV(c *fiber.Ctx) error {
 					WHEN ? = 1 THEN peserta.token_version + 1
 					ELSE peserta.token_version
 				END
+			WHERE peserta.deleted_at IS NULL
 		`, tenantID, s.noID, s.passwordHash, s.nama, kelasRef, ruangRef, s.jenisKelamin, hasExplicitPassword, hasExplicitPassword)
 		if err != nil {
-			return utils.ErrorResponse(c, fiber.StatusBadRequest, fmt.Sprintf("Row %d: failed to insert (%v)", rowIdx, err))
+			return utils.ErrorResponse(c, fiber.StatusBadRequest, fmt.Sprintf("Baris %d: peserta gagal disimpan", rowIdx))
+		}
+		if affected, err := res.RowsAffected(); err != nil || affected != 1 {
+			return utils.ErrorResponse(c, fiber.StatusConflict, fmt.Sprintf("Baris %d: status peserta berubah. Periksa daftar Nonaktif lalu coba lagi.", rowIdx))
 		}
 	}
 
@@ -264,6 +276,7 @@ func resolveCSVEntityRef(cell string, byName map[string]int64, byID map[int64]bo
 func prepareCSVImportWithLookups(
 	raw []byte,
 	existing map[string]bool,
+	archived map[string]bool,
 	kelasByName map[string]int64,
 	kelasByID map[int64]bool,
 	ruangByName map[string]int64,
@@ -320,6 +333,10 @@ func prepareCSVImportWithLookups(
 
 		noID := SanitizeFormulaField(rawNoID)
 		namaPeserta := SanitizeFormulaField(rawNamaPeserta)
+		if archived[noID] {
+			rowErrors = append(rowErrors, CSVImportRowError{Row: rowIdx, NoID: rawNoID, Reason: "Peserta nonaktif. Pulihkan dari daftar Nonaktif sebelum mengimpor ulang."})
+			continue
+		}
 
 		if prevRow, exists := seenNoIDs[noID]; exists {
 			rowErrors = append(rowErrors, CSVImportRowError{
@@ -412,6 +429,15 @@ var (
 	maxExportRows    = 20000
 	maxEssayListRows = 2000
 )
+
+// Updated callers opt out of partial files; older clients keep their existing contract.
+func partialExport(c *fiber.Ctx, truncated bool) bool {
+	return truncated && c.Query("complete_only") == "1"
+}
+
+func rejectPartialExport(c *fiber.Ctx) error {
+	return utils.ErrorResponse(c, 422, "Berkas melebihi batas unduhan. Persempit filter lalu coba lagi.")
+}
 
 // exportFilename appends _TERPOTONG when the export hit maxExportRows.
 func exportFilename(base, ext string, truncated bool) string {
@@ -514,12 +540,35 @@ func resultSelection(c *fiber.Ctx, tenantID, limit int) (string, []any, error) {
 func ListExamResults(c *fiber.Ctx) error {
 	tenantID := c.Locals("tenant_id").(int)
 
+	page, err := readResultPage(c)
+	if err != nil {
+		return utils.ErrorResponse(c, 400, "Nomor atau ukuran halaman tidak valid.")
+	}
 	selection, args, err := resultSelection(c, tenantID, maxEssayListRows)
 	if err != nil {
 		return utils.ErrorResponse(c, fiber.StatusForbidden, "Unauthorized access")
 	}
-
-	rows, err := db.DB.QueryContext(c.Context(), `
+	args = args[:len(args)-1] // Remove the legacy export limit before counting.
+	ctx := c.UserContext()
+	tx, err := db.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return utils.ErrorResponse(c, 500, "Gagal memuat daftar hasil ujian.")
+	}
+	defer tx.Rollback()
+	from := `
+		FROM hasil_tes ht
+		JOIN peserta p ON ht.peserta_id = p.id AND p.tenant_id = ht.tenant_id
+		LEFT JOIN kelas k ON ht.analysis_class_id = k.id AND k.tenant_id = ht.tenant_id
+		LEFT JOIN ruang r ON ht.analysis_room_id = r.id AND r.tenant_id = ht.tenant_id
+		LEFT JOIN exam_session es ON ht.exam_session_id = es.id AND es.tenant_id = ht.tenant_id
+		LEFT JOIN exam e ON es.exam_id = e.id AND e.tenant_id = ht.tenant_id
+		LEFT JOIN mapel m ON ht.mapel_id = m.id AND m.tenant_id = ht.tenant_id
+		WHERE ht.tenant_id = ?` + selection
+	limit, offset, err := page.queryLimit(ctx, tx, from, args, false)
+	if err != nil {
+		return utils.ErrorResponse(c, 500, "Gagal menghitung hasil ujian.")
+	}
+	rows, err := tx.QueryContext(ctx, `
 		SELECT ht.id, ht.peserta_id, p.no_id, p.nama_peserta,
 		       COALESCE(ht.analysis_class_id, 0), COALESCE(k.nama_kelas, '—'),
 		       COALESCE(ht.analysis_room_id, 0), COALESCE(r.nama_ruang, '—'),
@@ -532,18 +581,10 @@ func ListExamResults(c *fiber.Ctx) error {
 		           WHERE htd.hasil_tes_id = ht.id AND htd.question_type = 'essayQuestion'
 		       ) AS has_essays,
        (SELECT count(*) FROM essay_grade_current v WHERE v.result_id=ht.id AND v.grading_state='pending') AS pending_essay_count,
-		       COALESCE(ht.waktu_selesai, ht.created_at, '')
-		FROM hasil_tes ht
-		JOIN peserta p ON ht.peserta_id = p.id AND p.tenant_id = ht.tenant_id
-		LEFT JOIN kelas k ON ht.analysis_class_id = k.id AND k.tenant_id = ht.tenant_id
-		LEFT JOIN ruang r ON ht.analysis_room_id = r.id AND r.tenant_id = ht.tenant_id
-		LEFT JOIN exam_session es ON ht.exam_session_id = es.id AND es.tenant_id = ht.tenant_id
-		LEFT JOIN exam e ON es.exam_id = e.id AND e.tenant_id = ht.tenant_id
-		LEFT JOIN mapel m ON ht.mapel_id = m.id AND m.tenant_id = ht.tenant_id
-		WHERE ht.tenant_id = ?`+selection+`
+		       COALESCE(ht.waktu_selesai, ht.created_at, '')`+from+`
 		ORDER BY COALESCE(ht.waktu_selesai, ht.created_at) DESC, k.nama_kelas ASC, p.no_id ASC, ht.id DESC
-		LIMIT ?
-	`, args...)
+		LIMIT ? OFFSET ?
+	`, append(args, limit, offset)...)
 	if err != nil {
 		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to load exam results")
 	}
@@ -552,7 +593,7 @@ func ListExamResults(c *fiber.Ctx) error {
 	list := make([]ExamResultRow, 0)
 	truncated := false
 	for rows.Next() {
-		if len(list) >= maxEssayListRows {
+		if page == nil && len(list) >= maxEssayListRows {
 			truncated = true
 			break
 		}
@@ -586,7 +627,7 @@ func ListExamResults(c *fiber.Ctx) error {
 	if truncated {
 		c.Set("X-Result-Truncated", "true")
 	}
-	return utils.SuccessResponse(c, list, "Exam results retrieved successfully")
+	return resultListResponse(c, list, "Exam results retrieved successfully", page)
 }
 
 // ExportResultsByFormat exports exam score recaps in CSV, XLSX, or PDF format with optional filters.
@@ -651,6 +692,10 @@ func ExportResultsByFormat(c *fiber.Ctx) error {
 	if err := rows.Err(); err != nil {
 		log.Printf("[export-results] row iteration error: %v", err)
 		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Ekspor dibatalkan karena data tidak terbaca lengkap.")
+	}
+
+	if partialExport(c, truncated) {
+		return rejectPartialExport(c)
 	}
 
 	markTruncated := func() {
@@ -1056,6 +1101,10 @@ func ExportEssayResults(c *fiber.Ctx) error {
 			log.Printf("[export-essay-csv] iteration error: %v", err)
 			return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Ekspor dibatalkan karena data tidak terbaca lengkap.")
 		}
+		if partialExport(c, truncated) {
+			return rejectPartialExport(c)
+		}
+
 		writer.Flush()
 
 		c.Set("Content-Type", "text/csv")
@@ -1146,6 +1195,10 @@ func ExportEssayResults(c *fiber.Ctx) error {
 		f.SetColWidth(sheetName, "G", "G", 60) // Jawaban
 		f.SetColWidth(sheetName, "H", "I", 18) // Skor
 
+		if partialExport(c, truncated) {
+			return rejectPartialExport(c)
+		}
+
 		var buf bytes.Buffer
 		if err := f.Write(&buf); err != nil {
 			return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to build Excel sheet")
@@ -1158,42 +1211,27 @@ func ExportEssayResults(c *fiber.Ctx) error {
 
 	case "pdf":
 		pdf := gofpdf.New("P", "mm", "A4", "")
-		tr := pdf.UnicodeTranslatorFromDescriptor("")
-		pdfText := func(s string) string {
-			// Replace common non-CP1252 Unicode typography/math symbols cleanly before CP1252 translation.
-			replacer := strings.NewReplacer(
-				"—", "-",
-				"–", "-",
-				"‘", "'",
-				"’", "'",
-				"“", `"`,
-				"”", `"`,
-				"…", "...",
-				"≤", "<=",
-				"≥", ">=",
-				"≠", "!=",
-				"×", "x",
-				"÷", "/",
-				"•", "*",
-			)
-			return tr(replacer.Replace(s))
-		}
+		// Embed the same open Go font family used in the exam and schedule
+		// documents. CP1252 conversion loses science notation even before print.
+		pdf.AddUTF8FontFromBytes("Go", "", goregular.TTF)
+		pdf.AddUTF8FontFromBytes("Go", "B", gobold.TTF)
+		pdf.AddUTF8FontFromBytes("Go", "I", goitalic.TTF)
 		pdf.SetMargins(15, 15, 15)
 		pdf.AliasNbPages("")
 		pdf.AddPage()
 
 		// Kop Surat / Header Dokumen Formal
-		pdf.SetFont("Arial", "B", 16)
+		pdf.SetFont("Go", "B", 16)
 		pdf.SetTextColor(11, 93, 107) // Aegean Petrol
-		pdf.CellFormat(180, 8, pdfText(strings.ToUpper(tenantName)), "", 1, "C", false, 0, "")
+		pdf.CellFormat(180, 8, strings.ToUpper(tenantName), "", 1, "C", false, 0, "")
 
 		pdf.SetTextColor(50, 50, 50)
-		pdf.SetFont("Arial", "B", 12)
-		pdf.CellFormat(180, 6, pdfText("REKAPITULASI JAWABAN ESAI SISWA"), "", 1, "C", false, 0, "")
+		pdf.SetFont("Go", "B", 12)
+		pdf.CellFormat(180, 6, "REKAPITULASI JAWABAN ESAI SISWA", "", 1, "C", false, 0, "")
 
-		pdf.SetFont("Arial", "I", 9)
+		pdf.SetFont("Go", "I", 9)
 		pdf.SetTextColor(120, 120, 120)
-		pdf.CellFormat(180, 5, pdfText(fmt.Sprintf("Dicetak otomatis pada: %s", time.Now().Format("02 January 2006, 15:04 MST"))), "", 1, "C", false, 0, "")
+		pdf.CellFormat(180, 5, fmt.Sprintf("Dicetak otomatis pada: %s", time.Now().Format("02 January 2006, 15:04 MST")), "", 1, "C", false, 0, "")
 
 		// Double Line Divider
 		pdf.SetDrawColor(11, 93, 107)
@@ -1216,32 +1254,32 @@ func ExportEssayResults(c *fiber.Ctx) error {
 			hasData = true
 
 			// 1. Bar Identitas Siswa (Aegean Petrol fill, Bold text)
-			pdf.SetFont("Arial", "B", 9)
+			pdf.SetFont("Go", "B", 9)
 			pdf.SetTextColor(255, 255, 255)
 			pdf.SetFillColor(11, 93, 107)
-			pdf.CellFormat(180, 7, pdfText(fmt.Sprintf("  %s (%s) - Kelas: %s", name, noID, className)), "1", 1, "L", true, 0, "")
+			pdf.CellFormat(180, 7, fmt.Sprintf("  %s (%s) - Kelas: %s", name, noID, className), "1", 1, "L", true, 0, "")
 
 			// 2. Bar Info Kuis (White background, light gray text)
-			pdf.SetFont("Arial", "B", 8)
+			pdf.SetFont("Go", "B", 8)
 			pdf.SetTextColor(100, 100, 100)
 			pdf.SetDrawColor(200, 200, 200)
-			pdf.CellFormat(180, 5, pdfText(fmt.Sprintf("  MATA PELAJARAN: %s   |   KODE SOAL: %s", strings.ToUpper(mapelName), qID)), "LR", 1, "L", false, 0, "")
+			pdf.CellFormat(180, 5, fmt.Sprintf("  MATA PELAJARAN: %s   |   KODE SOAL: %s", strings.ToUpper(mapelName), qID), "LR", 1, "L", false, 0, "")
 
 			// 3. Panel Pertanyaan (Soft Gray background)
-			pdf.SetFont("Arial", "B", 8.5)
+			pdf.SetFont("Go", "B", 8.5)
 			pdf.SetTextColor(60, 60, 60)
 			pdf.SetFillColor(245, 245, 245)
-			pdf.CellFormat(180, 5, pdfText("  Pertanyaan Soal:"), "LR", 1, "L", true, 0, "")
+			pdf.CellFormat(180, 5, "  Pertanyaan Soal:", "LR", 1, "L", true, 0, "")
 
-			pdf.SetFont("Arial", "", 9)
-			pdf.MultiCell(180, 5.5, pdfText("  "+qText), "LR", "L", true)
+			pdf.SetFont("Go", "", 9)
+			pdf.MultiCell(180, 5.5, "  "+qText, "LR", "L", true)
 
 			// 4. Panel Jawaban Siswa (White background, Dark Ink text)
-			pdf.SetFont("Arial", "B", 8.5)
+			pdf.SetFont("Go", "B", 8.5)
 			pdf.SetTextColor(60, 60, 60)
-			pdf.CellFormat(180, 5, pdfText("  Lembar Jawaban Siswa:"), "LR", 1, "L", false, 0, "")
+			pdf.CellFormat(180, 5, "  Lembar Jawaban Siswa:", "LR", 1, "L", false, 0, "")
 
-			pdf.SetFont("Arial", "I", 9.5)
+			pdf.SetFont("Go", "I", 9.5)
 			pdf.SetTextColor(20, 22, 25)
 			if userAns == "" {
 				if gradeState == "blank" {
@@ -1250,14 +1288,14 @@ func ExportEssayResults(c *fiber.Ctx) error {
 					userAns = "[Teks jawaban tidak tersedia]"
 				}
 			}
-			pdf.MultiCell(180, 5.5, pdfText("  "+userAns), "LR", "L", false)
+			pdf.MultiCell(180, 5.5, "  "+userAns, "LR", "L", false)
 
 			// 5. Panel Penilaian Korektor (Soft neutral tint, clean boxes)
-			pdf.SetFont("Arial", "B", 8.5)
+			pdf.SetFont("Go", "B", 8.5)
 			pdf.SetTextColor(60, 60, 60)
 			pdf.SetFillColor(244, 246, 248)
-			pdf.CellFormat(110, 8, pdfText(fmt.Sprintf("  Penilaian: %v   |   Maksimum: %.1f", essayExportPointsText(gradeState, score, 1), maxScore)), "1", 0, "L", true, 0, "")
-			pdf.CellFormat(70, 8, pdfText("Nilai Akhir Guru:  ________  (Paraf: ____)  "), "1", 1, "R", true, 0, "")
+			pdf.CellFormat(110, 8, fmt.Sprintf("  Penilaian: %v   |   Maksimum: %.1f", essayExportPointsText(gradeState, score, 1), maxScore), "1", 0, "L", true, 0, "")
+			pdf.CellFormat(70, 8, "Nilai Akhir Guru:  ________  (Paraf: ____)  ", "1", 1, "R", true, 0, "")
 
 			// Spacing between cards
 			pdf.Ln(6)
@@ -1268,18 +1306,22 @@ func ExportEssayResults(c *fiber.Ctx) error {
 		}
 
 		if !hasData {
-			pdf.SetFont("Arial", "I", 10)
+			pdf.SetFont("Go", "I", 10)
 			pdf.SetTextColor(120, 120, 120)
-			pdf.CellFormat(180, 20, pdfText("Tidak ada data jawaban esai siswa yang terekam pada tenant ini."), "", 1, "C", false, 0, "")
+			pdf.CellFormat(180, 20, "Tidak ada data jawaban esai siswa yang terekam pada tenant ini.", "", 1, "C", false, 0, "")
 		}
 
 		// Footer - Page Number (Halaman X dari Y)
 		pdf.SetFooterFunc(func() {
 			pdf.SetY(-15)
-			pdf.SetFont("Arial", "I", 8)
+			pdf.SetFont("Go", "I", 8)
 			pdf.SetTextColor(120, 120, 120)
-			pdf.CellFormat(180, 10, pdfText(fmt.Sprintf("Halaman %d/{nb}  |  Aether CBT Multi-Tenant", pdf.PageNo())), "", 0, "C", false, 0, "")
+			pdf.CellFormat(180, 10, fmt.Sprintf("Halaman %d/{nb}  |  Aether CBT Multi-Tenant", pdf.PageNo()), "", 0, "C", false, 0, "")
 		})
+
+		if partialExport(c, truncated) {
+			return rejectPartialExport(c)
+		}
 
 		var buf bytes.Buffer
 		if err := pdf.Output(&buf); err != nil {

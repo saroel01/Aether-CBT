@@ -19,6 +19,9 @@
 
 	let loading = $state(true);
 	let loadError = $state('');
+	let showInactive = $state(false);
+	let studentToRestore = $state<Student | null>(null);
+	let restoring = $state(false);
 	let students = $state<Student[]>([]);
 	let classes = $state<ClassRoom[]>([]);
 	let rooms = $state<ExamRoom[]>([]);
@@ -80,7 +83,7 @@
 		loadError = '';
 		try {
 			const [stRes, clRes, rmRes] = await Promise.all([
-				apiRequest<Student[]>('/students'),
+				apiRequest<Student[]>(showInactive ? '/students?status=nonaktif' : '/students'),
 				apiRequest<ClassRoom[]>('/classes'),
 				apiRequest<ExamRoom[]>('/rooms')
 			]);
@@ -219,6 +222,26 @@
 		}
 	}
 
+	async function chooseVisibility(inactive: boolean): Promise<void> {
+		showInactive = inactive;
+		await loadAll();
+	}
+
+	async function confirmRestore(): Promise<void> {
+		if (!studentToRestore || restoring) return;
+		restoring = true;
+		try {
+			await apiRequest(`/students/${studentToRestore.id}/restore`, { method: 'POST' });
+			toastState.success(`Peserta ${studentToRestore.nama_peserta} dipulihkan.`);
+			studentToRestore = null;
+			await loadAll();
+		} catch (err: unknown) {
+			toastState.error(getErrorMessage(err, 'Peserta belum dapat dipulihkan.'));
+		} finally {
+			restoring = false;
+		}
+	}
+
 	async function confirmDelete(): Promise<void> {
 		if (!studentToDelete) return;
 		deleteLoading = true;
@@ -249,7 +272,7 @@
 			<h1 class="t-section text-[var(--text-primary)]">Peserta ujian</h1>
 		</div>
 		<div class="flex flex-wrap items-center gap-2">
-			{#if students.length > 0}
+			{#if students.length > 0 && !showInactive}
 				<LinkButton href="/admin/students/print-cards" target="_blank" variant="secondary" size="sm">
 					<Icon name="printer" size={15} />
 					<span>Cetak semua kartu</span>
@@ -271,6 +294,12 @@
 		</div>
 	</div>
 
+	<div role="group" aria-label="Status peserta" class="flex flex-wrap gap-2">
+		<Button size="sm" variant={!showInactive ? 'primary' : 'secondary'} aria-pressed={!showInactive}
+			disabled={loading} onclick={() => void chooseVisibility(false)}>Aktif</Button>
+		<Button size="sm" variant={showInactive ? 'primary' : 'secondary'} aria-pressed={showInactive}
+			disabled={loading} onclick={() => void chooseVisibility(true)}>Nonaktif</Button>
+	</div>
 	<section class="overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)]">
 		{#if loading}
 			<Spinner label="Memuat data peserta..." />
@@ -279,8 +308,7 @@
 		{:else if students.length === 0}
 			<EmptyState
 				icon="users"
-				title="Belum ada peserta"
-				description="Tambahkan peserta secara satuan atau unggah berkas CSV daftar peserta sekolah."
+				title={showInactive ? "Tidak ada peserta nonaktif" : "Belum ada peserta"}
 			/>
 		{:else}
 			<PageWindow items={students} unit="peserta"
@@ -307,10 +335,14 @@
 										<td data-label="Ruang" class="t-dense px-4 py-2.5 text-[var(--text-secondary)]">{roomMap.get(s.ruang_id) ?? 'Belum diatur'}</td>
 										<td class="px-5 py-2.5 text-right">
 											<div class="inline-flex items-center gap-1.5">
-												<Button variant="ghost" size="sm" onclick={() => openEdit(s)}>Ubah</Button>
-												<Button variant="ghost" size="sm" onclick={() => (studentToDelete = s)}>
-													<span class="text-[var(--status-danger)]">Nonaktifkan</span>
-												</Button>
+												{#if showInactive}
+													<Button variant="secondary" size="sm" onclick={() => (studentToRestore = s)}>Pulihkan</Button>
+												{:else}
+													<Button variant="ghost" size="sm" onclick={() => openEdit(s)}>Ubah</Button>
+													<Button variant="ghost" size="sm" onclick={() => (studentToDelete = s)}>
+														<span class="text-[var(--status-danger)]">Nonaktifkan</span>
+													</Button>
+												{/if}
 											</div>
 										</td>
 									</tr>
@@ -441,4 +473,15 @@
 	loading={deleteLoading}
 	onconfirm={confirmDelete}
 	oncancel={() => (studentToDelete = null)}
+/>
+
+<ConfirmDialog
+	open={studentToRestore !== null}
+	title="Pulihkan peserta?"
+	message={`${studentToRestore?.nama_peserta ?? ''} akan kembali ke daftar peserta aktif.`}
+	confirmLabel="Pulihkan"
+	variant="primary"
+	loading={restoring}
+	onconfirm={confirmRestore}
+	oncancel={() => (studentToRestore = null)}
 />

@@ -7,7 +7,7 @@
 	import { apiDownloadBlob, apiRequest } from '#lib/api/client.js';
 	import { authState } from '#lib/stores/auth.svelte.js';
 	import { toastState } from '#lib/stores/toast.svelte.js';
-	import type { ClassRoom, ExamResultRow, ExamRoom, ExamSession } from '#lib/types/api.js';
+	import type { ClassRoom, ExamResultRow, ExamRoom, ExamSession, ResultPagination } from '#lib/types/api.js';
 	import { getErrorMessage } from '#lib/utils/errors.js';
 	import { formatDateTime } from '#lib/utils/format.js';
 	import SubmissionFailuresBanner from '#lib/components/domain/SubmissionFailuresBanner.svelte';
@@ -35,6 +35,8 @@
 	let searchQuery = $state('');
 	let appliedQuery = $state('');
 	let resultRequest = 0;
+	let resultPage = $state<ResultPagination>();
+	let movingPage = $state(false);
 	const canExport = $derived(!loading && !loadError && results.length > 0 && appliedQuery === buildQueryParams());
 
 	let scoreFormat = $state<ExportFormat>('xlsx');
@@ -99,14 +101,21 @@
 		}
 	}
 
-	async function fetchResults(): Promise<void> {
+	async function fetchResults(requestedPage = 1, paging = false): Promise<void> {
 		const request = ++resultRequest;
-		const query = buildQueryParams();
+		// Moving within a result set must not silently submit newly typed search text.
+		const query = paging ? appliedQuery : buildQueryParams();
+		movingPage = paging;
+		const params = new URLSearchParams(query);
+		params.set('page', String(requestedPage));
+		params.set('page_size', '20');
 		loading = true;
 		loadError = '';
 		try {
-			const res = await apiRequest<ExamResultRow[]>(`/admin/results${query}`);
+			const res = await apiRequest<ExamResultRow[]>(`/admin/results?${params}`);
 			if (request !== resultRequest) return;
+			if (!res.pagination || !Array.isArray(res.data)) throw new Error('Server belum mendukung halaman hasil ujian.');
+			resultPage = res.pagination;
 			appliedQuery = query;
 			results = Array.isArray(res.data) ? res.data : [];
 		} catch (err: unknown) {
@@ -124,11 +133,17 @@
 		void fetchResults();
 	}
 
+	function downloadQuery(): string {
+		const params = new URLSearchParams(appliedQuery);
+		params.set('complete_only', '1');
+		return `?${params}`;
+	}
+
 	async function handleExportScores(): Promise<void> {
 		exportingScores = true;
 		try {
 			await apiDownloadBlob(
-				`/admin/results/export/${scoreFormat}${appliedQuery}`,
+				`/admin/results/export/${scoreFormat}${downloadQuery()}`,
 				`rekap_hasil_ujian.${scoreFormat}`
 			);
 			toastState.success(`Rekap nilai (${scoreFormat.toUpperCase()}) berhasil diunduh.`);
@@ -143,7 +158,7 @@
 		exportingEssays = true;
 		try {
 			await apiDownloadBlob(
-				`/admin/results/export-essay/${essayFormat}${appliedQuery}`,
+				`/admin/results/export-essay/${essayFormat}${downloadQuery()}`,
 				`rekap_esai_peserta.${essayFormat}`
 			);
 			toastState.success(`Lembar jawaban esai (${essayFormat.toUpperCase()}) berhasil diunduh.`);
@@ -279,7 +294,7 @@
 		style:--listing-toolbar-space="var(--spacing-compact)"
 		style:--listing-stack-gap="var(--spacing-related)"
 	>
-		{#if loading}
+		{#if loading && !movingPage}
 			<Spinner label="Memuat hasil ujian peserta..." />
 		{:else if loadError}
 			<LoadIssue message={loadError} retry={loadInitial} />
@@ -302,7 +317,7 @@
 				/>
 			{/if}
 		{:else}
-			<PageWindow items={results} unit="hasil">
+			<PageWindow items={results} unit="hasil" server={resultPage && { info: resultPage, busy: loading, move: (p) => void fetchResults(p, true) }}>
 				{#snippet children(visible)}
 					<div class="overflow-x-auto">
 						<table aria-label="Daftar hasil" class="w-full border-collapse text-left">

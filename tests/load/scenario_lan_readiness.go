@@ -7,7 +7,6 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
-	"flag"
 	"fmt"
 	"io"
 	"net"
@@ -31,11 +30,6 @@ import (
 	"github.com/saroel01/aether-cbt/internal/db"
 	"github.com/saroel01/aether-cbt/internal/ispring"
 	"github.com/saroel01/aether-cbt/internal/utils"
-)
-
-var (
-	flagServerBin = flag.String("server-bin", "", "Path to compiled aether-cbt server binary for lan-readiness crash/restart test")
-	flagReportOut = flag.String("report-out", "", "Optional markdown path to write lan-readiness results")
 )
 
 type lanEndpointStats struct {
@@ -159,17 +153,15 @@ func buildMockISpringHTMLWithKey() (string, string) {
 	return html, string(keyJSON)
 }
 
-func runLanReadinessScenario(concurrency int) error {
-	if concurrency < 1 || concurrency > 350 {
-		return fmt.Errorf("readiness test requires 1 to 350 local synthetic participants")
-	}
+func runLanReadinessScenario(cfg readinessOptions) error {
+	concurrency := cfg.concurrency
 	workDir, err := os.MkdirTemp("", "aether-lan-readiness-*")
 	if err != nil {
 		return fmt.Errorf("mkdirtemp: %w", err)
 	}
 	defer os.RemoveAll(workDir)
 
-	serverBin := strings.TrimSpace(*flagServerBin)
+	serverBin := strings.TrimSpace(cfg.serverBin)
 	if serverBin == "" {
 		serverBin = filepath.Join(workDir, "aether-cbt-server")
 		fmt.Printf("  Building server binary at %s...\n", serverBin)
@@ -694,7 +686,7 @@ func runLanReadinessScenario(concurrency int) error {
 	}
 
 	fmt.Println("\n" + report.String())
-	if outPath := strings.TrimSpace(*flagReportOut); outPath != "" {
+	if outPath := strings.TrimSpace(cfg.reportOut); outPath != "" {
 		f, err := os.OpenFile(outPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 		if err != nil {
 			return fmt.Errorf("write report %s: %w", outPath, err)

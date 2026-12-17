@@ -6,10 +6,10 @@
 	import { goto } from '$app/navigation';
 	import { apiDownloadBlob, apiRequest } from '#lib/api/client.js';
 	import { authState } from '#lib/stores/auth.svelte.js';
-	import { draftEssayPoints, needsGradeReason, essayGradeLabel, isPendingEssayCount } from '#lib/utils/essay-grading.js';
+	import { draftEssayPoints, essayDraftKey, needsGradeReason, essayGradeLabel, isPendingEssayCount } from '#lib/utils/essay-grading.js';
 	import { formatDateTime } from '#lib/utils/format.js';
 	import { toastState } from '#lib/stores/toast.svelte.js';
-	import type { ClassRoom, EssayAnswer, GradeEssayResponse, Subject } from '#lib/types/api.js';
+	import type { ClassRoom, EssayAnswer, GradeEssayResponse, ResultPagination, Subject } from '#lib/types/api.js';
 	import { ApiError, getErrorMessage } from '#lib/utils/errors.js';
 	import ConfirmDialog from '#lib/components/ui/ConfirmDialog.svelte';
 	import Input from '#lib/components/ui/Input.svelte';
@@ -54,19 +54,22 @@
 	let filterNoId = $state<string>('');
 	let filterResultId = $state('');
 	let requestNumber = 0;
+	let resultPage = $state<ResultPagination>();
+	let movingPage = $state(false);
 	let exportFormat = $state<ExportFormat>('xlsx');
 	let exporting = $state(false);
 
 	let draftScores = $state<Record<number, string>>({});
 	let savingDetailId = $state<number | null>(null);
 	let gradeReasons = $state<Record<number, string>>({});
+	const unsaved = new Map<number, { key: string; points: string; reason: string }>();
 	let reviewFilter = $state<'all' | 'pending'>('all');
 	let confirmBlankId = $state<number | null>(null);
 	let gradeError = $state('');
 	let conflict = $state(false);
 	let conflictDetailId: number | null = null;
 	const focused = $derived(Boolean(filterNoId || filterResultId));
-	const pending = $derived(essays.filter(item => item.grading_state === 'pending').length);
+	const pending = $derived(resultPage?.pending ?? 0);
 	const visibleItems = $derived(reviewFilter === 'pending' ? essays.filter(item => item.grading_state === 'pending') : essays);
 	const blankToConfirm = $derived(essays.find(item => item.detail_id === confirmBlankId));
 	const reviewOptions = [
@@ -115,32 +118,45 @@
 		return params.size ? `?${params.toString()}` : '';
 	}
 
-	async function fetchEssays(savedId?: number): Promise<void> {
-		const before = new Map(essays.map(item => [item.detail_id, item]));
+	async function fetchEssays(savedId?: number, requestedPage = 1, paging = false): Promise<void> {
 		const discardId = savedId ?? conflictDetailId;
+		for (const item of essays) {
+			const id = item.detail_id;
+			const initial = draftEssayPoints(item.grading_state, item.awarded_points);
+			const points = draftScores[id] ?? initial;
+			const reason = gradeReasons[id] ?? '';
+			if (id !== discardId && item.can_grade !== false && (points !== initial || reason !== '')) {
+				unsaved.set(id, { key: essayDraftKey(item), points, reason });
+			} else {
+				unsaved.delete(id);
+			}
+		}
+		if (discardId != null) unsaved.delete(discardId);
 		const request = ++requestNumber;
+		movingPage = paging;
 		loading = true;
 		loadError = '';
 		gradeError = '';
 		conflict = false;
 		conflictDetailId = null;
 		try {
-			const query = essayQuery();
-			const res = await apiRequest<EssayAnswer[]>(`${listPath}${query}`);
+			const query = new URLSearchParams(essayQuery());
+			query.set('page', String(requestedPage));
+			query.set('page_size', '8');
+			const res = await apiRequest<EssayAnswer[]>(`${listPath}?${query}`);
 			if (request !== requestNumber) return;
-			const fresh = Array.isArray(res.data) ? res.data : [];
+			if (!res.pagination || !Array.isArray(res.data)) throw new Error('Server belum mendukung halaman koreksi esai.');
+			resultPage = res.pagination;
+			const fresh = res.data;
 			const nextDrafts: Record<number, string> = {};
 			const nextReasons: Record<number, string> = {};
 			for (const item of fresh) {
 				const id = item.detail_id;
-				const old = before.get(id);
-				const keep = old && id !== discardId && old.hasil_tes_id === item.hasil_tes_id &&
-					old.grade_version === item.grade_version && old.grading_state === item.grading_state &&
-					old.awarded_points === item.awarded_points && item.can_grade !== false;
-				const draft = draftScores[id];
-				const reason = gradeReasons[id];
-				nextDrafts[id] = keep && draft !== undefined ? draft : draftEssayPoints(item.grading_state, item.awarded_points);
-				if (keep && reason !== undefined) nextReasons[id] = reason;
+				const draft = unsaved.get(id);
+				const keep = draft && item.can_grade !== false && draft.key === essayDraftKey(item);
+				nextDrafts[id] = keep ? draft.points : draftEssayPoints(item.grading_state, item.awarded_points);
+				if (keep) nextReasons[id] = draft.reason;
+				else unsaved.delete(id);
 			}
 			essays = fresh;
 			draftScores = nextDrafts;
@@ -166,7 +182,7 @@
 	}
 
 	async function saveGrade(item: EssayAnswer, blankConfirmed = false): Promise<void> {
-		if (savingDetailId !== null || conflict || !canGrade || item.can_grade === false) return;
+		if (loading || savingDetailId !== null || conflict || !canGrade || item.can_grade === false) return;
 		const raw = draftScores[item.detail_id] ?? '';
 		const pts = Number(raw);
 		const reason = gradeReasons[item.detail_id]?.trim() ?? '';
@@ -201,7 +217,7 @@
 			toastState.success(isPendingEssayCount(res.data.pending_essay_count) ?
 				`Nilai disimpan. Masih ada ${res.data.pending_essay_count} esai peserta ini yang perlu dikoreksi.` :
 				`Nilai disimpan. Total skor peserta: ${res.data.new_total_skor.toFixed(1)}.`);
-			await fetchEssays(item.detail_id);
+			await fetchEssays(item.detail_id, resultPage?.page ?? 1, true);
 		} catch (err: unknown) {
 			conflict = err instanceof ApiError && err.status === 409;
 			conflictDetailId = conflict ? item.detail_id : null;
@@ -215,8 +231,9 @@
 	async function handleExport(): Promise<void> {
 		exporting = true;
 		try {
-			const query = essayQuery();
-			await apiDownloadBlob(`/admin/results/export-essay/${exportFormat}${query}`, `rekap_esai.${exportFormat}`);
+			const query = new URLSearchParams(essayQuery());
+			query.set('complete_only', '1');
+			await apiDownloadBlob(`/admin/results/export-essay/${exportFormat}?${query}`, `rekap_esai.${exportFormat}`);
 			toastState.success(`Dokumen esai (${exportFormat.toUpperCase()}) berhasil diunduh.`);
 		} catch (err: unknown) {
 			toastState.error(getErrorMessage(err, 'Gagal mengunduh dokumen esai.'));
@@ -295,7 +312,7 @@
 		<p role="alert" class="t-sm rounded-lg bg-[var(--status-danger-soft)] p-field text-[var(--status-danger)]">{gradeError}</p>
 	{/if}
 
-	{#if loading}
+	{#if loading && !movingPage}
 		<Spinner label="Memuat jawaban esai siswa..." />
 	{:else if loadError}
 		<LoadIssue message={loadError} retry={loadFiltersAndEssays} />
@@ -310,7 +327,7 @@
 		</div>
 	{:else}
 		<div class="overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] divide-y divide-[var(--border-default)]">
-			<PageWindow items={visibleItems} unit="jawaban" size={8}>
+			<PageWindow items={visibleItems} unit="jawaban" size={8} server={resultPage && { info: resultPage, busy: loading || savingDetailId !== null || confirmBlankId !== null, move: (p) => void fetchEssays(undefined, p, true) }}>
 				{#snippet children(visible)}
 					{#each visible as item (item.detail_id)}
 						<article class="flex min-w-0 flex-col gap-field border-b border-[var(--border-default)] p-field [overflow-wrap:anywhere] sm:p-group">
@@ -363,7 +380,7 @@
 									<label for={`score-${item.detail_id}`} class="t-sm mb-1 block font-medium text-[var(--text-secondary)]">Skor (maks {item.max_points})</label>
 									<input
 										id={`score-${item.detail_id}`}
-										type="number" disabled={savingDetailId !== null || conflict}
+										type="number" disabled={loading || savingDetailId !== null || conflict}
 										min="0" max={item.max_points} step="any"
 										value={draftScores[item.detail_id] ?? ''}
 										oninput={(e) => {
@@ -374,7 +391,7 @@
 								</div>
 								{#if needsGradeReason(item.grading_state, item.grade_version)}
 									<Input label="Alasan koreksi" value={gradeReasons[item.detail_id] ?? ''} maxlength={500}
-										disabled={savingDetailId !== null || conflict} oninput={e => {
+										disabled={loading || savingDetailId !== null || conflict} oninput={e => {
 											gradeReasons = { ...gradeReasons, [item.detail_id]: e.currentTarget.value };
 										}} />
 								{:else}

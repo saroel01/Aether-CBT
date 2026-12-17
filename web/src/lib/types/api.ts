@@ -1,4 +1,12 @@
+export interface ResultPagination {
+	page: number;
+	page_size: number;
+	total: number;
+	pending?: number;
+}
+
 export interface ApiResponse<T> {
+	pagination?: ResultPagination;
 	status: 'success' | 'error';
 	message: string;
 	data: T;
@@ -122,6 +130,7 @@ export interface Exam {
 	tenant_id: number;
 	mapel_id: number;
 	soal_package_id?: number | null;
+	eligible_class_ids?: number[];
 	nama: string;
 	tingkat: string;
 	durasi_menit: number;

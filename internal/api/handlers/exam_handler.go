@@ -1,11 +1,13 @@
 package handlers
 
 import (
+	"database/sql"
 	"errors"
 
 	"github.com/gofiber/fiber/v2"
 
 	"github.com/saroel01/aether-cbt/internal/db"
+	"github.com/saroel01/aether-cbt/internal/models"
 	"github.com/saroel01/aether-cbt/internal/repository"
 	"github.com/saroel01/aether-cbt/internal/utils"
 )
@@ -17,7 +19,55 @@ func ListExams(c *fiber.Ctx) error {
 	if err != nil {
 		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to list exams")
 	}
-	return utils.SuccessResponse(c, exams, "Exams retrieved")
+	if len(exams) == 0 {
+		return utils.SuccessResponse(c, exams, "Exams retrieved")
+	}
+	// The immutable upload scope is used by scheduling SQL too. Keep an empty
+	// teacher package scope distinct from a general package with no restriction.
+	rows, err := db.DB.QueryContext(c.UserContext(), `
+		SELECT tp.package_id, k.id
+		FROM teaching_package tp
+		LEFT JOIN teaching_package_class pc ON pc.package_id=tp.package_id
+		LEFT JOIN kelas k ON k.id=pc.class_id AND k.tenant_id=tp.tenant_id AND k.deleted_at IS NULL
+		WHERE tp.tenant_id=?
+		ORDER BY tp.package_id, k.id
+	`, tenantID)
+	if err != nil {
+		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Cakupan kelas belum dapat dimuat.")
+	}
+	defer rows.Close()
+	scope := map[int][]int{}
+	for rows.Next() {
+		var packageID int
+		var classID sql.NullInt64
+		if err := rows.Scan(&packageID, &classID); err != nil {
+			return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Cakupan kelas belum dapat dibaca.")
+		}
+		if _, exists := scope[packageID]; !exists {
+			scope[packageID] = []int{}
+		}
+		if classID.Valid {
+			scope[packageID] = append(scope[packageID], int(classID.Int64))
+		}
+	}
+	if rows.Err() != nil {
+		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Cakupan kelas belum dapat dibaca.")
+	}
+	type adminExam struct {
+		models.Exam
+		EligibleClassIDs *[]int `json:"eligible_class_ids,omitempty"`
+	}
+	out := make([]adminExam, 0, len(exams))
+	for _, e := range exams {
+		row := adminExam{Exam: e}
+		if e.SoalPackageID != nil {
+			if ids, scoped := scope[*e.SoalPackageID]; scoped {
+				row.EligibleClassIDs = &ids
+			}
+		}
+		out = append(out, row)
+	}
+	return utils.SuccessResponse(c, out, "Exams retrieved")
 }
 
 // CreateExam creates a new exam definition (Requirement 2.1, 2.2, 2.3).

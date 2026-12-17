@@ -16,7 +16,6 @@
 	import Select, { type SelectOption } from '#lib/components/ui/Select.svelte';
 	import Spinner from '#lib/components/ui/Spinner.svelte';
 	import StatusBadge from '#lib/components/ui/StatusBadge.svelte';
-	import Switch from '#lib/components/ui/Switch.svelte';
 
 	let loading = $state(true);
 	let loadError = $state('');
@@ -32,8 +31,6 @@
 	let formTingkat = $state('XII');
 	let formDurasi = $state('90');
 	let formKkm = $state('75');
-	let formShuffleQ = $state(true);
-	let formShuffleA = $state(true);
 	let saving = $state(false);
 	let justSavedExamId = $state(0);
 	let justSavedReadyExam = $state('');
@@ -88,8 +85,6 @@
 		formTingkat = 'XII';
 		formDurasi = '90';
 		formKkm = '75';
-		formShuffleQ = true;
-		formShuffleA = true;
 		showModal = true;
 	}
 
@@ -101,8 +96,6 @@
 		formTingkat = ex.tingkat || '';
 		formDurasi = String(ex.durasi_menit);
 		formKkm = ex.kkm > 0 ? String(ex.kkm) : '';
-		formShuffleQ = ex.shuffle_questions;
-		formShuffleA = ex.shuffle_answers;
 		showModal = true;
 	}
 
@@ -116,6 +109,7 @@
 		try {
 			const parsedKkm = String(formKkm ?? '').trim() === '' ? 0 : Math.max(0, Math.min(100, Number(formKkm) || 0));
 			const hasPkg = Number(formPackageId) > 0;
+			const existing = editingId ? exams.find((exam) => exam.id === editingId) : undefined;
 			const payload = {
 				nama: formNama.trim(),
 				mapel_id: Number(formMapelId),
@@ -123,8 +117,7 @@
 				tingkat: formTingkat || null,
 				durasi_menit: Math.max(1, Number(formDurasi) || 90),
 				kkm: parsedKkm,
-				shuffle_questions: formShuffleQ,
-				shuffle_answers: formShuffleA
+				...(existing && { shuffle_questions: existing.shuffle_questions, shuffle_answers: existing.shuffle_answers })
 			};
 			if (editingId) {
 				await apiRequest(`/admin/exams/${editingId}`, { method: 'PUT', body: payload });
@@ -288,6 +281,8 @@
 		<Select label="Paket soal" options={packageOptions} bind:value={formPackageId} />
 		{#if !formPackageId}
 			<p class="t-sm text-[var(--status-warning)]">Tanpa paket soal, ujian disimpan sebagai draf dan belum bisa dijadwalkan.</p>
+		{:else}
+			<p class="t-sm text-[var(--text-muted)]">Urutan soal dan pilihan jawaban mengikuti pengaturan dalam paket iSpring.</p>
 		{/if}
 
 		<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -295,10 +290,6 @@
 			<Input label="Nilai ketuntasan / KKM (opsional)" type="number" min="0" max="100" placeholder="Kosongkan jika belum diatur" bind:value={formKkm} />
 		</div>
 
-		<div class="flex flex-col gap-3 border-t border-[var(--border-default)] pt-4">
-			<Switch bind:checked={formShuffleQ} label="Acak urutan soal" />
-			<Switch bind:checked={formShuffleA} label="Acak pilihan jawaban" />
-		</div>
 	</form>
 	{#snippet footer()}
 		<Button variant="secondary" onclick={() => (showModal = false)}>Batal</Button>

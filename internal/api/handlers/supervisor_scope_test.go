@@ -96,7 +96,8 @@ func TestResultEndpointsRejectRetiredRoomRole(t *testing.T) {
 
 // M9: the same question_id in two packages yields two separate statistics rows.
 func TestItemAnalysisGroupsPerPackage(t *testing.T) {
-	seedScopeFixture(t)
+	d := seedScopeFixture(t)
+	mustExec(t, d, "UPDATE hasil_tes SET analysis_package_id=CASE id WHEN 1 THEN 10 ELSE 20 END")
 	_, body := getRaw(t, scopeApp("admin", 1), "/item-analysis")
 	var out struct {
 		Data []ItemDifficultyAnalysis `json:"data"`

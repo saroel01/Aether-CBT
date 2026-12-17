@@ -18,7 +18,7 @@ import (
 
 // prepareCSVImport exercises the importer without database lookups.
 func prepareCSVImport(raw []byte, existing map[string]bool) ([]csvStudentRow, *csvImportError) {
-	rows, rowErrs, ierr := prepareCSVImportWithLookups(raw, existing, nil, nil, nil, nil)
+	rows, rowErrs, ierr := prepareCSVImportWithLookups(raw, existing, nil, nil, nil, nil, nil)
 	if ierr != nil {
 		return nil, ierr
 	}
@@ -425,5 +425,56 @@ func TestExportEssayResults_FormulaSanitization(t *testing.T) {
 	}
 	if val != "'=CMD|'calc'!A0" {
 		t.Errorf("expected escaped formula in XLSX G2, got %q", val)
+	}
+}
+
+func TestImportStudentsCSV_ArchivedNumberIsNotChangedOrCounted(t *testing.T) {
+	app, database := newStudentApp(t)
+	if _, err := database.Exec(`INSERT INTO peserta (tenant_id,no_id,password,nama_peserta,deleted_at) VALUES (1,'SIM01','unused','Original',CURRENT_TIMESTAMP)`); err != nil {
+		t.Fatal(err)
+	}
+	status, body := postCSVData(t, app, "/admin/students/import-csv", "no_id,nama_peserta,kelas,ruang,jenis_kelamin,password\nSIM01,Changed,,,L,synthetic-pass\nSIM02,New,,,P,synthetic-pass\n")
+	if status != http.StatusBadRequest || !strings.Contains(string(body), "Peserta nonaktif") {
+		t.Errorf("archived CSV row: %d %s", status, body)
+	}
+	var name string
+	var archived bool
+	if err := database.QueryRow("SELECT nama_peserta, deleted_at IS NOT NULL FROM peserta WHERE no_id='SIM01'").Scan(&name, &archived); err != nil || name != "Original" || !archived {
+		t.Errorf("archive was changed: %q, %v, %v", name, archived, err)
+	}
+	assertNoLinkRows(t, database, "SELECT count(*) FROM peserta WHERE no_id='SIM02'")
+}
+
+func TestRestoreStudent_MovesParticipantBackToActiveList(t *testing.T) {
+	app, database := newStudentApp(t)
+	app.Get("/api/students", GetStudents)
+	app.Post("/api/students/:id/restore", RestoreStudent)
+	if _, err := database.Exec(`INSERT INTO peserta (id,tenant_id,no_id,password,nama_peserta,kelas_id,ruang_id,deleted_at) VALUES (7,1,'SIM01','unused','Test participant',1,1,CURRENT_TIMESTAMP)`); err != nil {
+		t.Fatal(err)
+	}
+	listHasStudent := func(path string) bool {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		resp, err := app.Test(req, -1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var out bytes.Buffer
+		if _, err := out.ReadFrom(resp.Body); err != nil || resp.StatusCode != http.StatusOK {
+			t.Fatalf("list request: %v, %d", err, resp.StatusCode)
+		}
+		return strings.Contains(out.String(), "SIM01")
+	}
+	if listHasStudent("/api/students") || !listHasStudent("/api/students?status=nonaktif") {
+		t.Fatal("archive incorrectly listed before restore")
+	}
+	status, _ := postJSON(t, app, "/api/students/7/restore", "{}")
+	if status != http.StatusOK || !listHasStudent("/api/students") || listHasStudent("/api/students?status=nonaktif") {
+		t.Fatal("participant not restored to active list")
+	}
+	var classID, roomID, tokenVersion int
+	if err := database.QueryRow("SELECT kelas_id, ruang_id, token_version FROM peserta WHERE id=7").Scan(&classID, &roomID, &tokenVersion); err != nil || classID != 1 || roomID != 1 || tokenVersion != 1 {
+		t.Fatalf("unexpected restored placement or token: %d %d %d %v", classID, roomID, tokenVersion, err)
 	}
 }

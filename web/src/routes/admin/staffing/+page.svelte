@@ -5,6 +5,7 @@
  import { beforeNavigate } from '$app/navigation';
  import { apiRequest } from '#lib/api/client.js';
  import { getErrorMessage } from '#lib/utils/errors.js';
+ import { latestStaffingRequest } from '#lib/utils/staffingSuggestion.js';
  import { toastState } from '#lib/stores/toast.svelte.js';
  import { dutyDate, dutyTime, dutyTitle, isOver, type Teacher, type Duty, type Timetable, type SuggestResponse } from '#lib/types/staffing.js';
  import PageWindow from '#lib/components/admin/PageWindow.svelte';
@@ -42,6 +43,9 @@
  let suggestError = $state('');
  let suggestion = $state<SuggestResponse | null>(null);
  let unavailableIds = $state<number[]>([]);
+ const suggestionRequest = latestStaffingRequest();
+ const canApplySuggestion = $derived(!suggestLoading && !!suggestion &&
+  suggestion.summary.rooms_proposed > 0 && suggestion.summary.rooms_with_conflict === 0);
 
  const waves = $derived([...new Map(rooms.map(r => [r.session_id,r])).values()]);
  let zone = $state<SchoolTimezone>('Asia/Jakarta');
@@ -127,9 +131,18 @@
    else toastState.error('Akun sudah tersimpan. Muat ulang daftar guru.');
   } finally { saving = false; }
  }
- function openSuggest() {
+ function invalidateSuggestion() {
+  suggestionRequest.invalidate();
+  suggestLoading = false;
   suggestError = '';
   suggestion = null;
+ }
+ function closeSuggestion() {
+  suggestOpen = false;
+  invalidateSuggestion();
+ }
+ function openSuggest() {
+  invalidateSuggestion();
   unavailableIds = [];
   suggestOpen = true;
   void runSuggest();
@@ -138,9 +151,12 @@
   unavailableIds = unavailableIds.includes(id)
    ? unavailableIds.filter(x => x !== id)
    : [...unavailableIds, id];
+  invalidateSuggestion();
  }
  async function runSuggest() {
   if (!session || suggestLoading) return;
+  const request = suggestionRequest.begin();
+  suggestion = null;
   suggestLoading = true;
   suggestError = '';
   try {
@@ -152,15 +168,15 @@
      locked_rooms: listings
     }
    });
-   suggestion = res.data;
+   if (suggestionRequest.isCurrent(request)) suggestion = res.data;
   } catch (e) {
-   suggestError = getErrorMessage(e, 'Gagal menghitung usulan draf.');
+   if (suggestionRequest.isCurrent(request)) suggestError = getErrorMessage(e, 'Gagal menghitung usulan draf.');
   } finally {
-   suggestLoading = false;
+   if (suggestionRequest.isCurrent(request)) suggestLoading = false;
   }
  }
  function applySuggestionToDraft() {
-  if (!suggestion || suggestion.summary.rooms_with_conflict > 0) return;
+  if (!suggestion || !canApplySuggestion) return;
   const byRoom = new Map(suggestion.rooms.map(r => [r.room_id, r]));
   for (const r of selected) {
    const prop = byRoom.get(r.room_id);
@@ -168,7 +184,7 @@
    if (!prop.locked1 && prop.teacher1_id > 0) r.teacher1_id = prop.teacher1_id;
    if (!prop.locked2 && prop.teacher2_id > 0) r.teacher2_id = prop.teacher2_id;
   }
-  suggestOpen = false;
+  closeSuggestion();
   toastState.success('Usulan diterapkan ke formulir. Periksa kembali lalu klik Simpan draf atau Terbitkan jadwal.');
  }
  beforeNavigate(({cancel}) => {
@@ -332,7 +348,7 @@
  </form>
 </Modal>
 
-<Modal bind:open={suggestOpen} title="Usulan draf jadwal pengawas" size="lg" closeOnBackdrop={!suggestLoading}>
+<Modal bind:open={suggestOpen} title="Usulan draf jadwal pengawas" size="lg" closeOnBackdrop={!suggestLoading} onclose={invalidateSuggestion}>
  <div class="space-y-4 text-sm">
   <p class="text-[var(--text-secondary)]">
    Menghitung usulan pasangan pengawas hanya untuk slot yang masih kosong. Penugasan terbit dan isian manual tetap terkunci.
@@ -415,8 +431,8 @@
   {/if}
  </div>
  {#snippet footer()}
-  <Button variant="secondary" onclick={() => suggestOpen = false}>Tutup</Button>
-  <Button disabled={!suggestion || suggestion.summary.rooms_proposed === 0 || suggestion.summary.rooms_with_conflict > 0} onclick={applySuggestionToDraft}>
+  <Button variant="secondary" onclick={closeSuggestion}>Tutup</Button>
+  <Button disabled={!canApplySuggestion} onclick={applySuggestionToDraft}>
    Terapkan ke formulir draf
   </Button>
  {/snippet}

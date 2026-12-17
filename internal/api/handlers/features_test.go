@@ -94,7 +94,7 @@ func SetupFeaturesTestDB(t *testing.T) {
 		);`,
 		`CREATE TABLE IF NOT EXISTS exam_session (id INTEGER PRIMARY KEY, exam_id INTEGER);`,
 		`CREATE TABLE IF NOT EXISTS exam (id INTEGER PRIMARY KEY, soal_package_id INTEGER);`,
-		`CREATE TABLE IF NOT EXISTS soal_package (id INTEGER PRIMARY KEY, nama TEXT);`,
+		`CREATE TABLE IF NOT EXISTS soal_package (id INTEGER PRIMARY KEY, tenant_id INTEGER, nama TEXT);`,
 		`CREATE TABLE IF NOT EXISTS hasil_tes_detail (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			hasil_tes_id INTEGER NOT NULL,

@@ -19,8 +19,8 @@ func GetStudents(c *fiber.Ctx) error {
 	rows, err := db.DB.Query(`
 		SELECT id, no_id, nama_peserta, COALESCE(kelas_id, 0), COALESCE(ruang_id, 0), created_at 
 		FROM peserta 
-		WHERE tenant_id = ? AND deleted_at IS NULL
-	`, tenantID)
+		WHERE tenant_id = ? AND (deleted_at IS NOT NULL) = ?
+	`, tenantID, c.Query("status") == "nonaktif")
 	if err != nil {
 		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to fetch students")
 	}
@@ -290,4 +290,31 @@ func DeleteStudent(c *fiber.Ctx) error {
 	}
 
 	return utils.SuccessResponse(c, nil, "Student deleted successfully")
+}
+
+// RestoreStudent explicitly restores an archived participant without replacing their data.
+func RestoreStudent(c *fiber.Ctx) error {
+	tenantID := c.Locals("tenant_id").(int)
+	id, err := c.ParamsInt("id")
+	if err != nil || id <= 0 {
+		return utils.ErrorResponse(c, fiber.StatusBadRequest, "Nomor peserta tidak sah.")
+	}
+	result, err := db.DB.ExecContext(c.UserContext(), `
+		UPDATE peserta SET deleted_at=NULL, updated_at=CURRENT_TIMESTAMP, token_version=token_version+1
+		WHERE id=? AND tenant_id=? AND deleted_at IS NOT NULL
+	`, id, tenantID)
+	if err != nil {
+		if handled, response := teachingScheduleError(c, err); handled {
+			return response
+		}
+		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Peserta belum dapat dipulihkan.")
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Status peserta belum dapat dipastikan.")
+	}
+	if n == 0 {
+		return utils.ErrorResponse(c, fiber.StatusNotFound, "Peserta nonaktif tidak ditemukan.")
+	}
+	return utils.SuccessResponse(c, nil, "Peserta dipulihkan.")
 }

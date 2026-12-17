@@ -33,35 +33,33 @@ type itemStat struct {
 }
 
 // queryItemStats aggregates hasil_tes_detail per soal package, so the same question_id in
-// two different packages is never merged (M9). Results without an exam session (legacy)
-// fall into soal_package_id 0, grouped per mapel. Optional filters: mapel_id,
-// package_id, session_id. Supervisors are scoped to their room (M3).
+// two different packages is never merged (M9). Attempts with no recorded
+// package are grouped by subject, not joined to a mutable exam definition.
+// Keep the legacy JSON schema; the current UI uses view=responses.
 func queryItemStats(c *fiber.Ctx, tenantID int) ([]itemStat, error) {
 	scope, scopeArgs, err := resultScope(c)
 	if err != nil {
 		return nil, err
 	}
 	query := `
-		SELECT COALESCE(e.soal_package_id, 0) AS pkg_id,
+		SELECT COALESCE(sp.id, 0) AS pkg_id,
 		       COALESCE(MAX(sp.nama), '') AS pkg_nama,
-		       CASE WHEN e.soal_package_id IS NULL THEN h.mapel_id ELSE 0 END AS grp_mapel,
+		       CASE WHEN sp.id IS NULL THEN COALESCE(h.mapel_id, 0) ELSE 0 END AS grp_mapel,
 		       hd.question_id, hd.question_text, hd.question_type,
 		       SUM(CASE WHEN hd.status = 'correct' THEN 1 ELSE 0 END) AS correct_count,
 		       COUNT(hd.id) AS total_attempts
 		FROM hasil_tes_detail hd
 		JOIN hasil_tes h ON hd.hasil_tes_id = h.id
-		JOIN peserta p ON h.peserta_id = p.id
-		LEFT JOIN exam_session es ON es.id = h.exam_session_id
-		LEFT JOIN exam e ON e.id = es.exam_id
-		LEFT JOIN soal_package sp ON sp.id = e.soal_package_id
-		WHERE h.tenant_id = ?` + scope
+		JOIN peserta p ON h.peserta_id = p.id AND p.tenant_id=h.tenant_id
+		LEFT JOIN soal_package sp ON sp.id = h.analysis_package_id AND sp.tenant_id=h.tenant_id
+		WHERE h.tenant_id = ? AND h.status='submitted'` + scope
 	args := append([]any{tenantID}, scopeArgs...)
 	if v := c.QueryInt("mapel_id", 0); v > 0 {
 		query += " AND h.mapel_id = ?"
 		args = append(args, v)
 	}
 	if v := c.QueryInt("package_id", 0); v > 0 {
-		query += " AND e.soal_package_id = ?"
+		query += " AND sp.id = ?"
 		args = append(args, v)
 	}
 	if v := c.QueryInt("session_id", 0); v > 0 {

@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"database/sql"
+	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
@@ -229,4 +230,59 @@ func TestReplaceExamSessionParticipants_PreservesNewerSchedule(t *testing.T) {
 	if !timeUnchanged || classID != 1 || roomID != 1 {
 		t.Fatalf("time unchanged=%v, class=%d, room=%d", timeUnchanged, classID, roomID)
 	}
+}
+
+func TestListExams_DistinguishesTeacherClassScopeFromGeneralPackage(t *testing.T) {
+	app, adminOnly, database, cleanup := newAdminTestApp(t, "admin")
+	defer cleanup()
+	app.Get("/api/admin/exams", adminOnly, ListExams)
+	testutil.SeedTenant(t, database, 1, "default", "Default School")
+	testutil.SeedMapel(t, database, 1, 1, "Kimia", "KIM")
+	testutil.SeedKelas(t, database, 1, 1, "XI-1")
+	testutil.SeedKelas(t, database, 2, 1, "XI-2")
+	testutil.SeedSoalPackage(t, database, 10, 1, "Paket guru", "u10")
+	testutil.SeedSoalPackage(t, database, 11, 1, "Paket umum", "u11")
+	for _, q := range []string{
+		"INSERT INTO teacher_account (id,tenant_id,name,username,password_hash) VALUES (1,1,'Guru','guru','unused')",
+		"INSERT INTO teaching_assignment (id,tenant_id,teacher_id,class_id,subject_id,academic_year,semester) VALUES (1,1,1,1,1,'2026/2027',1)",
+		"INSERT INTO teaching_package (package_id,tenant_id,teacher_id,subject_id,academic_year,semester) VALUES (10,1,1,1,'2026/2027',1)",
+		"INSERT INTO teaching_package_class (package_id,class_id,assignment_id) VALUES (10,1,1)",
+	} {
+		if _, err := database.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	testutil.SeedExam(t, database, 1, 1, 1, intPtr(10))
+	testutil.SeedExam(t, database, 2, 1, 1, intPtr(11))
+	check := func(teacherScope string) {
+		t.Helper()
+		resp := doJSON(t, app, "GET", "/api/admin/exams", nil)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatal(resp.StatusCode)
+		}
+		var out struct {
+			Data []struct {
+				ID       int             `json:"id"`
+				ClassIDs json.RawMessage `json:"eligible_class_ids"`
+			} `json:"data"`
+		}
+		defer resp.Body.Close()
+		if err := json.NewDecoder(resp.Body).Decode(&out); err != nil || len(out.Data) != 2 {
+			t.Fatalf("%v: %+v", err, out)
+		}
+		for _, exam := range out.Data {
+			want := teacherScope
+			if exam.ID == 2 {
+				want = ""
+			}
+			if string(exam.ClassIDs) != want {
+				t.Errorf("exam %d: scope %s, want %s", exam.ID, exam.ClassIDs, want)
+			}
+		}
+	}
+	check("[1]")
+	if _, err := database.Exec("UPDATE kelas SET deleted_at=CURRENT_TIMESTAMP WHERE id=1"); err != nil {
+		t.Fatal(err)
+	}
+	check("[]")
 }

@@ -6,7 +6,7 @@
 	import { toastState } from '#lib/stores/toast.svelte.js';
 	import { getErrorMessage } from '#lib/utils/errors.js';
 	import { formatDateTime } from '#lib/utils/format.js';
-	import { buildGroups, termLabel, type Assignment, type Group, type TeacherPackage } from '#lib/utils/teaching.js';
+	import { buildGroups, detachedTeachingPackages, termLabel, type Assignment, type Group, type TeacherPackage } from '#lib/utils/teaching.js';
 	import BlueprintDialog from '#lib/components/admin/BlueprintDialog.svelte';
 	import LoadIssue from '#lib/components/admin/LoadIssue.svelte';
 	import PageWindow from '#lib/components/admin/PageWindow.svelte';
@@ -19,6 +19,7 @@
 	import Spinner from '#lib/components/ui/Spinner.svelte';
 	import AssignTeacher from './AssignTeacher.svelte';
 	import UploadPackage from './UploadPackage.svelte';
+	import PackageInspection from './PackageInspection.svelte';
 
 	const { admin = false }: { admin?: boolean } = $props();
 	const packageBase = $derived(admin ? '/admin/teaching/packages' : '/teacher/teaching/packages');
@@ -30,11 +31,13 @@
 	let assignments = $state.raw<Assignment[]>([]);
 	let packages = $state.raw<TeacherPackage[]>([]);
 	const groups = $derived(buildGroups(assignments, packages));
+	const detached = $derived(admin ? detachedTeachingPackages(groups, packages) : []);
 	let assigning = $state(false);
 	let managing = $state.raw<Group>();
 	let removing = $state.raw<Assignment>();
 	let revoking = $state(false);
 	let upload = $state.raw<Group>();
+	let inspecting = $state.raw<TeacherPackage>();
 	let blueprint = $state.raw<{id:number; nama:string; file?:File}>();
 	let recent = $state(0);
 	let workspace: HTMLDivElement;
@@ -156,6 +159,7 @@
 								</div>
 							</div>
 							<div class="actions">
+								<Button size="sm" variant="secondary" onclick={() => inspecting = pkg}>Periksa paket</Button>
 								<Button size="sm" variant={pkg.blueprint_locked && admin ? 'ghost' : 'secondary'} data-package-id={pkg.id} onclick={() => blueprint = pkg}>
 									<Icon name={admin ? 'book' : pkg.blueprint_locked ? 'lock' : 'edit'} size={16} />
 									{pkg.blueprint_locked ? 'Lihat kisi-kisi' : pkg.id === recent ? 'Tambah kisi-kisi' : admin ? 'Kisi-kisi' : 'Kelola kisi-kisi'}
@@ -209,6 +213,34 @@
 			{/if}
 		</section>
 	{/if}
+	{#if detached.length}
+		<section class="grid gap-field" aria-label="Paket perlu ditinjau" aria-busy={loading} inert={loading}>
+			<div>
+				<h2 class="t-body font-semibold">Paket perlu ditinjau</h2>
+				<p class="t-sm muted mt-label">Tugas mengajar asal tidak lagi aktif. Paket tetap tersimpan.</p>
+			</div>
+			<div class="panel">
+				<PageWindow items={detached} unit="paket" size={pageSize} placeholder="Cari paket, guru, atau kelas asal"
+					searchText={pkg => [pkg.nama, pkg.teacher_name, ...(pkg.original_class_names ?? [])].join(' ')}>
+					{#snippet children(visible)}
+						{#each visible as pkg (pkg.id)}
+							<article class="line">
+								<div>
+									<h3 class="t-body font-medium">{pkg.nama}</h3>
+									<p class="t-sm muted mt-label">{pkg.teacher_name} · {pkg.subject_name} · {termLabel(pkg)}</p>
+									{#if pkg.original_class_names?.length}<p class="t-sm muted mt-label">Kelas asal: {pkg.original_class_names.join(', ')}</p>{/if}
+								</div>
+								<div class="actions">
+									<Button size="sm" variant="secondary" onclick={() => inspecting = pkg}>Periksa paket</Button>
+									<Button size="sm" variant="secondary" onclick={() => blueprint = pkg}>{pkg.blueprint_locked ? 'Lihat kisi-kisi' : 'Kelola kisi-kisi'}</Button>
+								</div>
+							</article>
+						{/each}
+					{/snippet}
+				</PageWindow>
+			</div>
+		</section>
+	{/if}
 </div>
 
 {#if admin && assigning}
@@ -234,6 +266,8 @@
 	{/if}
 {:else if upload}
 	<UploadPackage {admin} group={upload} {packageBase} oncancel={() => upload = undefined} onsaved={saved} />
+{:else if inspecting}
+	<PackageInspection path={packageBase + '/' + inspecting.id + '/blueprint'} name={inspecting.nama} onclose={() => inspecting = undefined} />
 {:else if blueprint}
 	<BlueprintDialog {packageBase} packageId={blueprint.id} name={blueprint.nama} initialFile={blueprint.file} onclose={closeBlueprint} />
 {/if}

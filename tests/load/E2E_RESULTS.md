@@ -1,5 +1,7 @@
 # Aether CBT - End-to-End Queue Verification Report
 
+> Arsip. Skenario ini sudah dihentikan. Gunakan [simulasi terisolasi](README.md) untuk pengujian saat ini.
+
 **Generated:** 2026-05-26 19:14:35
 **Methodology:** One-shot burst N concurrent webhook POSTs -> wait for queue drain -> count `hasil_tes` rows and failed queue files for that scale's prefix.
 
@@ -84,28 +86,6 @@ This measures true end-to-end success: the job is accepted by HTTP handler, drai
 dan terverifikasi via `db.VerifyPragmas`). Gate 2 (klausa 2.3 backoff, 2.4 isolasi per-job)
 **belum** dikerjakan. Angka di bawah adalah titik referensi yang dibandingkan oleh task 4.10.
 
-### Perintah
-
-`tests/load` adalah paket `main` multi-file, jadi `go run tests/load/verify_e2e.go` TIDAK bisa
-dipakai (kompilasi gagal karena `main.go`, `client.go`, `dataprep.go`, `metrics.go` tidak ikut).
-Invokasi yang benar adalah per-paket:
-
-```powershell
-# 1. Server aktif dengan rate limiter webhook dilonggarkan (praktik load test, lihat README).
-$env:WEBHOOK_RATE_LIMIT_PER_MIN='100000'; go run ./cmd/server
-
-# 2. Reset queue, jalankan skala 200.
-Get-ChildItem data/queue -Recurse -File | Remove-Item -Force
-go run ./tests/load/ -e2e -scale=200 -e2e-output tests/load/_baseline_200.md
-
-# 3. Reset queue lagi, jalankan skala 500.
-Get-ChildItem data/queue -Recurse -File | Remove-Item -Force
-go run ./tests/load/ -e2e -scale=500 -e2e-output tests/load/_baseline_500.md
-```
-
-`-e2e-output` diarahkan ke berkas sementara karena `writeE2EReport` menulis ulang (bukan
-menambahkan) berkas tujuan; hasilnya lalu diringkas ke dokumen ini secara manual.
-
 ### Dua koreksi harness yang diperlukan sebelum baseline bisa direkam
 
 1. **Skor klien vs skor turunan.** Burst E2E sebelumnya mengirim `sp` acak (`50..100`)
@@ -149,13 +129,6 @@ buruk dari tabel di atas**.
 **Status kode:** Gate 2 landing — backoff retry disandikan ke nama file dan benar-benar
 menggating `Dequeue` (klausa 2.3), serta isolasi kegagalan per job lewat SAVEPOINT +
 kontrak outcome per job (klausa 2.4).
-
-```powershell
-Get-ChildItem data/queue -Recurse -File | Remove-Item -Force
-go run ./tests/load/ -e2e -scale=200 -e2e-output tests/load/_post_200.md
-Get-ChildItem data/queue -Recurse -File | Remove-Item -Force
-go run ./tests/load/ -e2e -scale=500 -e2e-output tests/load/_post_500.md
-```
 
 ### Perbandingan terhadap baseline 4.1
 

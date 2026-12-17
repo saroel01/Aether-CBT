@@ -521,7 +521,7 @@ func TestExportEssayResults(t *testing.T) {
 		t.Errorf("PDF output body is empty or too short!")
 	}
 
-	if !testPDFContains(bodyPDF, "Penilaian: Perlu dikoreksi") {
+	if !testPDFContains(t, bodyPDF, "Penilaian: Perlu dikoreksi") {
 		t.Fatal("PDF doesn't identify pending essay")
 	}
 	// Verify PDF Header signature (%PDF-1.3)

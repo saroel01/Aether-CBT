@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { essayGradeLabel, needsGradeReason, draftEssayPoints, isPendingEssayCount } from '../src/lib/utils/essay-grading.ts';
+import type { EssayAnswer } from '../src/lib/types/api.ts';
+import { essayGradeLabel, needsGradeReason, draftEssayPoints, essayDraftKey, isPendingEssayCount } from '../src/lib/utils/essay-grading.ts';
 
 describe('Koreksi esai', () => {
  it('leaves pending and proven blanks empty; never treats a graded zero as pending', () => {
@@ -26,4 +27,19 @@ describe('Koreksi esai', () => {
   assert.equal(isPendingEssayCount(1), true);
   for (const v of [undefined, null, 0, -1, '1', 1.5, NaN]) assert.equal(isPendingEssayCount(v), false);
  });
+});
+
+
+it('reuses an essay draft only for the original answer and grade version across pages', () => {
+ const item: EssayAnswer = {
+  detail_id: 101, hasil_tes_id: 123, question_id: 'q', question_text: 'Uji',
+  awarded_points: 0, max_points: 2, user_answer: 'Jawaban uji', correct_answer: '',
+  grading_state: 'pending', grade_version: 0, can_grade: true, peserta_id: 1,
+  no_id: 'SYN001', nama_peserta: 'Siswa uji', nama_kelas: 'XI', nama_mapel: 'Kimia'
+ };
+ assert.equal(essayDraftKey(item), essayDraftKey({ ...item, nama_peserta: 'Nama koreksi' }));
+ for (const update of [{ grade_version: 1 }, { max_points: 1 }, { detail_id: 102 }, { hasil_tes_id: 124 },
+  { user_answer: '' }, { grading_state: 'graded' as const }]) {
+  assert.notEqual(essayDraftKey(item), essayDraftKey({ ...item, ...update }));
+ }
 });

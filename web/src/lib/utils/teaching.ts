@@ -10,7 +10,7 @@ interface Scope {
 export interface Assignment extends TeachingOption, Scope { id: number }
 export interface TeacherPackage extends Scope {
 	id: number; nama: string; assignment_ids: number[];
-	blueprint_locked: boolean; created_at: string;
+	blueprint_locked: boolean; created_at: string; original_class_names?: string[];
 }
 export interface Group {
 	key: string;
@@ -57,4 +57,15 @@ export function buildGroups(assignments: Assignment[], packages: TeacherPackage[
 	return [...groups.values()].sort(({scope:a},{scope:b}) =>
 		b.academic_year.localeCompare(a.academic_year) || b.semester - a.semester ||
 		a.teacher_name.localeCompare(b.teacher_name, 'id') || a.subject_name.localeCompare(b.subject_name, 'id'));
+}
+
+export function questionReadiness(questionCount: number, linkedCount: number) {
+	if (questionCount <= 0) return 'unavailable';
+	return linkedCount > 0 ? 'mapped' : 'readable';
+}
+
+// Keep unassigned packages out of teacher groups, but not out of admin review.
+export function detachedTeachingPackages(groups: Group[], packages: TeacherPackage[]) {
+	const attached = new Set(groups.flatMap(g => g.packages.map(p => p.id)));
+	return packages.filter(p => !attached.has(p.id));
 }

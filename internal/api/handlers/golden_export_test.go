@@ -23,6 +23,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"unicode/utf16"
 
 	"github.com/xuri/excelize/v2"
 )
@@ -193,8 +194,9 @@ var pdfContentStreamRe = regexp.MustCompile(`<</Filter /FlateDecode /Length (\d+
 
 // pdfShowTextRe pulls the operand out of a `(...)Tj` text-showing operator. gofpdf's CellFormat
 // emits `(%s)Tj` with no separating space while Text() emits `(%s) Tj`, so the space is optional.
-// One operator is written per line, so the greedy group safely spans an escaped `\)`.
-var pdfShowTextRe = regexp.MustCompile(`\((.*)\)\s*Tj`)
+// The literal can contain escaped characters and a newline byte as part
+// of a UTF-16BE code unit; do not split the stream into lines.
+var pdfShowTextRe = regexp.MustCompile(`(?s)\(((?:\\.|[^\\)])*)\)\s*Tj`)
 
 func extractPDF(t *testing.T, raw []byte) goldenPDFDocument {
 	t.Helper()
@@ -205,6 +207,7 @@ func extractPDF(t *testing.T, raw []byte) goldenPDFDocument {
 	}
 
 	doc := goldenPDFDocument{PageCount: len(matches)}
+	unicodeText := bytes.Contains(raw, []byte("/Identity-H"))
 	for i, m := range matches {
 		length, err := strconv.Atoi(string(raw[m[2]:m[3]]))
 		if err != nil {
@@ -225,12 +228,18 @@ func extractPDF(t *testing.T, raw []byte) goldenPDFDocument {
 		}
 
 		page := goldenPDFPage{Page: i + 1}
-		for _, line := range strings.Split(string(content), "\n") {
-			sub := pdfShowTextRe.FindStringSubmatch(line)
-			if sub == nil {
-				continue
-			}
+		for _, sub := range pdfShowTextRe.FindAllStringSubmatch(string(content), -1) {
 			text := unescapePDFString(sub[1])
+			if unicodeText {
+				if len(text)%2 != 0 {
+					t.Fatalf("page %d: odd UTF-16BE text length", i+1)
+				}
+				units := make([]uint16, 0, len(text)/2)
+				for j := 0; j < len(text); j += 2 {
+					units = append(units, uint16(text[j])<<8|uint16(text[j+1]))
+				}
+				text = string(utf16.Decode(units))
+			}
 			if strings.HasPrefix(text, pdfTimestampPrefix) {
 				text = pdfTimestampPlaceholder
 			}

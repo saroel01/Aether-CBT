@@ -18,6 +18,8 @@
 	import StatusBadge, { type StatusTone } from '#lib/components/ui/StatusBadge.svelte';
 
 	let loading = $state(true);
+	let generalUpload = $state(false);
+
 	let loadError = $state('');
 	let packages = $state<SoalPackage[]>([]);
 	let displayName = $state('');
@@ -73,6 +75,7 @@
 
 	async function handleUpload(e: SubmitEvent): Promise<void> {
 		e.preventDefault();
+		if (!generalUpload || uploading) return;
 		if (!zipFile) {
 			toastState.error('Pilih berkas ZIP paket soal terlebih dahulu.');
 			return;
@@ -92,6 +95,7 @@
 			toastState.success('Paket soal berhasil diunggah dan diekstrak.');
 			justUploadedName = uploaded.data.nama || uploadedLabel;
 			justUploadedId = uploaded.data.id;
+			generalUpload = false;
 			displayName = '';
 			zipFile = null;
 			(e.target as HTMLFormElement).reset();
@@ -135,13 +139,21 @@
 			<h1 class="t-section text-[var(--text-primary)]">Paket soal</h1>
 			<p class="t-sm prose-measure mt-1 text-[var(--text-muted)]">Gunakan berkas ZIP hasil ekspor HTML5 dari iSpring.</p>
 		</div>
-		<LinkButton href="/admin/teaching" variant="secondary"><Icon name="users" size={16} />Unggah atas nama guru</LinkButton>
 	</div>
+	<section class="grid gap-related" aria-label="Jenis paket yang akan diunggah">
+		<h2 class="t-body font-semibold">Unggah paket soal</h2>
+		<div class="flex flex-wrap gap-related">
+			<LinkButton href="/admin/teaching" variant="secondary"><Icon name="users" size={16} />Paket guru</LinkButton>
+			<Button variant="secondary" aria-expanded={generalUpload} disabled={uploading} onclick={() => { generalUpload = !generalUpload; if (!generalUpload) { zipFile = null; displayName = ''; } }}>Paket umum</Button>
+		</div>
+	</section>
 
+	{#if generalUpload}
 	<form
 		onsubmit={handleUpload}
 		class="flex flex-col gap-4 rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-5"
 	>
+		<p class="t-sm text-[var(--text-secondary)]">Paket umum tidak ditautkan ke tugas mengajar atau analisis guru.</p>
 		<div class="grid grid-cols-1 gap-4 md:grid-cols-12 md:items-end">
 			<div class="md:col-span-4">
 				<Input
@@ -177,7 +189,7 @@
 			<div class="md:col-span-2">
 				<Button type="submit" variant="primary" fullWidth loading={uploading}>
 					<Icon name="upload" size={16} />
-					<span>Unggah</span>
+					<span>Unggah paket umum</span>
 				</Button>
 			</div>
 		</div>
@@ -194,11 +206,12 @@
 			</div>
 		{/if}
 	</form>
+	{/if}
 
 	{#if justUploadedName}
 		<div class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--status-success)]/35 bg-[var(--status-success-soft)] px-4 py-3 text-[var(--status-success)]">
 			<p class="t-sm">
-				Paket <strong>{justUploadedName}</strong> siap digunakan.
+				Paket <strong>{justUploadedName}</strong> tersimpan.
 			</p>
 			<LinkButton href={`/admin/exams?package_id=${justUploadedId}`} variant="primary" size="sm">
 				<span>Buat ujian dengan paket ini</span>
@@ -213,7 +226,7 @@
 		{:else if loadError}
 			<LoadIssue message={loadError} retry={loadPackages} />
 		{:else if packages.length === 0}
-			<EmptyState icon="archive" title="Belum ada paket soal" description="Unggah berkas ZIP paket soal pertama di atas." />
+			<EmptyState icon="archive" title="Belum ada paket soal" description="Pilih Paket guru atau Paket umum untuk mengunggah soal." />
 		{:else}
 			<PageWindow items={packages} unit="paket"
 				placeholder="Cari nama atau versi paket"

@@ -36,7 +36,11 @@ jobs:
         working-directory: web
         run: npm ci && npm run build
       - name: go test
-        run: go test -count=1 -timeout 900s ./cmd/... ./internal/...
+        run: go test -count=1 -timeout 900s ./cmd/... ./internal/... ./tests/...
+      - name: Isolated exam readiness (4 synthetic participants)
+        if: matrix.os == 'ubuntu-latest'
+        timeout-minutes: 3
+        run: go run ./tests/load -scenario=lan-readiness -concurrency=4
 
   web:
     runs-on: ubuntu-latest

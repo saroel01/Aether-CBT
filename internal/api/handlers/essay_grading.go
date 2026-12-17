@@ -80,14 +80,17 @@ func GetEssayAnswers(c *fiber.Ctx) error {
 	if reviewer {
 		canGrade = essayGradingAuthority
 	}
-	args = append(args, maxEssayListRows+1)
-
-	query := `
-		SELECT htd.id, htd.hasil_tes_id, htd.question_id, COALESCE(htd.question_text, ''), COALESCE(htd.awarded_points, 0), COALESCE(htd.max_points, 0), COALESCE(htd.user_answer, ''), COALESCE(htd.correct_answer, ''),
-		       p.id AS peserta_id, p.no_id, p.nama_peserta, COALESCE(k.nama_kelas, '—') AS nama_kelas, COALESCE(m.nama_mapel, '—') AS nama_mapel,
-          COALESCE(e.nama,''),COALESCE(es.nama,''),v.grading_state,v.grade_version,v.automatic_points, (` + canGrade + `),
-          COALESCE(v.points,0),COALESCE(v.reason,''),COALESCE(v.actor_role,''),COALESCE(v.actor_ref,''),
-          COALESCE(v.actor_name,''),COALESCE(v.actor_instance,''),COALESCE(v.at,'')
+	page, err := readResultPage(c)
+	if err != nil {
+		return utils.ErrorResponse(c, 400, "Nomor atau ukuran halaman tidak valid.")
+	}
+	ctx := c.UserContext()
+	tx, err := db.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return utils.ErrorResponse(c, 500, "Gagal memuat jawaban esai.")
+	}
+	defer tx.Rollback()
+	from := `
 		FROM hasil_tes_detail htd
 		JOIN hasil_tes ht ON htd.hasil_tes_id = ht.id
 		JOIN peserta p ON ht.peserta_id = p.id AND p.tenant_id = ht.tenant_id
@@ -96,9 +99,18 @@ func GetEssayAnswers(c *fiber.Ctx) error {
     LEFT JOIN exam e ON e.id=es.exam_id AND e.tenant_id=ht.tenant_id
     LEFT JOIN kelas k ON k.id=ht.analysis_class_id AND k.tenant_id=ht.tenant_id
     LEFT JOIN mapel m ON m.id=ht.mapel_id AND m.tenant_id=ht.tenant_id
-    WHERE ht.tenant_id = ?
-	` + selection + " ORDER BY p.nama_peserta ASC, htd.id ASC LIMIT ?"
-	rows, err := db.DB.QueryContext(c.Context(), query, args...)
+    WHERE ht.tenant_id = ?` + selection
+	limit, offset, err := page.queryLimit(ctx, tx, from, args, true)
+	if err != nil {
+		return utils.ErrorResponse(c, 500, "Gagal menghitung jawaban esai.")
+	}
+	query := `
+		SELECT htd.id, htd.hasil_tes_id, htd.question_id, COALESCE(htd.question_text, ''), COALESCE(htd.awarded_points, 0), COALESCE(htd.max_points, 0), COALESCE(htd.user_answer, ''), COALESCE(htd.correct_answer, ''),
+		       p.id AS peserta_id, p.no_id, p.nama_peserta, COALESCE(k.nama_kelas, '—') AS nama_kelas, COALESCE(m.nama_mapel, '—') AS nama_mapel,
+          COALESCE(e.nama,''),COALESCE(es.nama,''),v.grading_state,v.grade_version,v.automatic_points, (` + canGrade + `),
+          COALESCE(v.points,0),COALESCE(v.reason,''),COALESCE(v.actor_role,''),COALESCE(v.actor_ref,''),
+          COALESCE(v.actor_name,''),COALESCE(v.actor_instance,''),COALESCE(v.at,'')` + from + " ORDER BY p.nama_peserta ASC, htd.id ASC LIMIT ? OFFSET ?"
+	rows, err := tx.QueryContext(ctx, query, append(args, limit, offset)...)
 	if err != nil {
 		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to retrieve essay answers")
 	}
@@ -107,7 +119,7 @@ func GetEssayAnswers(c *fiber.Ctx) error {
 	list := []EssayAnswerResponse{}
 	truncated := false
 	for rows.Next() {
-		if len(list) >= maxEssayListRows {
+		if page == nil && len(list) >= maxEssayListRows {
 			truncated = true
 			break
 		}
@@ -135,7 +147,7 @@ func GetEssayAnswers(c *fiber.Ctx) error {
 		c.Set("X-Result-Truncated", "true")
 		return utils.SuccessResponse(c, list, fmt.Sprintf("Essay answers retrieved (dibatasi %d baris; persempit filter kelas/mapel)", maxEssayListRows))
 	}
-	return utils.SuccessResponse(c, list, "Essay answers retrieved successfully")
+	return resultListResponse(c, list, "Essay answers retrieved successfully", page)
 }
 
 type GradeEssayRequest struct {

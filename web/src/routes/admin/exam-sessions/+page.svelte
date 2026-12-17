@@ -109,6 +109,25 @@
 	const packageMap = $derived(new Map(packages.map((p) => [p.id, p])));
 
 	const selectedExam = $derived(examMap.get(formExamId) ?? null);
+	const editableClasses = $derived(classesForExam(formExamId));
+	const linkedClasses = $derived(linkTarget ? classesForExam(linkTarget.exam_id) : []);
+
+	function classesForExam(examId: number): ClassRoom[] {
+		const exam = examMap.get(examId);
+		if (!exam) return [];
+		if (exam.eligible_class_ids === undefined) return classes;
+		const ids = new Set(exam.eligible_class_ids);
+		return classes.filter((row) => ids.has(row.id));
+	}
+
+	function keepAvailable(selected: Set<number>, available: ClassRoom[]): Set<number> {
+		return new Set(available.filter((row) => selected.has(row.id)).map((row) => row.id));
+	}
+
+	function selectFormExam(examId: number): void {
+		formExamId = examId;
+		formClassIds = keepAvailable(formClassIds, classesForExam(examId));
+	}
 	const selectedPackage = $derived(
 		selectedExam?.soal_package_id ? (packageMap.get(selectedExam.soal_package_id) ?? null) : null
 	);
@@ -222,7 +241,7 @@
 		formToken = s.token;
 		formStatus = s.status;
 		formKeyPolicy = s.key_exposure_policy ?? 'unspecified';
-		formClassIds = new Set(s.kelas_ids ?? []);
+		formClassIds = keepAvailable(new Set(s.kelas_ids ?? []), classesForExam(s.exam_id));
 		formRoomIds = new Set(s.ruang_ids ?? []);
 		showModal = true;
 	}
@@ -235,6 +254,7 @@
 	}
 
 	function requestSave(targetStatus: SessionStatus): void {
+		formClassIds = keepAvailable(formClassIds, editableClasses);
 		if (formExamId <= 0 || !formStart || !formEnd || !formToken.trim()) {
 			toastState.error('Ujian, waktu mulai/selesai, dan token ujian wajib diisi.');
 			return;
@@ -271,7 +291,7 @@
 				token: formToken.trim().toUpperCase(),
 				status: targetStatus,
 				key_exposure_policy: formKeyPolicy,
-				kelas_ids: Array.from(formClassIds),
+				kelas_ids: Array.from(keepAvailable(formClassIds, editableClasses)),
 				ruang_ids: Array.from(formRoomIds)
 			};
 			if (editingId) {
@@ -345,13 +365,14 @@
 
 	function openLinkModal(s: ExamSession): void {
 		linkTarget = s;
-		selectedClassIds = new Set(s.kelas_ids ?? []);
+		selectedClassIds = keepAvailable(new Set(s.kelas_ids ?? []), classesForExam(s.exam_id));
 		selectedRoomIds = new Set(s.ruang_ids ?? []);
 	}
 
 	async function handleSaveLinks(e: SubmitEvent): Promise<void> {
 		e.preventDefault();
 		if (!linkTarget) return;
+		selectedClassIds = keepAvailable(selectedClassIds, linkedClasses);
 		if (linkTarget.status === 'aktif' && selectedClassIds.size === 0) {
 			toastState.error('Gelombang aktif wajib memiliki minimal satu kelas tertaut.');
 			return;
@@ -575,7 +596,7 @@
 		class="flex flex-col gap-compact [--field-label-gap:var(--spacing-label)]"
 	>
 		<div class="flex flex-col gap-related">
-			<Select label="Ujian" options={examOptions} bind:value={formExamId} required />
+			<Select label="Ujian" options={examOptions} value={formExamId} onchange={selectFormExam} required />
 
 			{#if formExamId > 0 && !selectedExamHasPackage}
 				<p class="t-sm rounded-lg border border-[var(--status-warning)]/35 bg-[var(--status-warning-soft)] px-compact py-related text-[var(--status-warning)]">
@@ -637,7 +658,7 @@
 			<div>
 				<p class="t-sm font-semibold text-[var(--text-primary)]">Kelas peserta (pilih minimal satu)</p>
 				<div class="mt-related max-h-44 divide-y divide-[var(--border-default)] overflow-y-auto rounded-lg border border-[var(--border-default)] px-compact">
-					{#each classes as c (c.id)}
+					{#each editableClasses as c (c.id)}
 						<label class="flex min-h-10 cursor-pointer items-center justify-between gap-related py-related">
 							<span class="t-sm wrap-anywhere text-[var(--text-primary)]">{c.nama_kelas}</span>
 							<input
@@ -647,6 +668,8 @@
 								class="h-4 w-4 shrink-0 accent-[var(--accent)]"
 							/>
 						</label>
+						{:else}
+						<p class="t-sm py-related text-[var(--text-muted)]">Tidak ada kelas yang dapat dipilih untuk ujian ini.</p>
 					{/each}
 				</div>
 			</div>
@@ -708,7 +731,7 @@
 		<div>
 			<h3 class="t-body font-semibold text-[var(--text-primary)]">Pilih kelas (wajib)</h3>
 			<div class="mt-2 max-h-60 divide-y divide-[var(--border-default)] overflow-y-auto border-t border-[var(--border-default)]">
-				{#each classes as c (c.id)}
+				{#each linkedClasses as c (c.id)}
 					<label class="flex cursor-pointer items-center justify-between py-2.5">
 						<span class="t-sm text-[var(--text-primary)]">{c.nama_kelas}</span>
 						<input
@@ -718,6 +741,8 @@
 							class="h-4 w-4 accent-[var(--accent)]"
 						/>
 					</label>
+					{:else}
+					<p class="t-sm py-2.5 text-[var(--text-muted)]">Tidak ada kelas yang dapat dipilih untuk ujian ini.</p>
 				{/each}
 			</div>
 		</div>

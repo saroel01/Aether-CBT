@@ -1,6 +1,7 @@
 <script lang="ts" generics="T">
 	import { untrack, type Snippet } from 'svelte';
 	import Button from '#lib/components/ui/Button.svelte';
+	import type { ResultPagination } from '#lib/types/api.js';
 	import Icon from '#lib/components/ui/Icon.svelte';
 
 	interface Props {
@@ -10,9 +11,10 @@
 		searchText?: (item: T) => string;
 		size?: number;
 		initialPage?: number;
+		server?: { info: ResultPagination; busy: boolean; move: (page: number) => void };
 		children: Snippet<[T[]]>;
 	}
-	let { items, unit, placeholder, searchText, size = 20, initialPage = 1, children }: Props = $props();
+	let { items, unit, placeholder, searchText, size = 20, initialPage = 1, server, children }: Props = $props();
 	let query = $state('');
 	let current = $state(untrack(() => initialPage));
 	let toolbar: HTMLDivElement;
@@ -22,13 +24,17 @@
 		if (!normalized || !stringify) return items;
 		return items.filter((item) => stringify(item).toLowerCase().includes(normalized));
 	});
-	const pages = $derived(Math.max(1, Math.ceil(matches.length / size)));
-	const page = $derived(Math.min(current, pages));
-	const start = $derived((page - 1) * size);
-	const visible = $derived(matches.slice(start, start + size));
+	const total = $derived(server?.info.total ?? matches.length);
+	const perPage = $derived(server?.info.page_size ?? size);
+	const pages = $derived(Math.max(1, Math.ceil(total / perPage)));
+	const page = $derived(server?.info.page ?? Math.min(current, pages));
+	const start = $derived((page - 1) * perPage);
+	const visible = $derived(server ? items : matches.slice(start, start + perPage));
 
 	function move(next: number, fromBottom: boolean) {
-		current = Math.max(1, Math.min(next, pages));
+		const requested = Math.max(1, Math.min(next, pages));
+		if (server) server.move(requested);
+		else current = requested;
 		if (fromBottom) {
 			toolbar.focus({ preventScroll: true });
 			toolbar.scrollIntoView({ block: 'start' });
@@ -38,19 +44,19 @@
 
 {#snippet controls(bottom: boolean)}
 	<div class="flex items-center gap-2">
-		<Button variant="secondary" size="sm" aria-label="Halaman sebelumnya" disabled={page === 1}
+		<Button variant="secondary" size="sm" aria-label="Halaman sebelumnya" disabled={page === 1 || server?.busy}
 			onclick={() => move(page - 1, bottom)}>
 			<Icon name="arrow-left" size={16} />
 		</Button>
 		<span class="t-sm tabular">{page} / {pages}</span>
-		<Button variant="secondary" size="sm" aria-label="Halaman berikutnya" disabled={page === pages}
+		<Button variant="secondary" size="sm" aria-label="Halaman berikutnya" disabled={page === pages || server?.busy}
 			onclick={() => move(page + 1, bottom)}>
 			<Icon name="arrow-right" size={16} />
 		</Button>
 	</div>
 {/snippet}
 
-<div class="listing">
+<div class="listing" aria-busy={server?.busy}>
 	<div class="toolbar" bind:this={toolbar} tabindex="-1">
 		{#if searchText}
 			<div class="relative max-w-full flex-auto sm:max-w-sm">
@@ -60,7 +66,7 @@
 			</div>
 		{/if}
 		<p role="status" class="t-sm tabular text-[var(--text-secondary)]">
-			{#if pages > 1}{start + 1}–{start + visible.length} dari{' '}{/if}{matches.length} {unit}
+			{#if pages > 1}{start + 1}–{start + visible.length} dari{' '}{/if}{total} {unit}
 		</p>
 		{#if pages > 1}{@render controls(false)}{/if}
 	</div>
