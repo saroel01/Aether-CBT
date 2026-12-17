@@ -19,10 +19,10 @@
  import EmptyState from '#lib/components/ui/EmptyState.svelte';
 
  const tabs = [
-  {id: 'mengawas', label: 'Mengawas', href: '/teacher'},
-  {id: 'mengajar', label: 'Mengajar', href: '/teacher?tab=mengajar'},
-  {id: 'analisis', label: 'Analisis', href: '/teacher?tab=analisis'}
- ];
+  {id: 'mengawas', label: 'Mengawas', icon: 'calendar', href: '/teacher'},
+  {id: 'mengajar', label: 'Mengajar', icon: 'book', href: '/teacher?tab=mengajar'},
+  {id: 'analisis', label: 'Analisis', icon: 'bar-chart', href: '/teacher?tab=analisis'}
+ ] as const;
  const tab = $derived(tabs.find(t => t.id === page.url.searchParams.get('tab')) ?? tabs[0]!);
  const allowed = $derived(authState.isAuthenticated && authState.role === 'teacher');
 
@@ -33,6 +33,9 @@
  let offset = 0;
  let past = $state(false);
  let firstLoad = true;
+ const name = $derived(authState.user?.full_name?.trim() || 'Guru');
+ const initials = $derived(name.split(/\s+/).slice(0, 2).map(part => [...part][0]).join('').toUpperCase());
+ let accountOpen = $state(false);
  let passwordOpen = $state(false);
  let passwordBusy = $state(false);
  let current = $state('');
@@ -40,13 +43,22 @@
  let passwordError = $state('');
  const visible = $derived(rows.filter(r => isOver(r, now) === past));
  const ordered = $derived(past ? [...visible].reverse() : visible);
+ const days = $derived.by(() => {
+  const result = new Map<string, Duty[]>();
+  for (const room of ordered) {
+   const label = dutyDate(room);
+   if (!result.has(label)) result.set(label, []);
+   result.get(label)!.push(room);
+  }
+  return result;
+ });
 
  async function refresh() {
   if (busy) return;
   busy = true;
   try {
    const { data } = await apiRequest<Timetable>('/teacher/schedule');
-   rows = data.rooms;
+   rows = data.rooms ?? [];
    offset = Date.parse(data.now) - Date.now();
    now = Date.now() + offset;
    if (firstLoad) {
@@ -93,84 +105,135 @@
 <svelte:head><title>{tab.id === 'mengawas' ? 'Jadwal saya' : tab.label} | Aether CBT</title></svelte:head>
 
 {#if allowed}
-<header class="border-b border-[var(--border-default)] bg-[var(--bg-surface)]">
- <div class="mx-auto flex min-h-16 max-w-5xl flex-wrap items-center justify-between gap-2 px-4 py-2 sm:px-8">
-  <BrandMark size="sm" />
-  <div class="flex items-center gap-1">
-   <ThemeToggle iconOnly />
-   <Button variant="ghost" size="sm" aria-label="Ganti kata sandi" onclick={() => {current = next = passwordError = ''; passwordOpen = true;}}><Icon name="key" size={16} /><span class="hidden sm:inline">Ganti sandi</span></Button>
-   <Button variant="ghost" size="sm" aria-label="Keluar" onclick={logout}><Icon name="logout" size={16} /><span class="hidden sm:inline">Keluar</span></Button>
+ <header class="bg-[var(--bg-surface)]">
+  <div class="shell account">
+   <BrandMark size="sm" />
+   <div class="flex shrink-0 items-center gap-related sm:gap-field">
+    <ThemeToggle iconOnly />
+    <button class="profile ui-transition" aria-label={'Akun guru: ' + name} aria-haspopup="dialog" onclick={() => accountOpen = true}>
+     <span class="initials t-sm">{initials}</span>
+     <span class="t-sm hidden max-w-56 truncate sm:block">{name}</span>
+     <Icon name="chevron-down" size={16} class="hidden sm:block" />
+    </button>
+   </div>
   </div>
- </div>
- <div class="mx-auto flex max-w-5xl flex-wrap-reverse items-center justify-between gap-x-5 px-4 sm:px-8">
-  <nav aria-label="Menu guru" class="flex gap-4 sm:gap-7">
+ </header>
+ <nav aria-label="Menu guru" class="sticky top-0 z-20 border-b border-[var(--border-default)] bg-[var(--bg-surface)]">
+  <div class="shell links">
    {#each tabs as entry}
-    <a href={entry.href} aria-current={entry.id === tab.id ? 'page' : undefined} class="tab t-sm" class:current={entry.id === tab.id}>{entry.label}</a>
+    <a href={entry.href} aria-current={entry.id === tab.id ? 'page' : undefined} class="t-sm ui-transition">
+     <Icon name={entry.icon} size={16} />{entry.label}
+    </a>
    {/each}
-  </nav>
-  <p class="t-sm truncate py-1 text-[var(--text-secondary)]">{authState.user?.full_name}</p>
- </div>
-</header>
-<main class="mx-auto max-w-5xl px-4 py-6 [overflow-wrap:anywhere] sm:px-8 sm:py-8">
- {#if tab.id === 'mengajar'}
-  <TeachingWorkspace />
- {:else if tab.id === 'analisis'}
-  <ItemAnalysis teacher />
- {:else}
- <div class="flex flex-wrap items-center justify-between gap-3">
-  <h1 class="t-section">Jadwal saya</h1>
-  <Button variant="secondary" size="sm" disabled={busy} onclick={() => void refresh()}><Icon name="refresh" size={16} />Segarkan</Button>
- </div>
- <div class="mt-6 flex gap-5 border-b border-[var(--border-default)]">
-  {#each ['Jadwal mengawas','Selesai'] as title, i}
-   <button class="tab" class:current={past === !!i} aria-pressed={past === !!i} onclick={() => past = !!i}>{title}</button>
-  {/each}
- </div>
- {#if error}
-  <p role="alert" class="my-5 text-[var(--status-danger)]">{error}</p>
- {:else if busy && !rows.length}
-  <Spinner label="Memuat jadwal…" />
- {:else if !ordered.length}
-  <EmptyState icon="calendar" title={past ? 'Belum ada tugas yang selesai' : 'Belum ada jadwal mengawas'} />
- {:else}
-  {#each ordered as row, i (row.id)}
-   {@const partner = row.teacher1_id === authState.user?.id ? row.teacher2_name : row.teacher1_name}
-   {@const live = !past && now >= Date.parse(row.start_at)}
-   {#if !i || dutyDate(ordered[i-1]!) !== dutyDate(row)}
-    <h2 class="t-body mb-3 mt-7 font-semibold">{dutyDate(row)}</h2>
-   {/if}
-   <article class:live class="mb-3 grid items-center gap-4 rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-5 sm:grid-cols-[auto_1fr_auto] sm:gap-7 sm:p-6">
-    <div>
-     <p class="tabular text-lg font-semibold">{dutyTime(row)}</p>
-     <p class="t-sm mt-1 text-[var(--text-secondary)]">{live ? 'Sedang berlangsung' : past ? 'Selesai' : 'Terjadwal'}</p>
+  </div>
+ </nav>
+ <main class="shell py-group [overflow-wrap:anywhere] sm:py-section">
+  {#if tab.id === 'mengajar'}
+   <TeachingWorkspace />
+  {:else if tab.id === 'analisis'}
+   <ItemAnalysis teacher />
+  {:else}
+   <div class="grid grid-cols-1 gap-group">
+    <div class="flex flex-wrap items-center justify-between gap-compact">
+     <h1 class="t-section">Jadwal saya</h1>
+     <Button variant="secondary" size="sm" aria-label="Segarkan" disabled={busy} onclick={() => void refresh()}><Icon name="refresh" size={16} /><span class="hidden sm:inline">Segarkan</span></Button>
     </div>
-    <div>
-     <h3 class="text-lg font-semibold">{row.room_name}</h3>
-     <p class="t-body mt-1">{dutyTitle(row)}</p>
-     {#if !past && row.inactive}
-      <p class="t-sm mt-2 text-[var(--status-warning)]">Akun {partner} nonaktif. Hubungi panitia untuk pengganti.</p>
-     {:else}
-      <p class="t-sm mt-2 text-[var(--text-secondary)]">Bersama {partner}</p>
-     {/if}
+    <div class="switcher" role="group" aria-label="Status jadwal">
+     {#each ['Jadwal mengawas', 'Selesai'] as title, i}
+      <button class="t-sm ui-transition" aria-pressed={past === !!i} onclick={() => past = !!i}>{title}</button>
+     {/each}
     </div>
-     <Button variant={live ? 'primary' : 'secondary'} onclick={() => open(row, live)}>{live ? 'Buka ruang' : 'Dokumen ujian'}<Icon name="arrow-right" size={16} /></Button>
-   </article>
-  {/each}
- {/if}
- {/if}
-</main>
-<Modal bind:open={passwordOpen} title="Ganti kata sandi" size="sm">
- <form class="space-y-4" onsubmit={changePassword}>
-  <PasswordField label="Kata sandi saat ini" bind:value={current} required allowGenerate={false} />
-  <PasswordField label="Kata sandi baru" bind:value={next} minlength={8} required />
-  {#if passwordError}<p role="alert" class="t-sm text-[var(--status-danger)]">{passwordError}</p>{/if}
-  <Button type="submit" fullWidth loading={passwordBusy}>Simpan kata sandi</Button>
- </form>
-</Modal>
+    {#if error}
+     <p role="alert" class="t-body text-[var(--status-danger)]">{error}</p>
+    {:else if busy && !rows.length}
+     <Spinner label="Memuat jadwal…" />
+    {:else if !ordered.length}
+     <div class="surface px-field">
+      <EmptyState icon="calendar" title={past && rows.length ? 'Belum ada tugas yang selesai' : 'Belum ada jadwal mengawas'} />
+     </div>
+    {:else}
+     {#each days as [date, rooms] (date)}
+      <section class="grid grid-cols-1 gap-compact">
+       <h2 class="t-body font-semibold">{date}</h2>
+       <div class="surface">
+        {#each rooms as row (row.id)}
+         {@const partner = row.teacher1_id === authState.user?.id ? row.teacher2_name : row.teacher1_name}
+         {@const live = !past && now >= Date.parse(row.start_at)}
+         <article class:live>
+          <div class="time">
+           <p class="tabular t-body font-semibold">{dutyTime(row)}</p>
+           <p class="status t-sm">{live ? 'Berlangsung' : past ? 'Selesai' : 'Terjadwal'}</p>
+          </div>
+          <div class="grid min-w-0 grid-cols-1 gap-label">
+           <h3 class="t-body font-bold">{row.room_name}</h3>
+           <p class="t-body">{dutyTitle(row)}</p>
+           {#if !past && row.inactive}
+            <p class="t-sm text-[var(--status-warning)]">Akun {partner} nonaktif. Hubungi panitia untuk pengganti.</p>
+           {:else if partner}
+            <p class="t-sm flex items-center gap-related text-[var(--text-secondary)]"><Icon name="users" class="shrink-0" size={16} />Bersama {partner}</p>
+           {/if}
+          </div>
+          <Button variant={live ? 'primary' : 'secondary'} onclick={() => open(row, live)}>
+           {live ? 'Buka ruang' : 'Dokumen ujian'}<Icon name={live ? 'arrow-right' : 'file-text'} size={16} />
+          </Button>
+         </article>
+        {/each}
+       </div>
+      </section>
+     {/each}
+    {/if}
+   </div>
+  {/if}
+ </main>
+ <Modal bind:open={accountOpen} title="Akun guru" size="sm">
+  <div class="grid grid-cols-1 gap-field">
+   <p class="t-body font-semibold [overflow-wrap:anywhere]">{name}</p>
+   <div class="flex flex-wrap gap-related">
+    <Button variant="secondary" size="sm" onclick={() => {current = next = passwordError = ''; passwordOpen = true;}}><Icon name="key" size={16} />Ganti kata sandi</Button>
+    <Button variant="ghost" size="sm" onclick={logout}><Icon name="logout" size={16} />Keluar</Button>
+   </div>
+  </div>
+ </Modal>
+ <Modal bind:open={passwordOpen} title="Ganti kata sandi" size="sm" closeOnBackdrop={!passwordBusy}>
+  <form class="grid grid-cols-1 gap-field" onsubmit={changePassword}>
+   <PasswordField label="Kata sandi saat ini" bind:value={current} required allowGenerate={false} />
+   <div class="new-password"><PasswordField label="Kata sandi baru" bind:value={next} minlength={8} required /></div>
+   {#if passwordError}<p role="alert" class="t-sm text-[var(--status-danger)]">{passwordError}</p>{/if}
+   <Button type="submit" fullWidth loading={passwordBusy}>Simpan kata sandi</Button>
+  </form>
+ </Modal>
 {/if}
 <style>
- .tab { color:var(--text-secondary); border-bottom:2px solid transparent; font-weight:500; padding-block:.8rem; cursor:pointer }
- .current { color:var(--accent); border-color:var(--accent) }
- .live { border-color:var(--accent); box-shadow:inset 3px 0 0 var(--accent) }
- .live .tabular { color:var(--accent) }
+ .shell { max-width: 72rem; margin-inline: auto; padding-inline: var(--spacing-section); }
+ .account, .profile, .links, .links a, .time, .status { display: flex; align-items: center; }
+ .account { min-height: 4rem; justify-content: space-between; gap: var(--spacing-related); }
+ .profile { gap: var(--spacing-related); min-height: 2.5rem; font-weight: 600; }
+ .initials { display: grid; place-items: center; width: 2.25rem; height: 2.25rem; border-radius: 50%; background: var(--accent-soft); color: var(--accent); }
+ .profile:hover, .links a:hover { color: var(--accent); }
+ .links { gap: var(--spacing-section); }
+ .links a { min-height: 3rem; gap: var(--spacing-related); font-weight: 600; border-bottom: 2px solid transparent; color: var(--text-secondary); }
+ .links a[aria-current] { color: var(--accent); border-color: currentColor; }
+ .switcher { display: inline-flex; width: fit-content; padding: var(--spacing-label); background: var(--bg-subtle); border-radius: .75rem; border: 1px solid var(--border-default); }
+ .switcher button { color: var(--text-secondary); padding-inline: var(--spacing-field); min-height: 2.25rem; border-radius: .5rem; font-weight: 500; }
+ .switcher [aria-pressed=true] { background: var(--bg-surface); color: var(--text-primary); box-shadow: var(--shadow-surface); }
+ .surface { background: var(--bg-surface); border-radius: .75rem; border: 1px solid var(--border-default); }
+ article { display: grid; grid-template-columns: 10rem minmax(0,1fr) auto; gap: var(--spacing-group); align-items: center; padding: var(--spacing-group); }
+ article + article { border-top: 1px solid var(--border-default); }
+ .time { flex-direction: column; align-items: flex-start; gap: var(--spacing-label); }
+ .status { gap: var(--spacing-related); color: var(--text-secondary); }
+ .live .status { color: var(--accent); font-weight: 600; }
+ .live .status::before { content: ''; background: currentColor; width: .5rem; height: .5rem; border-radius: 50%; }
+ main :global(:focus-visible) { scroll-margin-top: 4rem; }
+ .new-password :global(.flex-1), .new-password :global(input) { min-width: 0; }
+ @media (max-width: 42rem) {
+  .shell { padding-inline: var(--spacing-field); }
+  .links { gap: var(--spacing-related); justify-content: space-between; }
+  article { grid-template-columns: minmax(0,1fr); gap: var(--spacing-field); padding: var(--spacing-field); }
+  .time { flex-flow: row wrap; align-items: center; justify-content: space-between; }
+ }
+ @media (max-width: 22rem) {
+  .account { padding-inline: var(--spacing-related); }
+  .links a { gap: var(--spacing-label); }
+  .links a :global(svg) { display: none; }
+ }
 </style>

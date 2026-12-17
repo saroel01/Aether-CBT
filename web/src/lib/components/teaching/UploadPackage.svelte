@@ -60,12 +60,12 @@
 </script>
 
 <Modal open title="Unggah paket soal" onclose={oncancel} closeOnBackdrop={!busy}>
-	<form onsubmit={upload} class="grid min-w-0 grid-cols-1 gap-field">
+	<form onsubmit={upload} class:teacher={!admin} class="grid min-w-0 grid-cols-1 gap-field">
 		<div class="rounded-lg bg-[var(--bg-subtle)] px-4 py-3 [overflow-wrap:anywhere]">
 			{#if admin}<p class="t-sm mb-1">Atas nama <strong>{group.scope.teacher_name}</strong></p>{/if}
 			<p class="font-semibold">{group.scope.subject_name} <span class="t-sm font-normal text-[var(--text-secondary)]">· {termLabel(group.scope)}</span></p>
 		</div>
-		<fieldset disabled={busy}>
+		<fieldset disabled={busy} class="min-w-0">
 			<legend class="t-sm mb-1 font-medium text-[var(--text-secondary)]">Kelas tujuan</legend>
 			<div class="flex max-h-36 flex-wrap gap-related overflow-auto py-1">
 				{#each group.classes as c (c.id)}
@@ -77,22 +77,24 @@
 		</fieldset>
 		<Input label="Nama paket (opsional)" bind:value={name} placeholder="Contoh: Ujian akhir semester" disabled={busy} />
 		<label class="file">Soal iSpring (.zip)
-			<span class="pick"><span>Pilih ZIP</span><span class="truncate">{zip?.name || 'Belum dipilih'}</span></span>
+			<span class="pick"><span>Pilih ZIP</span><span class:truncate={admin}>{zip?.name || 'Belum dipilih'}</span></span>
 			<input class="sr-only" aria-label="Soal iSpring (.zip)" type="file" accept=".zip" required disabled={busy} onchange={e => { zip = e.currentTarget.files?.[0]; issue = ''; }} />
 		</label>
-		<label class="file">Kisi-kisi Excel (.xlsx, opsional)
-			<span class="pick"><span>Pilih Excel</span><span class="truncate">{excel?.name || 'Belum dipilih'}</span></span>
-			<input class="sr-only" bind:this={source} aria-label="Kisi-kisi Excel (.xlsx, opsional)" type="file" accept=".xlsx" disabled={busy} onchange={e => { excel = e.currentTarget.files?.[0]; issue = ''; }} />
-		</label>
-		{#if excel}<button type="button" class="t-sm w-fit font-medium text-[var(--accent)]" disabled={busy} onclick={() => { excel = undefined; source.value = ''; issue = ''; }}>Lepas berkas Excel</button>{/if}
-		<p class="t-sm text-[var(--text-secondary)]">{excel ? 'Paket disimpan lebih dulu. Periksa kecocokan kisi-kisi sebelum menyimpannya.' : 'Template Excel tersedia setelah paket diunggah.'}</p>
+		<div class:optional={!admin} class="grid grid-cols-1 gap-field">
+			<label class="file">Kisi-kisi Excel (.xlsx, opsional)
+				<span class="pick"><span>Pilih Excel</span><span class:truncate={admin}>{excel?.name || 'Belum dipilih'}</span></span>
+				<input class="sr-only" bind:this={source} aria-label="Kisi-kisi Excel (.xlsx, opsional)" type="file" accept=".xlsx" disabled={busy} onchange={e => { excel = e.currentTarget.files?.[0]; issue = ''; }} />
+			</label>
+			{#if excel}<button type="button" class="t-sm w-fit font-medium text-[var(--accent)]" disabled={busy} onclick={() => { excel = undefined; source.value = ''; issue = ''; }}>Lepas berkas Excel</button>{/if}
+			<p class="t-sm text-[var(--text-secondary)]">{excel ? 'Paket disimpan lebih dulu. Periksa kecocokan kisi-kisi sebelum menyimpannya.' : 'Template Excel tersedia setelah paket diunggah.'}</p>
+		</div>
 		{#if invalid || issue}
 			<p class="t-sm text-[var(--status-danger)]" role="alert">{invalid || issue}</p>
 		{/if}
 		{#if busy}
 			<div role="status" class="t-sm">{percent < 100 ? 'Mengunggah… ' + percent + '%' : 'Membaca paket soal…'}</div>
 		{/if}
-		<div class="flex flex-wrap justify-end gap-related">
+		<div class="submit flex flex-wrap justify-end gap-related">
 			<Button variant="secondary" disabled={busy} onclick={oncancel}>Batal</Button>
 			<Button type="submit" disabled={!ids.length || !zip || !!invalid} loading={busy}>{excel ? 'Unggah dan periksa' : 'Unggah soal'}</Button>
 		</div>
@@ -109,4 +111,16 @@
 	.pick { display: grid; grid-template-columns: auto minmax(0,1fr); align-items: center; overflow: hidden; font-weight: 400; padding-right: var(--spacing-related); }
 	.file:has(:focus-visible) .pick { outline: 2px solid var(--accent); }
 	.pick span:first-child { padding: var(--spacing-compact); margin-right: var(--spacing-compact); cursor: pointer; background: var(--bg-subtle); color: var(--text-primary); font-weight: 500; }
+	.teacher { --field-label-gap: var(--spacing-label); }
+	.teacher .choice { min-height: 2.5rem; }
+	.teacher .choice input { flex-shrink: 0; }
+	.teacher .pick { border-radius: .75rem; padding-right: var(--spacing-compact); }
+	.teacher .pick span:first-child { align-self: stretch; display: flex; align-items: center; color: var(--accent); font-weight: 600; }
+	.teacher .pick span:last-child { padding-block: var(--spacing-related); overflow-wrap: anywhere; }
+	.optional { gap: var(--spacing-related); }
+	.optional button { min-height: 2rem; }
+	.teacher .submit { margin-top: var(--spacing-related); }
+	@media (max-width: 22rem) {
+		.teacher .submit :global(button) { padding-inline: var(--spacing-related); }
+	}
 </style>

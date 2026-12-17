@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
+	import { goto, afterNavigate } from '$app/navigation';
+	import { page } from '$app/state';
 	import { apiRequest } from '#lib/api/client.js';
 	import BlueprintDialog from '#lib/components/admin/BlueprintDialog.svelte';
 	import Modal from '#lib/components/ui/Modal.svelte';
@@ -124,8 +126,33 @@
 		}
 	}
 
+	// A teacher can open a specific package from Mengajar. Keep Back, reload
+	// and a cleared selection consistent without navigating on every filter.
+	function restoreFilters() {
+		const id = (key: string) => {
+			const raw = page.url.searchParams.get(key) ?? '';
+			return /^[1-9]\d*$/.test(raw) && Number.isSafeInteger(Number(raw)) ? Number(raw) : 0;
+		};
+		const pkg = id('package_id'), session = id('session_id'), cls = id('class_id');
+		if (request && packageId === pkg && sessionId === session && classId === cls) return;
+		packageId = pkg;
+		sessionId = session;
+		classId = cls;
+		void loadAnalysis();
+	}
+
+	afterNavigate(() => { if (teacher) restoreFilters(); });
+
 	function filterChanged() {
 		drill = null;
+		if (teacher) {
+			const url = new URL(page.url.href);
+			for (const [key, id] of Object.entries({ package_id: packageId, session_id: sessionId, class_id: classId })) {
+				if (id) url.searchParams.set(key, String(id));
+				else url.searchParams.delete(key);
+			}
+			void goto(url, { replace: true, reset: false });
+		}
 		if (!legacy) void loadAnalysis();
 	}
 
@@ -148,14 +175,17 @@
 			? [first.question_id, groupLabel(first), packageLabel(first, sessions), first.material, first.tp, first.indicator].join(' ') : ''].join(' ');
 	}
 
-	onMount(() => { void loadAnalysis(); });
+	onMount(() => {
+		if (teacher) restoreFilters();
+		else void loadAnalysis();
+	});
 </script>
 
 <svelte:head>
 	<title>Analisis butir soal | Aether CBT</title>
 </svelte:head>
 
-<div class="analysis">
+<div class="analysis" class:teacher>
 	<header class="flex flex-wrap items-center justify-between gap-related">
 		<h1 class="t-section">Analisis butir soal</h1>
 		<div class="flex flex-wrap gap-related">
@@ -170,9 +200,9 @@
 		</div>
 	</header>
 
-	{#if !loading || data.packages.length || data.sessions.length || data.classes.length}
+	{#if (!teacher && !loading) || data.packages.length || data.sessions.length || data.classes.length}
 		<div class="filters" class:legacy>
-			<Select label="Paket soal" options={options('Semua paket', data.packages)} bind:value={packageId} onchange={filterChanged} />
+			<Select label="Paket soal" placeholder={teacher ? 'Paket tanpa hasil' : undefined} options={options('Semua paket', data.packages)} bind:value={packageId} onchange={filterChanged} />
 			{#if !legacy}
 				<Select label="Gelombang" options={options('Semua', data.sessions)} bind:value={sessionId} onchange={filterChanged} />
 				<Select label="Kelas" ariaLabel="Kelas saat hasil dicatat" options={options('Semua', data.classes)} bind:value={classId} onchange={filterChanged} />
@@ -186,7 +216,9 @@
 		<LoadIssue message={loadError} retry={loadAnalysis} />
 	{:else if selectedItems.length === 0}
 		<div class="panel">
-			<EmptyState icon="bar-chart" title={hasFilters ? 'Tidak ada hasil untuk pilihan ini' : teacher ? 'Belum ada hasil ujian yang selesai' : 'Belum ada hasil ujian'} />
+			<EmptyState icon="bar-chart" title={teacher && packageId && !selectedPackage
+				? 'Belum ada hasil untuk paket ini' : hasFilters ? 'Tidak ada hasil untuk pilihan ini'
+					: teacher ? 'Belum ada hasil ujian yang selesai' : 'Belum ada hasil ujian'} />
 		</div>
 	{:else}
 		<section class="panel summary" aria-label="Ringkasan jawaban">
@@ -351,6 +383,8 @@
 		--listing-cell-inset: var(--spacing-compact);
 	}
 	.filters { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 5fr) minmax(0, 3fr); gap: var(--spacing-compact); }
+	.teacher .filters { padding: var(--spacing-field) var(--spacing-group); border: 1px solid var(--border-default); background: var(--bg-surface); border-radius: .75rem; }
+	.teacher .views { scroll-margin-top: 4rem; }
 	.filters.legacy { grid-template-columns: minmax(0, 24rem); }
 	.panel { border: 1px solid var(--border-default); border-radius: .75rem; background: var(--bg-surface); }
 	.summary { padding: var(--spacing-field) var(--spacing-group); }
@@ -400,7 +434,7 @@
 	@container (max-width: 42rem) {
 		.filters { grid-template-columns: repeat(2,minmax(0,1fr)); }
 		.filters :global(> :first-child) { grid-column: 1/-1; }
-		.summary { padding: var(--spacing-field); }
+		.summary, .teacher .filters { padding: var(--spacing-field); }
 		dl { grid-template-columns: 1fr 1fr; gap: var(--spacing-related) var(--spacing-field); }
 		dl div { display: flex; align-items: center; justify-content: space-between; gap: var(--spacing-label); }
 		dd { font: 650 var(--text-sm)/1.45 var(--font-sans); padding-inline-start: 0; }

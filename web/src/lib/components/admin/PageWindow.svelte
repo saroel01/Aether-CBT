@@ -1,5 +1,5 @@
 <script lang="ts" generics="T">
-	import type { Snippet } from 'svelte';
+	import { untrack, type Snippet } from 'svelte';
 	import Button from '#lib/components/ui/Button.svelte';
 	import Icon from '#lib/components/ui/Icon.svelte';
 
@@ -9,11 +9,12 @@
 		placeholder?: string;
 		searchText?: (item: T) => string;
 		size?: number;
+		initialPage?: number;
 		children: Snippet<[T[]]>;
 	}
-	let { items, unit, placeholder, searchText, size = 20, children }: Props = $props();
+	let { items, unit, placeholder, searchText, size = 20, initialPage = 1, children }: Props = $props();
 	let query = $state('');
-	let current = $state(1);
+	let current = $state(untrack(() => initialPage));
 	let toolbar: HTMLDivElement;
 	const normalized = $derived(query.toLowerCase().trim());
 	const matches = $derived.by(() => {

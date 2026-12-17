@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
+	import { snapshot } from '$app/navigation';
 	import type { Teacher } from '#lib/types/staffing.js';
 	import { apiRequest } from '#lib/api/client.js';
 	import { toastState } from '#lib/stores/toast.svelte.js';
@@ -36,6 +37,34 @@
 	let upload = $state.raw<Group>();
 	let blueprint = $state.raw<{id:number; nama:string; file?:File}>();
 	let recent = $state(0);
+	let workspace: HTMLDivElement;
+	const pageSize = 8;
+	let lastPackage = 0;
+	let returning = $state(0);
+	const returnIndex = $derived(returning ? groups.findIndex(g => g.packages.some(p => p.id === returning)) : -1);
+
+	// Keep only the origin ID. Reload current assignments and permissions on Back.
+	snapshot({
+		id: 'teaching-package',
+		capture: () => lastPackage,
+		restore: id => { returning = id; }
+	});
+
+	// A refresh makes the list inert and can replace the original trigger.
+	async function returnToPackage(id: number) {
+		await load();
+		await tick();
+		if (admin || !workspace?.isConnected || loading || blueprint || upload) return;
+		const button = workspace.querySelector<HTMLElement>('[data-package-id="' + id + '"]');
+		(button ?? workspace.querySelector('h1'))?.focus();
+	}
+
+	function closeBlueprint(changed: boolean) {
+		const id = blueprint?.id;
+		blueprint = undefined;
+		if (changed) recent = 0;
+		if (id) void returnToPackage(id);
+	}
 
 	async function load() {
 		const ticket = ++sequence;
@@ -77,25 +106,88 @@
 		recent = pkg.id;
 		if (file) blueprint = { ...pkg, file };
 		else toastState.success('Paket ' + pkg.nama + ' tersimpan.');
-		void load();
+		if (file || admin) void load();
+		else void returnToPackage(pkg.id);
 	}
 
 	function search(g: Group) {
 		return [g.scope.teacher_name, g.scope.subject_name, termLabel(g.scope),
 			...g.classes.map(c => c.class_name), ...g.packages.map(p => p.nama)].join(' ');
 	}
-	onMount(() => { void load(); });
+	async function start() {
+		await load();
+		if (admin || !returning || returnIndex < 0) return;
+		await tick();
+		workspace?.querySelector<HTMLElement>('[data-analysis-id="' + returning + '"]')?.focus();
+	}
+
+	onMount(() => { void start(); });
 </script>
 
-<div class="workspace">
+{#snippet subjects(visible: Group[])}
+	{#each visible as group (group.key)}
+		{@const classes = group.classes.map(c => c.class_name).join(', ')}
+		<article>
+			<div class="line subject">
+				<div class="intro">
+					{#if !admin}<div class="subject-icon"><Icon name="book" size={20} /></div>{/if}
+					<div>
+						{#if admin}<p class="t-sm mb-1 font-medium text-[var(--accent)]">{group.scope.teacher_name}</p>{/if}
+						<h2 class="text-lg font-semibold">{group.scope.subject_name}</h2>
+						<p class="muted t-sm mt-label">{admin ? termLabel(group.scope) + ' · ' + classes : 'Kelas ' + classes + ' · ' + termLabel(group.scope)}</p>
+					</div>
+				</div>
+				<div class="actions">
+					{#if admin}
+						<Button size="sm" variant="secondary" onclick={() => managing = group}>Lihat kelas</Button>
+					{/if}
+					<Button size="sm" onclick={() => upload = group}><Icon name="upload" size={16} />{admin ? 'Bantu unggah' : 'Unggah soal'}</Button>
+				</div>
+			</div>
+			{#if group.packages.length}
+				<ul class="mt-4">
+					{#each group.packages as pkg (pkg.id)}
+						<li class="line">
+							<div class="package">
+								{#if !admin}<Icon name="file-text" size={18} class="shrink-0 text-[var(--text-muted)]" />{/if}
+								<div>
+									<p class="t-body font-medium">{pkg.nama}</p>
+									<p class="muted t-sm mt-label">{pkg.classNames} · {formatDateTime(pkg.created_at)}</p>
+								</div>
+							</div>
+							<div class="actions">
+								<Button size="sm" variant={pkg.blueprint_locked && admin ? 'ghost' : 'secondary'} data-package-id={pkg.id} onclick={() => blueprint = pkg}>
+									<Icon name={admin ? 'book' : pkg.blueprint_locked ? 'lock' : 'edit'} size={16} />
+									{pkg.blueprint_locked ? 'Lihat kisi-kisi' : pkg.id === recent ? 'Tambah kisi-kisi' : admin ? 'Kisi-kisi' : 'Kelola kisi-kisi'}
+								</Button>
+								{#if admin}
+									<LinkButton href={'/admin/exams?package_id=' + pkg.id + '&mapel_id=' + pkg.subject_id} variant="ghost" size="sm">Buat ujian<Icon name="arrow-right" size={14} /></LinkButton>
+								{:else}
+									<LinkButton href={'/teacher?tab=analisis&package_id=' + pkg.id} variant="ghost" size="sm"
+										data-analysis-id={pkg.id} onclick={() => lastPackage = pkg.id}>
+										<Icon name="bar-chart" size={16} />Lihat analisis
+									</LinkButton>
+								{/if}
+							</div>
+						</li>
+					{/each}
+				</ul>
+			{:else}
+				<p class="muted t-sm mt-4">Belum ada paket soal.</p>
+			{/if}
+		</article>
+	{/each}
+{/snippet}
+
+<div class="workspace" bind:this={workspace} class:teacher={!admin}>
 	<header class="line">
-		<h1 class="t-section">{admin ? 'Tugas mengajar' : 'Mata pelajaran saya'}</h1>
+		<h1 class="t-section" tabindex="-1">{admin ? 'Tugas mengajar' : 'Mata pelajaran'}</h1>
 		<div class="actions">
 			{#if admin}
 				<LinkButton variant="secondary" href="/admin/staffing?tab=guru">Akun guru</LinkButton>
 				<Button onclick={() => assigning = true} disabled={loading || !!issue}><Icon name="plus" size={16} />Tambah tugas</Button>
 			{:else}
-				<Button variant="secondary" size="sm" onclick={load} disabled={loading}><Icon name="refresh" size={16} />Segarkan</Button>
+				<Button variant="secondary" size="sm" aria-label="Segarkan" onclick={load} disabled={loading}><Icon name="refresh" size={16} /><span class="hidden sm:inline">Segarkan</span></Button>
 			{/if}
 		</div>
 	</header>
@@ -106,52 +198,15 @@
 	{:else if !groups.length}
 		<EmptyState icon="book" title="Belum ada tugas mengajar" description={admin ? '' : 'Hubungi panitia jika mata pelajaran Anda belum tercantum.'} />
 	{:else}
-		<section class="panel" aria-label="Tugas mengajar" aria-busy={loading} inert={loading}>
-			<PageWindow items={groups} unit="tugas mengajar" size={8}
-				placeholder={admin ? 'Cari guru, kelas, pelajaran, atau paket' : 'Cari pelajaran, kelas, atau paket'}
-				searchText={admin || groups.length > 4 ? search : undefined}>
-				{#snippet children(visible)}
-					{#each visible as group (group.key)}
-						<article>
-							<div class="line">
-								<div>
-									{#if admin}<p class="t-sm mb-1 font-medium text-[var(--accent)]">{group.scope.teacher_name}</p>{/if}
-									<h2 class="text-lg font-semibold">{group.scope.subject_name}</h2>
-									<p class="muted t-sm mt-1">{termLabel(group.scope)} · {group.classes.map(c => c.class_name).join(', ')}</p>
-								</div>
-								<div class="actions">
-									{#if admin}
-										<Button size="sm" variant="secondary" onclick={() => managing = group}>Lihat kelas</Button>
-									{/if}
-									<Button size="sm" onclick={() => upload = group}><Icon name="upload" size={16} />{admin ? 'Bantu unggah' : 'Unggah soal'}</Button>
-								</div>
-							</div>
-							{#if group.packages.length}
-								<ul class="mt-4">
-									{#each group.packages as pkg (pkg.id)}
-										<li class="line">
-											<div>
-												<p class="t-body font-medium">{pkg.nama}</p>
-												<p class="muted t-sm mt-1">{pkg.classNames} · {formatDateTime(pkg.created_at)}</p>
-											</div>
-											<div class="actions">
-												<Button size="sm" variant={pkg.blueprint_locked ? 'ghost' : 'secondary'} onclick={() => blueprint = pkg}>
-													<Icon name="book" size={16} />{pkg.blueprint_locked ? 'Lihat kisi-kisi' : pkg.id === recent ? 'Tambah kisi-kisi' : 'Kisi-kisi'}
-												</Button>
-												{#if admin}
-													<LinkButton href={'/admin/exams?package_id=' + pkg.id + '&mapel_id=' + pkg.subject_id} variant="ghost" size="sm">Buat ujian<Icon name="arrow-right" size={14} /></LinkButton>
-												{/if}
-											</div>
-										</li>
-									{/each}
-								</ul>
-							{:else}
-								<p class="muted t-sm mt-4">Belum ada paket soal.</p>
-							{/if}
-						</article>
-					{/each}
-				{/snippet}
-			</PageWindow>
+		<section class:panel={admin} aria-label="Tugas mengajar" aria-busy={loading} inert={loading}>
+			{#if !admin && groups.length <= 4}
+				{@render subjects(groups)}
+			{:else}
+				<PageWindow items={groups} unit="tugas mengajar" size={pageSize}
+					initialPage={returnIndex < 0 ? 1 : 1 + Math.floor(returnIndex / pageSize)}
+					placeholder={admin ? 'Cari guru, kelas, pelajaran, atau paket' : 'Cari pelajaran, kelas, atau paket'}
+					searchText={search} children={subjects} />
+			{/if}
 		</section>
 	{/if}
 </div>
@@ -180,11 +235,7 @@
 {:else if upload}
 	<UploadPackage {admin} group={upload} {packageBase} oncancel={() => upload = undefined} onsaved={saved} />
 {:else if blueprint}
-	<BlueprintDialog {packageBase} packageId={blueprint.id} name={blueprint.nama} initialFile={blueprint.file} onclose={changed => {
-		blueprint = undefined;
-		if (changed) recent = 0;
-		void load();
-	}} />
+	<BlueprintDialog {packageBase} packageId={blueprint.id} name={blueprint.nama} initialFile={blueprint.file} onclose={closeBlueprint} />
 {/if}
 
 <style>
@@ -203,5 +254,29 @@
 	@container (max-width: 34rem) {
 		article { padding: var(--spacing-field); }
 		li { padding: var(--spacing-compact); }
+	}
+	.teacher section { container-type: inline-size; }
+	.teacher article { border: 1px solid var(--border-default); background: var(--bg-surface); border-radius: .75rem; }
+	.teacher article + article { margin-top: var(--spacing-group); }
+	.teacher .intro, .teacher .package { display: flex; gap: var(--spacing-compact); align-items: center; min-width: 0; }
+	.subject-icon { display: grid; place-items: center; flex-shrink: 0; width: 2.75rem; height: 2.75rem; border-radius: .75rem; background: var(--accent-soft); color: var(--accent); }
+	.teacher .subject, .teacher li { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: var(--spacing-field); }
+	.teacher ul { background: transparent; border-radius: 0; border-top: 1px solid var(--border-default); }
+	.teacher li { padding: var(--spacing-field) 0; }
+	.teacher li:last-child { padding-bottom: 0; }
+	.teacher .muted { color: var(--text-muted); }
+	.teacher .actions :global(a) { color: var(--accent); }
+	.teacher header { display: grid; grid-template-columns: minmax(0,1fr) auto; }
+	.teacher :global(.toolbar) { padding: 0 0 var(--spacing-field); border: 0; }
+	@container (max-width: 38rem) {
+		.teacher .subject, .teacher li { grid-template-columns: minmax(0,1fr); gap: var(--spacing-compact); }
+		.teacher .subject-icon { width: 2.5rem; height: 2.5rem; }
+		.teacher .subject :global(button) { width: 100%; }
+		.teacher .package :global(svg) { display: none; }
+		.teacher .actions :global(:is(a, button)) { min-height: 2.5rem; padding-inline: var(--spacing-related); }
+		.teacher .actions { gap: var(--spacing-related); }
+	}
+	@container (max-width: 20rem) {
+		.teacher .subject-icon, .teacher li .actions :global(svg) { display: none; }
 	}
 </style>
