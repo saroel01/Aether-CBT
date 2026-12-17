@@ -1,6 +1,7 @@
 # Skema Database Aether CBT (SQLite 3)
 
-**Versi Skema:** Migrasi `001` – `037` (35 berkas SQL embedded; nomor `003` dan `030` historis kosong)  
+**Versi Skema:** Migrasi `001` – `055` (53 berkas SQL embedded; nomor `003` dan `030` historis kosong)
+
 **Engine:** Pure-Go SQLite 3 (`modernc.org/sqlite`, `CGO_ENABLED=0`)
 
 ---
@@ -16,12 +17,12 @@ Setiap koneksi database dibuka melalui `internal/db/sqlite.go` menggunakan DSN b
 | `busy_timeout` | `5000` (5 detik) | Menunggu lock sementara tanpa langsung gagal `SQLITE_BUSY`. |
 
 - **Pool default**: `DB_MAX_OPEN_CONNS=25`, `DB_MAX_IDLE_CONNS=10`, `DB_CONN_MAX_LIFETIME_MIN=30`.
-- **Migrasi embedded**: Semua 35 berkas di `internal/db/migrations/*.sql` di-embed ke biner Go (`//go:embed migrations/*.sql`). `MIGRATIONS_DIR` hanya diisi bila operator ingin memuat migrasi dari disk.
+- **Migrasi embedded**: Semua berkas di `internal/db/migrations/*.sql` di-embed ke biner Go (`//go:embed migrations/*.sql`). `MIGRATIONS_DIR` hanya diisi bila operator ingin memuat migrasi dari disk.
 - **Pelacakan versi**: Runner (`internal/db/migrate.go`) mencatat setiap berkas yang sudah dieksekusi ke tabel `schema_migrations(version TEXT PRIMARY KEY, applied_at DATETIME DEFAULT CURRENT_TIMESTAMP)` dan menjalankan tiap berkas dalam satu transaksi.
 
 ---
 
-## 2. Daftar Lengkap Migrasi (`001` – `037`)
+## 2. Daftar Lengkap Migrasi (`001` – `055`)
 
 | No | Berkas | Ringkasan Perubahan |
 | :--- | :--- | :--- |
@@ -29,7 +30,7 @@ Setiap koneksi database dibuka melalui `internal/db/sqlite.go` menggunakan DSN b
 | `002` | `002_create_users.sql` | Tabel `users` (admin/superadmin) + indeks unik `(tenant_id, username)`. |
 | `004` | `004_create_admin_user.sql` | Seed historis admin awal (kemudian dibersihkan oleh migrasi `033`). |
 | `005` | `005_create_settings.sql` | Tabel `settings` per tenant (`exam_title`, `proctor_name`, `footer_text`, `token`, `is_exam_active`). |
-| `006` | `006_create_ruang.sql` | Tabel `ruang` (ruang ujian + akun login pengawas ruang). |
+| `006` | `006_create_ruang.sql` | Tabel `ruang` (struktur awal; diperbarui oleh migrasi 055). |
 | `007` | `007_create_kelas.sql` | Tabel `kelas` per tenant. |
 | `008` | `008_create_mapel.sql` | Tabel `mapel` per tenant. |
 | `009` | `009_create_peserta.sql` | Tabel `peserta` per tenant + FK ke `kelas` dan `ruang`. |
@@ -60,6 +61,24 @@ Setiap koneksi database dibuka melalui `internal/db/sqlite.go` menggunakan DSN b
 | `035` | `035_create_submission_failure.sql` | Tabel `submission_failure` untuk mencatat kiriman hasil yang ditolak/gagal permanen agar tampil di UI Pengawas & Admin. |
 | `036` | `036_token_version.sql` | Menambahkan `token_version INTEGER NOT NULL DEFAULT 0` pada `users`, `ruang`, dan `peserta` untuk revokasi JWT instan. |
 | `037` | `037_cek_login_force_submit.sql` | Menambahkan `cek_login.force_submit INTEGER NOT NULL DEFAULT 0` untuk sinyal kirim paksa mode `trigger` ke perangkat peserta. |
+| `038` | `038_submission_durable_intake.sql` | Penerimaan kiriman ujian yang tersimpan sebelum penilaian. |
+| `039` | `039_attempt_lifecycle_device_transfer.sql` | Riwayat percobaan dan pemindahan perangkat. |
+| `040` | `040_package_assurance_policy.sql` | Kebijakan pemeriksaan paket soal. |
+| `041` | `041_submission_session_lookup.sql` | Indeks pencarian kiriman per gelombang. |
+| `042` | `042_signed_exam_documents.sql` | Daftar hadir dan berita acara bertanda tangan. |
+| `043` | `043_teacher_staffing.sql` | Akun pribadi guru dan penugasan pengawas. |
+| `044` | `044_school_profiles.sql` | Profil dan aset sekolah. |
+| `045` | `045_exam_document_submitter.sql` | Pencatatan pengirim dokumen ujian. |
+| `046` | `046_schedule_piket.sql` | Penugasan piket, kode pengawas dan zona waktu. |
+| `047` | `047_response_evidence.sql` | Bukti jawaban untuk analisis butir soal. |
+| `048` | `048_question_blueprint.sql` | Kisi-kisi soal opsional. |
+| `049` | `049_teaching_assignments.sql` | Tugas mengajar guru. |
+| `050` | `050_exam_handoff.sql` | Serah terima gelombang antarserver. |
+| `051` | `051_exam_handoff_snapshot_guards.sql` | Perlindungan data saat serah terima. |
+| `052` | `052_exam_handoff_return_archive.sql` | Arsip hasil yang dikembalikan. |
+| `053` | `053_essay_grade_audit.sql` | Riwayat koreksi esai. |
+| `054` | `054_exam_handoff_documents.sql` | Pertukaran dokumen ujian bertanda tangan. |
+| `055` | `055_retire_room_login.sql` | Menghapus kolom login dari ruang dan menonaktifkan akses lama tanpa mengubahnya menjadi akun guru. |
 
 ---
 
@@ -68,14 +87,15 @@ Setiap koneksi database dibuka melalui `internal/db/sqlite.go` menggunakan DSN b
 ### A. Multi-Tenant, Akun, & Pengaturan
 - **`schema_migrations`**: `version TEXT PRIMARY KEY`, `applied_at DATETIME`.
 - **`tenants`**: `id`, `slug` (UNIQUE), `name`, `logo`, `is_active`, `created_at`, `updated_at`, `deleted_at`.
-- **`users`**: `id`, `tenant_id` (FK `tenants`), `username`, `password_hash` (bcrypt cost 10, wajib), `role` (`admin` | `supervisor` | `superadmin`), `ruang_id`, `full_name`, `is_active`, `token_version` (dibump saat ganti sandi/nonaktif), `last_login`, `created_at`, `updated_at`, `deleted_at`.
+- **`teacher_account`**: akun guru, kode pengawas dan status aktif. **`invigilation`** menautkan pasangan guru dengan ruang dan gelombang; akses pengawasan mengikuti penugasan terbit.
+- **`users`**: `id`, `tenant_id` (FK `tenants`), `username`, `password_hash` (bcrypt cost 10, wajib), `role` (`admin` | `superadmin` untuk akun aktif), `ruang_id`, `full_name`, `is_active`, `token_version` (dibump saat ganti sandi/nonaktif), `last_login`, `created_at`, `updated_at`, `deleted_at`.
 - **`settings`**: `id`, `tenant_id` (UNIQUE FK `tenants`), `exam_title`, `proctor_name`, `footer_text`, `token` *(kolom NOT NULL internal legacy — **tidak dipakai untuk login peserta**; sumber kebenaran tunggal token ujian adalah `exam_session.token`)*, `token_expiry`, `is_exam_active` *(saklar portal: mengizinkan/menutup login peserta baru)*, `data_soal_path`, `created_at`, `updated_at`.
 
 ### B. Master Data Sekolah
 - **`mapel`**: `id`, `tenant_id`, `nama_mapel`, `kode_mapel`, `durasi_menit`, `created_at`, `updated_at`, `deleted_at`.
 - **`kelas`**: `id`, `tenant_id`, `nama_kelas`, `tingkat`, `created_at`, `updated_at`, `deleted_at`.
 - **`kelas_mapel`**: `id`, `tenant_id` (FK `tenants`), `kelas_id` (FK `kelas`), `mapel_id` (FK `mapel`), `is_active`, `created_at`.
-- **`ruang`**: `id`, `tenant_id`, `nama_ruang`, `username`, `password_hash` (bcrypt), `token_version`, `created_at`, `updated_at`, `deleted_at`.
+- **`ruang`**: `id`, `tenant_id`, `nama_ruang`, `created_at`, `updated_at`, `deleted_at`.
 - **`peserta`**: `id`, `tenant_id`, `no_id`, `password` (bcrypt ketat, tanpa fallback plaintext), `nama_peserta`, `kelas_id` (nullable FK `kelas`), `jenis_kelamin` (`L` | `P`), `ruang_id` (nullable FK `ruang`), `foto`, `token_version`, `created_at`, `updated_at`, `deleted_at`.
 
 ### C. Paket Soal, Definisi Ujian, & Gelombang

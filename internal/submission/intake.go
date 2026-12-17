@@ -1126,6 +1126,21 @@ func gradeAndPersistIntakeTx(ctx context.Context, tx *sql.Tx, rec IntakeRecord, 
 		return fmt.Errorf("select hasil_tes id: %w", err)
 	}
 
+	// If a late submission was approved, its attempt can already be in
+	// history. Never borrow placement from another attempt or today's roster.
+	if err := tx.QueryRowContext(ctx, `
+		SELECT max(analysis_class_id), max(ruang_id) FROM (
+			SELECT analysis_class_id, ruang_id FROM cek_login
+			WHERE tenant_id=?1 AND peserta_id=?2 AND session_id IS ?3 AND attempt_token=?4
+				AND (?5='' OR attempt_id=?5)
+			UNION ALL
+			SELECT analysis_class_id, ruang_id FROM cek_login_history
+			WHERE tenant_id=?1 AND peserta_id=?2 AND session_id IS ?3 AND attempt_token=?4
+				AND (?5='' OR attempt_id=?5)
+		) HAVING count(*)=1`, rec.TenantID, rec.PesertaID, rec.SessionID, rec.AttemptToken,
+		rec.AttemptID).Scan(&snapshot.classID, &snapshot.roomID); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("read attempt placement: %w", err)
+	}
 	if err := replaceDetails(ctx, tx, hasilTesID, snapshot, len(detailReport.Questions), graded.Questions); err != nil {
 		return err
 	}

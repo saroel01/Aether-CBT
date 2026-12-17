@@ -44,20 +44,14 @@ func RecordInfraction(c *fiber.Ctx) error {
 	if req.PesertaID <= 0 {
 		return utils.ErrorResponse(c, fiber.StatusBadRequest, "Invalid student ID")
 	}
-	// Authorization by role:
-	//   student    -> may only record their OWN infractions.
-	//   supervisor -> may only record infractions for peserta in their OWN room
-	//                 (user_id maps to ruang_id; review H3, Task 16).
-	//   admin/superadmin -> unrestricted.
 	switch role {
 	case "student":
 		if userID, _ := c.Locals("user_id").(int); userID != req.PesertaID {
 			return utils.ErrorResponse(c, fiber.StatusForbidden, "Students can only record their own infractions")
 		}
-	case "supervisor":
-		if err := AssertSupervisorOwnsPeserta(c, req.PesertaID, req.SessionID); err != nil {
-			return utils.ErrorResponse(c, fiber.StatusForbidden, err.Error())
-		}
+	case "admin", "superadmin":
+	default:
+		return utils.ErrorResponse(c, 403, "Forbidden")
 	}
 
 	if req.SessionID > 0 {
@@ -135,8 +129,7 @@ func UpdateStudentProgress(c *fiber.Ctx) error {
 	if req.PesertaID <= 0 {
 		return utils.ErrorResponse(c, fiber.StatusBadRequest, "Invalid student ID")
 	}
-	// Ownership: a student may only update their OWN progress (review H2, Task 12). Admin/
-	// supervisor roles (proctor resets) are unaffected; this mirrors RecordInfraction's check.
+	// Ownership: a student may only update their OWN progress (review H2, Task 12).
 	if role := c.Locals("role"); role == "student" {
 		if userID, _ := c.Locals("user_id").(int); userID != req.PesertaID {
 			return utils.ErrorResponse(c, fiber.StatusForbidden, "Students can only update their own progress")

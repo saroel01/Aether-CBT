@@ -2,7 +2,7 @@
 
 This repository contains **Aether CBT**, a cross-platform Computer-Based Testing platform built with:
 - **Backend & Ops**: Go + Fiber v2 + pure-Go SQLite 3 (`modernc.org/sqlite`, WAL mode, `CGO_ENABLED=0` compatible).
-- **Web Frontend (`web/`)**: SvelteKit 3 + Svelte 5 (Runes) + TypeScript 6 (`strict: true`) + Tailwind CSS v4 + Three.js (living login canvas).
+- **Web Frontend (`web/`)**: SvelteKit 3 + Svelte 5 (Runes) + TypeScript 6 (`strict: true`) + Tailwind CSS v4 + static inline SVG (offline login illustration).
 - **Desktop Proctor Control Panel**: Wails v2 (Go + Svelte) targeting **Windows 10/11** and **Linux**.
 
 ---
@@ -13,7 +13,7 @@ This repository contains **Aether CBT**, a cross-platform Computer-Based Testing
 
 | Task Domain / File Scope | Global Skill(s) to Read First | Exact Path |
 | :--- | :--- | :--- |
-| **UI/UX design, layout, color, typography, Light/Dark mode, Three.js visuals, polish** | `gemini-frontend-design` | `~/.gemini/config/skills/gemini-frontend-design/SKILL.md` |
+| **UI/UX design, layout, color, typography, Light/Dark mode, SVG illustrations, polish** | `gemini-frontend-design` | `~/.gemini/config/skills/gemini-frontend-design/SKILL.md` |
 | **Svelte 5 components (`.svelte`), runes (`$state`, `$derived`, `$effect`, `$props`), snippets, SvelteKit routes** | `svelte5-best-practices` | `~/.gemini/config/skills/svelte5-best-practices/SKILL.md` |
 | **TypeScript types, strict mode, generics, API contracts (`web/src/lib/types/`)** | `typescript-strict`, `typescript-advanced-types` | `~/.gemini/config/skills/typescript-strict/SKILL.md`<br>`~/.gemini/config/skills/typescript-advanced-types/SKILL.md` |
 | **Go code style, idioms, structuring (`cmd/`, `internal/`)** | `golang-code-style` | `~/.gemini/config/skills/golang-code-style/SKILL.md` |

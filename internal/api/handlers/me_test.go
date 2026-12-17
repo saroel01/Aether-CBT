@@ -37,14 +37,14 @@ func seedMeFixture(t *testing.T) *sql.DB {
 	t.Cleanup(func() { db.DB = prev })
 	testutil.SeedTenant(t, database, 1, "default", "Default")
 	testutil.SeedKelas(t, database, 1, 1, "X")
-	testutil.SeedRuang(t, database, 1, 1, "Ruang Satu", "ruang1")
+	testutil.SeedRuang(t, database, 1, 1, "Test teacher")
 	testutil.SeedPeserta(t, database, 1, 1, 1, 1, "NIS001", "Budi Siswa")
 	if _, err := database.Exec(`INSERT INTO users (id, tenant_id, username, password_hash, role, full_name, is_active)
 		VALUES (1, 1, 'admin', 'x', 'admin', 'Admin Sekolah', TRUE)`); err != nil {
 		t.Fatal(err)
 	}
 	hash, _ := utils.HashPassword("lama12345")
-	if _, err := database.Exec(`UPDATE ruang SET password_hash = ? WHERE id = 1`, hash); err != nil {
+	if _, err := database.Exec(`INSERT INTO teacher_account(id,tenant_id,username,name,password_hash) VALUES(1,1,'teacher1','Test teacher',?)`, hash); err != nil {
 		t.Fatal(err)
 	}
 	return database
@@ -80,18 +80,18 @@ func TestMeIsRoleAware(t *testing.T) {
 	if d := meData(t, localsApp("student", 1)); d["username"] != "NIS001" || d["full_name"] != "Budi Siswa" {
 		t.Errorf("student /me = %v, want peserta NIS001/Budi Siswa", d)
 	}
-	if d := meData(t, localsApp("supervisor", 1)); d["username"] != "ruang1" || d["full_name"] != "Ruang Satu" {
-		t.Errorf("supervisor /me = %v, want ruang1/Ruang Satu", d)
+	if d := meData(t, localsApp("teacher", 1)); d["username"] != "teacher1" || d["full_name"] != "Test teacher" {
+		t.Errorf("teacher /me = %v, want teacher1/Test teacher", d)
 	}
 	if d := meData(t, localsApp("admin", 1)); d["username"] != "admin" || d["full_name"] != "Admin Sekolah" {
 		t.Errorf("admin /me = %v", d)
 	}
 }
 
-// M4 + M5: supervisors change the room password; min length 8; token_version bumps.
-func TestSupervisorChangesOwnPassword(t *testing.T) {
+// M4 + M5: teachers change the teacher password; min length 8; token_version bumps.
+func TestTeacherChangesOwnPassword(t *testing.T) {
 	database := seedMeFixture(t)
-	app := localsApp("supervisor", 1)
+	app := localsApp("teacher", 1)
 
 	if got := putMe(t, app, `{"current_password":"lama12345","new_password":"1234567"}`); got != 400 {
 		t.Errorf("7-char password: status %d, want 400", got)
@@ -100,14 +100,14 @@ func TestSupervisorChangesOwnPassword(t *testing.T) {
 		t.Errorf("wrong current password: status %d, want 401", got)
 	}
 	if got := putMe(t, app, `{"current_password":"lama12345","new_username":"x"}`); got != 400 {
-		t.Errorf("supervisor new_username: status %d, want 400", got)
+		t.Errorf("teacher new_username: status %d, want 400", got)
 	}
 	if got := putMe(t, app, `{"current_password":"lama12345","new_password":"baru123456"}`); got != 200 {
 		t.Fatalf("valid change: status %d, want 200", got)
 	}
 	var hash string
 	var tv int
-	if err := database.QueryRow(`SELECT password_hash, token_version FROM ruang WHERE id = 1`).Scan(&hash, &tv); err != nil {
+	if err := database.QueryRow(`SELECT password_hash, token_version FROM teacher_account WHERE id = 1`).Scan(&hash, &tv); err != nil {
 		t.Fatal(err)
 	}
 	if !utils.CheckPasswordHash("baru123456", hash) || tv != 1 {

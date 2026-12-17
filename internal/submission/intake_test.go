@@ -69,7 +69,7 @@ func seedBasicIntakeFixture(t *testing.T, database *sql.DB) {
 	stmts := []string{
 		`INSERT OR IGNORE INTO tenants (id, slug, name) VALUES (1, 'default', 'Sekolah Uji')`,
 		`INSERT OR IGNORE INTO kelas (id, tenant_id, nama_kelas) VALUES (1, 1, 'XII IPA 1')`,
-		`INSERT OR IGNORE INTO ruang (id, tenant_id, nama_ruang, username, password_hash) VALUES (1, 1, 'Ruang 1', 'ruang1', 'hash')`,
+		`INSERT OR IGNORE INTO ruang (id, tenant_id, nama_ruang) VALUES (1, 1, 'Ruang 1')`,
 		`INSERT OR IGNORE INTO mapel (id, tenant_id, nama_mapel, kode_mapel, durasi_menit) VALUES (1, 1, 'Biologi', 'BIO', 60)`,
 		`INSERT OR IGNORE INTO exam (id, tenant_id, mapel_id, nama, durasi_menit) VALUES (1, 1, 1, 'UAS Biologi', 60)`,
 		`INSERT OR IGNORE INTO exam_session (id, tenant_id, exam_id, nama, waktu_mulai, waktu_selesai, token, status) VALUES (7, 1, 1, 'Gelombang 1', datetime('now', '-10 minutes'), datetime('now', '+60 minutes'), 'ABCDEF', 'aktif')`,

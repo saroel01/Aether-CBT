@@ -147,3 +147,18 @@ func TestApp_AdminAndDoctorAndServerLifecycle(t *testing.T) {
 		t.Fatal("expected 0 logs after ClearLogs")
 	}
 }
+
+func TestPortalPaths(t *testing.T) {
+	for role, want := range map[string]string{
+		"teacher": "/teacher/login",
+		" Guru ":  "/teacher/login",
+		"admin":   "/admin",
+		"student": "/student/login",
+		"peserta": "/student/login",
+		"":        "/",
+	} {
+		if got := portalPath(role); got != want {
+			t.Errorf("portalPath(%q) = %q, want %q", role, got, want)
+		}
+	}
+}

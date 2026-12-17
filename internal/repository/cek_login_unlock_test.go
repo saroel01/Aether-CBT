@@ -13,7 +13,7 @@ func TestCekLoginUnlockResetsInfractionCounter(t *testing.T) {
 	defer cleanup()
 	seedTenant(t, database, 1, "default", "Default School")
 	seedKelas(t, database, 1, 1, "XII IPA 1")
-	seedRuang(t, database, 1, 1, "Ruang A", "ruang_a")
+	seedRuang(t, database, 1, 1, "Ruang A")
 	seedPeserta(t, database, 1, 1, 1, 1, "2026001", "Siswa")
 	seedMapel(t, database, 1, 1, "Kimia", "KIM")
 	seedExam(t, database, 1, 1, 1, nil)

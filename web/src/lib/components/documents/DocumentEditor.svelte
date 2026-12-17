@@ -2,7 +2,6 @@
  import { onMount, tick } from 'svelte';
  import { apiRequest } from '#lib/api/client.js';
  import { ApiError, getErrorMessage } from '#lib/utils/errors.js';
- import Input from '#lib/components/ui/Input.svelte';
  import Icon from '#lib/components/ui/Icon.svelte';
  import Button from '#lib/components/ui/Button.svelte';
  import Spinner from '#lib/components/ui/Spinner.svelte';
@@ -17,7 +16,6 @@
  let busy = $state(false);
  let error = $state('');
  let stale = $state(false);
- let signer = $state('');
  let mode = $state<'single'|'both'>('both');
  const me = $derived(group.supervisors?.find(s=>s.id===group.submitter_id));
  const peer = $derived(group.supervisors?.find(s=>s.id!==group.submitter_id));
@@ -35,7 +33,7 @@
  const present = $derived(students.filter(s=>s.present===true).length);
  const unmarked = $derived(students.filter(s=>s.present===null).length);
  const absent = $derived(students.length-present-unmarked);
- const ready = $derived(!stale && (group.staffing_hash ? !!me && !!peer : !!signer.trim()) && (kind==='attendance'
+ const ready = $derived(!stale && !!group.staffing_hash && !!me && !!peer && (kind==='attendance'
   ? students.length>0 && !unmarked
   : incident==='none' || (incident==='note' && !!notes.trim())));
  function inkReady(ink:Stroke[]) {
@@ -81,7 +79,7 @@
  function payload() {
   return {
    session_id:group.session_id,room_id:group.room_id,kind,base_version:base,
-   ...(me ? {staffing_hash:group.staffing_hash,mode:dual?'both':'single'} : {signer:signer.trim()}),
+   staffing_hash:group.staffing_hash,mode:dual?'both':'single',
    ...(kind==='attendance' ? {attendance:students.map(({id,present})=>({id,present}))}
     : {notes:incident==='note'?notes.trim():'',no_incident:incident==='none'})
   };
@@ -139,6 +137,9 @@
  {:else if stale}
   <p role="alert">{error}</p>
   <Button onclick={() => onclose(undefined,true)}>Muat ulang dokumen</Button>
+ {:else if !group.staffing_hash || !me || !peer}
+  <p role="alert">Penugasan pengawas belum lengkap. Periksa jadwal dengan panitia.</p>
+  <Button onclick={() => onclose(undefined,true)}>Muat ulang dokumen</Button>
  {:else if preview}
   {@const doc = preview.document}
   {@const absentList = doc.students.filter(s=>!s.present)}
@@ -176,20 +177,15 @@
     {/if}
    </article>
    <section class="panel space-y-4">
-    {#if me && peer}
-     <div><h2 class="text-lg font-semibold">Tanda tangan pengawas</h2>
-      {#if dual}<p class="muted">Tanda tangani secara bergantian di kolom nama masing-masing.</p>{/if}
-     </div>
-     <SignaturePad label={me.name} bind:strokes bind:drawing disabled={busy || !!request || partnerDrawing} />
-     {#if dual}
-      <SignaturePad label={peer.name} bind:strokes={partnerStrokes} bind:drawing={partnerDrawing} disabled={busy || !!request || drawing} />
-      <p class="muted">Dikirim melalui akun {me.name}</p>
-     {:else if kind==='report'}
-      <p class="muted">{peer.name} tidak menandatangani.</p>
-     {/if}
-    {:else}
-     <div><h2 class="text-lg font-semibold">{doc.signer}</h2><p class="muted">Akun ruang: {doc.account}</p></div>
-     <SignaturePad bind:strokes bind:drawing disabled={busy || !!request} />
+    <div><h2 class="text-lg font-semibold">Tanda tangan pengawas</h2>
+     {#if dual}<p class="muted">Tanda tangani secara bergantian di kolom nama masing-masing.</p>{/if}
+    </div>
+    <SignaturePad label={me.name} bind:strokes bind:drawing disabled={busy || !!request || partnerDrawing} />
+    {#if dual}
+     <SignaturePad label={peer.name} bind:strokes={partnerStrokes} bind:drawing={partnerDrawing} disabled={busy || !!request || drawing} />
+     <p class="muted">Dikirim melalui akun {me.name}</p>
+    {:else if kind==='report'}
+     <p class="muted">{peer.name} tidak menandatangani.</p>
     {/if}
     {#if kind==='attendance' && latest(group,'report')}
      <p class="text-sm text-[var(--status-warning)]">Setelah koreksi ini, berita acara perlu ditandatangani ulang.</p>
@@ -248,22 +244,18 @@
    </section>
    <section class="panel space-y-4">
     <p class="muted">{dateTime(group.start)} · Versi {base+1}</p>
-    {#if me && peer}
-     {#if kind==='report'}
-      <fieldset class="space-y-3">
-       <legend class="font-semibold">Siapa yang menandatangani?</legend>
-       <div class="flex flex-wrap gap-2">
-        <button class="choice" disabled={busy} aria-pressed={mode==='both'} onclick={()=>mode='both'}>Keduanya</button>
-        <button class="choice" disabled={busy} aria-pressed={mode==='single'} onclick={()=>mode='single'}>Saya saja</button>
-       </div>
-       <p>{me.name}</p>
-       {#if dual}<p>{peer.name}</p>{:else}<p class="muted">{peer.name} tidak menandatangani.</p>{/if}
-      </fieldset>
-     {:else}
-      <div><h2 class="font-semibold">Pengawas yang menandatangani</h2><p>{me.name}</p></div>
-     {/if}
-    {:else if !group.staffing_hash}
-     <Input label="Nama pengawas" autocomplete="off" maxlength={100} disabled={busy} bind:value={signer} />
+    {#if kind==='report'}
+     <fieldset class="space-y-3">
+      <legend class="font-semibold">Siapa yang menandatangani?</legend>
+      <div class="flex flex-wrap gap-2">
+       <button class="choice" disabled={busy} aria-pressed={mode==='both'} onclick={()=>mode='both'}>Keduanya</button>
+       <button class="choice" disabled={busy} aria-pressed={mode==='single'} onclick={()=>mode='single'}>Saya saja</button>
+      </div>
+      <p>{me.name}</p>
+      {#if dual}<p>{peer.name}</p>{:else}<p class="muted">{peer.name} tidak menandatangani.</p>{/if}
+     </fieldset>
+    {:else}
+     <div><h2 class="font-semibold">Pengawas yang menandatangani</h2><p>{me.name}</p></div>
     {/if}
     {#if error}<p class="error" role="alert">{error}</p>{/if}
     <Button loading={busy} fullWidth disabled={!ready} onclick={submit}>Pratinjau <Icon name="arrow-right" size={16}/></Button>

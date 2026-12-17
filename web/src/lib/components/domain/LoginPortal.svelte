@@ -1,14 +1,12 @@
-<script module lang="ts">
-	export type LoginPortalRole = 'student' | 'teacher' | 'supervisor' | 'admin';
-</script>
-
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { goto } from '$app/navigation';
+	import { goto, replaceState } from '$app/navigation';
+	import { page } from '$app/state';
+	import { portalPaths, type LoginPortalRole } from '#lib/utils/portal.js';
 	import { apiRequest } from '#lib/api/client.js';
 	import { authState } from '#lib/stores/auth.svelte.js';
 	import { toastState } from '#lib/stores/toast.svelte.js';
-	import type { AdminLoginData, StudentLoginData, SupervisorLoginData } from '#lib/types/api.js';
+	import type { StaffLoginData, StudentLoginData } from '#lib/types/api.js';
 	import { getErrorMessage } from '#lib/utils/errors.js';
 	import AetherStageCanvas from './AetherStageCanvas.svelte';
 	import BrandMark from '#lib/components/ui/BrandMark.svelte';
@@ -20,10 +18,9 @@
 
 	interface Props {
 		initialRole?: LoginPortalRole;
-		onAdminSuccess?: () => void;
 	}
 
-	let { initialRole = 'student', onAdminSuccess }: Props = $props();
+	let { initialRole = 'student' }: Props = $props();
 
 	let activeRole = $state<LoginPortalRole>('student');
 	$effect.pre(() => {
@@ -32,17 +29,10 @@
 
 	// Student form
 	let studentNoId = $state('');
-	let studentPassword = $state('');
+	let password = $state('');
 	let studentToken = $state('');
 
-	// Supervisor form
-	let supUsername = $state('');
-	let supPassword = $state('');
-
-	// Admin form
-	let adminUsername = $state('');
-	let adminPassword = $state('');
-
+	let username = $state('');
 	let showPassword = $state(false);
 	let loading = $state(false);
 	let errorMsg = $state('');
@@ -50,37 +40,21 @@
 	const roleOptions: ReadonlyArray<SegmentOption<LoginPortalRole>> = [
 		{ value: 'student', label: 'Peserta' },
 		{ value: 'teacher', label: 'Guru' },
-		{ value: 'supervisor', label: 'Ruang' },
 		{ value: 'admin', label: 'Admin' }
 	];
 
 	const headingText = $derived(
 		activeRole === 'student'
 			? 'Masuk ruang ujian'
-			: activeRole === 'supervisor'
-				? 'Masuk dengan akun ruang'
-				: activeRole === 'teacher' ? 'Masuk sebagai guru' : 'Masuk sebagai admin'
+			: activeRole === 'teacher' ? 'Masuk sebagai guru' : 'Masuk sebagai admin'
 	);
 
 	function handleRoleSwitch(next: LoginPortalRole): void {
 		activeRole = next;
-		supUsername = supPassword = '';
+		username = password = '';
 		errorMsg = '';
 		showPassword = false;
-		if (typeof window !== 'undefined') {
-			const targetPath =
-				next === 'student' ? '/student/login' : next === 'teacher' ? '/teacher/login' : next === 'supervisor' ? '/supervisor/login' : '/admin';
-			const currentPath = window.location.pathname;
-			if (
-				(currentPath === '/' ||
-					currentPath === '/student/login' ||
-					currentPath === '/supervisor/login' || currentPath === '/teacher/login' ||
-					currentPath === '/admin') &&
-				currentPath !== targetPath
-			) {
-				window.history.replaceState(window.history.state, '', targetPath);
-			}
-		}
+		replaceState(portalPaths[next], page.state);
 	}
 
 	function handleStudentTokenInput(e: Event): void {
@@ -93,7 +67,7 @@
 	async function submitStudent(): Promise<void> {
 		const cleanNoId = studentNoId.trim();
 		const cleanToken = studentToken.trim();
-		if (!cleanNoId || !studentPassword || !cleanToken) {
+		if (!cleanNoId || !password || !cleanToken) {
 			errorMsg = 'Nomor peserta, kata sandi, dan token wajib diisi.';
 			return;
 		}
@@ -103,7 +77,7 @@
 			const res = await apiRequest<StudentLoginData>('/auth/student-login', {
 				method: 'POST',
 				raw401: true,
-				body: { no_id: cleanNoId, password: studentPassword, token: cleanToken }
+				body: { no_id: cleanNoId, password, token: cleanToken }
 			});
 			const data = res.data;
 			const pesertaId = data.peserta_id ?? data.user?.id ?? 0;
@@ -129,72 +103,26 @@
 		}
 	}
 
-	async function submitSupervisor(): Promise<void> {
-		if (!supUsername.trim() || !supPassword) {
+	async function submitStaff(role: 'admin' | 'teacher'): Promise<void> {
+		if (!username.trim() || !password) {
 			errorMsg = 'Nama pengguna dan kata sandi wajib diisi.';
 			return;
 		}
 		loading = true;
 		errorMsg = '';
 		try {
-			if (activeRole === 'teacher') {
-				const res = await apiRequest<AdminLoginData>('/auth/teacher-login', {
-					method: 'POST', raw401: true,
-					body: { username: supUsername.trim(), password: supPassword }
-				});
-				authState.setSession(res.data.token, res.data.user);
-				await goto('/teacher');
-				return;
-			}
-			const res = await apiRequest<SupervisorLoginData>('/auth/supervisor-login', {
+			const endpoint = role === 'teacher' ? '/auth/teacher-login' : '/auth/login';
+			const { data } = await apiRequest<StaffLoginData>(endpoint, {
 				method: 'POST',
 				raw401: true,
-				body: { username: supUsername.trim(), password: supPassword }
+				body: { username: username.trim(), password }
 			});
-			authState.setSession(res.data.token, {
-				id: res.data.ruang_id,
-				tenant_id: authState.tenantId,
-				role: 'supervisor',
-				username: supUsername.trim(),
-				ruang_id: res.data.ruang_id,
-				room_name: res.data.room_name
-			});
-			await goto('/supervisor');
+			const { id, tenant_id, username: name, full_name, role: userRole } = data.user;
+			authState.setSession(data.token, { id, tenant_id, username: name, full_name, role: userRole });
+			if (role === 'admin') toastState.success(`Selamat datang, ${full_name || name}.`);
+			await goto(role === 'teacher' ? '/teacher' : '/admin');
 		} catch (err: unknown) {
-			errorMsg = getErrorMessage(err, 'Nama pengguna atau kata sandi pengawas salah.', 'staff_login');
-		} finally {
-			loading = false;
-		}
-	}
-
-	async function submitAdmin(): Promise<void> {
-		if (!adminUsername.trim() || !adminPassword) {
-			errorMsg = 'Nama pengguna dan kata sandi wajib diisi.';
-			return;
-		}
-		loading = true;
-		errorMsg = '';
-		try {
-			const res = await apiRequest<AdminLoginData>('/auth/login', {
-				method: 'POST',
-				raw401: true,
-				body: { username: adminUsername.trim(), password: adminPassword }
-			});
-			authState.setSession(res.data.token, {
-				id: res.data.user.id,
-				tenant_id: res.data.user.tenant_id,
-				username: res.data.user.username,
-				full_name: res.data.user.full_name,
-				role: res.data.user.role
-			});
-			toastState.success(`Selamat datang, ${res.data.user.full_name || res.data.user.username}.`);
-			if (onAdminSuccess) {
-				onAdminSuccess();
-			} else {
-				await goto('/admin');
-			}
-		} catch (err: unknown) {
-			errorMsg = getErrorMessage(err, 'Nama pengguna atau kata sandi administrator salah.', 'staff_login');
+			errorMsg = getErrorMessage(err, 'Nama pengguna atau kata sandi salah.', 'staff_login');
 		} finally {
 			loading = false;
 		}
@@ -204,8 +132,7 @@
 		e.preventDefault();
 		if (loading) return;
 		if (activeRole === 'student') await submitStudent();
-		else if (activeRole === 'supervisor' || activeRole === 'teacher') await submitSupervisor();
-		else await submitAdmin();
+		else await submitStaff(activeRole);
 	}
 
 	onMount(() => {
@@ -234,7 +161,7 @@
 			</header>
 			<div class="my-auto py-6">
 				<h1 class="t-section">{headingText}</h1>
-				<fieldset class="mt-field grid grid-cols-4 border-b border-[var(--border-default)]" disabled={loading}>
+				<fieldset class="mt-field grid grid-cols-3 border-b border-[var(--border-default)]" disabled={loading}>
 					<legend class="sr-only">Pilih peran masuk</legend>
 					{#each roleOptions as role}
 						<label class="cursor-pointer">
@@ -264,30 +191,40 @@
 							autocomplete="username"
 							required
 						/>
+					{:else}
+						<Input
+							label={activeRole === 'teacher' ? 'Nama pengguna guru' : 'Nama pengguna'}
+							bind:value={username}
+							placeholder={activeRole === 'teacher' ? 'Nama pengguna' : 'admin'}
+							autocomplete="username"
+							required
+						/>
+					{/if}
 
-						<div class="mt-field flex flex-col gap-label">
-							<label for="portal-student-pw" class="t-sm font-medium text-[var(--text-secondary)]">Kata sandi</label>
-							<div class="relative">
-								<input
-									id="portal-student-pw"
-									type={showPassword ? 'text' : 'password'}
-									bind:value={studentPassword}
-									placeholder="Masukkan kata sandi"
-									autocomplete="current-password"
-									required
-									class="ui-transition t-body h-11 w-full rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] pr-12 pl-3.5 text-[var(--text-primary)] placeholder:text-[var(--text-muted)] hover:border-[var(--border-strong)] focus:border-[var(--accent)]"
-								/>
-								<button
-									type="button"
-									onclick={() => (showPassword = !showPassword)}
-									aria-label={showPassword ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'}
-									class="ui-transition absolute top-1/2 right-1 inline-flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
-								>
-									<Icon name={showPassword ? 'eye-off' : 'eye'} size={16} />
-								</button>
-							</div>
+					<div class="mt-field flex flex-col gap-label">
+						<label for="portal-password" class="t-sm font-medium text-[var(--text-secondary)]">Kata sandi</label>
+						<div class="relative">
+							<input
+								id="portal-password"
+								type={showPassword ? 'text' : 'password'}
+								bind:value={password}
+								placeholder="Masukkan kata sandi"
+								autocomplete="current-password"
+								required
+								class="ui-transition t-body h-11 w-full rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] pr-12 pl-3.5 text-[var(--text-primary)] placeholder:text-[var(--text-muted)] hover:border-[var(--border-strong)] focus:border-[var(--accent)]"
+							/>
+							<button
+								type="button"
+								onclick={() => (showPassword = !showPassword)}
+								aria-label={showPassword ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'}
+								class="ui-transition absolute top-1/2 right-1 inline-flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+							>
+								<Icon name={showPassword ? 'eye-off' : 'eye'} size={16} />
+							</button>
 						</div>
+					</div>
 
+					{#if activeRole === 'student'}
 						<div class="mt-field flex flex-col gap-label">
 							<label for="portal-student-token" class="t-sm font-medium text-[var(--text-secondary)]">Token ujian</label>
 							<input
@@ -307,90 +244,14 @@
 						<p id="portal-student-token-note" class="t-sm mt-related text-[var(--text-secondary)]">
 							Gunakan token dari pengawas ruang.
 						</p>
-
-						<div class="mt-group">
-							<Button type="submit" variant="primary" size="lg" fullWidth {loading}>
-								<span>Masuk ujian</span>
-								<Icon name="arrow-right" size={17} />
-							</Button>
-						</div>
-					{:else if activeRole === 'supervisor' || activeRole === 'teacher'}
-						<Input
-							label={activeRole === 'teacher' ? 'Nama pengguna guru' : 'Nama pengguna ruang'}
-							bind:value={supUsername}
-							placeholder={activeRole === 'teacher' ? 'Nama pengguna' : 'Contoh: ruang_a'}
-							autocomplete="username"
-							required
-						/>
-
-						<div class="mt-field flex flex-col gap-label">
-							<label for="portal-sup-pw" class="t-sm font-medium text-[var(--text-secondary)]">Kata sandi</label>
-							<div class="relative">
-								<input
-									id="portal-sup-pw"
-									type={showPassword ? 'text' : 'password'}
-									bind:value={supPassword}
-									placeholder="Masukkan kata sandi"
-									autocomplete="current-password"
-									required
-									class="ui-transition t-body h-11 w-full rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] pr-12 pl-3.5 text-[var(--text-primary)] placeholder:text-[var(--text-muted)] hover:border-[var(--border-strong)] focus:border-[var(--accent)]"
-								/>
-								<button
-									type="button"
-									onclick={() => (showPassword = !showPassword)}
-									aria-label={showPassword ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'}
-									class="ui-transition absolute top-1/2 right-1 inline-flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
-								>
-									<Icon name={showPassword ? 'eye-off' : 'eye'} size={16} />
-								</button>
-							</div>
-						</div>
-
-						<div class="mt-group">
-							<Button type="submit" variant="primary" size="lg" fullWidth {loading}>
-								<span>{activeRole === 'teacher' ? 'Masuk sebagai guru' : 'Buka ruang pantau'}</span>
-								<Icon name="arrow-right" size={17} />
-							</Button>
-						</div>
-					{:else}
-						<Input
-							label="Nama pengguna"
-							bind:value={adminUsername}
-							placeholder="admin"
-							autocomplete="username"
-							required
-						/>
-
-						<div class="mt-field flex flex-col gap-label">
-							<label for="portal-admin-pw" class="t-sm font-medium text-[var(--text-secondary)]">Kata sandi</label>
-							<div class="relative">
-								<input
-									id="portal-admin-pw"
-									type={showPassword ? 'text' : 'password'}
-									bind:value={adminPassword}
-									placeholder="Masukkan kata sandi"
-									autocomplete="current-password"
-									required
-									class="ui-transition t-body h-11 w-full rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] pr-12 pl-3.5 text-[var(--text-primary)] placeholder:text-[var(--text-muted)] hover:border-[var(--border-strong)] focus:border-[var(--accent)]"
-								/>
-								<button
-									type="button"
-									onclick={() => (showPassword = !showPassword)}
-									aria-label={showPassword ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'}
-									class="ui-transition absolute top-1/2 right-1 inline-flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
-								>
-									<Icon name={showPassword ? 'eye-off' : 'eye'} size={16} />
-								</button>
-							</div>
-						</div>
-
-						<div class="mt-group">
-							<Button type="submit" variant="primary" size="lg" fullWidth {loading}>
-								<span>Masuk dasbor</span>
-								<Icon name="arrow-right" size={17} />
-							</Button>
-						</div>
 					{/if}
+
+					<div class="mt-group">
+						<Button type="submit" variant="primary" size="lg" fullWidth {loading}>
+							<span>{activeRole === 'student' ? 'Masuk ujian' : activeRole === 'teacher' ? 'Masuk sebagai guru' : 'Masuk dasbor'}</span>
+							<Icon name="arrow-right" size={17} />
+						</Button>
+					</div>
 				</form>
 			</div>
 		</div>

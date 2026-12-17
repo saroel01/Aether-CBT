@@ -23,8 +23,8 @@ func TestAuthMiddlewareRevocation(t *testing.T) {
 
 	testutil.SeedTenant(t, database, 1, "default", "Default")
 	testutil.SeedKelas(t, database, 1, 1, "X")
-	testutil.SeedRuang(t, database, 1, 1, "R1", "r1")
-	testutil.SeedRuang(t, database, 2, 1, "R2", "r2")
+	testutil.SeedRuang(t, database, 1, 1, "R1")
+	testutil.SeedRuang(t, database, 2, 1, "R2")
 	testutil.SeedPeserta(t, database, 1, 1, 1, 1, "S1", "Siswa")
 	if _, err := database.Exec(`INSERT INTO users (id, tenant_id, username, password_hash, role, full_name, is_active)
 		VALUES (5, 1, 'adm', 'x', 'admin', 'Admin', TRUE)`); err != nil {
@@ -53,8 +53,11 @@ func TestAuthMiddlewareRevocation(t *testing.T) {
 	student := mustTok(1, "student", 0)
 	admin := mustTok(5, "admin", 0)
 	sup := mustTok(2, "supervisor", 0)
+	if got := status(sup); got != 401 {
+		t.Errorf("retired room role: status %d, want 401", got)
+	}
 	legacy, _ := utils.GenerateToken(1, 1, "student") // tv 0
-	for name, tok := range map[string]string{"student": student, "admin": admin, "supervisor": sup, "legacy": legacy} {
+	for name, tok := range map[string]string{"student": student, "admin": admin, "legacy": legacy} {
 		if got := status(tok); got != 200 {
 			t.Fatalf("%s valid token: status %d, want 200", name, got)
 		}

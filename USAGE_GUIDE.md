@@ -1,6 +1,6 @@
 # Panduan Penggunaan Aether CBT
 
-Panduan langkah demi langkah untuk menjalankan ujian berbasis komputer di sekolah bersama seluruh tim: **Proktor Desktop**, **Admin Sekolah**, **Pengawas Ruang**, dan **Peserta**.
+Panduan langkah demi langkah untuk menjalankan ujian berbasis komputer di sekolah bersama seluruh tim: **Proktor Desktop**, **Admin Sekolah**, **Guru**, dan **Peserta**.
 
 ---
 
@@ -10,7 +10,7 @@ Panduan langkah demi langkah untuk menjalankan ujian berbasis komputer di sekola
 | :--- | :--- |
 | **Proktor Desktop** | Petugas komputer server yang menyalakan server, mengatur jaringan LAN/firewall, dan melakukan backup lewat aplikasi **Aether CBT Proctor**. |
 | **Admin Sekolah** | Panitia ujian yang mengelola data sekolah, paket soal, jadwal gelombang, cetak dokumen, serta hasil nilai di portal `/admin`. |
-| **Pengawas Ruang** | Petugas di ruang ujian yang memproyeksikan token ujian dan memantau peserta ruangnya di kokpit `/supervisor`. |
+| **Guru** | Masuk dengan akun pribadi di `/teacher/login` untuk mengajar, menganalisis hasil atau mengawasi ruang sesuai penugasan. |
 | **Peserta** | Siswa yang mengikuti ujian melalui browser di HP, tablet, atau komputer lab. |
 | **Paket soal** | File `.zip` hasil publikasi HTML5 dari iSpring QuizMaker yang diunggah ke menu **Paket soal**. |
 | **Jadwal dan gelombang** | Sesi pelaksanaan ujian yang menetapkan mata pelajaran, waktu mulai–selesai, kelas/ruang peserta, dan **Token ujian**. |
@@ -58,8 +58,8 @@ Buka `http://<IP-SERVER>:3000/admin` dan masuk menggunakan akun Admin. Dasbor ak
    - Tambahkan semua mata pelajaran yang akan diujikan beserta kode mapelnya. Anda dapat menambah, mengubah, maupun menghapus data kapan saja.
 2. **Kelas dan kurikulum** (`/admin/classes`)
    - Buat setiap kelas lengkap dengan **Tingkat** (misalnya `X`, `XI`, `XII`), lalu centang mata pelajaran yang diikuti oleh kelas tersebut.
-3. **Ruang dan pengawas** (`/admin/rooms`)
-   - Buat ruang ujian beserta akun login **Pengawas Ruang** (`username` dan kata sandi minimal 8 karakter).
+3. **Ruang ujian** (`/admin/rooms`)
+   - Masukkan nama ruang, lalu klik **Tambah ruang**.
    - Dari halaman ini juga Anda dapat langsung mencetak **Daftar hadir** dan **Berita acara** untuk setiap ruang.
 4. **Peserta ujian** (`/admin/students`)
    - Tambahkan peserta satu per satu, atau impor massal lewat berkas CSV.
@@ -80,19 +80,21 @@ Buka `http://<IP-SERVER>:3000/admin` dan masuk menggunakan akun Admin. Dasbor ak
 5. **Paket soal** (`/admin/soal-packages`)
    - Unggah file `.zip` hasil publikasi HTML5 dari iSpring QuizMaker.
    - Pastikan status kunci jawaban terdeteksi agar penilaian otomatis berjalan di server. Jika muncul keterangan *"Tanpa kunci — unggah ulang"*, publikasikan ulang paket HTML5 iSpring lalu unggah kembali.
-6. **Definisi ujian** (`/admin/exams`)
+6. **Daftar ujian** (`/admin/exams`)
    - Buat definisi ujian dengan memilih **Mata pelajaran**, **Paket soal**, durasi pengerjaan (menit), nilai KKM, serta pengaturan acak soal/jawaban.
 7. **Jadwal dan gelombang** (`/admin/exam-sessions`)
-   - Klik tambah gelombang, pilih **Definisi ujian**, isi nama gelombang serta waktu mulai–selesai, pilih **Kelas** peserta (dan filter **Ruang** bila perlu), lalu tentukan **Token ujian**.
+   - Klik **Buat gelombang**, pilih **Ujian**, isi nama gelombang serta waktu mulai–selesai, pilih **Kelas** peserta (dan filter **Ruang** bila perlu), lalu tentukan **Token ujian**.
    - Atur panjang token (**6** atau **7 karakter**) dan mode (**Campuran**, **Huruf saja**, atau **Angka saja**). Sistem otomatis menghindari karakter yang mudah tertukar (`O`, `0`, `I`, `1`).
    - Ubah status gelombang menjadi **Aktif** (atau **Terjadwal**) setelah paket soal dan minimal satu kelas terpasang.
    - Kapan saja diperlukan, klik **Acak token ujian** untuk membuat token baru bagi gelombang tersebut.
+8. **Jadwal pengawas** (`/admin/staffing`)
+   - Buat akun pribadi melalui **Akun guru → Tambah guru**. Pada tab **Penugasan**, pilih dua guru per ruang untuk gelombang terkait lalu klik **Terbitkan jadwal**. Draf belum muncul di akun guru. [Panduan lengkap](docs/JADWAL_PENGAWAS.md).
 
 ### Mencetak Dokumen Ujian
 Semua halaman cetak otomatis tampil hitam-putih kontras tinggi untuk kertas A4:
 - **Kartu Peserta**: Buka **Peserta ujian** → klik **Cetak kartu**. QR pada kartu mengisi nomor peserta otomatis saat dipindai, sementara kata sandi ditulis tangan dan **Token ujian** diambil peserta dari papan Pengawas Ruang.
-- **Daftar Hadir**: Buka **Ruang dan pengawas** → klik **Daftar hadir** pada ruang terkait.
-- **Berita Acara**: Buka **Ruang dan pengawas** → klik **Berita acara**. Nama ruang, tanggal, jumlah peserta, nama proktor utama, serta nama gelombang & jadwal terisi otomatis bila ruang tersebut memiliki tepat satu gelombang aktif/terjadwal.
+- **Daftar hadir dan berita acara per gelombang**: Buka **Dokumen ujian** dan pilih ruang serta gelombang yang sesuai. Gunakan **Cetak daftar hadir** atau **Cetak untuk tanda tangan manual**.
+- Untuk mencetak formulir per ruang, buka **Ruang ujian** dan pilih **Daftar hadir** atau **Berita acara**. Untuk menandatangani di layar, ikuti [panduan dokumen digital](docs/DOKUMEN_PENGAWAS.md).
 
 ### Pengaturan Umum & Keamanan Akun (`/admin/settings`)
 - **Konfigurasi umum ujian**: Atur *Judul ujian*, *Nama proktor utama*, dan *Teks catatan kaki dokumen* (tampil pada kartu dan berita acara), serta saklar **Izinkan login peserta baru**. Mematikan saklar ini menahan login peserta baru tanpa mengganggu peserta yang sudah sedang mengerjakan.
@@ -114,9 +116,9 @@ Jika satu server melayani beberapa sekolah, akun **Superadmin** dapat menambahka
 
 ---
 
-## 4. Panduan Pengawas Ruang (`/supervisor`)
+## 4. Panduan Guru saat Mengawas
 
-1. Buka `http://<IP-SERVER>:3000/supervisor/login`, lalu masuk dengan akun ruang dari Admin (misalnya `ruang_a`).
+1. Masuk di `http://<IP-SERVER>:3000/teacher/login` dengan akun guru pribadi. Buka **Mengawas → Jadwal saya**. Saat giliran Anda berlangsung, pilih **Buka ruang**. Jika jadwal belum ada, minta admin memeriksa penugasan dan menerbitkan jadwal.
 2. Di kokpit pengawas (`/supervisor`):
    - **Bagikan token ujian**: Lihat panel kanan (**Token ujian**). Klik **Mode proyektor** untuk menampilkan token dan QR login berukuran besar di layar kelas, atau klik **Salin token ujian**.
    - **Pantau ruang secara langsung**: Tabel peserta diperbarui otomatis setiap 4 detik. Gunakan filter status (`Semua`, `Mengerjakan`, `Terkunci`, `Selesai`, `Belum masuk`) dan kolom pencarian untuk menemukan peserta tertentu.
@@ -125,7 +127,7 @@ Jika satu server melayani beberapa sekolah, akun **Superadmin** dapat menambahka
      1. **Kirim dari perangkat peserta yang masih terbuka**: Meminta layar peserta yang masih aktif untuk langsung mengirimkan jawabannya (berjalan dalam ≤ 15 detik).
      2. **Tutup sesi (perangkat mati atau hang)**: Menutup sesi peserta langsung di server bila perangkat tidak bisa dinyalakan kembali.
    - **Reset**: Gunakan jika peserta harus pindah ke perangkat pengganti agar dapat masuk kembali.
-   - **Ganti sandi**: Klik **Ganti sandi** di bilah atas bila ingin mengganti kata sandi ruang Anda sendiri (minimal 8 karakter).
+   - **Ganti sandi**: Perubahan berlaku untuk akun guru Anda (minimal 8 karakter). Masuk kembali setelah mengganti kata sandi.
 
 ---
 

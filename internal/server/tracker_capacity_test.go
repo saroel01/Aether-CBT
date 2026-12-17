@@ -15,7 +15,7 @@ func TestDesktopTracksAll350Participants(t *testing.T) {
 	defer engine.Stop(context.Background())
 	for _, statement := range []string{
 		"INSERT INTO kelas (id, tenant_id, nama_kelas, tingkat) VALUES (1,1,'XI 1','XI')",
-		"INSERT INTO ruang (id, tenant_id, nama_ruang, username, password_hash) VALUES (1,1,'Lab','lab','hash')",
+		"INSERT INTO ruang (id, tenant_id, nama_ruang) VALUES (1,1,'Lab')",
 		"INSERT INTO mapel (id,tenant_id,nama_mapel,kode_mapel) VALUES (1,1,'Kimia','KIM')",
 		"WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<350) INSERT INTO peserta (id, tenant_id, no_id, password, nama_peserta, kelas_id, ruang_id) SELECT i,1,printf('%06d',i),'hash','Peserta '||i,1,1 FROM n",
 		"INSERT INTO cek_login (tenant_id,peserta_id,mapel_id) SELECT 1,id,1 FROM peserta ORDER BY id",

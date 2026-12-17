@@ -125,7 +125,7 @@ func TestExamDocumentTeacherSigning(t *testing.T) {
 	role = "supervisor"
 	user = 1
 	post("/preview", fiber.Map{"session_id": sid, "room_id": 1, "kind": "attendance", "base_version": 1, "signer": "Other", "attendance": input["attendance"]}, 403)
-	get(path, 404)
+	get(path, 403)
 	role = "teacher"
 	user = 7
 	input = fiber.Map{"session_id": sid, "room_id": 1, "kind": "report", "mode": "both", "staffing_hash": group(), "no_incident": true}

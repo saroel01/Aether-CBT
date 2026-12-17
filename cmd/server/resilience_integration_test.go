@@ -129,7 +129,7 @@ func setupResilienceTestApp(t *testing.T) (*fiber.App, func()) {
 	auth := api.Group("/auth")
 	auth.Post("/login", loginLimiter, handlers.Login)
 	auth.Post("/student-login", loginLimiter, handlers.StudentLogin)
-	auth.Post("/supervisor-login", loginLimiter, handlers.SupervisorLogin)
+	auth.Post("/teacher-login", loginLimiter, handlers.TeacherLogin)
 
 	api.Post("/ispring/webhook", handlers.ISpringWebhook)
 
@@ -168,7 +168,7 @@ func TestServerResilience_PanicRecovery(t *testing.T) {
 }
 
 func TestServerResilience_LoginRateLimiter(t *testing.T) {
-	endpoints := []string{"/api/auth/login", "/api/auth/student-login", "/api/auth/supervisor-login"}
+	endpoints := []string{"/api/auth/login", "/api/auth/student-login", "/api/auth/teacher-login"}
 
 	for _, ep := range endpoints {
 		t.Run(ep, func(t *testing.T) {

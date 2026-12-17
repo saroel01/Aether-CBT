@@ -74,7 +74,7 @@ npm run seed
 Perintah ini mengisi database lokal dengan data contoh siap pakai:
 - **3 kelas**: `XII IPA 1`, `XII IPA 2`, `XII IPS 1`
 - **4 mata pelajaran**: Matematika, Bahasa Indonesia, Bahasa Inggris, Fisika
-- **2 ruang & akun pengawas**: `Ruang A` (`ruang_a` / `ruang123`) dan `Ruang B` (`ruang_b` / `ruang123`)
+- **2 ruang**: `Ruang A` dan `Ruang B`. Buat akun guru secara terpisah di **Jadwal pengawas → Akun guru**.
 - **8 peserta**: No. peserta `2024001`–`2024008` dengan kata sandi `siswa123`
 
 ---
@@ -83,11 +83,12 @@ Perintah ini mengisi database lokal dengan data contoh siap pakai:
 
 1. **Masuk sebagai Admin** di `http://localhost:5173/admin` dengan `admin` dan kata sandi yang Anda buat di langkah 2.
 2. Ikuti kartu panduan di Dasbor Admin:
-   - Pastikan **Mata pelajaran**, **Kelas dan kurikulum**, **Ruang dan pengawas**, dan **Peserta ujian** sudah terisi (bila menjalankan `npm run seed`, keempatnya sudah siap).
+   - Pastikan **Mata pelajaran**, **Kelas dan kurikulum**, **Ruang ujian**, dan **Peserta ujian** sudah terisi (bila menjalankan `npm run seed`, keempatnya sudah siap).
    - Buka **Paket soal**, lalu unggah arsip `.zip` kuis HTML5 iSpring.
-   - Buka **Definisi ujian**, buat satu ujian yang menautkan mata pelajaran dengan paket soal tersebut.
+   - Buka **Daftar ujian**, buat satu ujian yang menautkan mata pelajaran dengan paket soal tersebut.
    - Buka **Jadwal dan gelombang**, buat satu gelombang, tautkan minimal satu kelas, lalu aktifkan gelombang tersebut. Catat **Token ujian** yang muncul.
-3. **Masuk sebagai Pengawas Ruang** di `http://localhost:5173/supervisor/login` memakai `ruang_a` / `ruang123`. Kokpit `/supervisor` akan menampilkan token ujian dan daftar peserta ruang.
+   - Di **Jadwal pengawas** (`/admin/staffing`), pilih dua guru per ruang untuk gelombang tersebut dan klik **Terbitkan jadwal**.
+3. **Masuk sebagai Guru** di `http://localhost:5173/teacher/login`. Di **Mengawas → Jadwal saya**, klik **Buka ruang** saat gelombang berlangsung. Cocokkan token ujian dan daftar peserta dengan jadwal Anda.
 4. **Masuk sebagai Peserta** di `http://localhost:5173/` memakai No. peserta `2024001`, kata sandi `siswa123`, dan **Token ujian** dari langkah 2. Pilih gelombang lalu klik **Mulai ujian**.
 
 ---

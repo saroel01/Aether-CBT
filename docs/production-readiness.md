@@ -9,7 +9,7 @@ Dokumen ini menjadi gerbang evaluasi teknis dan operasional sebelum Aether CBT d
 - **Integritas Pengiriman Skala Besar**: Antrean filesystem (`data/queue/`) + batch worker SQLite WAL telah lulus uji E2E skala 50, 100, 200, dan **500 peserta serentak** dengan **0 kehilangan data dan 0 file gagal** (lihat [tests/load/E2E_RESULTS.md](../tests/load/E2E_RESULTS.md)).
 - **Keamanan Hardened**:
   - `JWT_SECRET` wajib (≥ 32 karakter acak di produksi, menolak nilai lemah).
-  - Revokasi token instan berbasis `token_version` di `users`, `ruang`, dan `peserta`.
+  - Revokasi token instan berbasis `token_version` di `users`, `teacher_account`, dan `peserta`.
   - Password 100% `bcrypt` tanpa fallback plaintext; tanpa akun default `admin123`.
   - `CORS_ALLOWED_ORIGINS` wajib di produksi; rate limit login 2 lapis (per akun + per IP) + `TRUSTED_PROXIES`.
   - Batas body per rute (2 MB umum, 1 MB webhook, streaming upload paket soal).
@@ -29,7 +29,7 @@ Dokumen ini menjadi gerbang evaluasi teknis dan operasional sebelum Aether CBT d
 
 ### Keamanan & Kredensial
 - [ ] Akun Admin dibuat dengan kata sandi kuat (≥ 8 karakter) dan `SETUP_ADMIN_PASSWORD` sudah dihapus dari `.env`.
-- [ ] Akun Pengawas Ruang seluruhnya memiliki kata sandi kuat (≥ 8 karakter), bukan data seed contoh.
+- [ ] Setiap guru memakai akun pribadi dengan kata sandi kuat (≥ 8 karakter). Guru yang bertugas sudah dapat melihat jadwal terbit di **Mengawas**.
 - [ ] Seluruh peserta memiliki kata sandi masing-masing (≥ 6 karakter, bukan `siswa123`).
 - [ ] Setiap gelombang aktif di `/admin/exam-sessions` memiliki **Token ujian** unik (6–7 karakter, tanpa `O/0/I/1`).
 - [ ] Jika menggunakan reverse proxy (Nginx/Coolify/Traefik), `TRUSTED_PROXIES` dan `CORS_ALLOWED_ORIGINS` sudah diisi benar.

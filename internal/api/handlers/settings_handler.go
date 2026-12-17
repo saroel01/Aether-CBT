@@ -30,12 +30,12 @@ func GetSettings(c *fiber.Ctx) error {
 	return utils.SuccessResponse(c, s, "Settings retrieved")
 }
 
-// GetSupervisorSettings returns read-only exam settings needed by room supervisors.
+// GetSupervisorSettings returns read-only exam settings for administrators.
 func GetSupervisorSettings(c *fiber.Ctx) error {
 	tenantID := c.Locals("tenant_id").(int)
 	role := c.Locals("role").(string)
 
-	if role != "supervisor" && role != "admin" && role != "superadmin" {
+	if role != "admin" && role != "superadmin" {
 		return utils.ErrorResponse(c, fiber.StatusForbidden, "Only exam staff can view supervisor settings")
 	}
 

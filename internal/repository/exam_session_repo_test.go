@@ -157,8 +157,8 @@ func TestExamSessionRepository_AttachRoomsRejectsCrossTenant(t *testing.T) {
 	seedTenant(t, database, 2, "other", "Other School")
 	seedMapel(t, database, 1, 1, "Kimia", "KIM")
 	seedExam(t, database, 1, 1, 1, nil)
-	seedRuang(t, database, 1, 1, "Ruang A", "ruang_a")
-	seedRuang(t, database, 2, 2, "Ruang B", "ruang_b")
+	seedRuang(t, database, 1, 1, "Ruang A")
+	seedRuang(t, database, 2, 2, "Ruang B")
 
 	repo := NewExamSessionRepository(database)
 	s, _ := repo.Create(1, SessionInput{ExamID: 1, WaktuMulai: atTime(1, 8), WaktuSelesai: atTime(1, 10), Token: "TOK"})
@@ -251,9 +251,9 @@ func TestExamSessionRepository_ParticipantEligibility(t *testing.T) {
 	seedKelas(t, database, 1, 1, "XII IPA 1")
 	seedKelas(t, database, 2, 1, "XII IPA 2")
 	seedKelas(t, database, 3, 2, "Other class")
-	seedRuang(t, database, 1, 1, "Ruang A", "ruang_a")
-	seedRuang(t, database, 2, 1, "Ruang B", "ruang_b")
-	seedRuang(t, database, 3, 2, "Ruang C", "ruang_c")
+	seedRuang(t, database, 1, 1, "Ruang A")
+	seedRuang(t, database, 2, 1, "Ruang B")
+	seedRuang(t, database, 3, 2, "Ruang C")
 	seedPeserta(t, database, 1, 1, 1, 1, "2026001", "Siswa A") // kelas 1, ruang 1
 	seedPeserta(t, database, 2, 1, 2, 1, "2026002", "Siswa B") // kelas 2, ruang 1
 	seedPeserta(t, database, 3, 2, 3, 3, "2026003", "Siswa C") // tenant 2
@@ -370,7 +370,7 @@ func TestExamSessionRepository_AttachRejectsSessionFromOtherTenant(t *testing.T)
 	seedExamSession(t, database, 99, 2, 2, "2026-06-01 08:00:00", "2026-06-01 10:00:00", "TOK-B", "draft")
 	// Tenant 1's own kelas/ruang — the attacker attaches resources they legitimately own.
 	seedKelas(t, database, 1, 1, "XII IPA 1")
-	seedRuang(t, database, 1, 1, "Ruang A", "ruang_a")
+	seedRuang(t, database, 1, 1, "Ruang A")
 
 	repo := NewExamSessionRepository(database)
 
@@ -397,7 +397,7 @@ func TestExamSessionRepository_AttachRejectsUnknownSession(t *testing.T) {
 	seedMapel(t, database, 1, 1, "Kimia", "KIM")
 	seedExam(t, database, 1, 1, 1, nil)
 	seedKelas(t, database, 1, 1, "XII IPA 1")
-	seedRuang(t, database, 1, 1, "Ruang A", "ruang_a")
+	seedRuang(t, database, 1, 1, "Ruang A")
 
 	repo := NewExamSessionRepository(database)
 	if err := repo.AttachClasses(1, 4242, []int{1}); !errors.Is(err, ErrNotFound) {

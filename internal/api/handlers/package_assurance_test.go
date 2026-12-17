@@ -61,7 +61,7 @@ func setupPackageAssuranceEnv(t *testing.T) (*fiber.App, *submission.IntakeServi
 	stmts := []string{
 		`INSERT OR IGNORE INTO tenants (id, slug, name) VALUES (1, 'default', 'FIXTURE-ASSURANCE-INSTITUTION')`,
 		`INSERT OR IGNORE INTO kelas (id, tenant_id, nama_kelas) VALUES (1, 1, 'FIXTURE-ASSURANCE-CLASS')`,
-		`INSERT OR IGNORE INTO ruang (id, tenant_id, nama_ruang, username, password_hash) VALUES (1, 1, 'FIXTURE-ASSURANCE-ROOM', 'fixture-assurance-room-login', 'h')`,
+		`INSERT OR IGNORE INTO ruang (id, tenant_id, nama_ruang) VALUES (1, 1, 'FIXTURE-ASSURANCE-ROOM')`,
 		`INSERT OR IGNORE INTO mapel (id, tenant_id, nama_mapel, kode_mapel, durasi_menit) VALUES (1, 1, 'FIXTURE-ASSURANCE-MODULE', 'FIXTURE-MODULE-CODE', 60)`,
 	}
 	for _, s := range stmts {

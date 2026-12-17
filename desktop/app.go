@@ -227,23 +227,24 @@ func (a *App) OpenPortal(role string) error {
 		host = status.Host
 	}
 
-	var path string
-	switch strings.ToLower(strings.TrimSpace(role)) {
-	case "admin":
-		path = "/admin"
-	case "supervisor", "pengawas":
-		path = "/supervisor/login"
-	case "student", "peserta":
-		path = "/student/login"
-	default:
-		path = "/"
-	}
-
-	target := fmt.Sprintf("http://%s:%d%s", host, port, path)
+	target := fmt.Sprintf("http://%s:%d%s", host, port, portalPath(role))
 	if a.ctx != nil {
 		wailsRuntime.BrowserOpenURL(a.ctx, target)
 	}
 	return nil
+}
+
+func portalPath(role string) string {
+	switch strings.ToLower(strings.TrimSpace(role)) {
+	case "admin":
+		return "/admin"
+	case "teacher", "guru":
+		return "/teacher/login"
+	case "student", "peserta":
+		return "/student/login"
+	default:
+		return "/"
+	}
 }
 
 // --- 2. Config, Storage & Port Conflict Detection ---

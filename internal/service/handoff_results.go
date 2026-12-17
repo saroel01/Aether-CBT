@@ -283,12 +283,12 @@ func ReadWaveResults(ctx context.Context, tx *sql.Tx, h Handoff, ids SnapshotLoc
         AND i.peserta_id=h.peserta_id AND i.payload_sha256=h.payload_sha256 AND i.detail_xml=h.detail_xml
         AND i.validasi=h.validasi AND i.mapel_id=h.mapel_id AND i.submitted_at=h.waktu_selesai
         WHERE h.tenant_id=? AND h.exam_session_id=? AND h.peserta_id=? AND h.status='submitted' AND h.score_source IN ('server','mixed')
-        AND h.mapel_id=? AND h.analysis_package_id=? AND h.analysis_class_id=? AND h.analysis_key_hash=?
+        AND h.mapel_id=? AND h.analysis_package_id=? AND h.analysis_class_id=? AND (h.analysis_room_id IS NULL OR h.analysis_room_id=?) AND h.analysis_key_hash=?
         AND h.validasi=(h.tenant_id || '_' || i.no_id || '_' || h.exam_session_id)
         AND i.no_id=? AND i.status='graded' AND i.reviewed_by IS NULL AND i.quarantine_reason=''
         AND h.kkm IS NULL AND h.durasi_kerja IS NULL AND h.waktu_mulai IS NULL
         AND length(CAST(h.detail_xml AS BLOB))<=2097152 AND (i.attempt_token='' OR instr(h.detail_xml,i.attempt_token)=0)`,
-			h.TenantID, h.SessionID, student, ids.Subject, ids.Package, ids.Classes[p.Class], wave.KeyHash, p.Number).Scan(&resultID, &s.ReceiptID, &s.PayloadSHA256, &s.DetailXML, &s.Score, &s.MaxScore, &s.ScoreSource, &s.SubmittedAt, &s.GradedAt)
+			h.TenantID, h.SessionID, student, ids.Subject, ids.Package, ids.Classes[p.Class], ids.Rooms[p.Room], wave.KeyHash, p.Number).Scan(&resultID, &s.ReceiptID, &s.PayloadSHA256, &s.DetailXML, &s.Score, &s.MaxScore, &s.ScoreSource, &s.SubmittedAt, &s.GradedAt)
 		if err == nil {
 			var grades EssayGradeEvidence
 			if r.Version == waveResultsEssayVersion {
@@ -406,8 +406,8 @@ func AcceptWaveResults(ctx context.Context, tx *sql.Tx, h Handoff, ids SnapshotL
 		if err != nil {
 			return err
 		}
-		res, err := tx.ExecContext(ctx, `INSERT INTO hasil_tes(tenant_id,peserta_id,mapel_id,exam_session_id,skor,skor_maks,score_source,detail_xml,status,validasi,waktu_selesai,receipt_id,payload_sha256,analysis_package_id,analysis_class_id,analysis_key_hash)
-          VALUES(?,?,?,?,?,?,?,?,'submitted',?,?,?,?,?,?,?)`, h.TenantID, student, ids.Subject, h.SessionID, s.Score, s.MaxScore, s.ScoreSource, s.DetailXML, validasi, s.SubmittedAt, s.ReceiptID, s.PayloadSHA256, ids.Package, ids.Classes[p.Class], r.KeyHash)
+		res, err := tx.ExecContext(ctx, `INSERT INTO hasil_tes(tenant_id,peserta_id,mapel_id,exam_session_id,skor,skor_maks,score_source,detail_xml,status,validasi,waktu_selesai,receipt_id,payload_sha256,analysis_package_id,analysis_class_id,analysis_room_id,analysis_key_hash)
+          VALUES(?,?,?,?,?,?,?,?,'submitted',?,?,?,?,?,?,?,?)`, h.TenantID, student, ids.Subject, h.SessionID, s.Score, s.MaxScore, s.ScoreSource, s.DetailXML, validasi, s.SubmittedAt, s.ReceiptID, s.PayloadSHA256, ids.Package, ids.Classes[p.Class], ids.Rooms[p.Room], r.KeyHash)
 		if err != nil {
 			return err
 		}

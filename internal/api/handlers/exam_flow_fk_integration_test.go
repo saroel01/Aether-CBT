@@ -94,7 +94,7 @@ func seedExamFlowMasterData(t *testing.T, database *sql.DB) {
 	now := time.Now()
 	testutil.SeedTenant(t, database, 1, "default", "Default School")
 	testutil.SeedKelas(t, database, 1, 1, "XII IPA 1")
-	testutil.SeedRuang(t, database, 1, 1, "Ruang A", "ruang_a")
+	testutil.SeedRuang(t, database, 1, 1, "Ruang A")
 	testutil.SeedPeserta(t, database, 1, 1, 1, 1, "2026001", "Siswa Integrasi")
 	testutil.SeedMapel(t, database, 1, 1, "Kimia", "KIM")
 	testutil.SeedSoalPackage(t, database, 10, 1, "Kimia XII UAS", "uuid-flow")

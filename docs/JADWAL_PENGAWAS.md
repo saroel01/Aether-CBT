@@ -9,7 +9,7 @@
 
 ## Untuk guru
 
-Pilih **Guru** di halaman masuk dan pakai akun pribadi. **Jadwal saya** menampilkan ujian, tanggal, jam, ruang, dan rekan pengawas. Pilih **Buka ruang** dari sesi yang ditugaskan, tanpa masuk lagi dengan akun ruang.
+Masuk melalui **Guru** (`/teacher/login`) dengan akun pribadi. Di **Mengawas → Jadwal saya**, periksa ujian, tanggal, jam, ruang dan rekan pengawas. Pilih **Buka ruang** saat giliran Anda berlangsung. Untuk jadwal sebelumnya, pilih **Selesai → Dokumen ujian**.
 
 Di **Dokumen ujian** ada dua cara menangani daftar hadir:
 
@@ -25,11 +25,11 @@ Admin dapat mengunduh PDF yang sudah diterima dari **Pelaksanaan → Dokumen uji
 ## Cetak jadwal resmi
 
 1. Isi **Data sekolah → Profil sekolah**. Periksa nama sekolah serta nama Kepala Sekolah dan Wakil Kepala Sekolah Bidang Kesiswaan. Pengunggahan logo, tanda tangan pejabat, dan stempel hanya dilakukan oleh admin yang berwenang mengelola aset sekolah.
-2. Dari **Jadwal pengawas**, buka **Cetak jadwal pengawas**. Pilih rentang tanggal dan zona waktu (atau kosongkan tanggal untuk seluruh ujian terbit). Jadwal menampilkan waktu/sesi pada baris dan **RUANG UJIAN** pada kolom (terbagi menjadi panel ruang jika jumlah ruang banyak), lengkap dengan kolom **Piket** opsional serta legenda **Kode → Nama Pengawas**. Jika jadwal bersambung, kepala tabel dicetak kembali.
+2. Dari **Jadwal pengawas**, buka **Cetak jadwal**. Pilih rentang tanggal dan zona waktu (atau kosongkan tanggal untuk seluruh ujian terbit). Jadwal menampilkan waktu/sesi pada baris dan **RUANG UJIAN** pada kolom (terbagi menjadi panel ruang jika jumlah ruang banyak), lengkap dengan kolom **Piket** opsional serta legenda **Kode → Nama Pengawas**. Jika jadwal bersambung, kepala tabel dicetak kembali.
 3. Gunakan PDF tanpa tanda tangan untuk pengesahan manual. Sertakan tanda tangan dan stempel yang tersimpan hanya setelah diberi wewenang untuk menerbitkan jadwal tersebut. Periksa pratinjau, lalu unduh PDF atau cetak A4 mendatar.
 
 Aset pengesahan jadwal tidak dipakai sebagai pengganti tanda tangan pengawas pada daftar hadir atau berita acara. Simpan unduhan resmi dan cadangan basis data di tempat yang hanya dapat diakses petugas berwenang.
 
-## Sebelum mengganti alur lama
+## Pemeriksaan sebelum ujian
 
-Cadangkan data dan uji satu ruang dengan akun simulasi. Pastikan kedua guru dapat melihat jadwal pribadinya, masuk ke ruang yang sama, dan mengirim dokumen yang benar. Akun ruang lama tetap tersedia untuk gelombang yang belum dialihkan; gunakan akun guru untuk dokumen gelombang yang sudah mempunyai penugasan personal.
+Uji satu ruang dengan dua akun guru simulasi. Pastikan masing-masing guru dapat melihat jadwal pribadi, membuka ruang yang ditugaskan dan memeriksa dokumen yang benar. Bila jadwal belum muncul, periksa akun aktif dan status penerbitan jadwal di **Jadwal pengawas**.

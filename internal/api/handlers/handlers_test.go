@@ -8,7 +8,7 @@ import (
 
 // TestPasswordHashing verifies that the bcrypt password hash helper performs correctly
 func TestPasswordHashing(t *testing.T) {
-	password := "ruang123"
+	password := "test-secret"
 
 	hash, err := utils.HashPassword(password)
 	if err != nil {
@@ -28,7 +28,7 @@ func TestPasswordHashing(t *testing.T) {
 func TestJWTTokenGeneration(t *testing.T) {
 	userID := 42
 	tenantID := 1
-	role := "supervisor"
+	role := "teacher"
 
 	tokenString, err := utils.GenerateToken(userID, tenantID, role)
 	if err != nil {

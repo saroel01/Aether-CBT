@@ -28,7 +28,7 @@ func TestTeacherStaffing(t *testing.T) {
 		}
 	}
 	exec("INSERT INTO exam_session_kelas(session_id,kelas_id) VALUES(?,1)", sid)
-	testutil.SeedRuang(t, db, 2, 1, "B", "b")
+	testutil.SeedRuang(t, db, 2, 1, "B")
 	testutil.SeedPeserta(t, db, 2, 1, 1, 2, "2", "Student B")
 	other, err := repository.NewExamSessionRepository(db).Create(1, repository.SessionInput{ExamID: 1, WaktuMulai: seed.mulai.Add(time.Minute), WaktuSelesai: seed.selesai, Token: "NEW", Status: seed.status})
 	if err != nil {
@@ -152,7 +152,7 @@ func TestStaffingAtomicPublication(t *testing.T) {
 	if err != nil || len(rooms) != 0 {
 		t.Fatalf("changed wave must be re-issued: %v %v", rooms, err)
 	}
-	testutil.SeedRuang(t, database, 2, 1, "B", "b")
+	testutil.SeedRuang(t, database, 2, 1, "B")
 	exec("INSERT INTO exam_session_ruang(session_id,ruang_id) VALUES(?,2)", chosen)
 	rooms, err = readStaffing(database, 1, chosen, 0)
 	if err != nil || len(rooms) != 1 || !rooms[0].PublishedBefore || rooms[0].Room != 2 {

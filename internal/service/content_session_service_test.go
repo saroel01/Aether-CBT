@@ -15,7 +15,7 @@ func seedContentBase(t *testing.T, db *sql.DB) {
 	t.Helper()
 	testutil.SeedTenant(t, db, 1, "default", "Default School")
 	testutil.SeedKelas(t, db, 1, 1, "XII IPA 1")
-	testutil.SeedRuang(t, db, 1, 1, "Ruang A", "ruang_a")
+	testutil.SeedRuang(t, db, 1, 1, "Ruang A")
 	testutil.SeedPeserta(t, db, 1, 1, 1, 1, "2026001", "Siswa")
 	testutil.SeedMapel(t, db, 1, 1, "Kimia", "KIM")
 }

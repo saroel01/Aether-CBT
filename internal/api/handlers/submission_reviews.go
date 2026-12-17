@@ -73,7 +73,7 @@ func GetStudentSubmissionStatus(c *fiber.Ctx) error {
 func ListSubmissionReviews(c *fiber.Ctx) error {
 	tenantID, _ := c.Locals("tenant_id").(int)
 	role, _ := c.Locals("role").(string)
-	if role != "supervisor" && role != "teacher" && role != "admin" {
+	if role != "teacher" && role != "admin" {
 		return utils.ErrorResponse(c, fiber.StatusForbidden, "Unauthorized access")
 	}
 
@@ -103,27 +103,6 @@ func ListSubmissionReviews(c *fiber.Ctx) error {
 		query += " AND si.session_id=?" + teacherMembership
 		args = append(args, sid, sid, room, sid)
 	}
-	if role == "supervisor" {
-		ruangID, ok := c.Locals("user_id").(int)
-		if !ok || ruangID <= 0 {
-			return utils.ErrorResponse(c, fiber.StatusForbidden, "Invalid supervisor room identity")
-		}
-		query += `
-			AND (
-				p.ruang_id = ?
-				OR (
-					(p.ruang_id IS NULL OR p.ruang_id = 0)
-					AND EXISTS (
-						SELECT 1 FROM exam_session_ruang esr
-						JOIN exam_session_kelas esk ON esk.session_id = esr.session_id
-						WHERE esr.ruang_id = ? AND esk.kelas_id = p.kelas_id
-						  AND (si.session_id IS NULL OR esr.session_id = si.session_id)
-					)
-				)
-			)`
-		args = append(args, ruangID, ruangID)
-	}
-
 	query += ` ORDER BY si.created_at DESC, si.id DESC LIMIT 200`
 
 	rows, err := db.DB.QueryContext(c.Context(), query, args...)
@@ -172,7 +151,7 @@ func DecideSubmissionReview(c *fiber.Ctx) error {
 	tenantID, _ := c.Locals("tenant_id").(int)
 	role, _ := c.Locals("role").(string)
 	actorID, _ := c.Locals("user_id").(int)
-	if role != "supervisor" && role != "teacher" && role != "admin" {
+	if role != "teacher" && role != "admin" {
 		return utils.ErrorResponse(c, fiber.StatusForbidden, "Unauthorized access")
 	}
 	if SubmissionIntake == nil {

@@ -11,7 +11,7 @@ import (
 // LoginRateLimitKey builds the login limiter key as tenant|account|IP (H3).
 // Keying on IP alone locks out a whole computer lab behind one NAT address;
 // adding the account keeps brute force against a single account bounded.
-// The account is read from the JSON body (username for admin/supervisor,
+// The account is read from the JSON body (username for admin/teacher,
 // no_id for students); an unparsable body yields an empty account.
 func LoginRateLimitKey(c *fiber.Ctx) string {
 	tenant := ""

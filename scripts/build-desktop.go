@@ -1,7 +1,7 @@
 //go:build ignore
 
 // Cross-platform desktop builder & release packager for Aether CBT Proctor (Wails v2).
-// Builds web/ (student/supervisor/admin portal), stages web/build into internal/webui/dist
+// Builds web/ (student/teacher/admin portal), stages web/build into internal/webui/dist
 // for single-binary `-tags embedweb` embedding, runs `wails build` for Linux
 // (`webkit2_41,embedweb`, optional `.deb` package) and/or Windows 10/11
 // (`windows/amd64`, `-tags embedweb`, optional `-nsis`), and packages complete distribution

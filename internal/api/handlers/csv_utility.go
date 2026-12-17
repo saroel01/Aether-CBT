@@ -261,18 +261,6 @@ func resolveCSVEntityRef(cell string, byName map[string]int64, byID map[int64]bo
 	return sql.NullInt64{}, fmt.Errorf("%s %q tidak ditemukan", label, trimmed)
 }
 
-// prepareCSVImport retains compatibility for unit tests without DB lookups.
-func prepareCSVImport(raw []byte, existing map[string]bool) ([]csvStudentRow, *csvImportError) {
-	rows, rowErrs, ierr := prepareCSVImportWithLookups(raw, existing, nil, nil, nil, nil)
-	if ierr != nil {
-		return nil, ierr
-	}
-	if len(rowErrs) > 0 {
-		return nil, badCSV("Row %d: %s", rowErrs[0].Row, rowErrs[0].Reason)
-	}
-	return rows, nil
-}
-
 func prepareCSVImportWithLookups(
 	raw []byte,
 	existing map[string]bool,
@@ -456,6 +444,8 @@ type ExamResultRow struct {
 	WaktuSelesai      string  `json:"waktu_selesai"`
 }
 
+// A result belongs to the attempt's placement, not the participant's
+// current roster. NULL is unknown and must not match a specific filter.
 func resultsFilterClauses(c *fiber.Ctx) (string, []any) {
 	var b strings.Builder
 	var args []any
@@ -478,11 +468,11 @@ func resultsFilterClauses(c *fiber.Ctx) (string, []any) {
 		args = append(args, sessionID)
 	}
 	if kelasID := c.QueryInt("kelas_id", 0); kelasID > 0 {
-		b.WriteString(" AND p.kelas_id = ?")
+		b.WriteString(" AND ht.analysis_class_id = ?")
 		args = append(args, kelasID)
 	}
 	if ruangID := c.QueryInt("ruang_id", 0); ruangID > 0 {
-		b.WriteString(" AND p.ruang_id = ?")
+		b.WriteString(" AND ht.analysis_room_id = ?")
 		args = append(args, ruangID)
 	}
 	if mapelID := c.QueryInt("mapel_id", 0); mapelID > 0 {
@@ -521,8 +511,8 @@ func ListExamResults(c *fiber.Ctx) error {
 
 	rows, err := db.DB.QueryContext(c.Context(), `
 		SELECT ht.id, ht.peserta_id, p.no_id, p.nama_peserta,
-		       COALESCE(p.kelas_id, 0), COALESCE(k.nama_kelas, '—'),
-		       COALESCE(p.ruang_id, 0), COALESCE(r.nama_ruang, '—'),
+		       COALESCE(ht.analysis_class_id, 0), COALESCE(k.nama_kelas, '—'),
+		       COALESCE(ht.analysis_room_id, 0), COALESCE(r.nama_ruang, '—'),
 		       ht.exam_session_id,
 		       COALESCE(es.nama, ''), COALESCE(e.nama, ''), COALESCE(m.nama_mapel, '—'),
 		       COALESCE(ht.skor, 0), COALESCE(ht.skor_maks, 0),
@@ -535,11 +525,11 @@ func ListExamResults(c *fiber.Ctx) error {
 		       COALESCE(ht.waktu_selesai, ht.created_at, '')
 		FROM hasil_tes ht
 		JOIN peserta p ON ht.peserta_id = p.id AND p.tenant_id = ht.tenant_id
-		LEFT JOIN kelas k ON p.kelas_id = k.id
-		LEFT JOIN ruang r ON p.ruang_id = r.id
-		LEFT JOIN exam_session es ON ht.exam_session_id = es.id
-		LEFT JOIN exam e ON es.exam_id = e.id
-		LEFT JOIN mapel m ON ht.mapel_id = m.id
+		LEFT JOIN kelas k ON ht.analysis_class_id = k.id AND k.tenant_id = ht.tenant_id
+		LEFT JOIN ruang r ON ht.analysis_room_id = r.id AND r.tenant_id = ht.tenant_id
+		LEFT JOIN exam_session es ON ht.exam_session_id = es.id AND es.tenant_id = ht.tenant_id
+		LEFT JOIN exam e ON es.exam_id = e.id AND e.tenant_id = ht.tenant_id
+		LEFT JOIN mapel m ON ht.mapel_id = m.id AND m.tenant_id = ht.tenant_id
 		WHERE ht.tenant_id = ?`+selection+`
 		ORDER BY COALESCE(ht.waktu_selesai, ht.created_at) DESC, k.nama_kelas ASC, p.no_id ASC, ht.id DESC
 		LIMIT ?
@@ -606,10 +596,10 @@ func ExportResultsByFormat(c *fiber.Ctx) error {
        EXISTS(SELECT 1 FROM essay_grade_current v WHERE v.result_id=ht.id AND v.grading_state='pending')
 		FROM hasil_tes ht
 		JOIN peserta p ON ht.peserta_id = p.id AND p.tenant_id = ht.tenant_id
-		LEFT JOIN kelas k ON p.kelas_id = k.id
-		LEFT JOIN ruang r ON p.ruang_id = r.id
-		LEFT JOIN exam_session es ON ht.exam_session_id = es.id
-		LEFT JOIN mapel m ON ht.mapel_id = m.id
+		LEFT JOIN kelas k ON ht.analysis_class_id = k.id AND k.tenant_id = ht.tenant_id
+		LEFT JOIN ruang r ON ht.analysis_room_id = r.id AND r.tenant_id = ht.tenant_id
+		LEFT JOIN exam_session es ON ht.exam_session_id = es.id AND es.tenant_id = ht.tenant_id
+		LEFT JOIN mapel m ON ht.mapel_id = m.id AND m.tenant_id = ht.tenant_id
 		WHERE ht.tenant_id = ?`+selection+`
 		ORDER BY k.nama_kelas ASC, p.no_id ASC
 		LIMIT ?
@@ -889,8 +879,8 @@ func ExportResultsCSV(c *fiber.Ctx) error {
        EXISTS(SELECT 1 FROM essay_grade_current v WHERE v.result_id=ht.id AND v.grading_state='pending')
 		FROM hasil_tes ht
 		JOIN peserta p ON ht.peserta_id = p.id AND p.tenant_id = ht.tenant_id
-		LEFT JOIN kelas k ON p.kelas_id = k.id
-		LEFT JOIN mapel m ON ht.mapel_id = m.id
+		LEFT JOIN kelas k ON ht.analysis_class_id = k.id AND k.tenant_id = ht.tenant_id
+		LEFT JOIN mapel m ON ht.mapel_id = m.id AND m.tenant_id = ht.tenant_id
 		WHERE ht.tenant_id = ?`+selection+`
 		ORDER BY k.nama_kelas ASC, p.no_id ASC
 		LIMIT ?
@@ -987,8 +977,8 @@ func ExportEssayResults(c *fiber.Ctx) error {
  JOIN essay_grade_current v ON v.detail_id=hd.id
 		JOIN hasil_tes ht ON hd.hasil_tes_id = ht.id
 		JOIN peserta p ON ht.peserta_id = p.id AND p.tenant_id = ht.tenant_id
-		LEFT JOIN kelas k ON p.kelas_id = k.id
-		LEFT JOIN mapel m ON ht.mapel_id = m.id
+		LEFT JOIN kelas k ON ht.analysis_class_id = k.id AND k.tenant_id = ht.tenant_id
+		LEFT JOIN mapel m ON ht.mapel_id = m.id AND m.tenant_id = ht.tenant_id
 		WHERE ht.tenant_id = ? AND hd.question_type = 'essayQuestion'`+selection+`
 		ORDER BY k.nama_kelas ASC, p.no_id ASC
 		LIMIT ?

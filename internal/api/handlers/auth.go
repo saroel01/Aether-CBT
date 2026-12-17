@@ -50,8 +50,8 @@ func Login(c *fiber.Ctx) error {
 		return utils.ErrorResponse(c, fiber.StatusUnauthorized, "Invalid credentials")
 	}
 
-	if user.Role == "supervisor" {
-		return utils.ErrorResponse(c, fiber.StatusForbidden, "Supervisor accounts must log in via /api/auth/supervisor-login with room credentials")
+	if user.Role != "admin" && user.Role != "superadmin" {
+		return utils.ErrorResponse(c, fiber.StatusForbidden, "Akun ini tidak memiliki akses admin.")
 	}
 
 	// Generate JWT token

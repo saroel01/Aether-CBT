@@ -71,19 +71,10 @@ func main() {
 			tenantID, s.nama, s.kode)
 	}
 
-	// Sample Rooms + hashed password for room supervisor
-	// PERINGATAN: Password di bawah ini hanya untuk data contoh.
-	// WAJIB diganti sebelum digunakan di lingkungan nyata (lihat docs/credential-rotation.md)
-	rooms := []struct {
-		nama, user, pass string
-	}{
-		{"Ruang A", "ruang_a", "ruang123"},
-		{"Ruang B", "ruang_b", "ruang123"},
-	}
-	for _, r := range rooms {
-		hash, _ := utils.HashPassword(r.pass)
-		_, _ = db.DB.Exec(`INSERT OR IGNORE INTO ruang (tenant_id, nama_ruang, username, password_hash) VALUES (?, ?, ?, ?)`,
-			tenantID, r.nama, r.user, hash)
+	for _, name := range []string{"Ruang A", "Ruang B"} {
+		if _, err := db.DB.Exec("INSERT OR IGNORE INTO ruang (tenant_id,nama_ruang) VALUES (?,?)", tenantID, name); err != nil {
+			log.Fatalf("seed room: %v", err)
+		}
 	}
 
 	// Get IDs for relations. A failed lookup used to leave these at 0 and that 0 was written
@@ -136,7 +127,7 @@ func main() {
 	fmt.Println("✅ Sample data seeded successfully for tenant 'default'")
 	fmt.Println("   - 3 Classes (XII IPA 1, XII IPA 2, XII IPS 1)")
 	fmt.Println("   - 4 Subjects (MTK, BID, BIG, FIS)")
-	fmt.Println("   - 2 Rooms (supervisor login: ruang_a / ruang123)")
+	fmt.Println("   - 2 Rooms (assign supervision to teacher accounts)")
 	fmt.Println("   - 8 Students (student login: no_id + password 'siswa123')")
 	fmt.Println("   - Portal settings initialized (exam tokens are managed per wave in /admin/exam-sessions)")
 }

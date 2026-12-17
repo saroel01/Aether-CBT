@@ -4,7 +4,7 @@ export interface ApiResponse<T> {
 	data: T;
 }
 
-export type UserRole = 'superadmin' | 'admin' | 'supervisor' | 'teacher' | 'student';
+export type UserRole = 'superadmin' | 'admin' | 'teacher' | 'student';
 
 export interface AuthUser {
 	id: number;
@@ -13,28 +13,20 @@ export interface AuthUser {
 	full_name?: string;
 	role: UserRole;
 	ruang_id?: number;
-	room_name?: string;
 	no_id?: string;
 	nama_peserta?: string;
 	kelas_id?: number;
 }
 
-export interface AdminLoginData {
+export interface StaffLoginData {
 	token: string;
 	user: {
 		id: number;
 		tenant_id: number;
 		username: string;
-		role: UserRole;
+		role: 'teacher' | 'admin' | 'superadmin';
 		full_name: string;
-		is_active: boolean;
 	};
-}
-
-export interface SupervisorLoginData {
-	token: string;
-	ruang_id: number;
-	room_name: string;
 }
 
 export interface StudentLoginData {
@@ -86,9 +78,6 @@ export interface ClassRoom {
 export interface ExamRoom {
 	id: number;
 	nama_ruang: string;
-	kode_ruang?: string;
-	username: string;
-	password?: string;
 	created_at?: string;
 }
 

@@ -1,6 +1,6 @@
 # Arsitektur Teknis Aether CBT (v2)
 
-Dokumen ini memaparkan arsitektur aktual backend Go, frontend web SvelteKit/Svelte 5, Panel Proktor Desktop Wails v2, antrean pengiriman, keamanan, serta inventaris lengkap **77 endpoint HTTP** yang terdaftar di `internal/server/engine.go`.
+Dokumen ini memaparkan arsitektur aktual backend Go, frontend web SvelteKit/Svelte 5, Panel Proktor Desktop Wails v2, antrean pengiriman, keamanan, serta ringkasan rute utama yang terdaftar di `internal/server/engine.go`.
 
 ---
 
@@ -31,7 +31,7 @@ Dokumen ini memaparkan arsitektur aktual backend Go, frontend web SvelteKit/Svel
                ▼                                       ▼
 ┌────────────────────────────────┐     ┌──────────────────────────────────┐
 │  Filesystem Queue (data/queue/)│     │  Pure-Go SQLite 3 (WAL + FK ON)  │
-│  tmp/ → pending/ → processing/ │────►│  data/cbt_aether.db (001..037)   │
+│  tmp/ → pending/ → processing/ │────►│  data/cbt_aether.db (001..055)   │
 │  → done/ | failed/             │batch│  + data/soal/ (HTML5 packages)   │
 └────────────────────────────────┘     └──────────────────────────────────┘
 ```
@@ -47,13 +47,13 @@ Dokumen ini memaparkan arsitektur aktual backend Go, frontend web SvelteKit/Svel
   - `server/`: `Engine` in-process (dipakai bersama oleh `cmd/server` dan `desktop/`), pendaftaran 77 rute, `BodyLimitGuard`, `ClientTracker` (perangkat LAN aktif 10 menit terakhir), `StaticCacheControl`, `ProxyConfig`.
   - `api/handlers/` & `api/middleware/`: Controller HTTP, JWT + `token_version` auth, resolusi multi-tenant, rate limiter 2 lapis, `SecurityHeaders`, dan guard opsional Safe Exam Browser (`SEB_REQUIRED_CONFIG_KEY_HASH`).
   - `config/`: Pemuat dan validator env vars (`JWT_SECRET`, `CORS_ALLOWED_ORIGINS`, `HOST`, `PORT`, `DATA_DIR`, `SOAL_DIR`, `QUEUE_DIR`, pool DB, rate limit, SEB).
-  - `db/`: SQLite WAL + `VerifyPragmas`, `NullableFK`, perbaikan FK `peserta`, dan 35 migrasi embedded (`001`–`037`).
+  - `db/`: SQLite WAL + `VerifyPragmas`, `NullableFK`, perbaikan FK `peserta`, dan migrasi tertanam (`001`–`055`).
   - `ispring/` & `soalpkg/`: Ekstraksi ZIP aman (anti zip-slip & zip-bomb), injeksi shim pelaporan ke `index.html`, ekstraksi kunci jawaban, dan parser XML `quizReport` (13 tipe soal).
   - `submission/`: `FilesystemQueue` atomik (`tmp/` → `pending/` → `processing/` → `done/`|`failed/`) dengan backoff `-due<unix_nano>`, startup recovery, `MigrateLegacyTable`, dan batch `Worker`/`Processor`.
   - `service/` & `repository/`: Validasi jadwal/bentrok gelombang (`SchedulingService`), `LegacyMigrator`, dan query repository.
   - `ops/`: `BackupDatabase` (`VACUUM INTO` + integrity/FK check), `RestoreDatabase` (backup keamanan pra-restore), arsip `.tar.gz` DB+soal, `RunDoctor`, `GetExamReadiness`, manajemen akun admin.
   - `webui/`: Embed `internal/webui/dist` saat build `-tags embedweb`.
-- **`web/`**: SvelteKit 3 SPA (`ssr = false`, `prerender = false`, `adapter-static`), Svelte 5 Runes, TypeScript 6 strict, Tailwind CSS v4, Three.js.
+- **`web/`**: SvelteKit 3 SPA (`ssr = false`, `prerender = false`, `adapter-static`), Svelte 5 Runes, TypeScript 6 strict, Tailwind CSS v4, ilustrasi SVG luring.
 - **`desktop/`**: Aplikasi Wails v2 (`desktop/main.go`, `desktop/app.go`, `desktop/internal/{loghub,settings,sysops}`, `desktop/frontend/`).
 
 ---
@@ -77,10 +77,10 @@ Dokumen ini memaparkan arsitektur aktual backend Go, frontend web SvelteKit/Svel
    - Sebelum login: `X-Tenant-ID` → `X-Tenant-Slug` → subdomain pertama host (kecuali `www`/`api`) → `DEFAULT_TENANT_ID`. Tanpa salah satunya di produksi, request ditolak HTTP `400`.
 2. **JWT & Revokasi Instan**:
    - HS256 dengan validasi metode tanda tangan eksplisit dan `JWT_SECRET` wajib (≥ 32 karakter di produksi, menolak nilai lemah yang dikenal).
-   - Klaim `tv` dicocokkan terhadap `token_version` di DB (`users`, `ruang`, `peserta`) pada setiap request terproteksi.
+   - Klaim `tv` dicocokkan terhadap `token_version` di DB (`users`, `teacher_account`, `peserta`) pada setiap request terproteksi.
 3. **Password & Rate Limiting**:
    - Semua password memakai `bcrypt` cost 10 (`CheckPasswordHash` menolak plaintext sepenuhnya).
-   - Minimum panjang sandi: Admin/Superadmin & Pengawas Ruang ≥ 8 karakter; Peserta ≥ 6 karakter.
+   - Minimum panjang sandi: Admin/Superadmin & Guru ≥ 8 karakter; Peserta ≥ 6 karakter.
    - Rate limit login 2 lapis: per akun+IP+tenant (`AUTH_RATE_LIMIT_PER_MIN`, default `10`) dan per IP+tenant (`AUTH_IP_RATE_LIMIT_PER_MIN`, default `100`), mendukung `TRUSTED_PROXIES`.
 4. **Batas Ukuran Body (`BodyLimitGuard`)**:
    - Umum: `2 MB`; Webhook iSpring: `1 MB`; Unggah paket soal (`POST /api/admin/soal-packages/upload`): di-stream hingga `SOAL_UPLOAD_MAX_BYTES` (default `100 MB`).
@@ -94,7 +94,7 @@ Dokumen ini memaparkan arsitektur aktual backend Go, frontend web SvelteKit/Svel
 
 ---
 
-## 5. Daftar Lengkap Endpoint API (77 Rute)
+## 5. Ringkasan API
 
 Prefix seluruh endpoint API: `/api`. Route non-`/api` dilayani oleh SPA fallback SvelteKit (`index.html`).
 
@@ -105,11 +105,11 @@ Prefix seluruh endpoint API: `/api`. Route non-`/api` dilayani oleh SPA fallback
 - `GET /api/exam/content/*` — Penyajian berkas paket soal HTML5 iSpring (cookie `aether_exam`, injeksi shim pada `index.html`, opsional SEB).
 
 ### B. Autentikasi & Profil (5)
-- `POST /api/auth/login` — Login `admin` / `superadmin` (menolak `supervisor`).
+- `POST /api/auth/login` — Login `admin` / `superadmin`.
 - `POST /api/auth/student-login` — Login peserta (`no_id`, `password`, `token` dari `exam_session.token`; memeriksa saklar `settings.is_exam_active`; opsional SEB).
-- `POST /api/auth/supervisor-login` — Login pengawas ruang (`username`, `password`).
+- `POST /api/auth/teacher-login` — Login guru (`username`, `password`).
 - `GET /api/me` — Info akun terautentikasi.
-- `PUT /api/me` — Ubah profil/sandi sendiri (`admin`, `superadmin`, `supervisor`; membump `token_version`).
+- `PUT /api/me` — Ubah profil/sandi sendiri (`admin`, `superadmin`, `teacher`; menaikkan `token_version`).
 
 ### C. Portal Peserta (7)
 - `GET /api/student/active-info` — Info judul ujian & status portal aktif.
@@ -120,10 +120,13 @@ Prefix seluruh endpoint API: `/api`. Route non-`/api` dilayani oleh SPA fallback
 - `POST /api/student/progress` — Pembaruan progres soal terjawab.
 - `GET /api/student/remaining-time` — Sisa waktu server, status kunci, dan flag `force_submit`.
 
-### D. Kokpit & Kontrol Pengawas (7)
+### D. Kokpit & Kontrol Pengawas
+
+Guru memilih penugasan dari `GET /api/teacher/schedule`. Header `X-Staffing-ID` menentukan penugasan yang harus diverifikasi server untuk akses ruang dan dokumen ujian.
+
 - `GET /api/supervisor/cockpit` — Data terpadu kokpit ruang (gelombang aktif, token, daftar peserta & status live).
 - `GET /api/supervisor/room-status` — Status ruang peserta *(kontrak test-pinned)*.
-- `GET /api/supervisor/settings` — Info pengaturan ruang *(kontrak test-pinned)*.
+- `GET /api/supervisor/settings` — Pengaturan terbatas untuk admin.
 - `POST /api/supervisor/unlock` — Membuka kunci peserta yang **Terkunci**.
 - `POST /api/supervisor/reset` — Mereset ikatan perangkat sesi peserta.
 - `POST /api/supervisor/force-submit` — Kirim paksa 2 mode (`mode: "trigger"` | `"close"`).
@@ -158,7 +161,7 @@ Prefix seluruh endpoint API: `/api`. Route non-`/api` dilayani oleh SPA fallback
 - `GET/POST /api/students`, `PUT/DELETE /api/students/:id`.
 - `GET/POST /api/classes`, `PUT/DELETE /api/classes/:id`, `PUT /api/classes/:id/tingkat`.
 - `GET/POST /api/mapel`, `PUT/DELETE /api/mapel/:id`.
-- `GET/POST /api/rooms`, `PUT/DELETE /api/rooms/:id`.
+- `GET/POST /api/rooms`, `PUT/DELETE /api/rooms/:id`. Isian POST/PUT hanya `nama_ruang`; akun guru dan penugasan dikelola terpisah.
 - `GET/POST /api/users`.
 
 ### I. Manajemen Tenant — Khusus `superadmin` (3)

@@ -56,7 +56,7 @@
 	const sessions = $derived(readiness?.sessions.slice(page * 6, page * 6 + 6) ?? []);
 	const localOnly = $derived(status.host === 'localhost' || status.host.startsWith('127.'));
 	const portals: {role: PortalRole; label: string}[] = [
-		{role:'admin', label:'Portal Admin'}, {role:'supervisor', label:'Portal Pengawas'},
+		{role:'admin', label:'Portal Admin'}, {role:'teacher', label:'Portal Guru'},
 		{role:'student', label:'Portal Peserta'}
 	];
 	let refreshingReadiness = $state(false);

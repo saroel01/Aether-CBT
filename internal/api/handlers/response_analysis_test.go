@@ -51,6 +51,9 @@ func TestResponseAnalysisRandomPoolsAndSnapshots(t *testing.T) {
 	exec("INSERT INTO kelas(id,tenant_id,nama_kelas) VALUES(2,1,'Kelas Baru')")
 	exec("UPDATE peserta SET kelas_id=2")
 	const path = "/item-analysis?view=responses"
+	if resp, _ := getRaw(t, scopeApp("supervisor", 1), path); resp.StatusCode != 403 {
+		t.Fatal("retired room role allowed")
+	}
 	check := func(role, extra string) []map[string]any {
 		t.Helper()
 		resp, body := getRaw(t, scopeApp(role, 1), path+extra)
@@ -100,7 +103,7 @@ func TestResponseAnalysisRandomPoolsAndSnapshots(t *testing.T) {
 	if opts := byID["q15"]["choices"].([]any); len(opts) != 2 || opts[0].(map[string]any)["count"] != 1.0 || opts[1].(map[string]any)["count"] != 0.0 {
 		t.Fatalf("choices=%+v", opts)
 	}
-	if len(check("admin", "&class_id=2")) != 0 || len(check("admin", "&session_id=1")) != 70 || len(check("supervisor", "")) != 50 || len(check("supervisor", "&session_id=2")) != 0 {
+	if len(check("admin", "&class_id=2")) != 0 || len(check("admin", "&session_id=1")) != 70 {
 		t.Fatal("filter or role scope failure")
 	}
 	exec("DELETE FROM hasil_tes_detail WHERE hasil_tes_id=2 AND question_id='q60'")
@@ -177,8 +180,8 @@ func TestResponseAnalysisLimitProvidesScopedFilters(t *testing.T) {
 	if _, err := d.Exec("UPDATE hasil_tes SET analysis_package_id=id*10,analysis_class_id=1,analysis_key_hash=?", submission.PayloadHash(string(data))); err != nil {
 		t.Fatal(err)
 	}
-	resp, body := getRaw(t, scopeApp("supervisor", 1), "/item-analysis?view=responses")
-	if resp.StatusCode != 422 || !strings.Contains(body, `"items":[]`) || !strings.Contains(body, "Paket A") || strings.Contains(body, "Paket B") {
+	resp, body := getRaw(t, scopeApp("admin", 1), "/item-analysis?view=responses&package_id=10")
+	if resp.StatusCode != 422 || !strings.Contains(body, `"items":[]`) || !strings.Contains(body, "Paket A") {
 		t.Fatalf("scoped fallback missing: %s", body[:min(300, len(body))])
 	}
 }

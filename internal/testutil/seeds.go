@@ -35,10 +35,10 @@ func SeedMapel(t *testing.T, database *sql.DB, id, tenantID int, nama, kode stri
 	}
 }
 
-// SeedRuang inserts a room row with a placeholder password hash.
-func SeedRuang(t *testing.T, database *sql.DB, id, tenantID int, nama, username string) {
+// SeedRuang inserts a venue.
+func SeedRuang(t *testing.T, database *sql.DB, id, tenantID int, nama string) {
 	t.Helper()
-	if _, err := database.Exec(`INSERT INTO ruang (id, tenant_id, nama_ruang, username, password_hash) VALUES (?, ?, ?, ?, ?)`, id, tenantID, nama, username, "hash"); err != nil {
+	if _, err := database.Exec(`INSERT INTO ruang (id, tenant_id, nama_ruang) VALUES (?, ?, ?)`, id, tenantID, nama); err != nil {
 		t.Fatalf("seed ruang %d: %v", id, err)
 	}
 }

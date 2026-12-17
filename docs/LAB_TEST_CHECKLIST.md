@@ -14,7 +14,7 @@ Lembar periksa singkat pendamping [LAB_TEST_GUIDE.md](./LAB_TEST_GUIDE.md). Cent
 
 ## 2. Portal Admin Sekolah (`/admin`)
 - [ ] Akun admin aktif menggunakan sandi kuat minimal 8 karakter.
-- [ ] Master data lengkap: `Mata pelajaran`, `Kelas dan kurikulum` (dengan `Tingkat`), `Ruang dan pengawas`, dan `Peserta ujian`.
+- [ ] Master data lengkap: `Mata pelajaran`, `Kelas dan kurikulum` (dengan `Tingkat`), `Ruang ujian`, dan `Peserta ujian`.
 - [ ] Impor CSV peserta (`contoh_impor_peserta.csv`) berbasis nama kelas & nama ruang berhasil; baris salah ditolak dengan pesan error per baris.
 - [ ] Paket soal ZIP HTML5 iSpring berhasil diunggah dan kunci jawaban terdeteksi.
 - [ ] Definisi ujian tertaut ke paket soal; gelombang di `/admin/exam-sessions` tertaut ke minimal 1 kelas dan memiliki **Token ujian** 6–7 karakter.
@@ -24,7 +24,8 @@ Lembar periksa singkat pendamping [LAB_TEST_GUIDE.md](./LAB_TEST_GUIDE.md). Cent
 
 ## 3. Pengawasan & Pelaksanaan Peserta
 - [ ] Saklar **Izinkan login peserta baru** di `/admin/settings` menahan login baru saat dimatikan tanpa mengganggu peserta yang sedang mengerjakan.
-- [ ] Pengawas masuk di `/supervisor/login` → kokpit `/supervisor` aktif (refresh 4 detik) dan **Mode proyektor** terbaca jelas.
+- [ ] Admin menerbitkan pasangan guru di **Jadwal pengawas**. Masuk sebagai guru di `/teacher/login` → **Mengawas** → **Buka ruang**. Pastikan kokpit memuat ruang yang benar, diperbarui tiap 4 detik dan **Mode proyektor** terbaca jelas.
+- [ ] Guru tanpa jadwal tidak mendapat akses ruang. Dari akun yang bertugas, periksa formulir cetak, daftar hadir digital dan berita acara di **Dokumen ujian**.
 - [ ] Peserta berhasil masuk dengan Nomor peserta + kata sandi + **Token ujian**; tampilan soal iSpring rapi di desktop maupun HP tanpa terpotong.
 - [ ] Pindah tab 3 kali mengunci peserta (**Terkunci**) dan **Buka kunci** memulihkan akses tanpa menghapus jawaban.
 - [ ] **Kirim paksa** (*Kirim dari perangkat peserta yang masih terbuka*) mengirim jawaban otomatis dalam ≤ 15 detik.

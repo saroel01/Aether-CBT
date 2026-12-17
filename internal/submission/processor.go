@@ -134,11 +134,11 @@ func (p *Processor) processOneInTx(ctx context.Context, tx *sql.Tx, job *Submiss
 	// attempt_token, so a peserta with multiple active sessions resolves the right one.
 	var mapelID sql.NullInt64
 	var loginTime time.Time
-	var sessionID sql.NullInt64
+	var sessionID, classID, roomID sql.NullInt64
 	err = tx.QueryRowContext(ctx,
-		"SELECT mapel_id, login_time, session_id FROM cek_login WHERE peserta_id = ? AND tenant_id = ? AND attempt_token = ?",
+		"SELECT mapel_id, login_time, session_id, analysis_class_id, ruang_id FROM cek_login WHERE peserta_id = ? AND tenant_id = ? AND attempt_token = ?",
 		pesertaID, job.TenantID, job.AttemptToken,
-	).Scan(&mapelID, &loginTime, &sessionID)
+	).Scan(&mapelID, &loginTime, &sessionID, &classID, &roomID)
 	if err != nil {
 		// Active session was not found in cek_login.
 		var sameTenant int
@@ -286,6 +286,7 @@ func (p *Processor) processOneInTx(ctx context.Context, tx *sql.Tx, job *Submiss
 		return fmt.Errorf("select hasil_tes id after upsert: %w", err)
 	}
 
+	snapshot.classID, snapshot.roomID = classID, roomID
 	if err := replaceDetails(ctx, tx, hasilTesID, snapshot, len(detailReport.Questions), graded.Questions); err != nil {
 		return err
 	}

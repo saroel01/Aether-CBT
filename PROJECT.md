@@ -8,8 +8,8 @@ Dokumen ini merangkum arsitektur produk, sistem desain antarmuka, dan struktur t
 
 Aether CBT adalah platform ujian sekolah berbasis komputer (CBT) lintas sistem operasi dan multi-tenant yang berjalan 100% mandiri di jaringan LAN sekolah maupun di VPS/cloud:
 
-- **Backend & CLI (`cmd/server`, `internal/`)**: Go `1.26` + Fiber `v2` + pure-Go SQLite 3 (`modernc.org/sqlite`, WAL mode, `PRAGMA foreign_keys = ON`, `CGO_ENABLED=0`). Menyediakan 77 endpoint HTTP, 35 migrasi embedded (`001`–`037`), antrean pengiriman filesystem `data/queue/`, serta CLI operasional (`serve`, `backup`, `restore`, `create-admin`, `migrate-passwords`, `doctor`, `version`).
-- **Portal Web (`web/`)**: SvelteKit `3` (SPA `adapter-static`), Svelte `5` (Runes & Snippets), TypeScript `6` (`strict: true`, `noUncheckedIndexedAccess: true`), Tailwind CSS `v4`, Vite `8`, dan Three.js (kanvas ambient login).
+- **Backend & CLI (`cmd/server`, `internal/`)**: Go `1.26` + Fiber `v2` + pure-Go SQLite 3 (`modernc.org/sqlite`, WAL mode, `PRAGMA foreign_keys = ON`, `CGO_ENABLED=0`). Menyediakan API HTTP, migrasi SQLite tertanam, antrean pengiriman filesystem `data/queue/`, serta CLI operasional (`serve`, `backup`, `restore`, `create-admin`, `migrate-passwords`, `doctor`, `version`).
+- **Portal Web (`web/`)**: SvelteKit `3` (SPA `adapter-static`), Svelte `5` (Runes & Snippets), TypeScript `6` (`strict: true`, `noUncheckedIndexedAccess: true`), Tailwind CSS `v4`, Vite `8`, dan ilustrasi SVG luring di halaman masuk.
 - **Panel Proktor Desktop (`desktop/`)**: Wails `v2` membungkus `internal/server.Engine` secara *in-process* (tanpa proses sidecar), dilengkapi integrasi OS native untuk **Windows 10/11** (`netsh`, UAC, Registry autostart, `HideWindow: true`) dan **Linux** (`pkexec`, `ufw`/`firewalld`, `nmcli`, XDG autostart).
 
 ---
@@ -17,8 +17,8 @@ Aether CBT adalah platform ujian sekolah berbasis komputer (CBT) lintas sistem o
 ## 2. Model Empat Peran & Alur Tugas
 
 1. **Proktor Desktop (`desktop/`)**: 5 tab (`Ringkasan` dengan checklist kesiapan 5 tahap, `Jaringan & Klien`, `Pengaturan`, `Pemeliharaan`, `Log Server`).
-2. **Admin Sekolah (`/admin`)**: Dasbor **7 langkah persiapan berurutan + tahap ke-8 (Kartu Serah Terima / Siap Ujian)** serta 5 grup menu sidebar (`Ringkasan`, `Master data`, `Operasional ujian`, `Hasil dan penilaian`, `Sistem`).
-3. **Pengawas Ruang (`/supervisor`)**: Kokpit real-time (polling 4 detik), mode proyektor token & QR, **Buka kunci**, **Reset**, dan **Kirim paksa 2 mode** (`trigger` vs `close`).
+2. **Admin Sekolah (`/admin`)**: Pengelolaan data sekolah, paket soal, jadwal dan gelombang, penugasan guru, dokumen ujian dan penilaian.
+3. **Guru (`/teacher/login`)**: Tab Mengajar dan Analisis mengikuti tugas mengajar. Dari tab Mengawas, buka ruang (`/supervisor`) atau dokumen (`/supervisor/documents`) sesuai jadwal terbit.
 4. **Peserta (`/`, `/student/login`, `/student/select-subject`, `/student/exam`)**: Login dengan No. peserta + kata sandi + **Token ujian** gelombang (`exam_session.token`), runner iSpring HTML5 responsif, polling server 15 detik, proteksi pindah tab, dan antrean retry `localStorage`.
 
 ---

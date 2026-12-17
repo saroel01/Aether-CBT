@@ -172,7 +172,7 @@ func TestDeleteStudent_RejectsNonIntegerID(t *testing.T) {
 }
 
 // TestCreateUser_RejectsSuperadminRole verifies CreateUser rejects a "superadmin" role
-// (and any role outside the admin/supervisor allowlist) so an admin cannot mint a superadmin
+// (and any role outside the admin allowlist) so an admin cannot mint a superadmin
 // (review H15, Task 24).
 func TestCreateUser_RejectsSuperadminRole(t *testing.T) {
 	app, _, _, cleanup := newAdminTestApp(t, "admin")
@@ -186,7 +186,7 @@ func TestCreateUser_RejectsSuperadminRole(t *testing.T) {
 }
 
 // TestCreateUser_RejectsSupervisorRole verifies CreateUser rejects role supervisor (P1-7)
-// because supervisor accounts are room credentials managed via /api/rooms.
+// because supervision requires a teacher account and assignment.
 func TestCreateUser_RejectsSupervisorRole(t *testing.T) {
 	app, _, _, cleanup := newAdminTestApp(t, "admin")
 	defer cleanup()
@@ -207,7 +207,7 @@ func TestCreateStudent_RejectsDuplicateNoID(t *testing.T) {
 
 	testutil.SeedTenant(t, database, 1, "default", "Default School")
 	testutil.SeedKelas(t, database, 1, 1, "XII IPA 1")
-	testutil.SeedRuang(t, database, 1, 1, "Ruang A", "ruang_a")
+	testutil.SeedRuang(t, database, 1, 1, "Ruang A")
 	testutil.SeedPeserta(t, database, 1, 1, 1, 1, "2026001", "Siswa") // existing
 
 	resp := doJSON(t, app, "POST", "/api/students", strings.NewReader(`{"no_id":"2026001","password":"pw","nama_peserta":"Dup","kelas_id":1,"ruang_id":1}`))
@@ -226,7 +226,7 @@ func TestCreateStudent_RejectsCrossTenantRef(t *testing.T) {
 	testutil.SeedTenant(t, database, 1, "default", "Default School")
 	testutil.SeedTenant(t, database, 2, "other", "Other School")
 	testutil.SeedKelas(t, database, 2, 2, "Other Tenant Class") // tenant 2
-	testutil.SeedRuang(t, database, 1, 1, "Ruang A", "ruang_a")
+	testutil.SeedRuang(t, database, 1, 1, "Ruang A")
 
 	// Caller is tenant 1; kelas_id 2 belongs to tenant 2.
 	resp := doJSON(t, app, "POST", "/api/students", strings.NewReader(`{"no_id":"2026099","password":"pw","nama_peserta":"X","kelas_id":2,"ruang_id":1}`))

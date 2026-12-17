@@ -129,7 +129,7 @@ func TestStartLegacySessionRejectsLocked(t *testing.T) {
 	now := time.Now()
 	testutil.SeedTenant(t, database, 1, "default", "Default School")
 	testutil.SeedKelas(t, database, 1, 1, "XII IPA 1")
-	testutil.SeedRuang(t, database, 1, 1, "Ruang A", "ruang_a")
+	testutil.SeedRuang(t, database, 1, 1, "Ruang A")
 	testutil.SeedPeserta(t, database, 1, 1, 1, 1, "2026001", "Siswa")
 	testutil.SeedMapel(t, database, 1, 1, "Kimia", "KIM")
 
@@ -166,7 +166,7 @@ func TestStartExamSession_LockedRejected(t *testing.T) {
 	now := time.Now()
 	testutil.SeedTenant(t, database, 1, "default", "Default School")
 	testutil.SeedKelas(t, database, 1, 1, "XII IPA 1")
-	testutil.SeedRuang(t, database, 1, 1, "Ruang A", "ruang_a")
+	testutil.SeedRuang(t, database, 1, 1, "Ruang A")
 	testutil.SeedPeserta(t, database, 1, 1, 1, 1, "2026001", "Siswa")
 	testutil.SeedMapel(t, database, 1, 1, "Kimia", "KIM")
 	testutil.SeedSoalPackage(t, database, 10, 1, "Pkg", "u10")
@@ -198,7 +198,7 @@ func TestStartLegacySessionRejectsAlreadySubmitted(t *testing.T) {
 
 	testutil.SeedTenant(t, database, 1, "default", "Default School")
 	testutil.SeedKelas(t, database, 1, 1, "XII IPA 1")
-	testutil.SeedRuang(t, database, 1, 1, "Ruang A", "ruang_a")
+	testutil.SeedRuang(t, database, 1, 1, "Ruang A")
 	testutil.SeedPeserta(t, database, 1, 1, 1, 1, "2026001", "Siswa")
 	testutil.SeedMapel(t, database, 1, 1, "Kimia", "KIM")
 
@@ -226,7 +226,7 @@ func TestStartSessionRejectsAlreadySubmitted(t *testing.T) {
 	now := time.Now()
 	testutil.SeedTenant(t, database, 1, "default", "Default School")
 	testutil.SeedKelas(t, database, 1, 1, "XII IPA 1")
-	testutil.SeedRuang(t, database, 1, 1, "Ruang A", "ruang_a")
+	testutil.SeedRuang(t, database, 1, 1, "Ruang A")
 	testutil.SeedPeserta(t, database, 1, 1, 1, 1, "2026001", "Siswa")
 	testutil.SeedMapel(t, database, 1, 1, "Kimia", "KIM")
 	testutil.SeedSoalPackage(t, database, 10, 1, "Pkg", "u10")

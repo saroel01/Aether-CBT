@@ -18,7 +18,7 @@ func TestExamDocumentPaperPreviewUsesSessionRoster(t *testing.T) {
 	sid := seedContentGraph(t, database, defaultTenant1Seed("preview-subset"))
 	otherClass := 2
 	testutil.SeedKelas(t, database, otherClass, 1, "XI Lain")
-	testutil.SeedRuang(t, database, 2, 1, "Ruang Lain", "other")
+	testutil.SeedRuang(t, database, 2, 1, "Ruang Lain")
 	testutil.SeedPeserta(t, database, 2, 1, otherClass, 1, "L-002", "Bukan peserta sesi")
 	testutil.SeedPeserta(t, database, 3, 1, 1, 2, "L-003", "Peserta ruang lain")
 	exec := func(query string, args ...any) {

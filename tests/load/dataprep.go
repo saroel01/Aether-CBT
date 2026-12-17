@@ -75,7 +75,7 @@ func (dp *DataPrep) ensurePrerequisites() error {
 	}
 
 	if ruangCount == 0 {
-		res, err := dp.DB.Exec("INSERT INTO ruang (tenant_id, nama_ruang, username, password_hash) VALUES (?, 'LoadTest-Ruang', 'lt-ruang', '$2a$14$placeholder')", dp.TenantID)
+		res, err := dp.DB.Exec("INSERT INTO ruang (tenant_id, nama_ruang) VALUES (?, 'LoadTest-Ruang')", dp.TenantID)
 		if err != nil {
 			return fmt.Errorf("create ruang: %w", err)
 		}

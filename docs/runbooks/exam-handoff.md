@@ -24,8 +24,8 @@ Berkas dapat dipindahkan lewat penyimpanan sekolah atau media lepas-pasang. Wala
 
 ## Daftar hadir dan berita acara
 
-1. **Sebelum membuat berkas persiapan:** terbitkan penugasan dua pengawas untuk setiap ruang di VPS. Buat akun pengawas di server lokal dengan nama pengguna dan nama lengkap yang sama. Kata sandi tidak disalin.
-2. **Di server lokal:** pengawas diberi akses sesuai ruang. Isi daftar hadir, lalu tanda tangani berita acara yang terkait pada versi daftar hadir tersebut. Satu tanda tangan tetap sah untuk alur ini bila hanya satu pengawas bisa menandatangani. Tanda tangani sebelum daftar peserta atau penugasan ruang berubah.
+1. **Sebelum membuat berkas persiapan:** terbitkan penugasan dua pengawas untuk setiap ruang di VPS. Buat akun guru yang ditugaskan di server lokal dengan nama pengguna dan nama lengkap yang sama. Kata sandi tidak disalin.
+2. **Di server lokal:** guru membuka ruang dari jadwalnya di **Mengawas**. Isi daftar hadir, lalu tanda tangani berita acara yang terkait pada versi daftar hadir tersebut. Satu tanda tangan tetap sah untuk alur ini bila hanya satu pengawas bisa menandatangani. Tanda tangani sebelum daftar peserta atau penugasan ruang berubah.
 3. **Sesudah sesi selesai:** unduh **Dokumen ujian** dari server lokal dan impor pada gelombang asal di VPS. Ini boleh dilakukan setelah nilai dikirim. Dokumen yang sama tidak menambah salinan; tanda tangan maupun isi PDF tidak dibuat ulang di VPS.
 
 Opsi ini tidak muncul pada gelombang yang dibuat sebelum dukungan dokumen tersedia atau yang tidak memiliki penugasan lengkap saat disiapkan. Cetakan yang belum ditandatangani tidak masuk dalam berkas dokumen.

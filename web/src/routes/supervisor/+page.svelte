@@ -12,6 +12,7 @@
 		SupervisorRoomStatusData
 	} from '#lib/types/api.js';
 	import { copyText } from '#lib/utils/clipboard.js';
+	import { supervisionRedirect } from '#lib/utils/portal.js';
 	import { getErrorMessage } from '#lib/utils/errors.js';
 	import { formatDateTime, formatTime } from '#lib/utils/format.js';
 	import SubmissionFailuresBanner from '#lib/components/domain/SubmissionFailuresBanner.svelte';
@@ -161,7 +162,7 @@
 				actionsFor = null;
 			}
 			roomError = '';
-			roomName = payload.room_name || authState.user?.room_name || 'Ruang ujian';
+			roomName = payload.room_name || 'Ruang ujian';
 			hasLinkedSession = Boolean(payload.has_linked_session);
 			activeSessions = Array.isArray(payload.active_sessions) ? payload.active_sessions : [];
 			selectedSessionId = nextId;
@@ -171,12 +172,10 @@
 			lastUpdated = formatTime(new Date().toISOString());
 		} catch (err: unknown) {
 			if (request === requestNumber) {
-				if (authState.role === 'teacher') {
-						students = []; activeSessions = []; selectedSessionId = 0;
-						hasLinkedSession = false; projection = null; actionsFor = null;
-						confirmAction = null; forceSubmitTarget = null; transferTarget = null;
-					}
-					roomError = getErrorMessage(err, 'Gagal memuat status ruang ujian.', 'supervisor');
+				students = []; activeSessions = []; selectedSessionId = 0;
+				hasLinkedSession = false; projection = null; actionsFor = null;
+				confirmAction = null; forceSubmitTarget = null; transferTarget = null;
+				roomError = getErrorMessage(err, 'Gagal memuat status ruang ujian.', 'supervisor');
 			}
 		} finally {
 			if (request === requestNumber) {
@@ -345,9 +344,7 @@
 			});
 			toastState.success('Kata sandi diperbarui. Silakan masuk kembali.');
 			showPasswordModal = false;
-			const destination = authState.role === 'teacher' ? '/teacher/login' : '/supervisor/login';
-		authState.logout();
-			await goto(destination, { replaceState: true });
+			await handleLogout();
 		} catch (err: unknown) {
 			toastState.error(getErrorMessage(err, 'Gagal mengganti kata sandi.', 'password'));
 		} finally {
@@ -356,9 +353,8 @@
 	}
 
 	async function handleLogout(): Promise<void> {
-		const destination = authState.role === 'teacher' ? '/teacher/login' : '/supervisor/login';
 		authState.logout();
-		await goto(destination, { replaceState: true });
+		await goto('/teacher/login', { replaceState: true });
 	}
 
 	function project(dialog: HTMLDialogElement) {
@@ -367,12 +363,9 @@
 	}
 
 	onMount(() => {
-		if (authState.role === 'teacher' && !authState.staffingId) {
-			void goto('/teacher', { replaceState: true });
-			return;
-		}
-		if (!authState.isAuthenticated || (authState.role !== 'supervisor' && authState.role !== 'teacher')) {
-			void goto('/supervisor/login', { replaceState: true });
+		const redirect = supervisionRedirect(authState.isAuthenticated, authState.role, authState.staffingId);
+		if (redirect) {
+			void goto(redirect, { replaceState: true });
 			return;
 		}
 		void fetchLiveRoom(true);
@@ -398,9 +391,7 @@
 	<div class="mx-auto flex min-h-16 max-w-7xl flex-wrap items-center justify-between gap-2 px-4 py-2 sm:px-8">
 		<div class="flex flex-wrap items-center gap-2">
 			<BrandMark size="sm" />
-			{#if authState.role === 'teacher'}
-				<LinkButton href="/teacher" variant="ghost" size="sm"><Icon name="arrow-left" size={16} /> Jadwal saya</LinkButton>
-			{/if}
+			<LinkButton href="/teacher" variant="ghost" size="sm"><Icon name="arrow-left" size={16} /> Jadwal saya</LinkButton>
 		</div>
 		<div class="flex items-center gap-1 sm:gap-3">
 			<ThemeToggle iconOnly />
@@ -422,7 +413,7 @@
 
 <main class="mx-auto max-w-7xl space-y-5 px-4 py-6 [overflow-wrap:anywhere] sm:px-8 sm:py-8">
 	<div class="flex flex-wrap items-center justify-between gap-3">
-		<h1 class="t-section">{roomName || authState.user?.room_name || 'Ruang ujian'}</h1>
+		<h1 class="t-section">{roomName || 'Ruang ujian'}</h1>
 		<div class="flex flex-wrap items-center gap-3">
 			<LinkButton href="/supervisor/documents" size="sm"><Icon name="file-text" size={16} /> Dokumen ujian</LinkButton>
 			{#if lastUpdated !== '-'}
@@ -476,7 +467,7 @@
 		</section>
 	{/if}
 
-	{#if authState.role !== 'teacher' || (hasLinkedSession && !roomError)}
+	{#if hasLinkedSession && !roomError}
 		<SubmissionFailuresBanner bind:this={failuresBanner} ondecided={() => void fetchLiveRoom()} />
 	{/if}
 

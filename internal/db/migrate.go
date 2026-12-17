@@ -167,6 +167,9 @@ func applyMigrationFile(database *sql.DB, mf migrationFile) error {
 }
 
 func applyMigrationFileOnce(database *sql.DB, mf migrationFile) error {
+	if mf.name == retireRoomLogin {
+		return rebuildRooms(database, mf)
+	}
 	tx, err := database.Begin()
 	if err != nil {
 		return err

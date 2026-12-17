@@ -14,12 +14,11 @@ import (
 	"github.com/saroel01/aether-cbt/internal/utils"
 )
 
-// A room login has no personal identity. A teacher login is scoped to exactly
+// A teacher login is scoped to exactly
 // one active assignment. Admins may read and print but never sign.
 type documentScope struct {
 	tenant, room               int
 	teacher, staffing, session int
-	legacy                     bool
 }
 
 func examDocumentAccess(c *fiber.Ctx, writing bool) (documentScope, bool) {
@@ -28,9 +27,6 @@ func examDocumentAccess(c *fiber.Ctx, writing bool) (documentScope, bool) {
 	user, _ := c.Locals("user_id").(int)
 	role, _ := c.Locals("role").(string)
 	if tenant > 0 && user > 0 {
-		if role == "supervisor" {
-			return documentScope{tenant: tenant, room: user, legacy: true}, true
-		}
 		if role == "teacher" {
 			room, _ := c.Locals("room_id").(int)
 			session, _ := c.Locals("session_id").(int)
@@ -67,7 +63,6 @@ type documentWave struct {
 	School       string               `json:"school"`
 	Title        string               `json:"title"`
 	Room         string               `json:"room"`
-	Account      string               `json:"account"`
 	Exam         string               `json:"exam"`
 	Subject      string               `json:"subject"`
 	Wave         string               `json:"wave"`
@@ -123,7 +118,7 @@ func (s documentScope) availableWaves(q documentDB, session int, includeFuture b
 		session = s.session
 	}
 	rows, err := q.Query(`SELECT COALESCE(i.id,0),COALESCE(i.teacher1_id,0),COALESCE(i.teacher1_name,''),COALESCE(i.teacher2_id,0),COALESCE(i.teacher2_name,''),es.id,r.id,t.name,coalesce(nullif(trim(st.exam_title),''),'Ujian Sekolah'),
- r.nama_ruang,r.username,coalesce(nullif(trim(e.nama),''),m.nama_mapel),m.nama_mapel,
+ r.nama_ruang,coalesce(nullif(trim(e.nama),''),m.nama_mapel),m.nama_mapel,
  coalesce(nullif(trim(es.nama),''),'Gelombang '||es.id),es.waktu_mulai,es.waktu_selesai,es.status='selesai',
  NOT EXISTS(SELECT 1 FROM exam_session_kelas sk JOIN kelas k ON k.id=sk.kelas_id AND k.deleted_at IS NULL
  JOIN peserta p ON p.kelas_id=k.id AND p.tenant_id=k.tenant_id AND p.deleted_at IS NULL
@@ -141,7 +136,6 @@ func (s documentScope) availableWaves(q documentDB, session int, includeFuture b
  LEFT JOIN settings st ON st.tenant_id=t.id
  LEFT JOIN published_staffing i ON i.tenant_id=t.id AND i.session_id=es.id AND i.room_id=r.id AND i.state='published'
  WHERE t.id=? AND (?=0 OR r.id=?) AND (?=0 OR es.id=?)
- AND (?=0 OR NOT EXISTS(SELECT 1 FROM invigilation past WHERE past.tenant_id=t.id AND past.room_id=r.id AND past.session_id=es.id AND past.state IN ('published','replaced')))
  AND (?=0 OR (i.id=? AND ? IN(i.teacher1_id,i.teacher2_id)))
  AND es.status IN ('aktif','terjadwal','selesai') AND es.deleted_at IS NULL AND e.soal_package_id IS NOT NULL
  AND EXISTS(SELECT 1 FROM exam_session_kelas esk JOIN kelas k ON k.id=esk.kelas_id
@@ -150,7 +144,7 @@ func (s documentScope) availableWaves(q documentDB, session int, includeFuture b
       OR (NOT EXISTS(SELECT 1 FROM exam_session_ruang er WHERE er.session_id=es.id)
           AND EXISTS(SELECT 1 FROM exam_session_kelas esk JOIN peserta p ON p.kelas_id=esk.kelas_id
                      WHERE esk.session_id=es.id AND p.tenant_id=t.id AND p.deleted_at IS NULL AND p.ruang_id=r.id)))`,
-		s.tenant, s.room, s.room, session, session, s.legacy, s.staffing, s.staffing, s.teacher)
+		s.tenant, s.room, s.room, session, session, s.staffing, s.staffing, s.teacher)
 	if err != nil {
 		return nil, err
 	}
@@ -161,11 +155,10 @@ func (s documentScope) availableWaves(q documentDB, session int, includeFuture b
 		var w documentWave
 		var a, b documentSupervisor
 		var assignment int
-		if err = rows.Scan(&assignment, &a.ID, &a.Name, &b.ID, &b.Name, &w.SessionID, &w.RoomID, &w.School, &w.Title, &w.Room, &w.Account, &w.Exam, &w.Subject, &w.Wave, &w.Start, &w.End, &w.Ended, &w.Empty, &w.Unassigned); err != nil {
+		if err = rows.Scan(&assignment, &a.ID, &a.Name, &b.ID, &b.Name, &w.SessionID, &w.RoomID, &w.School, &w.Title, &w.Room, &w.Exam, &w.Subject, &w.Wave, &w.Start, &w.End, &w.Ended, &w.Empty, &w.Unassigned); err != nil {
 			return nil, err
 		}
 		if assignment != 0 {
-			w.Account = ""
 			w.Supervisors = []documentSupervisor{a, b}
 			w.SubmitterID = s.teacher
 			w.StaffingHash = documentHash([]any{assignment, s.teacher, w.Supervisors})
@@ -184,7 +177,7 @@ func ListExamDocuments(c *fiber.Ctx) error {
 	if !ok {
 		return docDenied(c)
 	}
-	waves, err := s.availableWaves(db.DB, 0, !s.legacy)
+	waves, err := s.availableWaves(db.DB, 0, true)
 	if err != nil {
 		return docFailure(c)
 	}
@@ -193,7 +186,7 @@ func ListExamDocuments(c *fiber.Ctx) error {
 		groups[[2]int{w.SessionID, w.RoomID}] = &documentGroup{documentWave: w, History: []documentReceipt{}}
 	}
 	rows, err := db.DB.Query(`SELECT id,kind,version,attendance_version,signer,signed_at,wave FROM signed_exam_documents
- WHERE tenant_id=? AND (?=0 OR room_id=?) AND (?=0 OR session_id=?) AND (?=0 OR submitter_teacher_id IS NULL) ORDER BY id DESC`, s.tenant, s.room, s.room, s.session, s.session, s.legacy)
+ WHERE tenant_id=? AND (?=0 OR room_id=?) AND (?=0 OR session_id=?) ORDER BY id DESC`, s.tenant, s.room, s.room, s.session, s.session)
 	if err != nil {
 		return docFailure(c)
 	}
@@ -323,7 +316,7 @@ func DownloadExamDocument(c *fiber.Ctx) error {
 	var kind string
 	var version, room, session int
 	err = db.DB.QueryRow(`SELECT pdf,kind,version,room_id,session_id FROM signed_exam_documents
- WHERE id=? AND tenant_id=? AND (?=0 OR room_id=?) AND (?=0 OR session_id=?) AND (?=0 OR submitter_teacher_id IS NULL)`, id, s.tenant, s.room, s.room, s.session, s.session, s.legacy).Scan(&pdf, &kind, &version, &room, &session)
+ WHERE id=? AND tenant_id=? AND (?=0 OR room_id=?) AND (?=0 OR session_id=?)`, id, s.tenant, s.room, s.room, s.session, s.session).Scan(&pdf, &kind, &version, &room, &session)
 	if errors.Is(err, sql.ErrNoRows) {
 		return docMissing(c)
 	}

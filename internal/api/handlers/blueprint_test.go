@@ -110,9 +110,8 @@ func TestBlueprintScopeAndPartialUpdates(t *testing.T) {
 	if row := data.Data.Coverage[0]; row["mapped_questions"] != 2.0 || row["observed_questions"] != 1.0 || row["presentations"] != 1.0 || row["bank_complete"] != true {
 		t.Fatal(row)
 	}
-	_, body = getRaw(t, planApp("supervisor"), detail)
-	if strings.Contains(body, "q2") || !strings.Contains(body, `"mapped_questions":1`) || !strings.Contains(body, `"bank_complete":false`) {
-		t.Fatal(body)
+	if r, b := getRaw(t, planApp("supervisor"), detail); r.StatusCode != 403 || strings.Contains(b, "q2") {
+		t.Fatal("retired room access", r.StatusCode)
 	}
 	send(2, 200, `{"question_id":"q1","material":"","tp":"","indicator":""}`)
 	_, body = getRaw(t, app, detail)

@@ -93,7 +93,7 @@
 	const dataLinks = $derived<{ href: string; icon: IconName; label: string; count: number; step: string }[]>([
 		{ href: '/admin/mapel', icon: 'book', label: 'Mata pelajaran', count: subjects.length, step: 'Tambahkan mata pelajaran' },
 		{ href: '/admin/classes', icon: 'layers', label: 'Kelas', count: classes.length, step: 'Buat kelas dan pilih mata pelajaran' },
-		{ href: '/admin/rooms', icon: 'building', label: 'Ruang ujian', count: rooms.length, step: 'Siapkan ruang dan akun pengawas' },
+		{ href: '/admin/rooms', icon: 'building', label: 'Ruang ujian', count: rooms.length, step: 'Tambahkan ruang ujian' },
 		{ href: '/admin/students', icon: 'users', label: 'Peserta', count: students.length, step: 'Daftarkan peserta atau impor dari CSV' },
 		{ href: '/admin/soal-packages', icon: 'archive', label: 'Paket soal', count: packages.length, step: 'Unggah paket soal' },
 		{ href: '/admin/exams', icon: 'file-text', label: 'Ujian dengan paket', count: linkedExams.length, step: 'Pilih paket untuk ujian' }
@@ -242,11 +242,11 @@
 						<p class="t-sm mt-1 text-[var(--text-secondary)]">{session.kelas_names?.join(', ') || 'Nama kelas belum tersedia'}</p>
 						<div class="mt-5 flex items-center justify-between border-b border-[var(--border-default)] pb-2">
 							<h3 class="t-sm font-semibold">Ruang ({handoverRooms.length})</h3>
-							<span class="t-sm text-[var(--text-muted)]">Akun pengawas</span>
+							<a class="jump t-sm" href="/admin/staffing">Jadwal pengawas <Icon name="arrow-right" size={15} /></a>
 						</div>
 						<ul class="max-h-48 divide-y divide-[var(--border-default)] overflow-y-auto">
 							{#each handoverRooms as room (room.id)}
-								<li class="t-sm flex justify-between gap-3 py-2"><span>{room.nama_ruang}</span><span class="text-[var(--text-secondary)]">{room.username}</span></li>
+								<li class="t-sm py-2 [overflow-wrap:anywhere]">{room.nama_ruang}</li>
 							{:else}
 								<li class="t-sm mt-3"><a class="jump" href="/admin/students">Tentukan ruang peserta <Icon name="arrow-right" size={15} /></a></li>
 							{/each}

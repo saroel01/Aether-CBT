@@ -41,7 +41,7 @@ Di `web/src/app.css`, skala Tailwind memakai `--spacing: 0.25rem` (4 px pada uku
 | `--status-warning` | `#945605` (`#FCF2DF`) | `#F2B649` (`#2E2311`) | Status terjadwal / perhatian |
 | `--status-danger` | `#B42334` (`#FCEBEE`) | `#F46B7A` (`#33141B`) | Status terkunci / gagal / destruktif |
 
-*(Khusus web: `--bg-glass`, `--bg-exam-stage`, `--stage-glow`, `.prose-measure`, dan `@media print` / `.no-print` untuk panggung ujian & halaman cetak.)*
+*(Khusus web: `--bg-exam-stage`, `.prose-measure`, dan `@media print` / `.no-print` untuk panggung ujian & halaman cetak.)*
 
 ### Disiplin Tipografi & Aturan Tailwind CSS v4
 - **Font Lokal (Offline-Ready)**: `Plus Jakarta Sans` (display/heading) + `Inter` (body & angka dengan `.tabular` / `font-variant-numeric: tabular-nums`). **Dilarang memakai `font-mono`**.
@@ -84,18 +84,18 @@ Seluruh komponen menggunakan **Svelte 5 Runes** (`$state`, `$derived`, `$effect`
 
 | Komponen | Peran |
 | :--- | :--- |
-| `AetherStageCanvas.svelte` | Kanvas latar Three.js (dynamic import) pada layar login; menghormati `prefers-reduced-motion`. |
-| `LoginPortal.svelte` | Portal login terpadu 3 tab peran (`Peserta`, `Pengawas`, `Admin`) dengan prefill URL (`?no_id=` / `?token=`) dan pesan error Bahasa Indonesia terstandar. |
+| `AetherStageCanvas.svelte` | Ilustrasi SVG statis pada halaman masuk, tersedia tanpa koneksi internet. |
+| `LoginPortal.svelte` | Portal login terpadu 3 tab peran (`Peserta`, `Guru`, `Admin`) dengan prefill URL (`?no_id=` / `?token=`) dan pesan error Bahasa Indonesia terstandar. |
 | `SubmissionFailuresBanner.svelte` | Panel antrean kiriman gagal permanen (`/api/supervisor/submission-failures`) di Dasbor Admin, Kokpit Pengawas, dan permanen (`alwaysShow`) di `/admin/results`. |
 
 ---
 
 ## 3. Peta Rute Web (`web/src/routes/`)
 
-- **Publik / Login**: `/`, `/student/login`, `/supervisor/login`, `/admin` (menampilkan login bila belum terautentikasi), `+error.svelte`.
+- **Publik / Login**: `/`, `/student/login`, `/teacher/login`, `/admin` (menampilkan login bila belum terautentikasi), `+error.svelte`.
 - **Peserta**: `/student/select-subject`, `/student/exam`.
-- **Pengawas Ruang**: `/supervisor`.
-- **Admin Sekolah**: `/admin`, `/admin/mapel`, `/admin/classes`, `/admin/rooms`, `/admin/students`, `/admin/soal-packages`, `/admin/exams`, `/admin/exam-sessions`, `/admin/results`, `/admin/results/essays`, `/admin/results/analysis`, `/admin/settings`, `/admin/tenants` (`superadmin`).
+- **Guru**: `/teacher` (Mengawas, Mengajar dan Analisis). Ruang `/supervisor` dan dokumen `/supervisor/documents` dibuka dari jadwal mengawas.
+- **Admin Sekolah**: `/admin`, `/admin/mapel`, `/admin/classes`, `/admin/rooms`, `/admin/staffing`, `/admin/documents`, `/admin/teaching`, `/admin/students`, `/admin/soal-packages`, `/admin/exams`, `/admin/exam-sessions`, `/admin/results`, `/admin/results/essays`, `/admin/results/analysis`, `/admin/settings`, `/admin/tenants` (`superadmin`).
 - **Cetak Mandiri (Forced Light Mode)**: `/admin/students/print-cards`, `/admin/rooms/print-attendance`, `/admin/rooms/print-report`.
 
 ---

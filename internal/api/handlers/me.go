@@ -12,8 +12,7 @@ import (
 // minProfilePasswordLen is the minimum length for a self-service password change (M5).
 const minProfilePasswordLen = 8
 
-// Me returns current logged-in account info (protected). The account table depends on
-// the role: users (admin/superadmin), ruang (supervisor) or peserta (student) — M4.
+// Me loads the active role’s account, never an exam venue.
 func Me(c *fiber.Ctx) error {
 	userID := c.Locals("user_id").(int)
 	tenantID := c.Locals("tenant_id").(int)
@@ -23,12 +22,12 @@ func Me(c *fiber.Ctx) error {
 	switch role {
 	case "teacher":
 		q = `SELECT username, name FROM teacher_account WHERE id=? AND tenant_id=? AND active=1 AND deleted_at IS NULL`
-	case "supervisor":
-		q = `SELECT username, nama_ruang FROM ruang WHERE id = ? AND tenant_id = ? AND deleted_at IS NULL`
 	case "student":
 		q = `SELECT no_id, nama_peserta FROM peserta WHERE id = ? AND tenant_id = ? AND deleted_at IS NULL`
-	default:
+	case "admin", "superadmin":
 		q = `SELECT username, full_name FROM users WHERE id = ? AND tenant_id = ? AND deleted_at IS NULL`
+	default:
+		return utils.ErrorResponse(c, fiber.StatusForbidden, "Forbidden")
 	}
 
 	var username, fullName string
@@ -45,9 +44,7 @@ func Me(c *fiber.Ctx) error {
 	}, "OK")
 }
 
-// UpdateMyProfile lets an admin change their own username and/or password, and a
-// supervisor change the room password. Requires the current password. Every password
-// change bumps token_version so previously issued JWTs stop working (M5).
+// UpdateMyProfile changes an admin or teacher password and revokes previous sessions.
 func UpdateMyProfile(c *fiber.Ctx) error {
 	userID := c.Locals("user_id").(int)
 	tenantID := c.Locals("tenant_id").(int)
@@ -70,11 +67,6 @@ func UpdateMyProfile(c *fiber.Ctx) error {
 		table = "teacher_account"
 		if strings.TrimSpace(req.NewUsername) != "" {
 			return utils.ErrorResponse(c, 400, "Nama pengguna dikelola admin sekolah.")
-		}
-	case "supervisor":
-		table = "ruang"
-		if strings.TrimSpace(req.NewUsername) != "" {
-			return utils.ErrorResponse(c, fiber.StatusBadRequest, "Username ruang dikelola admin")
 		}
 	default:
 		return utils.ErrorResponse(c, fiber.StatusForbidden, "Forbidden")
@@ -102,7 +94,7 @@ func UpdateMyProfile(c *fiber.Ctx) error {
 	updates := []string{}
 	args := []interface{}{}
 
-	// Update username if provided (admin only; rejected above for supervisors)
+	// Update username if provided (admin only; rejected above for teachers)
 	if strings.TrimSpace(req.NewUsername) != "" {
 		updates = append(updates, "username = ?")
 		args = append(args, strings.TrimSpace(req.NewUsername))

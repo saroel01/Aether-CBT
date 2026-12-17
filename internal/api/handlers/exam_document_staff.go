@@ -35,20 +35,8 @@ func (s documentScope) validAssignment(q documentDB) bool {
 var errDocDenied = errors.New("not assigned to this wave")
 
 func (s documentScope) checkWave(q documentDB, session int) error {
-	if s.teacher != 0 {
-		if session != s.session || !s.validAssignment(q) {
-			return errDocDenied
-		}
-		return nil
-	}
-	if s.room > 0 {
-		var staffed bool
-		if err := q.QueryRow(`SELECT EXISTS(SELECT 1 FROM invigilation WHERE tenant_id=? AND session_id=? AND room_id=? AND state IN ('published','replaced'))`, s.tenant, session, s.room).Scan(&staffed); err != nil {
-			return err
-		}
-		if staffed {
-			return errDocDenied
-		}
+	if s.teacher != 0 && (session != s.session || !s.validAssignment(q)) {
+		return errDocDenied
 	}
 	return nil
 }
@@ -76,9 +64,9 @@ func (d *documentSnapshot) selectSigners(w documentWave, in documentInput) error
 	d.SubmitterID = w.SubmitterID
 	d.StaffingHash = w.StaffingHash
 	d.Supervisors = w.Supervisors
-	d.Signer = in.Signer
+
 	if d.SubmitterID == 0 {
-		return nil
+		return errDocDenied
 	}
 	if d.StaffingHash != in.StaffingHash || len(d.Supervisors) != 2 {
 		return errDocChanged

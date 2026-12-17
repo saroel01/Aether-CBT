@@ -90,7 +90,7 @@ func TestLinkSessionClasses_CrossTenantSessionRejected(t *testing.T) {
 	testutil.SeedExamSession(t, database, 99, 2, 2, "2026-06-01 08:00:00", "2026-06-01 10:00:00", "TOK-B", "draft")
 	// Caller's OWN kelas and ruang.
 	testutil.SeedKelas(t, database, 1, 1, "Kelas A")
-	testutil.SeedRuang(t, database, 1, 1, "Ruang A", "ruang_a")
+	testutil.SeedRuang(t, database, 1, 1, "Ruang A")
 
 	resp := doJSON(t, app, "POST", "/api/admin/exam-sessions/99/classes", strings.NewReader(`{"ids":[1]}`))
 	if resp.StatusCode != http.StatusNotFound {
@@ -120,7 +120,7 @@ func TestLinkSessionClasses_OwnTenantStillSucceeds(t *testing.T) {
 	testutil.SeedExam(t, database, 1, 1, 1, nil)
 	testutil.SeedExamSession(t, database, 1, 1, 1, "2026-06-01 08:00:00", "2026-06-01 10:00:00", "TOK", "draft")
 	testutil.SeedKelas(t, database, 1, 1, "Kelas A")
-	testutil.SeedRuang(t, database, 1, 1, "Ruang A", "ruang_a")
+	testutil.SeedRuang(t, database, 1, 1, "Ruang A")
 
 	resp := doJSON(t, app, "POST", "/api/admin/exam-sessions/1/classes", strings.NewReader(`{"ids":[1]}`))
 	if resp.StatusCode != http.StatusOK {

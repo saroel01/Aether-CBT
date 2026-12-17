@@ -16,10 +16,6 @@ export function normalizeSchoolTimezone(tz?: string): SchoolTimezone {
  return 'Asia/Jakarta';
 }
 
-export function schoolZoneLabel(tz?: string): string {
- return SCHOOL_TIMEZONES.find(z => z.value === normalizeSchoolTimezone(tz))?.short ?? 'WIB';
-}
-
 export interface SchoolIdentity {
  version: number;
  name: string;

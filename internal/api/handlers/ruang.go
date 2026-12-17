@@ -1,6 +1,9 @@
 package handlers
 
 import (
+	"bytes"
+	"encoding/json"
+	"io"
 	"strings"
 
 	"github.com/gofiber/fiber/v2"
@@ -14,8 +17,8 @@ func GetRooms(c *fiber.Ctx) error {
 	tenantID := c.Locals("tenant_id").(int)
 
 	rows, err := db.DB.Query(`
-		SELECT id, nama_ruang, username, created_at 
-		FROM ruang 
+		SELECT id, nama_ruang, created_at
+		FROM ruang
 		WHERE tenant_id = ? AND deleted_at IS NULL
 	`, tenantID)
 	if err != nil {
@@ -26,14 +29,13 @@ func GetRooms(c *fiber.Ctx) error {
 	type Room struct {
 		ID        int    `json:"id"`
 		NamaRuang string `json:"nama_ruang"`
-		Username  string `json:"username"`
 		CreatedAt string `json:"created_at"`
 	}
 
 	var rooms []Room
 	for rows.Next() {
 		var r Room
-		if err := rows.Scan(&r.ID, &r.NamaRuang, &r.Username, &r.CreatedAt); err != nil {
+		if err := rows.Scan(&r.ID, &r.NamaRuang, &r.CreatedAt); err != nil {
 			return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to read room")
 		}
 		rooms = append(rooms, r)
@@ -45,40 +47,29 @@ func GetRooms(c *fiber.Ctx) error {
 	return utils.SuccessResponse(c, rooms, "Rooms retrieved")
 }
 
-// CreateRoom creates a new room
+// Reject old clients explicitly: a room no longer creates a login.
+func roomName(c *fiber.Ctx) string {
+	var input struct {
+		Name string `json:"nama_ruang"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(c.Body()))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&input) != nil || dec.Decode(new(any)) != io.EOF {
+		return ""
+	}
+	return strings.TrimSpace(input.Name)
+}
+
 func CreateRoom(c *fiber.Ctx) error {
 	tenantID := c.Locals("tenant_id").(int)
-
-	var req struct {
-		NamaRuang string `json:"nama_ruang"`
-		Username  string `json:"username"`
-		Password  string `json:"password"`
+	nama := roomName(c)
+	if nama == "" {
+		return utils.ErrorResponse(c, 400, "Isi nama ruang saja.")
 	}
-	if err := c.BodyParser(&req); err != nil {
-		return utils.ErrorResponse(c, fiber.StatusBadRequest, "Invalid request")
-	}
-
-	// Clause 2.21: validate required fields + minimum 8-character supervisor password
-	if strings.TrimSpace(req.NamaRuang) == "" || strings.TrimSpace(req.Username) == "" || strings.TrimSpace(req.Password) == "" {
-		return utils.ErrorResponse(c, fiber.StatusBadRequest, "nama_ruang, username, and password are required")
-	}
-	if len(req.Password) < 8 {
-		return utils.ErrorResponse(c, fiber.StatusBadRequest, "password must be at least 8 characters")
-	}
-
-	hash, err := utils.HashPassword(req.Password)
-	if err != nil {
-		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to secure room password")
-	}
-
-	_, err = db.DB.Exec(`
-		INSERT INTO ruang (tenant_id, nama_ruang, username, password_hash) 
-		VALUES (?, ?, ?, ?)
-	`, tenantID, strings.TrimSpace(req.NamaRuang), strings.TrimSpace(req.Username), hash)
-
+	_, err := db.DB.Exec("INSERT INTO ruang (tenant_id,nama_ruang) VALUES (?,?)", tenantID, nama)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
-			return utils.ErrorResponse(c, fiber.StatusConflict, "Username already exists in this tenant")
+			return utils.ErrorResponse(c, fiber.StatusConflict, "Nama ruang sudah digunakan.")
 		}
 		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to create room")
 	}
@@ -86,8 +77,6 @@ func CreateRoom(c *fiber.Ctx) error {
 	return utils.SuccessResponse(c, nil, "Room created successfully")
 }
 
-// UpdateRoom updates a room's name, supervisor username, and optionally resets the
-// supervisor password (minimum 8 characters, revoking older sessions).
 func UpdateRoom(c *fiber.Ctx) error {
 	tenantID := c.Locals("tenant_id").(int)
 	id, err := c.ParamsInt("id")
@@ -95,54 +84,18 @@ func UpdateRoom(c *fiber.Ctx) error {
 		return utils.ErrorResponse(c, fiber.StatusBadRequest, "Invalid room ID")
 	}
 
-	var req struct {
-		NamaRuang string `json:"nama_ruang"`
-		Username  string `json:"username"`
-		Password  string `json:"password"`
+	nama := roomName(c)
+	if nama == "" {
+		return utils.ErrorResponse(c, 400, "Isi nama ruang saja.")
 	}
-	if err := c.BodyParser(&req); err != nil {
-		return utils.ErrorResponse(c, fiber.StatusBadRequest, "Invalid request")
-	}
-
-	nama := strings.TrimSpace(req.NamaRuang)
-	username := strings.TrimSpace(req.Username)
-	if nama == "" || username == "" {
-		return utils.ErrorResponse(c, fiber.StatusBadRequest, "Nama ruang dan username pengawas wajib diisi")
-	}
-
-	if req.Password != "" {
-		if len(req.Password) < 8 {
-			return utils.ErrorResponse(c, fiber.StatusBadRequest, "password must be at least 8 characters")
-		}
-		hash, err := utils.HashPassword(req.Password)
-		if err != nil {
-			return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to secure room password")
-		}
-		res, err := db.DB.Exec(`
-			UPDATE ruang
-			SET nama_ruang = ?, username = ?, password_hash = ?, token_version = token_version + 1, updated_at = CURRENT_TIMESTAMP
-			WHERE id = ? AND tenant_id = ? AND deleted_at IS NULL
-		`, nama, username, hash, id, tenantID)
-		if err != nil {
-			if strings.Contains(err.Error(), "UNIQUE constraint failed") {
-				return utils.ErrorResponse(c, fiber.StatusConflict, "Username already exists in this tenant")
-			}
-			return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to update room")
-		}
-		if n, _ := res.RowsAffected(); n == 0 {
-			return utils.ErrorResponse(c, fiber.StatusNotFound, "Room not found")
-		}
-		return utils.SuccessResponse(c, nil, "Room updated successfully")
-	}
-
 	res, err := db.DB.Exec(`
 		UPDATE ruang
-		SET nama_ruang = ?, username = ?, updated_at = CURRENT_TIMESTAMP
+		SET nama_ruang = ?, updated_at = CURRENT_TIMESTAMP
 		WHERE id = ? AND tenant_id = ? AND deleted_at IS NULL
-	`, nama, username, id, tenantID)
+	`, nama, id, tenantID)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
-			return utils.ErrorResponse(c, fiber.StatusConflict, "Username already exists in this tenant")
+			return utils.ErrorResponse(c, fiber.StatusConflict, "Nama ruang sudah digunakan.")
 		}
 		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to update room")
 	}

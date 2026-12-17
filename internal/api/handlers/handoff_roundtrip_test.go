@@ -90,7 +90,7 @@ func TestHandoffRoundTripGradedAnswerHTTP(t *testing.T) {
 		}
 		exec(s, "INSERT INTO mapel(id,tenant_id,nama_mapel) VALUES(?,1,'Kimia')", base)
 		exec(s, "INSERT INTO kelas(id,tenant_id,nama_kelas) VALUES(?,1,'XI')", base)
-		exec(s, "INSERT INTO ruang(id,tenant_id,nama_ruang,username,password_hash) VALUES(?,1,'A','demo','sample')", base)
+		exec(s, "INSERT INTO ruang(id,tenant_id,nama_ruang) VALUES(?,1,'A')", base)
 		exec(s, "INSERT INTO peserta(id,tenant_id,no_id,password,nama_peserta,kelas_id,ruang_id) VALUES(?,1,'001','test','Siswa Contoh',?,?)", base, base, base)
 		api := s.app.Group("/api", func(c *fiber.Ctx) error {
 			c.Locals("tenant_id", 1)

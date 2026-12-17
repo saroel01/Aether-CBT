@@ -43,13 +43,13 @@ func setupDurableIntakeHandlerEnv(t *testing.T) (*fiber.App, *submission.IntakeS
 	})
 	app.Get("/api/supervisor/submission-reviews", func(c *fiber.Ctx) error {
 		c.Locals("tenant_id", 1)
-		c.Locals("role", c.Get("X-Test-Role", "supervisor"))
+		c.Locals("role", c.Get("X-Test-Role", "teacher"))
 		c.Locals("user_id", c.QueryInt("actor_id", 1))
 		return ListSubmissionReviews(c)
 	})
 	app.Post("/api/supervisor/submission-reviews/:receipt_id/decision", func(c *fiber.Ctx) error {
 		c.Locals("tenant_id", 1)
-		c.Locals("role", c.Get("X-Test-Role", "supervisor"))
+		c.Locals("role", c.Get("X-Test-Role", "teacher"))
 		c.Locals("user_id", c.QueryInt("actor_id", 1))
 		return DecideSubmissionReview(c)
 	})
@@ -58,8 +58,8 @@ func setupDurableIntakeHandlerEnv(t *testing.T) (*fiber.App, *submission.IntakeS
 	stmts := []string{
 		`INSERT OR IGNORE INTO tenants (id, slug, name) VALUES (1, 'default', 'Sekolah Uji')`,
 		`INSERT OR IGNORE INTO kelas (id, tenant_id, nama_kelas) VALUES (1, 1, 'XII IPA 1')`,
-		`INSERT OR IGNORE INTO ruang (id, tenant_id, nama_ruang, username, password_hash) VALUES (1, 1, 'Ruang 1', 'ruang1', 'h')`,
-		`INSERT OR IGNORE INTO ruang (id, tenant_id, nama_ruang, username, password_hash) VALUES (2, 1, 'Ruang 2', 'ruang2', 'h')`,
+		`INSERT OR IGNORE INTO ruang (id, tenant_id, nama_ruang) VALUES (1, 1, 'Ruang 1')`,
+		`INSERT OR IGNORE INTO ruang (id, tenant_id, nama_ruang) VALUES (2, 1, 'Ruang 2')`,
 		`INSERT OR IGNORE INTO mapel (id, tenant_id, nama_mapel, kode_mapel, durasi_menit) VALUES (1, 1, 'Fisika', 'FIS', 30)`,
 		`INSERT OR IGNORE INTO peserta (id, tenant_id, no_id, password, nama_peserta, kelas_id, ruang_id) VALUES (101, 1, '2026101', 'h', 'Budi', 1, 1)`,
 	}
@@ -138,14 +138,14 @@ func TestISpringWebhook_QuarantineProtocolV2vsLegacyAndReviewAuth(t *testing.T) 
 		t.Fatalf("v2 quarantine payload mismatch: %+v want receipt=%s", v2JSON.Data, receiptFromLegacy)
 	}
 
-	// 3. Unauthorized supervisor (room 2, student is in room 1) MUST be rejected with 403.
+	// 3. Unassigned teacher (no linked session) MUST be rejected with 403.
 	reqUnauth := httptest.NewRequest(
 		http.MethodPost,
 		"/api/supervisor/submission-reviews/"+receiptFromLegacy+"/decision?actor_id=2",
 		bytes.NewBufferString(`{"action":"approve","reason":"Bukan ruang saya"}`),
 	)
 	reqUnauth.Header.Set("Content-Type", "application/json")
-	reqUnauth.Header.Set("X-Test-Role", "supervisor")
+	reqUnauth.Header.Set("X-Test-Role", "teacher")
 	respUnauth, err := app.Test(reqUnauth, -1)
 	if err != nil {
 		t.Fatalf("unauth decision: %v", err)
@@ -154,21 +154,21 @@ func TestISpringWebhook_QuarantineProtocolV2vsLegacyAndReviewAuth(t *testing.T) 
 		t.Fatalf("room 2 supervisor decision status=%d, want 403", respUnauth.StatusCode)
 	}
 
-	// 4. Authorized supervisor (room 1) approves with reason -> 200 and student status becomes graded.
+	// 4. Legacy records without a session require admin approval; admin approves with reason -> 200 and student status becomes graded.
 	reqAuth := httptest.NewRequest(
 		http.MethodPost,
 		"/api/supervisor/submission-reviews/"+receiptFromLegacy+"/decision?actor_id=1",
 		bytes.NewBufferString(`{"action":"approve","reason":"Jaringan ruangan terputus saat kirim"}`),
 	)
 	reqAuth.Header.Set("Content-Type", "application/json")
-	reqAuth.Header.Set("X-Test-Role", "supervisor")
+	reqAuth.Header.Set("X-Test-Role", "admin")
 	respAuth, err := app.Test(reqAuth, -1)
 	if err != nil {
 		t.Fatalf("auth decision: %v", err)
 	}
 	if respAuth.StatusCode != http.StatusOK {
 		b, _ := io.ReadAll(respAuth.Body)
-		t.Fatalf("room 1 supervisor approve status=%d body=%s, want 200", respAuth.StatusCode, string(b))
+		t.Fatalf("admin approve status=%d body=%s, want 200", respAuth.StatusCode, string(b))
 	}
 
 	// Verify intake status & student status endpoint.

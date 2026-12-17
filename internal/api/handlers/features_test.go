@@ -66,6 +66,7 @@ func SetupFeaturesTestDB(t *testing.T) {
 			peserta_id INTEGER NOT NULL,
 			mapel_id INTEGER NOT NULL,
 			session_id INTEGER,
+			analysis_class_id INTEGER, ruang_id INTEGER,
 			attempt_token TEXT,
 			login_time DATETIME DEFAULT CURRENT_TIMESTAMP,
 			last_activity DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -82,7 +83,7 @@ func SetupFeaturesTestDB(t *testing.T) {
 			mapel_id INTEGER NOT NULL,
 			skor REAL,
 			skor_maks REAL,
-			analysis_package_id INTEGER, analysis_class_id INTEGER, analysis_key_hash TEXT, score_source TEXT NOT NULL DEFAULT 'client',
+			analysis_package_id INTEGER, analysis_class_id INTEGER, analysis_room_id INTEGER, analysis_key_hash TEXT, score_source TEXT NOT NULL DEFAULT 'client',
 			detail_xml TEXT,
 			status TEXT DEFAULT 'submitted',
 			validasi TEXT NOT NULL,
@@ -150,7 +151,7 @@ func TestEssayGrading(t *testing.T) {
 	defer func() { db.DB = previous }()
 	testutil.SeedTenant(t, d, 1, "schoolA", "FIXTURE-FEATURE-INSTITUTION")
 	testutil.SeedKelas(t, d, 2, 1, "FIXTURE-FEATURE-CLASS")
-	testutil.SeedRuang(t, d, 1, 1, "FIXTURE-FEATURE-ROOM", "ruang-a")
+	testutil.SeedRuang(t, d, 1, 1, "FIXTURE-FEATURE-ROOM")
 	testutil.SeedMapel(t, d, 7, 1, "FIXTURE-FEATURE-MODULE", "FIXTURE-MODULE-CODE")
 	testutil.SeedPeserta(t, d, 15, 1, 2, 1, featureFixtureID, featureFixtureLabel)
 	if _, err := d.Exec(`INSERT INTO users(id,tenant_id,username,password_hash,role,full_name)
@@ -163,6 +164,7 @@ func TestEssayGrading(t *testing.T) {
 		INSERT INTO hasil_tes (id, tenant_id, peserta_id, mapel_id, skor, skor_maks, status, validasi)
 		VALUES (100, 1, 15, 7, 50.0, 100.0, 'submitted', 'fixture-feature-result')
 	`)
+	mustExec(t, d, "UPDATE hasil_tes SET analysis_class_id=2 WHERE id=100")
 	// Seed 1 multiple choice (correct = 50 pts) and 1 essay question (ungraded = 0 pts, max = 50 pts)
 	_, _ = db.DB.Exec(`
 		INSERT INTO hasil_tes_detail (id, hasil_tes_id, question_id, question_text, question_type, status, awarded_points, max_points, user_answer, correct_answer)

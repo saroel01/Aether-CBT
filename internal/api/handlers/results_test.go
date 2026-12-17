@@ -137,7 +137,10 @@ func TestResultSelectionSurvivesEssayDownloads(t *testing.T) {
 		}
 	}
 	for _, path := range []string{"/export-csv", "/essays", "/export-essay/csv"} {
-		got := string(getOK(t, sup, path+"?no_id="+queryOther+"&hasil_tes_id=2"))
+		resp, got := getRaw(t, sup, path+"?no_id="+queryOther+"&hasil_tes_id=2")
+		if resp.StatusCode != 403 {
+			t.Error("retired role must not read results")
+		}
 		if strings.Contains(got, first) || strings.Contains(got, other) {
 			t.Errorf("%s: expected empty room selection", path)
 		}

@@ -9,12 +9,12 @@ Panduan praktis untuk membuat, mengganti, dan merotasi seluruh kredensial keaman
 | Kredensial | Syarat Minimum | Tempat Mengatur / Mengganti | Waktu Rotasi Disarankan |
 | :--- | :--- | :--- | :--- |
 | **Akun Admin / Superadmin** | Minimal 8 karakter kuat | Portal Admin (`/admin/settings`), Panel Proktor Desktop (**Pemeliharaan**), atau CLI `aether-cbt create-admin` | Saat instalasi awal, awal semester, atau pergantian panitia |
-| **Akun Pengawas Ruang** | Minimal 8 karakter | Mandiri oleh pengawas di `/supervisor` (**Ganti sandi**) atau oleh Admin di `/admin/rooms` | Sebelum setiap periode ujian |
+| **Akun Guru** | Minimal 8 karakter | Mandiri di profil guru atau oleh admin di **Jadwal pengawas → Akun guru** | Sebelum setiap periode ujian |
 | **Kata Sandi Peserta** | Minimal 6 karakter | Menu **Peserta ujian** (`/admin/students`) secara satuan atau impor CSV | Sebelum setiap periode ujian / cetak kartu baru |
 | **Token Ujian Gelombang** | 6–7 karakter (bebas `O`, `0`, `I`, `1`) | Menu **Jadwal dan gelombang** (`/admin/exam-sessions`) | Setiap gelombang atau segera bila token bocor |
 | **`JWT_SECRET` Server** | Minimal 32 karakter acak (`openssl rand -hex 32`) | File `.env` server (otomatis dibuat pada Panel Proktor Desktop) | Setiap tahun ajaran atau bila server berpindah tangan |
 
-> Setiap kali kata sandi Admin, Pengawas Ruang, atau Peserta diubah, seluruh sesi login lama milik akun tersebut otomatis keluar demi keamanan.
+> Setiap kali kata sandi Admin, Guru, atau Peserta diubah, seluruh sesi login lama milik akun tersebut otomatis keluar demi keamanan.
 
 ---
 
@@ -35,10 +35,10 @@ Panduan praktis untuk membuat, mengganti, dan merotasi seluruh kredensial keaman
    ```
    *(Jika Anda menggunakan variabel `SETUP_ADMIN_PASSWORD` di `.env` saat pertama kali menyalakan server, hapus baris tersebut setelah akun admin selesai dibuat.)*
 
-### B. Mengganti Sandi Pengawas Ruang
+### B. Mengganti Sandi Guru
 
-- **Oleh Admin**: Buka **Ruang dan pengawas** (`/admin/rooms`) → ubah ruang yang dituju → ketik sandi baru (atau klik ikon generator sandi di kolom input) → simpan.
-- **Mandiri oleh Pengawas**: Masuk ke `/supervisor` → klik **Ganti sandi** di bilah atas → masukkan sandi lama dan sandi baru (minimal 8 karakter) → simpan, lalu masuk kembali.
+- **Oleh Admin**: Buka **Jadwal pengawas → Akun guru** (`/admin/staffing?tab=guru`) → **Ubah** pada guru yang dituju → isi kata sandi baru → simpan.
+- **Mandiri oleh Guru**: Buka **Guru** (`/teacher`) → pilih profil di kanan atas → **Ganti kata sandi** → masukkan sandi saat ini dan sandi baru (minimal 8 karakter) → **Simpan kata sandi**. Masuk kembali.
 
 ### C. Mengganti Kata Sandi Peserta Secara Massal (CSV)
 
@@ -73,7 +73,7 @@ openssl rand -hex 32
 
 - [ ] Backup database terbaru sudah disimpan lewat Panel Desktop (**Buat backup lengkap (.tar.gz)**) atau `./aether-cbt backup`.
 - [ ] `SETUP_ADMIN_PASSWORD` sudah dihapus dari `.env` setelah admin awal dibuat.
-- [ ] Seluruh akun admin dan pengawas menggunakan kata sandi unik minimal 8 karakter.
+- [ ] Seluruh akun admin dan guru menggunakan kata sandi unik minimal 8 karakter.
 - [ ] Seluruh peserta menggunakan kata sandi minimal 6 karakter (bukan sandi contoh).
 - [ ] Setiap gelombang aktif memiliki **Token ujian** baru yang hanya dibagikan pengawas saat hari-H.
 - [ ] Seluruh pemeriksaan di `./aether-cbt doctor` (atau tab **Pemeliharaan** Panel Desktop) berstatus **Baik** / `OK`.

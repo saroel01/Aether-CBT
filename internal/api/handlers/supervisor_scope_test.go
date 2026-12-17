@@ -27,8 +27,8 @@ func seedScopeFixture(t *testing.T) *sql.DB {
 
 	testutil.SeedTenant(t, database, 1, "default", "Default")
 	testutil.SeedKelas(t, database, 1, 1, "X")
-	testutil.SeedRuang(t, database, 1, 1, "R1", "r1")
-	testutil.SeedRuang(t, database, 2, 1, "R2", "r2")
+	testutil.SeedRuang(t, database, 1, 1, "R1")
+	testutil.SeedRuang(t, database, 2, 1, "R2")
 	testutil.SeedPeserta(t, database, 1, 1, 1, 1, "NIS-A", "Siswa A")
 	testutil.SeedPeserta(t, database, 2, 1, 1, 2, "NIS-B", "Siswa B")
 	testutil.SeedMapel(t, database, 1, 1, "Informatika", "INF")
@@ -75,26 +75,18 @@ func getRaw(t *testing.T, app *fiber.App, path string) (*http.Response, string) 
 	return resp, string(b)
 }
 
-// M3: supervisors only see their room's results; admins see the whole tenant.
-func TestResultEndpointsScopedToSupervisorRoom(t *testing.T) {
+func TestResultEndpointsRejectRetiredRoomRole(t *testing.T) {
 	seedScopeFixture(t)
-	sup := scopeApp("supervisor", 1)
 	admin := scopeApp("admin", 1)
-
-	for _, path := range []string{"/export-csv", "/export-essay/csv", "/essays"} {
-		_, body := getRaw(t, sup, path)
-		if !strings.Contains(body, "NIS-A") || strings.Contains(body, "NIS-B") {
-			t.Errorf("supervisor %s: want only NIS-A, got %s", path, body)
-		}
-		_, body = getRaw(t, admin, path)
-		if !strings.Contains(body, "NIS-A") || !strings.Contains(body, "NIS-B") {
-			t.Errorf("admin %s: want NIS-A and NIS-B, got %s", path, body)
+	for _, path := range []string{"/export-csv", "/export-essay/csv", "/essays", "/analysis", "/item-analysis"} {
+		if resp, _ := getRaw(t, scopeApp("supervisor", 1), path); resp.StatusCode != 403 {
+			t.Errorf("%s: want 403 got %d", path, resp.StatusCode)
 		}
 	}
-	for _, path := range []string{"/analysis", "/item-analysis"} {
-		_, body := getRaw(t, sup, path)
-		if strings.Contains(body, "Paket B") || !strings.Contains(body, "Paket A") {
-			t.Errorf("supervisor %s: want only Paket A stats, got %s", path, body)
+	for _, path := range []string{"/export-csv", "/export-essay/csv", "/essays"} {
+		_, body := getRaw(t, admin, path)
+		if !strings.Contains(body, "NIS-A") || !strings.Contains(body, "NIS-B") {
+			t.Errorf("admin %s: want NIS-A and NIS-B, got %s", path, body)
 		}
 	}
 	if resp, _ := getRaw(t, scopeApp("student", 1), "/export-csv"); resp.StatusCode != http.StatusForbidden {

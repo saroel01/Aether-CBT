@@ -54,7 +54,7 @@ func setupTestAppForRouting(t *testing.T) (*fiber.App, func()) {
 	// Seed tenant and full exam chain for content serving test
 	_, _ = testDB.Exec("INSERT INTO tenants (id, slug, name) VALUES (1, 'default', 'Sekolah Contoh')")
 	_, _ = testDB.Exec("INSERT INTO kelas (id, tenant_id, nama_kelas, tingkat) VALUES (1, 1, 'X-A', 'X')")
-	_, _ = testDB.Exec("INSERT INTO ruang (id, tenant_id, nama_ruang, kode_ruang) VALUES (1, 1, 'Lab 1', 'R1')")
+	_, _ = testDB.Exec("INSERT INTO ruang (id, tenant_id, nama_ruang) VALUES (1, 1, 'Lab 1')")
 	_, _ = testDB.Exec("INSERT INTO peserta (id, tenant_id, no_id, password, nama_peserta, kelas_id, ruang_id) VALUES (1, 1, '2026001', 'hash', 'Ahmad', 1, 1)")
 	_, _ = testDB.Exec("INSERT INTO mapel (id, tenant_id, nama_mapel, kode_mapel) VALUES (1, 1, 'Matematika', 'MTK')")
 	_, _ = testDB.Exec("INSERT INTO soal_package (id, tenant_id, nama, package_uuid, entry_path) VALUES (1, 1, 'Paket 1', 'pkg-uuid-1', 'index.html')")
@@ -167,9 +167,9 @@ func TestEndToEndRoutingAndExemptions(t *testing.T) {
 		}
 	})
 
-	// 3. GET /student/login and GET /supervisor/login return 200 OK with SvelteKit HTML
-	t.Run("GET /student/login and /supervisor/login serve SvelteKit HTML", func(t *testing.T) {
-		routes := []string{"/student/login", "/supervisor/login"}
+	// 3. GET /student/login and GET /teacher/login return 200 OK with SvelteKit HTML
+	t.Run("GET /student/login and /teacher/login serve SvelteKit HTML", func(t *testing.T) {
+		routes := []string{"/student/login", "/teacher/login"}
 		for _, r := range routes {
 			req := httptest.NewRequest("GET", r, nil)
 			resp, err := app.Test(req)

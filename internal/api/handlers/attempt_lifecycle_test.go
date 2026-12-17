@@ -62,20 +62,26 @@ func setupAttemptLifecycleEnv(t *testing.T) (*fiber.App, *submission.IntakeServi
 	})
 	app.Post("/api/supervisor/transfer-device", func(c *fiber.Ctx) error {
 		c.Locals("tenant_id", 1)
-		c.Locals("role", "supervisor")
-		c.Locals("user_id", 1)
+		c.Locals("role", "teacher")
+		c.Locals("room_id", 1)
+		c.Locals("session_id", 1)
+		c.Locals("user_id", 7)
 		return TransferStudentDevice(c)
 	})
 	app.Post("/api/supervisor/reset", func(c *fiber.Ctx) error {
 		c.Locals("tenant_id", 1)
-		c.Locals("role", "supervisor")
-		c.Locals("user_id", 1)
+		c.Locals("role", "teacher")
+		c.Locals("room_id", 1)
+		c.Locals("session_id", 1)
+		c.Locals("user_id", 7)
 		return ResetStudentSession(c)
 	})
 	app.Post("/api/supervisor/force-submit", func(c *fiber.Ctx) error {
 		c.Locals("tenant_id", 1)
-		c.Locals("role", "supervisor")
-		c.Locals("user_id", 1)
+		c.Locals("role", "teacher")
+		c.Locals("room_id", 1)
+		c.Locals("session_id", 1)
+		c.Locals("user_id", 7)
 		return ForceSubmitStudentSession(c)
 	})
 	app.Post("/api/ispring/webhook", ISpringWebhook)
@@ -89,7 +95,7 @@ func setupAttemptLifecycleEnv(t *testing.T) (*fiber.App, *submission.IntakeServi
 	}{
 		{`INSERT OR IGNORE INTO tenants (id, slug, name) VALUES (1, 'default', 'Sekolah Uji')`, nil},
 		{`INSERT OR IGNORE INTO kelas (id, tenant_id, nama_kelas) VALUES (1, 1, 'XII IPA 1')`, nil},
-		{`INSERT OR IGNORE INTO ruang (id, tenant_id, nama_ruang, username, password_hash) VALUES (1, 1, 'Ruang 1', 'ruang1', 'h')`, nil},
+		{`INSERT OR IGNORE INTO ruang (id, tenant_id, nama_ruang) VALUES (1, 1, 'Ruang 1')`, nil},
 		{`INSERT OR IGNORE INTO mapel (id, tenant_id, nama_mapel, kode_mapel, durasi_menit) VALUES (1, 1, 'Kimia', 'KIM', 60)`, nil},
 		{`INSERT OR IGNORE INTO soal_package (id, tenant_id, nama, package_uuid, entry_path, total_size, answer_key_status) VALUES (1, 1, 'Paket Kimia', 'pkg-kimia', 'index.html', 100, 'full')`, nil},
 		{`INSERT OR IGNORE INTO exam (id, tenant_id, mapel_id, soal_package_id, nama, durasi_menit) VALUES (1, 1, 1, 1, 'UAS Kimia', 60)`, nil},

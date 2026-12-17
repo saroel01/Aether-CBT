@@ -49,9 +49,6 @@ func GetEssayAnswers(c *fiber.Ctx) error {
 		return utils.ErrorResponse(c, 403, "Akses koreksi esai tidak tersedia.")
 	}
 	filter, filterArgs := resultsFilterClauses(c)
-	if role == "teacher" {
-		filter = strings.ReplaceAll(filter, "p.kelas_id", "ht.analysis_class_id")
-	}
 	selection := scope + filter
 	args := append([]any{tenant}, scopeArgs...)
 	args = append(args, filterArgs...)
@@ -64,9 +61,10 @@ func GetEssayAnswers(c *fiber.Ctx) error {
 		selection += " AND v.grading_state=?"
 		args = append(args, state)
 	}
-	// Scope for supervisors is unchanged; they can read but not grade or inspect reviewer identities.
+	// Invigilation alone does not grant access to essay results.
 	canGrade := "0"
-	if actor > 0 && (role == "teacher" || role == "admin" || role == "superadmin") {
+	reviewer := actor > 0 && (role == "teacher" || role == "admin" || role == "superadmin")
+	if reviewer {
 		canGrade = essayGradingAuthority
 	}
 	args = append(args, maxEssayListRows+1)
@@ -82,7 +80,7 @@ func GetEssayAnswers(c *fiber.Ctx) error {
 		JOIN peserta p ON ht.peserta_id = p.id AND p.tenant_id = ht.tenant_id
     JOIN essay_grade_current v ON v.detail_id=htd.id
     LEFT JOIN exam_session es ON es.id=ht.exam_session_id AND es.tenant_id=ht.tenant_id
-    LEFT JOIN kelas k ON k.id=COALESCE(ht.analysis_class_id,p.kelas_id) AND k.tenant_id=ht.tenant_id
+    LEFT JOIN kelas k ON k.id=ht.analysis_class_id AND k.tenant_id=ht.tenant_id
     LEFT JOIN mapel m ON m.id=ht.mapel_id AND m.tenant_id=ht.tenant_id
     WHERE ht.tenant_id = ? AND ht.status='submitted'
 	` + selection + " ORDER BY p.nama_peserta ASC, htd.id ASC LIMIT ?"
@@ -109,7 +107,7 @@ func GetEssayAnswers(c *fiber.Ctx) error {
 		); err != nil {
 			return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to read essay answer")
 		}
-		if role != "supervisor" && r.GradeVersion > 0 {
+		if reviewer && r.GradeVersion > 0 {
 			e.QuestionID, e.Version = r.QuestionID, r.GradeVersion
 			r.LastGrade = &e
 		}

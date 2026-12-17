@@ -10,8 +10,9 @@ import (
 )
 
 type analysisSnapshot struct {
-	packageID sql.NullInt64
-	keyHash   string
+	packageID       sql.NullInt64
+	classID, roomID sql.NullInt64
+	keyHash         string
 }
 
 // ResponseEvidence is the structured student response only. Never include correct
@@ -31,8 +32,8 @@ func replaceDetails(ctx context.Context, tx *sql.Tx, resultID int, snapshot anal
 		snapshot.keyHash = ""
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE hasil_tes SET analysis_package_id=?,analysis_key_hash=?,
- analysis_class_id=(SELECT p.kelas_id FROM peserta p WHERE p.id=hasil_tes.peserta_id AND p.tenant_id=hasil_tes.tenant_id)
- WHERE id=?`, snapshot.packageID, snapshot.keyHash, resultID); err != nil {
+ analysis_class_id=?,analysis_room_id=?
+ WHERE id=?`, snapshot.packageID, snapshot.keyHash, snapshot.classID, snapshot.roomID, resultID); err != nil {
 		return fmt.Errorf("capture result provenance: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, "DELETE FROM hasil_tes_detail WHERE hasil_tes_id = ?", resultID); err != nil {

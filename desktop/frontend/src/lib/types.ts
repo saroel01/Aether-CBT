@@ -4,7 +4,7 @@ export type ThemePreference = 'light' | 'dark' | 'system';
 export type ResolvedTheme = 'light' | 'dark';
 
 export type LogLevel = 'info' | 'warn' | 'error' | 'http';
-export type PortalRole = 'admin' | 'supervisor' | 'student';
+export type PortalRole = 'admin' | 'teacher' | 'student';
 export type NavTab = 'dashboard' | 'network' | 'settings' | 'maintenance' | 'logs';
 
 export interface ServerStatus {

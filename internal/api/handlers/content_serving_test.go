@@ -41,7 +41,7 @@ func seedContentGraph(t *testing.T, db *sql.DB, s contentSeed) int {
 	t.Helper()
 	testutil.SeedTenant(t, db, s.tenantID, s.slug, s.slug+" School")
 	testutil.SeedKelas(t, db, s.kelasID, s.tenantID, "Kelas "+s.slug)
-	testutil.SeedRuang(t, db, s.ruangID, s.tenantID, "Ruang "+s.slug, "ruang_"+s.slug)
+	testutil.SeedRuang(t, db, s.ruangID, s.tenantID, "Ruang "+s.slug)
 	testutil.SeedPeserta(t, db, s.pesertaID, s.tenantID, s.kelasID, s.ruangID, s.noID, s.nama)
 	testutil.SeedMapel(t, db, s.mapelID, s.tenantID, "Mapel "+s.slug, strings.ToUpper(s.slug))
 	testutil.SeedSoalPackage(t, db, s.packageID, s.tenantID, "Pkg "+s.slug, s.packageUUID)
@@ -239,7 +239,7 @@ func TestServeExamContent_NoPackage(t *testing.T) {
 	// Exam 1 with NO linked package, but an active session (bypasses service validation).
 	testutil.SeedTenant(t, database, 1, "default", "Default School")
 	testutil.SeedKelas(t, database, 1, 1, "XII IPA 1")
-	testutil.SeedRuang(t, database, 1, 1, "Ruang A", "ruang_a")
+	testutil.SeedRuang(t, database, 1, 1, "Ruang A")
 	testutil.SeedPeserta(t, database, 1, 1, 1, 1, "2026001", "Siswa")
 	testutil.SeedMapel(t, database, 1, 1, "Kimia", "KIM")
 	testutil.SeedExam(t, database, 1, 1, 1, nil)

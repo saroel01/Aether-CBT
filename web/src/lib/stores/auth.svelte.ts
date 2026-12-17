@@ -1,4 +1,5 @@
-import type { AuthUser, UserRole } from '#lib/types/api.js';
+import type { AuthUser } from '#lib/types/api.js';
+import { isValidRole } from '#lib/utils/portal.js';
 
 const SESSION_KEY = 'aether_session_v2';
 const STAFF_KEY = 'aether_staff_room';
@@ -23,10 +24,6 @@ export interface StoredAttempt {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === 'object' && value !== null;
-}
-
-function isValidRole(value: unknown): value is UserRole {
-	return value === 'superadmin' || value === 'admin' || value === 'teacher' || value === 'supervisor' || value === 'student';
 }
 
 function readSession(): StoredSession | null {
@@ -82,7 +79,10 @@ class AuthState {
 	private roomFallback = 0;
 	get staffingId(): number {
 		if (this.role !== 'teacher' || typeof window === 'undefined') return 0;
-		try { return Number(sessionStorage.getItem(STAFF_KEY)); }
+		try {
+			const id = Number(sessionStorage.getItem(STAFF_KEY));
+			return Number.isSafeInteger(id) && id > 0 ? id : 0;
+		}
 		catch { return this.roomFallback; }
 	}
 

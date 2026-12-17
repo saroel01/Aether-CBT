@@ -22,7 +22,7 @@ func resultWave(t *testing.T, base int64) (*sql.DB, Handoff, SnapshotLocalIDs) {
 	handoffExec(t, db, `INSERT INTO soal_package(id,tenant_id,nama,package_uuid,answer_key,answer_key_status,checksum) VALUES(?,1,'Test','test',?,'full',?)`, base, key, strings.Repeat("c", 64))
 	handoffExec(t, db, `UPDATE exam SET soal_package_id=? WHERE id=?`, base, base)
 	handoffExec(t, db, `INSERT INTO kelas(id,tenant_id,nama_kelas) VALUES(?,1,'XII')`, base)
-	handoffExec(t, db, `INSERT INTO ruang(id,tenant_id,nama_ruang,username,password_hash) VALUES(?,1,'A','r','test')`, base)
+	handoffExec(t, db, `INSERT INTO ruang(id,tenant_id,nama_ruang) VALUES(?,1,'A')`, base)
 	handoffExec(t, db, `INSERT INTO exam_session_kelas(session_id,kelas_id) VALUES(?,?)`, base, base)
 	handoffExec(t, db, `INSERT INTO exam_session_ruang(session_id,ruang_id) VALUES(?,?)`, base, base)
 	for i := range 2 {
@@ -142,7 +142,7 @@ func TestWaveResultsPortability(t *testing.T) {
 	check(accept(&received))
 	var n int
 	check(src.QueryRow(`SELECT count(*) FROM hasil_tes h JOIN hasil_tes_detail d ON d.hasil_tes_id=h.id JOIN submission_intake i ON i.receipt_id=h.receipt_id
-    WHERE h.tenant_id=1 AND h.peserta_id=10 AND h.mapel_id=10 AND h.exam_session_id=10 AND h.analysis_package_id=10 AND h.analysis_class_id=10 AND h.skor=10 AND d.answer_state='answered' AND d.response_json='{"choices":["4"]}' AND h.detail_xml=? AND i.attempt_token='' AND i.status='graded'`, testWaveXML).Scan(&n))
+    WHERE h.tenant_id=1 AND h.peserta_id=10 AND h.mapel_id=10 AND h.exam_session_id=10 AND h.analysis_package_id=10 AND h.analysis_class_id=10 AND h.analysis_room_id=10 AND h.skor=10 AND d.answer_state='answered' AND d.response_json='{"choices":["4"]}' AND h.detail_xml=? AND i.attempt_token='' AND i.status='graded'`, testWaveXML).Scan(&n))
 	if n != 1 {
 		t.Fatalf("expected one remapped result and its detail, got %d", n)
 	}

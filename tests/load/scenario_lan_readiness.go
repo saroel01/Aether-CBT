@@ -334,8 +334,8 @@ func runLanReadinessScenario(concurrency int) error {
 	_, _ = tx.Exec(`UPDATE settings SET is_exam_active = 1 WHERE tenant_id = 1`)
 
 	for r := 1; r <= numRooms; r++ {
-		_, err = tx.Exec(`INSERT OR REPLACE INTO ruang (id, tenant_id, nama_ruang, username, password_hash) VALUES (?, 1, ?, ?, ?)`,
-			r, fmt.Sprintf("Ruang %d", r), fmt.Sprintf("ruang%d", r), pwHash)
+		_, err = tx.Exec(`INSERT OR REPLACE INTO ruang (id, tenant_id, nama_ruang) VALUES (?, 1, ?)`,
+			r, fmt.Sprintf("Ruang %d", r))
 		if err != nil {
 			_ = tx.Rollback()
 			seedDB.Close()
@@ -344,6 +344,25 @@ func runLanReadinessScenario(concurrency int) error {
 		_, _ = tx.Exec(`INSERT OR IGNORE INTO exam_session_ruang (session_id, ruang_id) VALUES (1, ?)`, r)
 	}
 
+	// Publish after creating every venue: each assignment snapshots the entire room list.
+	for r := 1; r <= numRooms; r++ {
+		for _, id := range []int{2*r - 1, 2 * r} {
+			user := fmt.Sprintf("lt-teacher-%d", id)
+			if _, err = tx.Exec("INSERT INTO teacher_account(id,tenant_id,username,name,password_hash) VALUES(?,1,?,?,?)", id, user, user, pwHash); err != nil {
+				_ = tx.Rollback()
+				seedDB.Close()
+				return fmt.Errorf("seed teacher %d: %w", id, err)
+			}
+		}
+		if _, err = tx.Exec(`INSERT INTO invigilation(id,tenant_id,session_id,room_id,exam_id,start_at,end_at,class_ids,room_ids,room_name,exam_name,subject,wave,teacher1_id,teacher2_id,teacher1_name,teacher2_name,state,created_by)
+    SELECT w.room_id,w.tenant_id,w.session_id,w.room_id,w.exam_id,w.start_at,w.end_at,w.class_ids,w.room_ids,w.room_name,w.exam_name,w.subject,w.wave,a.id,b.id,a.name,b.name,'published',900
+    FROM staffing_wave w JOIN teacher_account a ON a.id=? JOIN teacher_account b ON b.id=?
+    WHERE w.tenant_id=1 AND w.session_id=1 AND w.room_id=?`, 2*r-1, 2*r, r); err != nil {
+			_ = tx.Rollback()
+			seedDB.Close()
+			return fmt.Errorf("seed assignment %d: %w", r, err)
+		}
+	}
 	students := make([]lanAttemptExpectation, concurrency)
 	for i := 0; i < concurrency; i++ {
 		noID := fmt.Sprintf("LT%04d", i+1)
@@ -390,7 +409,7 @@ func runLanReadinessScenario(concurrency int) error {
 	// Supervisor logins.
 	supTokens := make([]string, numRooms)
 	for r := 0; r < numRooms; r++ {
-		tok, err := loginSupervisorToken(httpClient, baseURL, fmt.Sprintf("ruang%d", r+1), "siswa123")
+		tok, err := loginTeacherToken(httpClient, baseURL, fmt.Sprintf("lt-teacher-%d", 2*r+1), "siswa123")
 		if err != nil {
 			return fmt.Errorf("supervisor %d login: %w", r+1, err)
 		}
@@ -452,7 +471,7 @@ func runLanReadinessScenario(concurrency int) error {
 			defer pollWG.Done()
 			for round := 0; round < 3; round++ {
 				t0 := time.Now()
-				ok := doSupervisorCockpit(httpClient, baseURL, supTokens[roomIdx])
+				ok := doSupervisorCockpit(httpClient, baseURL, supTokens[roomIdx], roomIdx+1)
 				metrics.add("supervisor_cockpit", time.Since(t0), ok)
 				time.Sleep(300 * time.Millisecond)
 			}
@@ -757,9 +776,9 @@ func loginAdminToken(c *http.Client, baseURL, username, password string) (string
 	return parsed.Data.Token, nil
 }
 
-func loginSupervisorToken(c *http.Client, baseURL, username, password string) (string, error) {
+func loginTeacherToken(c *http.Client, baseURL, username, password string) (string, error) {
 	body, _ := json.Marshal(map[string]string{"username": username, "password": password})
-	req, _ := http.NewRequest(http.MethodPost, baseURL+"/api/auth/supervisor-login", bytes.NewReader(body))
+	req, _ := http.NewRequest(http.MethodPost, baseURL+"/api/auth/teacher-login", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Tenant-ID", "1")
 	resp, err := c.Do(req)
@@ -859,9 +878,10 @@ func doContentGet(c *http.Client, targetURL, contentTok, rangeHdr string, wantSt
 	return !strings.HasSuffix(targetURL, ".mp3") || n == 1048576
 }
 
-func doSupervisorCockpit(c *http.Client, baseURL, supTok string) bool {
+func doSupervisorCockpit(c *http.Client, baseURL, supTok string, staffingID int) bool {
 	req, _ := http.NewRequest(http.MethodGet, baseURL+"/api/supervisor/cockpit", nil)
 	req.Header.Set("Authorization", "Bearer "+supTok)
+	req.Header.Set("X-Staffing-ID", strconv.Itoa(staffingID))
 	req.Header.Set("X-Tenant-ID", "1")
 	resp, err := c.Do(req)
 	if err != nil {

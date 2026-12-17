@@ -20,8 +20,7 @@ type SubmissionFailure struct {
 }
 
 // GetSubmissionFailures lists dead-lettered submissions for the caller's tenant, newest
-// first. A supervisor only sees peserta of their own room (user_id = ruang.id, as in
-// GetRoomStatus); an admin sees the whole tenant.
+// first. Teachers see only submissions tied to the assigned room and wave.
 func GetSubmissionFailures(c *fiber.Ctx) error {
 	tenantID, _ := c.Locals("tenant_id").(int)
 

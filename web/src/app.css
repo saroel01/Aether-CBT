@@ -70,10 +70,8 @@
 	color-scheme: light;
 	--bg-canvas: #F3F6F8;
 	--bg-surface: #FFFFFF;
-	--bg-glass: rgba(255, 255, 255, 0.86);
 	--bg-subtle: #E8EEF2;
 	--bg-exam-stage: #E4EDF1;
-	--stage-glow: rgba(8, 102, 101, 0.08);
 	--border-default: #D3DFE6;
 	--border-strong: #8C9FAC;
 	--border-control: #748B9A;
@@ -114,10 +112,8 @@
 	color-scheme: dark;
 	--bg-canvas: #101821;
 	--bg-surface: #16232D;
-	--bg-glass: rgba(22, 35, 45, 0.84);
 	--bg-subtle: #20313D;
 	--bg-exam-stage: #0C151E;
-	--stage-glow: rgba(107, 213, 200, 0.11);
 	--border-default: #304653;
 	--border-strong: #627D8C;
 	--border-control: #718B9B;

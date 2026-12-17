@@ -27,7 +27,7 @@ func TestCheckExamReadiness(t *testing.T) {
 	}
 	for _, stmt := range []string{
 		`INSERT INTO kelas (id, tenant_id, nama_kelas, tingkat) VALUES (1, 1, 'XII IPA 1', 'XII')`,
-		`INSERT INTO ruang (id, tenant_id, nama_ruang, username, password_hash) VALUES (1, 1, 'Lab 1', 'ruang1', 'hash')`,
+		`INSERT INTO ruang (id, tenant_id, nama_ruang) VALUES (1, 1, 'Lab 1')`,
 		`INSERT INTO mapel (id, tenant_id, nama_mapel, kode_mapel) VALUES (1, 1, 'Fisika', 'FIS')`,
 		`INSERT INTO peserta (id, tenant_id, no_id, password, nama_peserta, kelas_id, ruang_id) VALUES (1, 1, '2026001', 'hash', 'Budi', 1, 1)`,
 		`INSERT INTO soal_package (id, tenant_id, nama, package_uuid, entry_path) VALUES (1, 1, 'Paket Fisika', 'uuid-1', 'index.html')`,
@@ -66,7 +66,7 @@ func TestCheckExamReadiness_DetectsUnlinkedPackageAndClasses(t *testing.T) {
 	}
 	for _, stmt := range []string{
 		`INSERT INTO kelas (id, tenant_id, nama_kelas, tingkat) VALUES (1, 1, 'XII IPA 1', 'XII')`,
-		`INSERT INTO ruang (id, tenant_id, nama_ruang, username, password_hash) VALUES (1, 1, 'Lab 1', 'ruang1', 'hash')`,
+		`INSERT INTO ruang (id, tenant_id, nama_ruang) VALUES (1, 1, 'Lab 1')`,
 		`INSERT INTO mapel (id, tenant_id, nama_mapel, kode_mapel) VALUES (1, 1, 'Matematika', 'MTK')`,
 		`INSERT INTO peserta (id, tenant_id, no_id, password, nama_peserta, kelas_id, ruang_id) VALUES (1, 1, '2026001', 'hash', 'Budi', 1, 1)`,
 		`INSERT INTO soal_package (id, tenant_id, nama, package_uuid, entry_path) VALUES (1, 1, 'Paket MTK', 'uuid-mtk', 'index.html')`,

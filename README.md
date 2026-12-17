@@ -9,7 +9,7 @@ Aether CBT adalah platform ujian berbasis komputer mandiri yang dirancang untuk 
 ## Atlas: alur ujian dari persiapan sampai hasil
 
 - **Admin** menyiapkan data sekolah, paket soal dan jadwal, kemudian menangani hasil, koreksi esai, dan ekspor. Filter peserta dan sesi tetap terbawa ke rincian terkait.
-- **Pengawas** melihat status ruang dan bisa menayangkan token ujian. Tindakan yang mengubah sesi peserta tetap memerlukan konfirmasi.
+- **Guru** mengakses kelas, analisis hasil dan jadwal mengawas dengan satu akun pribadi. Saat bertugas, guru dapat menayangkan token, memantau ruang dan mengirim dokumen bertanda tangan.
 - **Peserta** memasukkan kata sandi sendiri, termasuk ketika kode QR sudah mengisi nomor peserta atau token. Layar ujian membedakan status tersimpan, pengiriman yang belum dikonfirmasi, dan koneksi terputus.
 - **Proktor desktop** memantau kesiapan pelaksanaan, perangkat, cadangan, dan log tanpa perlu berpindah ke portal admin untuk mengelola server.
 
@@ -20,8 +20,8 @@ Lihat [panduan verifikasi Atlas](docs/atlas-review.md) untuk cara menjalankan te
 | Peran | Antarmuka | Tanggung Jawab |
 | :--- | :--- | :--- |
 | **Proktor Desktop** | Aplikasi Desktop `aether-cbt-proctor` (Windows 10/11 & Linux) | Menyalakan/menghentikan server lokal, memeriksa kesiapan 5 tahap, mengatur IP statis & firewall LAN, membuat/mereset akun admin, memantau perangkat LAN, serta mencadangkan dan memulihkan database dan paket soal (arsip Desktop, tanpa antrean berkas). |
-| **Admin Sekolah** | Portal Web `/admin` | Menyiapkan master data (`Mata pelajaran` → `Kelas dan kurikulum` → `Ruang dan pengawas` → `Peserta ujian`), mengunggah `Paket soal` iSpring HTML5, menyusun `Definisi ujian` dan `Jadwal dan gelombang`, mencetak kartu QR/daftar hadir/berita acara, serta mengelola hasil & ekspor di `/admin/results`. |
-| **Pengawas Ruang** | Kokpit Pengawas `/supervisor` | Memproyeksikan **Token ujian** dan QR login di layar ruang, memantau progres & pelanggaran pindah tab peserta secara real-time, membuka kunci peserta **Terkunci**, melakukan **Reset**, dan **Kirim paksa** 2 mode. |
+| **Admin Sekolah** | Portal Web `/admin` | Menyiapkan master data (`Mata pelajaran` → `Kelas dan kurikulum` → `Ruang ujian` → `Peserta ujian`), mengunggah `Paket soal` iSpring HTML5, menyusun `Daftar ujian` dan `Jadwal dan gelombang`, mencetak kartu QR/daftar hadir/berita acara, serta mengelola hasil & ekspor di `/admin/results`. |
+| **Guru** | Portal Guru `/teacher/login` | Menyiapkan soal untuk kelas yang ditugaskan, mengoreksi esai dan menganalisis hasil. Di **Mengawas**, guru membuka ruang sesuai jadwal terbit untuk memantau peserta dan mengelola dokumen ujian. |
 | **Peserta** | Portal Peserta `/` atau `/student/login` | Memindai QR kartu peserta (mengisi nomor peserta otomatis) atau mengetik nomor peserta, memasukkan kata sandi & **Token ujian** dari pengawas, lalu mengerjakan ujian iSpring dengan perlindungan anti-cheat dan antrean pengiriman tahan putus koneksi. |
 
 ---
@@ -79,7 +79,7 @@ aether-cbt/
 ├── internal/
 │   ├── api/                   # Handlers HTTP (77 rute) & middleware (auth, tenant, rate limit, SEB, headers)
 │   ├── config/                # Loader & validator environment variables
-│   ├── db/                    # Koneksi SQLite WAL, pragma verifier, dan 35 migrasi embedded
+│   ├── db/                    # Koneksi SQLite WAL, pragma verifier, dan migrasi embedded
 │   ├── ispring/               # Parser XML quizReport & ekstraktor kunci jawaban iSpring
 │   ├── migratepasswords/      # Logika idempoten rehash bcrypt
 │   ├── models/                # Struct domain database/sql
@@ -91,7 +91,7 @@ aether-cbt/
 │   ├── submission/            # Antrean filesystem data/queue/ & batch processor
 │   ├── utils/                 # JWT, bcrypt, exam token generator, QR, response helper
 │   └── webui/                 # Embed static build web (`-tags embedweb`)
-├── web/                       # Aplikasi SvelteKit 3 + Svelte 5 (Portal Peserta, Pengawas, Admin)
+├── web/                       # Aplikasi SvelteKit 3 + Svelte 5 (Portal Peserta, Guru, Admin)
 ├── scripts/                   # Builder rilis (`release.go`, `build-desktop.go`), capture XML iSpring, reset uji beban
 ├── tests/                     # Fixture iSpring & harness load test
 └── docs/                      # Dokumentasi teknis, operasional, runbook, dan arsip (`docs/archive/`)
@@ -141,7 +141,7 @@ npm run dev                    # Backend :3000 + Frontend :5173
 
 ### Panduan Pengguna & Operasional
 - **[QUICKSTART.md](QUICKSTART.md)** — Langkah cepat menjalankan proyek di lingkungan pengembangan.
-- **[USAGE_GUIDE.md](USAGE_GUIDE.md)** — Panduan lengkap 4 peran (Proktor Desktop, Admin, Pengawas, Peserta), impor CSV, integrasi iSpring, dan hasil/ekspor.
+- **[USAGE_GUIDE.md](USAGE_GUIDE.md)** — Panduan lengkap 4 peran (Proktor Desktop, Admin, Guru, Peserta), impor CSV, integrasi iSpring, dan hasil/ekspor.
 - **[PANDUAN_SETUP_SERVER_DAN_JARINGAN.md](PANDUAN_SETUP_SERVER_DAN_JARINGAN.md)** — Topologi LAN sekolah, Panel Proktor Desktop Windows/Linux, firewall, IP statis, dan SOP hari-H.
 - **[docs/backup-restore.md](docs/backup-restore.md)** — Prosedur backup & restore (Panel Proktor Desktop & CLI `aether-cbt`).
 - **[docs/credential-rotation.md](docs/credential-rotation.md)** & **[docs/PANDUAN_ROTASI_KREDENSIAL_PRODUKSI.txt](docs/PANDUAN_ROTASI_KREDENSIAL_PRODUKSI.txt)** — Panduan pengelolaan & rotasi kata sandi serta token gelombang.
@@ -157,7 +157,7 @@ npm run dev                    # Backend :3000 + Frontend :5173
 - **[AGENTS.md](AGENTS.md)** — Pedoman rekayasa, invariant kode, dan gerbang verifikasi.
 - **[PROJECT.md](PROJECT.md)** — Ringkasan arsitektur sistem dan sistem desain.
 - **[docs/Technical_Architecture.md](docs/Technical_Architecture.md)** — Arsitektur backend, 77 rute API, keamanan, dan Wails v2.
-- **[docs/Database_Schema.md](docs/Database_Schema.md)** — Skema lengkap SQLite 3 dan seluruh migrasi `001`–`037`.
+- **[docs/Database_Schema.md](docs/Database_Schema.md)** — Skema lengkap SQLite 3 dan seluruh migrasi `001`–`055`.
 - **[docs/UI_Component_Library.md](docs/UI_Component_Library.md)** — Inventaris token desain dan komponen Svelte 5 (Web & Desktop).
 - **[docs/ISPRING_RESULT_INTEGRATION.md](docs/ISPRING_RESULT_INTEGRATION.md)** & **[docs/how-to-get-real-ispring-xml.md](docs/how-to-get-real-ispring-xml.md)** — Kontrak webhook XML iSpring dan pengambilan fixture asli.
 - **[docs/PRD.md](docs/PRD.md)** — Product Requirements Document.

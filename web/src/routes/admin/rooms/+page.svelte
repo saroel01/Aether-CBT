@@ -13,7 +13,6 @@
 	import Input from '#lib/components/ui/Input.svelte';
 	import LinkButton from '#lib/components/ui/LinkButton.svelte';
 	import Modal from '#lib/components/ui/Modal.svelte';
-	import PasswordField from '#lib/components/ui/PasswordField.svelte';
 	import Spinner from '#lib/components/ui/Spinner.svelte';
 
 	let loading = $state(true);
@@ -21,20 +20,14 @@
 	let rooms = $state<ExamRoom[]>([]);
 
 	let namaRuang = $state('');
-	let username = $state('');
-	let password = $state('');
 	let creating = $state(false);
-	let lastCreatedHint = $state('');
 
 	let editingRoom = $state<ExamRoom | null>(null);
 	let editNamaRuang = $state('');
-	let editUsername = $state('');
-	let editPassword = $state('');
 	let savingEdit = $state(false);
 
 	let roomToDelete = $state<ExamRoom | null>(null);
 	let deleting = $state(false);
-
 
 	async function loadRooms(): Promise<void> {
 		loading = true;
@@ -51,27 +44,13 @@
 
 	async function handleCreate(e: SubmitEvent): Promise<void> {
 		e.preventDefault();
-		if (!namaRuang.trim() || !username.trim() || password.length < 8) {
-			toastState.error('Nama ruang, nama pengguna ruang, dan kata sandi minimal 8 karakter wajib diisi.');
-			return;
-		}
+		const name = namaRuang.trim();
+		if (!name || creating) return;
 		creating = true;
-		const createdName = namaRuang.trim();
-		const createdUser = username.trim();
 		try {
-			await apiRequest('/rooms', {
-				method: 'POST',
-				body: {
-					nama_ruang: createdName,
-					username: createdUser,
-					password
-				}
-			});
-			lastCreatedHint = `Ruang ${createdName} siap. Akun ruang: "${createdUser}".`;
-			toastState.success(`Ruang ${createdName} berhasil dibuat (username: ${createdUser}).`);
+			await apiRequest('/rooms', { method: 'POST', body: { nama_ruang: name } });
+			toastState.success(`${name} berhasil ditambahkan.`);
 			namaRuang = '';
-			username = '';
-			password = '';
 			await loadRooms();
 		} catch (err: unknown) {
 			toastState.error(getErrorMessage(err, 'Gagal membuat ruang ujian.'));
@@ -83,36 +62,23 @@
 	function openEdit(r: ExamRoom): void {
 		editingRoom = r;
 		editNamaRuang = r.nama_ruang;
-		editUsername = r.username;
-		editPassword = '';
 	}
 
 	async function handleEdit(e: SubmitEvent): Promise<void> {
 		e.preventDefault();
-		if (!editingRoom || !editNamaRuang.trim() || !editUsername.trim()) return;
-		if (editPassword && editPassword.length < 8) {
-			toastState.error('Kata sandi baru ruang minimal 8 karakter.');
-			return;
-		}
+		const name = editNamaRuang.trim();
+		if (!editingRoom || !name || savingEdit) return;
 		savingEdit = true;
 		try {
 			await apiRequest(`/rooms/${editingRoom.id}`, {
 				method: 'PUT',
-				body: {
-					nama_ruang: editNamaRuang.trim(),
-					username: editUsername.trim(),
-					password: editPassword
-				}
+				body: { nama_ruang: name }
 			});
-			toastState.success(
-				editPassword
-					? `Ruang ${editNamaRuang.trim()} dan kata sandi ruang berhasil diperbarui.`
-					: `Ruang ${editNamaRuang.trim()} berhasil diperbarui.`
-			);
+			toastState.success('Nama ruang diperbarui.');
 			editingRoom = null;
 			await loadRooms();
 		} catch (err: unknown) {
-			toastState.error(getErrorMessage(err, 'Gagal memperbarui ruang ujian.', 'password'));
+			toastState.error(getErrorMessage(err, 'Gagal memperbarui ruang ujian.'));
 		} finally {
 			savingEdit = false;
 		}
@@ -123,7 +89,7 @@
 		deleting = true;
 		try {
 			await apiRequest(`/rooms/${roomToDelete.id}`, { method: 'DELETE' });
-			toastState.success(`Ruang ${roomToDelete.nama_ruang} dinonaktifkan.`);
+			toastState.success(`${roomToDelete.nama_ruang} dinonaktifkan.`);
 			roomToDelete = null;
 			await loadRooms();
 		} catch (err: unknown) {
@@ -143,45 +109,23 @@
 </svelte:head>
 
 <div class="flex flex-col gap-6">
-	<div>
+	<div class="flex flex-wrap items-center justify-between gap-related">
 		<h1 class="t-section text-[var(--text-primary)]">Ruang ujian</h1>
+		<LinkButton href="/admin/staffing" variant="secondary" size="sm">
+			<Icon name="calendar" size={16} /> Jadwal pengawas
+		</LinkButton>
 	</div>
 
 	<form
 		onsubmit={handleCreate}
-		class="grid grid-cols-1 gap-4 rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-5 md:grid-cols-2 md:items-start xl:grid-cols-12 xl:items-end"
+		class="grid grid-cols-1 items-end gap-field rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-field sm:grid-cols-[minmax(0,1fr)_auto] sm:p-group"
 	>
-		<div class="xl:col-span-3">
-			<Input label="Nama ruang" bind:value={namaRuang} placeholder="Contoh: Lab Komputer 1" required />
-		</div>
-		<div class="xl:col-span-3">
-			<Input label="Akun ruang" bind:value={username} placeholder="Contoh: ruang_1" required />
-		</div>
-		<div class="xl:col-span-4">
-			<PasswordField
-				label="Kata sandi ruang"
-				bind:value={password}
-				placeholder="Minimal 8 karakter"
-				minlength={8}
-				required
-			/>
-		</div>
-		<div class="self-end xl:col-span-2">
-			<Button type="submit" variant="primary" fullWidth loading={creating}>
-				<Icon name="plus" size={16} />
-				<span>Tambah ruang</span>
-			</Button>
-		</div>
+		<Input label="Nama ruang" bind:value={namaRuang} placeholder="Contoh: Lab Komputer 1" required disabled={creating} />
+		<Button type="submit" variant="primary" class="h-11" disabled={!namaRuang.trim()} loading={creating}>
+			<Icon name="plus" size={16} />
+			<span>Tambah ruang</span>
+		</Button>
 	</form>
-
-	{#if lastCreatedHint}
-		<div class="flex items-start justify-between gap-3 rounded-xl border border-[var(--status-success)]/35 bg-[var(--status-success-soft)] px-4 py-3 text-[var(--status-success)]">
-			<p class="t-sm">{lastCreatedHint}</p>
-			<button type="button" onclick={() => (lastCreatedHint = '')} class="t-sm shrink-0 font-medium underline">
-				Tutup
-			</button>
-		</div>
-	{/if}
 
 	<section class="overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)]">
 		{#if loading}
@@ -192,15 +136,14 @@
 			<EmptyState icon="building" title="Belum ada ruang ujian" description="Buat ruang ujian pertama di atas." />
 		{:else}
 			<PageWindow items={rooms} unit="ruang"
-				placeholder="Cari ruang atau akun ruang"
-				searchText={(row) => [row.nama_ruang, row.username].join(' ')}>
+				placeholder="Cari nama ruang"
+				searchText={(row) => row.nama_ruang}>
 				{#snippet children(visible)}
 					<div class="overflow-x-auto">
 						<table aria-label="Daftar ruang" class="w-full border-collapse text-left">
 							<thead>
 								<tr class="border-b border-[var(--border-default)] bg-[var(--bg-subtle)]/50 text-[var(--text-muted)]">
 									<th scope="col" class="t-sm px-5 py-2.5 font-medium">Nama ruang</th>
-									<th scope="col" class="t-sm px-4 py-2.5 font-medium">Akun ruang</th>
 									<th scope="col" class="t-sm px-4 py-2.5 font-medium">Dokumen cetak</th>
 									<th scope="col" class="t-sm px-5 py-2.5 text-right font-medium">Tindakan</th>
 								</tr>
@@ -208,8 +151,7 @@
 							<tbody class="divide-y divide-[var(--border-default)]">
 								{#each visible as r (r.id)}
 									<tr class="ui-transition hover:bg-[var(--bg-subtle)]/45">
-										<td data-label="Nama ruang" class="t-dense px-5 py-2.5 font-medium text-[var(--text-primary)]">{r.nama_ruang}</td>
-										<td data-label="Akun ruang" class="t-dense px-4 py-2.5 text-[var(--text-secondary)]">{r.username}</td>
+										<td class="t-sm px-5 py-3 font-medium [overflow-wrap:anywhere] text-[var(--text-primary)]">{r.nama_ruang}</td>
 										<td class="px-4 py-2.5">
 											<div class="flex flex-wrap items-center gap-2">
 												<LinkButton
@@ -233,8 +175,8 @@
 											</div>
 										</td>
 										<td class="px-5 py-2.5 text-right">
-											<div class="inline-flex items-center gap-1.5">
-												<Button variant="ghost" size="sm" onclick={() => openEdit(r)}>Ubah ruang atau sandi</Button>
+											<div class="inline-flex flex-wrap items-center gap-1 sm:justify-end">
+												<Button variant="ghost" size="sm" onclick={() => openEdit(r)}>Ubah nama</Button>
 												<Button variant="ghost" size="sm" onclick={() => (roomToDelete = r)}>
 													<span class="text-[var(--status-danger)]">Nonaktifkan</span>
 												</Button>
@@ -251,28 +193,20 @@
 	</section>
 </div>
 
-<Modal open={editingRoom !== null} onclose={() => (editingRoom = null)} title="Ubah ruang dan sandi ruang" size="sm">
+<Modal open={editingRoom !== null} onclose={() => (editingRoom = null)} title="Ubah nama ruang" size="sm">
 	<form id="edit-room-form" onsubmit={handleEdit} class="flex flex-col gap-4">
 		<Input label="Nama ruang" bind:value={editNamaRuang} required />
-		<Input label="Akun ruang" bind:value={editUsername} required />
-		<PasswordField
-			label="Kata sandi baru ruang (opsional)"
-			bind:value={editPassword}
-			placeholder="Minimal 8 karakter"
-			minlength={8}
-			hint="Kosongkan jika tidak ingin mengganti kata sandi ruang."
-		/>
 	</form>
 	{#snippet footer()}
 		<Button variant="secondary" onclick={() => (editingRoom = null)}>Batal</Button>
-		<Button type="submit" form="edit-room-form" variant="primary" loading={savingEdit}>Simpan perubahan</Button>
+		<Button type="submit" form="edit-room-form" variant="primary" loading={savingEdit} disabled={!editNamaRuang.trim()}>Simpan perubahan</Button>
 	{/snippet}
 </Modal>
 
 <ConfirmDialog
 	open={roomToDelete !== null}
 	title="Nonaktifkan ruang ujian?"
-	message={`Ruang ${roomToDelete?.nama_ruang ?? ''} beserta akun ruangnya akan dinonaktifkan.`}
+	message={`${roomToDelete?.nama_ruang ?? ''} akan dinonaktifkan.`}
 	confirmLabel="Nonaktifkan"
 	loading={deleting}
 	onconfirm={confirmDelete}

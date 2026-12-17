@@ -13,57 +13,6 @@ import (
 	"github.com/saroel01/aether-cbt/internal/utils"
 )
 
-type SupervisorLoginRequest struct {
-	Username string `json:"username"`
-	Password string `json:"password"`
-}
-
-type SupervisorLoginResponse struct {
-	Token    string `json:"token"`
-	RuangID  int    `json:"ruang_id"`
-	RoomName string `json:"room_name"`
-}
-
-// SupervisorLogin handles authenticating a room supervisor using Room credentials
-func SupervisorLogin(c *fiber.Ctx) error {
-	var req SupervisorLoginRequest
-	if err := c.BodyParser(&req); err != nil {
-		return utils.ErrorResponse(c, fiber.StatusBadRequest, "Invalid request body")
-	}
-
-	tenantID := c.Locals("tenant_id").(int)
-
-	var id int
-	var passwordHash string
-	var namaRuang string
-	var tokenVersion int
-	err := db.DB.QueryRow(`
-		SELECT id, password_hash, nama_ruang, token_version
-		FROM ruang 
-		WHERE username = ? AND tenant_id = ? AND deleted_at IS NULL
-	`, req.Username, tenantID).Scan(&id, &passwordHash, &namaRuang, &tokenVersion)
-
-	if err != nil {
-		return utils.ErrorResponse(c, fiber.StatusUnauthorized, "Invalid credentials")
-	}
-
-	if !utils.CheckPasswordHash(req.Password, passwordHash) {
-		return utils.ErrorResponse(c, fiber.StatusUnauthorized, "Invalid credentials")
-	}
-
-	// Generate JWT token with supervisor role
-	token, err := utils.GenerateTokenWithVersion(id, tenantID, "supervisor", tokenVersion)
-	if err != nil {
-		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to generate token")
-	}
-
-	return utils.SuccessResponse(c, SupervisorLoginResponse{
-		Token:    token,
-		RuangID:  id,
-		RoomName: namaRuang,
-	}, "Supervisor login successful")
-}
-
 type LiveStudentStatus struct {
 	ID          int        `json:"id"`
 	NoID        string     `json:"no_id"`
@@ -260,29 +209,33 @@ func computeStudentStatus(isLoggedIn, locked bool, hasilStatus *string) string {
 	return "in_progress"
 }
 
-// GetRoomStatus returns real-time status of all students in supervisor's assigned room
+// Only administrators choose a venue. StaffingAccess supplies both IDs for teachers.
+func monitoringScope(c *fiber.Ctx) (room, session int, ok bool) {
+	switch c.Locals("role") {
+	case "teacher":
+		room, session = teacherRoom(c)
+		return room, session, room > 0 && session > 0
+	case "admin":
+		room = c.QueryInt("room_id", 0)
+		return room, c.QueryInt("session_id", 0), room > 0
+	default:
+		return 0, 0, false
+	}
+}
+func monitoringDenied(c *fiber.Ctx) error {
+	if c.Locals("role") == "admin" {
+		return utils.ErrorResponse(c, 400, "Room ID required for admin")
+	}
+	return utils.ErrorResponse(c, 403, "Tidak ada penugasan di ruang ini.")
+}
+
+// GetRoomStatus returns real-time status of students in the selected room.
 func GetRoomStatus(c *fiber.Ctx) error {
 	tenantID := c.Locals("tenant_id").(int)
-	role := c.Locals("role").(string)
-	ruangID := c.Locals("user_id").(int) // for supervisor, user_id maps to ruang_id
-
-	if role != "supervisor" && role != "teacher" && role != "admin" {
-		return utils.ErrorResponse(c, fiber.StatusForbidden, "Unauthorized access")
-	}
-
-	if role == "admin" {
-		// If admin is viewing, they can pass a room_id query parameter
-		queryRoomID := c.QueryInt("room_id", 0)
-		if queryRoomID > 0 {
-			ruangID = queryRoomID
-		} else {
-			return utils.ErrorResponse(c, fiber.StatusBadRequest, "Room ID required for admin")
-		}
-	}
-
-	sessionID := c.QueryInt("session_id", 0) // optional: scope to one exam_session
-	if role == "teacher" {
-		ruangID, sessionID = teacherRoom(c)
+	role := c.Locals("role")
+	ruangID, sessionID, ok := monitoringScope(c)
+	if !ok {
+		return monitoringDenied(c)
 	}
 	list, err := fetchScopedRoomStatus(tenantID, ruangID, sessionID, role == "teacher")
 	if err != nil {
@@ -298,21 +251,9 @@ func GetRoomStatus(c *fiber.Ctx) error {
 func GetSupervisorCockpit(c *fiber.Ctx) error {
 	tenantID := c.Locals("tenant_id").(int)
 	role := c.Locals("role").(string)
-	ruangID := c.Locals("user_id").(int)
-
-	if role != "supervisor" && role != "teacher" && role != "admin" {
-		return utils.ErrorResponse(c, fiber.StatusForbidden, "Unauthorized access")
-	}
-	if role == "admin" {
-		queryRoomID := c.QueryInt("room_id", 0)
-		if queryRoomID <= 0 {
-			return utils.ErrorResponse(c, fiber.StatusBadRequest, "Room ID required for admin")
-		}
-		ruangID = queryRoomID
-	}
-
-	if role == "teacher" {
-		ruangID, _ = teacherRoom(c)
+	ruangID, requestedSessionID, ok := monitoringScope(c)
+	if !ok {
+		return monitoringDenied(c)
 	}
 	var roomName string
 	_ = db.DB.QueryRow(
@@ -326,10 +267,9 @@ func GetSupervisorCockpit(c *fiber.Ctx) error {
 		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to load active sessions for room")
 	}
 	if role == "teacher" {
-		_, sid := teacherRoom(c)
 		scoped := []repository.RoomSessionSummary{}
 		for _, item := range activeSessions {
-			if item.ID == sid {
+			if item.ID == requestedSessionID {
 				scoped = append(scoped, item)
 			}
 		}
@@ -345,7 +285,6 @@ func GetSupervisorCockpit(c *fiber.Ctx) error {
 		}, "Room has no linked active exam session")
 	}
 
-	requestedSessionID := c.QueryInt("session_id", 0)
 	selectedSessionID := activeSessions[0].ID
 	for _, s := range activeSessions {
 		if s.ID == requestedSessionID {
@@ -390,7 +329,7 @@ func ForceSubmitStudentSession(c *fiber.Ctx) error {
 	tenantID := c.Locals("tenant_id").(int)
 	role := c.Locals("role").(string)
 
-	if role != "supervisor" && role != "teacher" && role != "admin" {
+	if role != "teacher" && role != "admin" {
 		return utils.ErrorResponse(c, fiber.StatusForbidden, "Unauthorized access")
 	}
 
@@ -448,81 +387,19 @@ func ForceSubmitStudentSession(c *fiber.Ctx) error {
 	return utils.SuccessResponse(c, fiber.Map{"mode": "trigger"}, "Force submit triggered")
 }
 
-// AssertSupervisorOwnsPeserta verifies that the caller has authority over the given student.
-// Admins and superadmins have unrestricted access across all rooms.
-// Supervisors are strictly restricted to students in their own room (ruang_id)
-// or enrolled via exam_session_ruang / exam_session_kelas for the targeted exam session (P1-6).
+// AssertSupervisorOwnsPeserta ties teacher interventions to a published assignment.
 func AssertSupervisorOwnsPeserta(c *fiber.Ctx, pesertaID int, sessionID int) error {
-	tenantVal := c.Locals("tenant_id")
-	tenantID, ok := tenantVal.(int)
-	if !ok {
-		return fiber.NewError(fiber.StatusUnauthorized, "Unauthorized")
+	if tenant, ok := c.Locals("tenant_id").(int); !ok || tenant <= 0 {
+		return fiber.NewError(401, "Unauthorized")
 	}
-
-	roleVal := c.Locals("role")
-	role, ok := roleVal.(string)
-	if !ok {
-		return fiber.NewError(fiber.StatusUnauthorized, "Unauthorized")
-	}
-
-	if role == "admin" || role == "superadmin" {
+	switch c.Locals("role") {
+	case "admin", "superadmin":
 		return nil
-	}
-	if role == "teacher" {
+	case "teacher":
 		return checkTeacherStudent(c, pesertaID, sessionID)
+	default:
+		return fiber.NewError(403, "Unauthorized access")
 	}
-	if role != "supervisor" {
-		return fiber.NewError(fiber.StatusForbidden, "Unauthorized access")
-	}
-
-	ruangVal := c.Locals("user_id")
-	ruangID, ok := ruangVal.(int)
-	if !ok {
-		return fiber.NewError(fiber.StatusForbidden, "Invalid supervisor room identity")
-	}
-
-	// If sessionID is specified (>0), verify that if the session has room restrictions,
-	// the supervisor's room is one of the assigned rooms.
-	if sessionID > 0 {
-		var hasRoomFilter int
-		_ = db.DB.QueryRowContext(c.Context(),
-			`SELECT COUNT(*) FROM exam_session_ruang WHERE session_id = ?`,
-			sessionID,
-		).Scan(&hasRoomFilter)
-		if hasRoomFilter > 0 {
-			var inSessionRoom int
-			_ = db.DB.QueryRowContext(c.Context(),
-				`SELECT COUNT(*) FROM exam_session_ruang WHERE session_id = ? AND ruang_id = ?`,
-				sessionID, ruangID,
-			).Scan(&inSessionRoom)
-			if inSessionRoom == 0 {
-				return fiber.NewError(fiber.StatusForbidden, "Supervisor room is not assigned to this exam session")
-			}
-		}
-	}
-
-	var belongs int
-	query := `
-		SELECT COUNT(*) FROM peserta p
-		WHERE p.id = ? AND p.tenant_id = ? AND p.deleted_at IS NULL
-		  AND (
-			p.ruang_id = ?
-			OR (
-				(p.ruang_id IS NULL OR p.ruang_id = 0)
-				AND EXISTS (
-					SELECT 1 FROM exam_session_ruang esr
-					JOIN exam_session_kelas esk ON esk.session_id = esr.session_id
-					WHERE esr.ruang_id = ? AND esk.kelas_id = p.kelas_id
-					  AND (? <= 0 OR esr.session_id = ?)
-				)
-			)
-		  )
-	`
-	_ = db.DB.QueryRowContext(c.Context(), query, pesertaID, tenantID, ruangID, ruangID, sessionID, sessionID).Scan(&belongs)
-	if belongs == 0 {
-		return fiber.NewError(fiber.StatusForbidden, "Supervisor can only manage students in their assigned room")
-	}
-	return nil
 }
 
 // TransferStudentDevice explicitly transfers an active attempt to a new device,
@@ -533,7 +410,7 @@ func TransferStudentDevice(c *fiber.Ctx) error {
 	role := c.Locals("role").(string)
 	actorID, _ := c.Locals("user_id").(int)
 
-	if role != "supervisor" && role != "teacher" && role != "admin" {
+	if role != "teacher" && role != "admin" {
 		return utils.ErrorResponse(c, fiber.StatusForbidden, "Unauthorized access")
 	}
 
@@ -592,7 +469,7 @@ func ResetStudentSession(c *fiber.Ctx) error {
 	role := c.Locals("role").(string)
 	actorID, _ := c.Locals("user_id").(int)
 
-	if role != "supervisor" && role != "teacher" && role != "admin" {
+	if role != "teacher" && role != "admin" {
 		return utils.ErrorResponse(c, fiber.StatusForbidden, "Unauthorized access")
 	}
 
@@ -629,7 +506,7 @@ func UnlockStudentSession(c *fiber.Ctx) error {
 	tenantID := c.Locals("tenant_id").(int)
 	role := c.Locals("role").(string)
 
-	if role != "supervisor" && role != "teacher" && role != "admin" {
+	if role != "teacher" && role != "admin" {
 		return utils.ErrorResponse(c, fiber.StatusForbidden, "Unauthorized access")
 	}
 

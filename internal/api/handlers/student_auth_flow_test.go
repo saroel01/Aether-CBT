@@ -117,7 +117,7 @@ func setupStudentAuthFlowDB(t *testing.T) {
 	_, _ = db.DB.Exec(`INSERT INTO settings (tenant_id, token, is_exam_active) VALUES (1, 'ujian2026', TRUE)`)
 	// Seed kelas + ruang so CreateStudent's tenant-ref validation (Task 23) passes for kelas_id=1/ruang_id=1.
 	_, _ = db.DB.Exec(`INSERT INTO kelas (id, tenant_id, nama_kelas) VALUES (1, 1, 'XII IPA 1')`)
-	_, _ = db.DB.Exec(`INSERT INTO ruang (id, tenant_id, nama_ruang, username, password_hash) VALUES (1, 1, 'Ruang A', 'ruang_a', 'hash')`)
+	_, _ = db.DB.Exec(`INSERT INTO ruang (id, tenant_id, nama_ruang) VALUES (1, 1, 'Ruang A')`)
 	hashedPW, err := utils.HashPassword("siswa123")
 	if err != nil {
 		t.Fatalf("hash seed password: %v", err)

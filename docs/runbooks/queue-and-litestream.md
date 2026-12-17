@@ -19,7 +19,7 @@ Untuk pencadangan rutin, gunakan `aether-cbt backup` / **Buat backup lengkap (.t
 
 ## Cara Cek Status Antrean
 
-Buka browser dan akses setelah login sebagai admin/supervisor:
+Periksa melalui API dengan akun admin:
 
 ```text
 GET /api/debug/queue

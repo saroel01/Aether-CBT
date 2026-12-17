@@ -111,12 +111,8 @@ func decodeDocument(c *fiber.Ctx, s documentScope, sign bool) (documentInput, st
 	}
 	in.Signer = strings.TrimSpace(in.Signer)
 	in.Notes = strings.TrimSpace(strings.ReplaceAll(in.Notes, "\r\n", "\n"))
-	if s.teacher != 0 {
-		if in.Signer != "" || len(in.StaffingHash) != 64 || (in.Mode != "single" && !(in.Mode == "both" && in.Kind == "report")) {
-			return in, "Pilih pengawas yang akan menandatangani."
-		}
-	} else if in.Mode != "" || in.StaffingHash != "" || !validDocumentText(in.Signer, 100, false) || strings.IndexFunc(in.Signer, unicode.IsLetter) < 0 {
-		return in, "Isi nama pengawas yang menandatangani."
+	if s.teacher <= 0 || in.Signer != "" || len(in.StaffingHash) != 64 || (in.Mode != "single" && !(in.Mode == "both" && in.Kind == "report")) {
+		return in, "Pilih pengawas yang akan menandatangani."
 	}
 	switch in.Kind {
 	case "attendance":
@@ -222,7 +218,7 @@ func (s documentScope) snapshot(q documentDB, in documentInput) (documentSnapsho
 		if err = json.Unmarshal(raw, &d); err != nil {
 			return d, err
 		}
-		d.Account = waves[0].Account
+
 		d.Notes = in.Notes
 		if in.NoIncident {
 			d.Notes = "Tidak ada kejadian."
@@ -381,7 +377,7 @@ func SignExamDocument(c *fiber.Ctx) error {
 	r := documentReceipt{SubmittedBy: d.submitterName(), SubmitterID: s.teacher, Kind: d.Kind, Version: d.Version, AttendanceVersion: d.AttendanceVersion, Signer: d.Signer, SignedAt: signed.Format(time.RFC3339)}
 	res, err := tx.Exec(`INSERT INTO signed_exam_documents
  (tenant_id,room_id,session_id,kind,version,attendance_version,signer,signed_at,request_id,request_hash,wave,snapshot,pdf,submitter_teacher_id,staffing_id)
- VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,nullif(?,0),nullif(?,0))`, s.tenant, s.room, in.SessionID, r.Kind, r.Version, r.AttendanceVersion, r.Signer, r.SignedAt, in.RequestID, hash, string(wave), string(snapshot), pdf, s.teacher, s.staffing)
+ VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, s.tenant, s.room, in.SessionID, r.Kind, r.Version, r.AttendanceVersion, r.Signer, r.SignedAt, in.RequestID, hash, string(wave), string(snapshot), pdf, s.teacher, s.staffing)
 	if err != nil {
 		return docFailure(c)
 	}

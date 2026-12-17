@@ -9,7 +9,6 @@ export interface Wave {
  session_id: number;
  room_id: number;
  school: string;
- account: string;
  title: string;
  room: string;
  exam: string;

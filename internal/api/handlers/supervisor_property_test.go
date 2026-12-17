@@ -56,7 +56,7 @@ func seedRoomStatusSkeleton(t *testing.T, database *sql.DB) {
 	t.Helper()
 	testutil.SeedTenant(t, database, 1, "default", "Default School")
 	testutil.SeedKelas(t, database, 1, 1, "XII IPA 1")
-	testutil.SeedRuang(t, database, 1, 1, "Ruang A", "ruang_a")
+	testutil.SeedRuang(t, database, 1, 1, "Ruang A")
 	testutil.SeedMapel(t, database, 1, 1, "Kimia", "KIM")
 	testutil.SeedExam(t, database, 1, 1, 1, nil)
 	for sid := 1; sid <= 3; sid++ {

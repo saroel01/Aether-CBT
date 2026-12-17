@@ -55,13 +55,13 @@ func TestComputeStudentStatus_Inversion(t *testing.T) {
 }
 
 func TestRoomStatus_HistoryScoreLeakagePrevented(t *testing.T) {
-	app, _, database, cleanup := newAdminTestApp(t, "supervisor")
+	app, _, database, cleanup := newAdminTestApp(t, "admin")
 	defer cleanup()
 	app.Get("/api/supervisor/room-status", GetRoomStatus)
 
 	testutil.SeedTenant(t, database, 1, "default", "Default School")
 	testutil.SeedKelas(t, database, 1, 1, "XII IPA 1")
-	testutil.SeedRuang(t, database, 1, 1, "Ruang 1", "ruang_1")
+	testutil.SeedRuang(t, database, 1, 1, "Ruang 1")
 	testutil.SeedMapel(t, database, 1, 1, "Kimia", "KIM")
 	testutil.SeedExam(t, database, 1, 1, 1, nil)
 
@@ -92,7 +92,7 @@ func TestRoomStatus_HistoryScoreLeakagePrevented(t *testing.T) {
 		t.Fatalf("seed hasil_tes: %v", err)
 	}
 
-	// Supervisor fetches room status without session_id (sessionID == 0)
+	// Admin fetches room status without session_id (sessionID == 0)
 	statuses := roomStatusOf(t, app)
 
 	// Peserta 1 has NOT submitted today's session (session 2). Old score from session 1 must NOT appear.
@@ -121,7 +121,7 @@ func TestRoomStatus_HistoryScoreLeakagePrevented(t *testing.T) {
 }
 
 func TestUnlockStudentSession_ClearsLockWithoutDeletingSession(t *testing.T) {
-	app, _, database, cleanup := newAdminTestApp(t, "supervisor")
+	app, _, database, cleanup := newAdminTestApp(t, "admin")
 	defer cleanup()
 	app.Post("/api/supervisor/unlock", UnlockStudentSession)
 
@@ -138,7 +138,7 @@ func TestUnlockStudentSession_ClearsLockWithoutDeletingSession(t *testing.T) {
 		t.Fatalf("session should be locked")
 	}
 
-	// Supervisor unlocks the student
+	// Admin unlocks the student
 	body := strings.NewReader(fmt.Sprintf(`{"peserta_id":1,"session_id":%d}`, sid))
 	resp := doJSON(t, app, "POST", "/api/supervisor/unlock", body)
 	if resp.StatusCode != http.StatusOK {
@@ -156,13 +156,13 @@ func TestUnlockStudentSession_ClearsLockWithoutDeletingSession(t *testing.T) {
 }
 
 func TestExportResultsCSV_HasUTF8BOM(t *testing.T) {
-	app, _, database, cleanup := newAdminTestApp(t, "supervisor")
+	app, _, database, cleanup := newAdminTestApp(t, "admin")
 	defer cleanup()
 	app.Get("/api/admin/results/export-csv", ExportResultsCSV)
 
 	testutil.SeedTenant(t, database, 1, "default", "Default School")
 	testutil.SeedKelas(t, database, 1, 1, "XII IPA 1")
-	testutil.SeedRuang(t, database, 1, 1, "Ruang 1", "ruang_1")
+	testutil.SeedRuang(t, database, 1, 1, "Ruang 1")
 	testutil.SeedPeserta(t, database, 1, 1, 1, 1, "2026001", "Ahmad")
 	testutil.SeedMapel(t, database, 1, 1, "Matematika", "MTK")
 	_, err := database.Exec(`
@@ -199,7 +199,7 @@ func TestValidation_DeletedAtForRuang(t *testing.T) {
 
 	testutil.SeedTenant(t, database, 1, "default", "Default School")
 	testutil.SeedKelas(t, database, 1, 1, "XII IPA 1")
-	testutil.SeedRuang(t, database, 1, 1, "Ruang SoftDeleted", "ruang_del")
+	testutil.SeedRuang(t, database, 1, 1, "Ruang SoftDeleted")
 
 	// Soft delete the ruang
 	_, err := database.Exec(`UPDATE ruang SET deleted_at = CURRENT_TIMESTAMP WHERE id = 1`)
@@ -246,7 +246,7 @@ func TestImportStudentsCSV_BulkPerformance(t *testing.T) {
 
 	testutil.SeedTenant(t, database, 1, "default", "Default School")
 	testutil.SeedKelas(t, database, 1, 1, "XII IPA 1")
-	testutil.SeedRuang(t, database, 1, 1, "Ruang 1", "ruang_1")
+	testutil.SeedRuang(t, database, 1, 1, "Ruang 1")
 
 	// Generate 50 students with default password
 	var csvData strings.Builder

@@ -4,7 +4,7 @@
 
 PRINSIP UTAMA:
 - Buat backup terverifikasi sebelum melakukan perubahan massal.
-- Sandi Admin & Pengawas minimal 8 karakter; sandi Peserta minimal
+- Sandi Admin & Guru minimal 8 karakter; sandi Peserta minimal
   6 karakter.
 - Token ujian dikelola per gelombang di menu "Jadwal dan gelombang".
 - Kartu Peserta hanya memuat QR Nomor Peserta; token ujian dibagikan
@@ -39,13 +39,13 @@ Catatan: Hapus baris SETUP_ADMIN_PASSWORD dari file .env setelah
 akun admin pertama selesai dibuat.
 
 --------------------------------------------------------------------
-3. GANTI SANDI PENGAWAS RUANG (MINIMAL 8 KARAKTER)
+3. GANTI SANDI GURU (MINIMAL 8 KARAKTER)
 --------------------------------------------------------------------
 a) Oleh Admin:
-   Buka /admin/rooms ("Ruang dan pengawas") -> ubah ruang -> isi
-   sandi baru (atau klik ikon generator sandi) -> Simpan.
-b) Mandiri oleh Pengawas:
-   Masuk ke /supervisor -> klik tombol "Ganti sandi" di bilah atas.
+   Buka /admin/staffing -> Akun guru -> Ubah pada nama guru.
+   Isi kata sandi baru, lalu simpan.
+b) Mandiri oleh Guru:
+   Masuk ke /teacher -> pilih profil -> Ganti kata sandi.
 
 Setelah sandi diganti, sesi login lama otomatis keluar.
 
@@ -73,7 +73,7 @@ Setelah sandi diganti, sesi login lama otomatis keluar.
 6. DAFTAR PERIKSA SEBELUM UJIAN DIMULAI
 --------------------------------------------------------------------
 [ ] Backup terverifikasi tersimpan di media eksternal
-[ ] Sandi Admin & Pengawas unik minimal 8 karakter
+[ ] Sandi Admin & Guru unik minimal 8 karakter
 [ ] Sandi Peserta unik minimal 6 karakter
 [ ] Saklar "Izinkan login peserta baru" aktif di /admin/settings
 [ ] Gelombang aktif memiliki Paket soal, >=1 Kelas, & Token ujian baru

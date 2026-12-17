@@ -82,9 +82,6 @@ export function translateServerError(raw: string, status = 0, context: ErrorCont
 			? 'Nomor peserta atau kata sandi tidak sesuai.'
 			: 'Nama pengguna atau kata sandi salah.';
 	}
-	if (lower.includes('supervisor accounts must log in via')) {
-		return 'Gunakan tab Ruang untuk akun ruang.';
-	}
 
 	// Exam start & runtime errors
 	if (lower.includes('exam content is not available')) {

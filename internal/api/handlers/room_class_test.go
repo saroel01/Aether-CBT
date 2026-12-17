@@ -39,9 +39,9 @@ func TestCreateRoom_ValidationAndConflict(t *testing.T) {
 	defer cleanup()
 	testutil.SeedTenant(t, db.DB, 1, "default", "Default School")
 
-	// Missing fields -> 400
+	// Missing name or obsolete credentials -> 400
 	for _, payload := range []string{
-		`{"nama_ruang":"","username":"r1","password":"p1"}`,
+		`{"nama_ruang":" "}`, `{}`,
 		`{"nama_ruang":"R1","username":"","password":"p1"}`,
 		`{"nama_ruang":"R1","username":"r1","password":""}`,
 	} {
@@ -56,8 +56,8 @@ func TestCreateRoom_ValidationAndConflict(t *testing.T) {
 		}
 	}
 
-	// Success -> 200 and password is hashed
-	payload := `{"nama_ruang":"Lab 1","username":"lab1","password":"secretpassword"}`
+	// No login required to create a room
+	payload := `{"nama_ruang":" Lab 1 "}`
 	req := httptest.NewRequest("POST", "/api/admin/rooms", bytes.NewBufferString(payload))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := app.Test(req, -1)
@@ -68,18 +68,11 @@ func TestCreateRoom_ValidationAndConflict(t *testing.T) {
 		t.Fatalf("got status %d, want 200", resp.StatusCode)
 	}
 
-	var hash string
-	if err := db.DB.QueryRow(`SELECT password_hash FROM ruang WHERE tenant_id = 1 AND username = 'lab1'`).Scan(&hash); err != nil {
-		t.Fatalf("query password_hash: %v", err)
+	var name string
+	if err := db.DB.QueryRow("SELECT nama_ruang FROM ruang WHERE tenant_id=1").Scan(&name); err != nil || name != "Lab 1" {
+		t.Fatalf("name=%q err=%v", name, err)
 	}
-	if hash == "secretpassword" {
-		t.Error("password was stored in plain text!")
-	}
-	if !utils.CheckPasswordHash("secretpassword", hash) {
-		t.Error("stored hash cannot be verified with original password")
-	}
-
-	// Duplicate username -> 409 Conflict
+	// Duplicate room name -> 409.
 	req = httptest.NewRequest("POST", "/api/admin/rooms", bytes.NewBufferString(payload))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err = app.Test(req, -1)
@@ -87,7 +80,7 @@ func TestCreateRoom_ValidationAndConflict(t *testing.T) {
 		t.Fatalf("app.Test: %v", err)
 	}
 	if resp.StatusCode != http.StatusConflict {
-		t.Errorf("duplicate username: got status %d, want 409", resp.StatusCode)
+		t.Errorf("duplicate room name: got status %d, want 409", resp.StatusCode)
 	}
 }
 
@@ -95,7 +88,7 @@ func TestDeleteRoom_ValidationAndNotFound(t *testing.T) {
 	app, cleanup := newAdminOnlyApp(t, "superadmin") // superadmin allowed
 	defer cleanup()
 	testutil.SeedTenant(t, db.DB, 1, "default", "Default School")
-	testutil.SeedRuang(t, db.DB, 10, 1, "Ruang A", "ruang_a")
+	testutil.SeedRuang(t, db.DB, 10, 1, "Ruang A")
 
 	// Invalid ID string -> 400
 	req := httptest.NewRequest("DELETE", "/api/admin/rooms/abc", nil)
@@ -172,7 +165,7 @@ func TestMasterDataUpdateEndpointsAndGetUsers(t *testing.T) {
 
 	testutil.SeedTenant(t, database, 1, "default", "Default School")
 	testutil.SeedKelas(t, database, 1, 1, "XII IPA 1")
-	testutil.SeedRuang(t, database, 1, 1, "Ruang A", "ruang_a")
+	testutil.SeedRuang(t, database, 1, 1, "Ruang A")
 	testutil.SeedPeserta(t, database, 1, 1, 1, 1, "2026001", "Ahmad")
 	testutil.SeedMapel(t, database, 1, 1, "Matematika", "MTK")
 	hash, _ := utils.HashPassword("adminpass123")
@@ -185,9 +178,9 @@ func TestMasterDataUpdateEndpointsAndGetUsers(t *testing.T) {
 		t.Fatalf("UpdateMapel status = %d, want 200", resp.StatusCode)
 	}
 	if resp := doJSON(t, app, "PUT", "/api/rooms/1", bytes.NewBufferString(`{"nama_ruang":"Lab A","username":"lab_a","password":"short"}`)); resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("UpdateRoom short password status = %d, want 400", resp.StatusCode)
+		t.Fatalf("UpdateRoom obsolete password status = %d, want 400", resp.StatusCode)
 	}
-	if resp := doJSON(t, app, "PUT", "/api/rooms/1", bytes.NewBufferString(`{"nama_ruang":"Lab A","username":"lab_a","password":"newroompass"}`)); resp.StatusCode != http.StatusOK {
+	if resp := doJSON(t, app, "PUT", "/api/rooms/1", bytes.NewBufferString(`{"nama_ruang":"Lab A"}`)); resp.StatusCode != http.StatusOK {
 		t.Fatalf("UpdateRoom valid status = %d, want 200", resp.StatusCode)
 	}
 	if resp := doJSON(t, app, "PUT", "/api/students/1", bytes.NewBufferString(`{"no_id":"2026001","nama_peserta":"Ahmad Fauzi","kelas_id":1,"ruang_id":1,"jenis_kelamin":"L"}`)); resp.StatusCode != http.StatusOK {

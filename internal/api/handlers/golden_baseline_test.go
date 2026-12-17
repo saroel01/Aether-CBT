@@ -106,6 +106,10 @@ func newGoldenApp(t *testing.T, role string) (*fiber.App, *sql.DB) {
 		return c.Next()
 	})
 	seedGoldenBaseline(t, database)
+	// Populate historical class IDs at fixture creation; these exports
+	// exercise known placements, not the pre-snapshot upgrade path.
+	mustExec(t, database, `UPDATE hasil_tes SET analysis_class_id=(
+		SELECT kelas_id FROM peserta WHERE id=hasil_tes.peserta_id AND tenant_id=hasil_tes.tenant_id)`)
 	return app, database
 }
 
@@ -162,9 +166,9 @@ func seedGoldenBaseline(t *testing.T, database *sql.DB) {
 	testutil.SeedKelas(t, database, 11, 1, "XII IPA 1")
 	testutil.SeedKelas(t, database, 20, 2, "ZZ Kelas Tenant Lain")
 
-	testutil.SeedRuang(t, database, 10, 1, "Ruang Bawah", "ruang_bawah")
-	testutil.SeedRuang(t, database, 11, 1, "Ruang Atas", "ruang_atas")
-	testutil.SeedRuang(t, database, 20, 2, "Ruang Tenant Lain", "ruang_lain")
+	testutil.SeedRuang(t, database, 10, 1, "Ruang Bawah")
+	testutil.SeedRuang(t, database, 11, 1, "Ruang Atas")
+	testutil.SeedRuang(t, database, 20, 2, "Ruang Tenant Lain")
 
 	testutil.SeedMapel(t, database, 10, 1, "Matematika", "MAT")
 	testutil.SeedMapel(t, database, 11, 1, "Bahasa Indonesia", "BIN")
@@ -241,7 +245,7 @@ func TestGoldenBaselineDatasetIsInNonBugDomain(t *testing.T) {
 		{"hasil_tes.skor / skor_maks / status / created_at", `SELECT COUNT(*) FROM hasil_tes WHERE skor IS NULL OR skor_maks IS NULL OR status IS NULL OR created_at IS NULL`},
 		{"hasil_tes_detail scanned columns", `SELECT COUNT(*) FROM hasil_tes_detail WHERE question_id IS NULL OR question_text IS NULL OR question_type IS NULL OR status IS NULL OR awarded_points IS NULL OR max_points IS NULL OR user_answer IS NULL OR correct_answer IS NULL`},
 		{"peserta scanned columns", `SELECT COUNT(*) FROM peserta WHERE no_id IS NULL OR nama_peserta IS NULL OR kelas_id IS NULL OR ruang_id IS NULL OR created_at IS NULL`},
-		{"ruang scanned columns", `SELECT COUNT(*) FROM ruang WHERE nama_ruang IS NULL OR username IS NULL OR created_at IS NULL`},
+		{"ruang scanned columns", `SELECT COUNT(*) FROM ruang WHERE nama_ruang IS NULL OR created_at IS NULL`},
 		{"mapel scanned columns", `SELECT COUNT(*) FROM mapel WHERE nama_mapel IS NULL OR kode_mapel IS NULL`},
 		{"kelas scanned columns", `SELECT COUNT(*) FROM kelas WHERE nama_kelas IS NULL`},
 	}

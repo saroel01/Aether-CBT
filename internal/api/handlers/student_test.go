@@ -43,7 +43,7 @@ func newStudentApp(t *testing.T) (*fiber.App, *sql.DB) {
 
 	testutil.SeedTenant(t, database, 1, "default", "Default School")
 	testutil.SeedKelas(t, database, 1, 1, "XII IPA 1")
-	testutil.SeedRuang(t, database, 1, 1, "Ruang A", "ruang_a")
+	testutil.SeedRuang(t, database, 1, 1, "Ruang A")
 
 	app := fiber.New()
 	app.Use(func(c *fiber.Ctx) error {
@@ -211,7 +211,7 @@ func TestPesertaSentinelZeroIsRejectedWhenForeignKeysEnforced(t *testing.T) {
 
 	testutil.SeedTenant(t, database, 1, "default", "Default School")
 	testutil.SeedKelas(t, database, 1, 1, "XII IPA 1")
-	testutil.SeedRuang(t, database, 1, 1, "Ruang A", "ruang_a")
+	testutil.SeedRuang(t, database, 1, 1, "Ruang A")
 
 	_, err = database.Exec(
 		`INSERT INTO peserta (tenant_id, no_id, password, nama_peserta, kelas_id, ruang_id)
@@ -368,7 +368,7 @@ func TestCreateStudentPreservesValidReferencesAndResponses(t *testing.T) {
 	// message and status as before.
 	testutil.SeedTenant(t, database, 2, "other", "SMA Tetangga")
 	testutil.SeedKelas(t, database, 77, 2, "Kelas Tenant Lain")
-	testutil.SeedRuang(t, database, 78, 2, "Ruang Tenant Lain", "ruang_lain")
+	testutil.SeedRuang(t, database, 78, 2, "Ruang Tenant Lain")
 
 	for _, tc := range []struct {
 		name     string

@@ -68,12 +68,10 @@ function redirectOnUnauthorized(): void {
 	authState.logout();
 	if (typeof window === 'undefined') return;
 	const p = window.location.pathname;
-	if (teacher || p.startsWith('/teacher')) {
+	if (teacher || p.startsWith('/teacher') || p.startsWith('/supervisor')) {
 		void goto('/teacher/login', { replaceState: true });
 	} else if (p.startsWith('/student') && p !== '/student/login') {
 		void goto('/student/login', { replaceState: true });
-	} else if (p.startsWith('/supervisor') && p !== '/supervisor/login') {
-		void goto('/supervisor/login', { replaceState: true });
 	} else if (p.startsWith('/admin') && p !== '/admin') {
 		void goto('/admin', { replaceState: true });
 	}

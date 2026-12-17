@@ -27,22 +27,23 @@ Panduan langkah demi langkah untuk melakukan gladi bersih di jaringan lab sekola
 5. Buka tab **Ringkasan**, klik **Mulai server ujian**, lalu pastikan perangkat lain di Wi-Fi lab dapat membuka alamat `http://<IP-SERVER>:3000`.
 
 ### Tahap 2 — Menyiapkan Data Ujian (Portal Admin `/admin`)
-Masuk di `http://<IP-SERVER>:3000/admin` lalu ikuti panduan 7 langkah di Dasbor:
+Masuk di `http://<IP-SERVER>:3000/admin` lalu ikuti langkah berikut:
 1. **Mata pelajaran (`/admin/mapel`)**: tambah minimal 1 mata pelajaran; coba juga ubah dan hapus data uji.
 2. **Kelas dan kurikulum (`/admin/classes`)**: tambah kelas lengkap dengan **Tingkat** (misal `XII IPA 1`, tingkat `XII`) dan centang mata pelajarannya.
-3. **Ruang dan pengawas (`/admin/rooms`)**: tambah ruang (misal `Ruang A`, akun `ruang_a`, sandi ≥ 8 karakter).
+3. **Ruang ujian (`/admin/rooms`)**: tambahkan nama ruang (misalnya `Ruang A`).
 4. **Peserta ujian (`/admin/students`)**:
    - Klik **Unduh template CSV**, isi 3–5 peserta uji memakai nama kelas & nama ruang (`XII IPA 1`, `Ruang A`), dengan sandi ≥ 6 karakter.
    - Uji validasi: masukkan 1 baris dengan nama kelas yang salah atau sandi < 6 karakter, lalu unggah → pastikan sistem menampilkan daftar error per baris dan membatalkan impor.
    - Perbaiki berkas CSV dan unggah ulang → pastikan seluruh peserta masuk.
 5. **Paket soal (`/admin/soal-packages`)**: unggah arsip `.zip` HTML5 iSpring dan pastikan status kunci jawaban terdeteksi.
-6. **Definisi ujian (`/admin/exams`)**: hubungkan mata pelajaran dengan paket soal, atur durasi (misal 15 menit) dan KKM.
+6. **Daftar ujian (`/admin/exams`)**: hubungkan mata pelajaran dengan paket soal, atur durasi (misal 15 menit) dan KKM.
 7. **Jadwal dan gelombang (`/admin/exam-sessions`)**:
    - Buat gelombang dari definisi ujian tersebut, tautkan kelas `XII IPA 1`, atur **Token ujian** (6–7 karakter), lalu aktifkan gelombang.
    - Uji tombol **Acak token ujian** dan pastikan token baru langsung tampil di Dasbor Admin (Kartu Serah Terima) dan tab **Ringkasan** Panel Desktop.
-8. **Dokumen cetak**:
+8. **Jadwal pengawas (`/admin/staffing`)**: buat dua akun guru simulasi, tetapkan keduanya ke ruang dan gelombang uji, lalu terbitkan jadwal.
+9. **Dokumen cetak**:
    - Buka **Kartu Peserta** (`/admin/students/print-cards`) → periksa pratinjau cetak (hitam-putih jelas, QR memindai ke halaman login dengan nomor peserta terisi otomatis).
-   - Buka **Daftar Hadir** dan **Berita Acara** dari menu **Ruang dan pengawas** → pastikan nama ruang, peserta, gelombang, dan jadwal terisi otomatis.
+   - Buka **Dokumen ujian** → periksa daftar hadir dan berita acara untuk gelombang terkait. Periksa juga cetakan per ruang dari **Ruang ujian**.
 
 ### Tahap 3 — Uji Saklar Portal & Masuk Peserta
 1. Di **Pengaturan dan akun** (`/admin/settings`), matikan saklar **Izinkan login peserta baru** → coba login dari perangkat peserta → pastikan ditolak dengan pesan bahwa portal ujian sedang ditutup.
@@ -52,7 +53,7 @@ Masuk di `http://<IP-SERVER>:3000/admin` lalu ikuti panduan 7 langkah di Dasbor:
    - Masuk dengan Nomor peserta, kata sandi, dan **Token ujian** gelombang aktif → pilih gelombang → klik **Mulai ujian**.
 
 ### Tahap 4 — Uji Kokpit Pengawas, Anti-Cheat, & Kirim Paksa
-1. Masuk sebagai pengawas di `http://<IP-SERVER>:3000/supervisor/login` → kokpit `/supervisor`.
+1. Masuk sebagai guru di `http://<IP-SERVER>:3000/teacher/login` → **Mengawas** → **Buka ruang** saat giliran berlangsung.
 2. Klik **Mode proyektor** untuk memastikan token & QR terbaca jelas dari jarak pandang ruang kelas.
 3. **Uji Anti-Cheat (Peserta 1)**: pindah tab/aplikasi 3 kali → pastikan layar peserta terkunci dan status di `/supervisor` berubah menjadi **Terkunci** dalam ≤ 4 detik → klik **Buka kunci** → pastikan peserta dapat melanjutkan tanpa kehilangan jawaban.
 4. **Uji Kirim Paksa — Perangkat Terbuka (Peserta 1)**: klik **Kirim paksa** → pilih **Kirim dari perangkat peserta yang masih terbuka** → tunggu ≤ 15 detik dan pastikan layar peserta otomatis mengirimkan jawaban hingga status berubah menjadi **Selesai**.

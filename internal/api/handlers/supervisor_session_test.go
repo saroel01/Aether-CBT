@@ -17,10 +17,10 @@ import (
 )
 
 // roomStatusOf fetches /api/supervisor/room-status and returns the per-student statuses keyed
-// by peserta id. Supervisor role => user_id maps to ruang_id (here room 1).
+// by participant ID. Administrators explicitly request room 1.
 func roomStatusOf(t *testing.T, app *fiber.App) map[int]LiveStudentStatus {
 	t.Helper()
-	resp, err := app.Test(httptest.NewRequest("GET", "/api/supervisor/room-status", nil), -1)
+	resp, err := app.Test(httptest.NewRequest("GET", "/api/supervisor/room-status?room_id=1", nil), -1)
 	if err != nil {
 		t.Fatalf("app.Test: %v", err)
 	}
@@ -48,7 +48,7 @@ func TestGetRoomStatus_StudentRoleForbidden(t *testing.T) {
 	defer cleanup()
 	app.Get("/api/supervisor/room-status", GetRoomStatus)
 
-	resp, err := app.Test(httptest.NewRequest("GET", "/api/supervisor/room-status", nil), -1)
+	resp, err := app.Test(httptest.NewRequest("GET", "/api/supervisor/room-status?room_id=1", nil), -1)
 	if err != nil {
 		t.Fatalf("app.Test: %v", err)
 	}
@@ -61,7 +61,7 @@ func TestGetRoomStatus_StudentRoleForbidden(t *testing.T) {
 // "locked" for a server-locked session, "not_logged_in" for a student with no active session
 // (Requirement 11.1, 11.2).
 func TestGetRoomStatus_ComputesSessionStatus(t *testing.T) {
-	app, _, database, cleanup := newAdminTestApp(t, "supervisor")
+	app, _, database, cleanup := newAdminTestApp(t, "admin")
 	defer cleanup()
 	app.Get("/api/supervisor/room-status", GetRoomStatus)
 
@@ -91,11 +91,23 @@ func TestGetRoomStatus_ComputesSessionStatus(t *testing.T) {
 // peserta via a partial unique index, so the previous "second concurrent session survives"
 // scenario can no longer be seeded; the reset's targeted-removal property is still asserted.
 func TestResetStudentSession_TargetsSpecificSession(t *testing.T) {
-	app, _, database, cleanup := newAdminTestApp(t, "supervisor")
+	app, _, database, cleanup := newAdminTestApp(t, "teacher")
 	defer cleanup()
+	app.Use(func(c *fiber.Ctx) error {
+		c.Locals("user_id", 7)
+		c.Request().Header.Set("X-Staffing-ID", "77")
+		return c.Next()
+	}, StaffingAccess(false))
 	app.Post("/api/supervisor/reset", ResetStudentSession)
 
 	sid := seedContentGraph(t, database, defaultTenant1Seed("ct-reset"))
+	if _, err := database.Exec("INSERT INTO exam_session_kelas(session_id,kelas_id) VALUES(?,1)", sid); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec("INSERT INTO exam_session_ruang(session_id,ruang_id) VALUES(?,1)", sid); err != nil {
+		t.Fatal(err)
+	}
+	publishTestDuty(t, database, sid)
 	cekRepo := repository.NewCekLoginRepository(database)
 	if err := cekRepo.Lock(1, 1, sid); err != nil {
 		t.Fatalf("lock: %v", err)
@@ -113,18 +125,15 @@ func TestResetStudentSession_TargetsSpecificSession(t *testing.T) {
 	}
 }
 
-// TestRecordInfraction_SupervisorScopedToOwnRoom: a supervisor (user_id = ruang_id) may
-// only record infractions for peserta in their own room. A peserta in another room must be
-// rejected with 403 (review H3, Task 16).
-func TestRecordInfraction_SupervisorScopedToOwnRoom(t *testing.T) {
+func TestRecordInfraction_RetiredRoomRoleDenied(t *testing.T) {
 	app, _, database, cleanup := newAdminTestApp(t, "supervisor")
 	defer cleanup()
 	app.Post("/api/student/infraction", RecordInfraction)
 
 	testutil.SeedTenant(t, database, 1, "default", "Default School")
 	testutil.SeedKelas(t, database, 1, 1, "XII IPA 1")
-	testutil.SeedRuang(t, database, 1, 1, "Ruang A", "ruang_a") // supervisor's room (user_id=1)
-	testutil.SeedRuang(t, database, 2, 1, "Ruang B", "ruang_b") // a DIFFERENT room
+	testutil.SeedRuang(t, database, 1, 1, "Ruang A")
+	testutil.SeedRuang(t, database, 2, 1, "Ruang B") // a DIFFERENT room
 	// Peserta in room 2 — NOT the supervisor's room 1.
 	testutil.SeedPeserta(t, database, 1, 1, 1, 2, "2026001", "Other Room Siswa")
 	testutil.SeedMapel(t, database, 1, 1, "Kimia", "KIM")
@@ -140,15 +149,15 @@ func TestRecordInfraction_SupervisorScopedToOwnRoom(t *testing.T) {
 	}
 }
 
-// TestRecordInfraction_SupervisorAllowedInOwnRoom: a supervisor CAN record infractions for peserta in their own room.
-func TestRecordInfraction_SupervisorAllowedInOwnRoom(t *testing.T) {
-	app, _, database, cleanup := newAdminTestApp(t, "supervisor")
+// An administrator can report an infraction.
+func TestRecordInfraction_AdminAllowed(t *testing.T) {
+	app, _, database, cleanup := newAdminTestApp(t, "admin")
 	defer cleanup()
 	app.Post("/api/student/infraction", RecordInfraction)
 
 	testutil.SeedTenant(t, database, 1, "default", "Default School")
 	testutil.SeedKelas(t, database, 1, 1, "XII IPA 1")
-	testutil.SeedRuang(t, database, 1, 1, "Ruang A", "ruang_a") // supervisor's room (user_id=1)
+	testutil.SeedRuang(t, database, 1, 1, "Ruang A")
 	testutil.SeedPeserta(t, database, 1, 1, 1, 1, "2026001", "Room 1 Siswa")
 	testutil.SeedMapel(t, database, 1, 1, "Kimia", "KIM")
 	cekRepo := repository.NewCekLoginRepository(database)
@@ -158,7 +167,7 @@ func TestRecordInfraction_SupervisorAllowedInOwnRoom(t *testing.T) {
 
 	resp := doJSON(t, app, "POST", "/api/student/infraction", strings.NewReader(`{"peserta_id":1,"session_id":1}`))
 	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("supervisor infraction on own room: status = %d, want 200", resp.StatusCode)
+		t.Fatalf("admin infraction: status = %d, want 200", resp.StatusCode)
 	}
 }
 
@@ -179,12 +188,17 @@ func TestResetStudentSession_StudentRoleForbidden(t *testing.T) {
 // Supervisor in room 1 cannot reset a student in room 2.
 // Assert: 403 Forbidden and the cek_login row for room 2 student remains intact.
 func TestResetStudentSession_SupervisorScopedToOwnRoom(t *testing.T) {
-	app, _, database, cleanup := newAdminTestApp(t, "supervisor") // user_id = 1 (Ruang 1)
+	app, _, database, cleanup := newAdminTestApp(t, "teacher")
 	defer cleanup()
+	app.Use(func(c *fiber.Ctx) error {
+		c.Locals("user_id", 7)
+		c.Request().Header.Set("X-Staffing-ID", "77")
+		return c.Next()
+	}, StaffingAccess(false))
 	app.Post("/api/supervisor/reset", ResetStudentSession)
 
 	// Seed room 1 first (supervisor's room)
-	testutil.SeedRuang(t, database, 1, 1, "Ruang A", "ruang_a")
+	testutil.SeedRuang(t, database, 1, 1, "Ruang A")
 
 	// Seed student in room 2 via seedContentGraph
 	s := defaultTenant1Seed("tok-room-b")
@@ -193,6 +207,13 @@ func TestResetStudentSession_SupervisorScopedToOwnRoom(t *testing.T) {
 	s.noID = "2026002"
 	s.nama = "Room B Student"
 	sid := seedContentGraph(t, database, s)
+	if _, err := database.Exec("INSERT INTO exam_session_kelas(session_id,kelas_id) VALUES(?,1)", sid); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec("INSERT INTO exam_session_ruang(session_id,ruang_id) VALUES(?,1)", sid); err != nil {
+		t.Fatal(err)
+	}
+	publishTestDuty(t, database, sid)
 
 	cekRepo := repository.NewCekLoginRepository(database)
 
@@ -244,8 +265,13 @@ func TestResetStudentSession_AdminCanResetAnyRoom(t *testing.T) {
 // matches supervisor's room, if the specific session is restricted to another room via exam_session_ruang,
 // the supervisor cannot manage or reset that session (returns 403 Forbidden).
 func TestResetStudentSession_SessionRoomRestriction(t *testing.T) {
-	app, _, database, cleanup := newAdminTestApp(t, "supervisor") // user_id = 1 (Ruang 1)
+	app, _, database, cleanup := newAdminTestApp(t, "teacher")
 	defer cleanup()
+	app.Use(func(c *fiber.Ctx) error {
+		c.Locals("user_id", 7)
+		c.Request().Header.Set("X-Staffing-ID", "77")
+		return c.Next()
+	}, StaffingAccess(false))
 	app.Post("/api/supervisor/reset", ResetStudentSession)
 
 	// Seed student in room 1 (seedContentGraph seeds room 1)
@@ -254,8 +280,12 @@ func TestResetStudentSession_SessionRoomRestriction(t *testing.T) {
 	s.ruangID = 1
 	sid := seedContentGraph(t, database, s)
 
+	if _, err := database.Exec("INSERT INTO exam_session_kelas(session_id,kelas_id) VALUES(?,1)", sid); err != nil {
+		t.Fatal(err)
+	}
+	publishTestDuty(t, database, sid)
 	// Seed room 2
-	testutil.SeedRuang(t, database, 2, 1, "Ruang B", "ruang_b")
+	testutil.SeedRuang(t, database, 2, 1, "Ruang B")
 
 	// Explicitly restrict this exam session to room 2 ONLY
 	_, err := database.Exec(`INSERT INTO exam_session_ruang (session_id, ruang_id) VALUES (?, 2)`, sid)
@@ -272,7 +302,7 @@ func TestResetStudentSession_SessionRoomRestriction(t *testing.T) {
 }
 
 func TestGetSupervisorCockpit_UnlinkedVsLinkedRoom(t *testing.T) {
-	app, _, database, cleanup := newAdminTestApp(t, "supervisor") // user_id = 1 (Ruang A)
+	app, _, database, cleanup := newAdminTestApp(t, "admin")
 	defer cleanup()
 	app.Get("/api/supervisor/cockpit", GetSupervisorCockpit)
 
@@ -280,7 +310,7 @@ func TestGetSupervisorCockpit_UnlinkedVsLinkedRoom(t *testing.T) {
 	testutil.SeedTenant(t, database, 1, "default", "Default School")
 	testutil.SeedKelas(t, database, 1, 1, "XII IPA 1")
 	testutil.SeedKelas(t, database, 2, 1, "XI IPA 1")
-	testutil.SeedRuang(t, database, 1, 1, "Ruang A", "ruang_a")
+	testutil.SeedRuang(t, database, 1, 1, "Ruang A")
 	testutil.SeedPeserta(t, database, 1, 1, 1, 1, "2026001", "Siswa XII")
 	testutil.SeedPeserta(t, database, 2, 1, 2, 1, "2026002", "Siswa XI")
 	testutil.SeedMapel(t, database, 1, 1, "Matematika", "MTK")
@@ -289,7 +319,7 @@ func TestGetSupervisorCockpit_UnlinkedVsLinkedRoom(t *testing.T) {
 	testutil.SeedExamSession(t, database, 1, 1, 1, fmtTime(now.Add(-time.Hour)), fmtTime(now.Add(time.Hour)), "MTK789", "aktif")
 
 	// Unlinked session -> has_linked_session must be false, students empty
-	respUnlinked := doJSON(t, app, "GET", "/api/supervisor/cockpit", nil)
+	respUnlinked := doJSON(t, app, "GET", "/api/supervisor/cockpit?room_id=1", nil)
 	if respUnlinked.StatusCode != http.StatusOK {
 		t.Fatalf("unlinked cockpit status = %d, want 200", respUnlinked.StatusCode)
 	}
@@ -303,7 +333,7 @@ func TestGetSupervisorCockpit_UnlinkedVsLinkedRoom(t *testing.T) {
 
 	// Link class 1 (XII IPA 1) -> Ruang A now sees MTK789 and ONLY Siswa XII (not Siswa XI)
 	_, _ = database.Exec(`INSERT INTO exam_session_kelas (session_id, kelas_id) VALUES (1, 1)`)
-	respLinked := doJSON(t, app, "GET", "/api/supervisor/cockpit", nil)
+	respLinked := doJSON(t, app, "GET", "/api/supervisor/cockpit?room_id=1", nil)
 	if respLinked.StatusCode != http.StatusOK {
 		t.Fatalf("linked cockpit status = %d, want 200", respLinked.StatusCode)
 	}
@@ -326,8 +356,13 @@ func TestGetSupervisorCockpit_UnlinkedVsLinkedRoom(t *testing.T) {
 }
 
 func TestForceSubmitStudentSession_TriggerAndClose(t *testing.T) {
-	app, _, database, cleanup := newAdminTestApp(t, "supervisor") // user_id = 1
+	app, _, database, cleanup := newAdminTestApp(t, "teacher")
 	defer cleanup()
+	app.Use(func(c *fiber.Ctx) error {
+		c.Locals("user_id", 7)
+		c.Request().Header.Set("X-Staffing-ID", "77")
+		return c.Next()
+	}, StaffingAccess(false))
 	app.Post("/api/supervisor/force-submit", ForceSubmitStudentSession)
 	app.Get("/api/student/remaining-time", GetRemainingTime)
 
@@ -335,6 +370,13 @@ func TestForceSubmitStudentSession_TriggerAndClose(t *testing.T) {
 	s.pesertaID = 1
 	s.ruangID = 1
 	sid := seedContentGraph(t, database, s)
+	if _, err := database.Exec("INSERT INTO exam_session_kelas(session_id,kelas_id) VALUES(?,1)", sid); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec("INSERT INTO exam_session_ruang(session_id,ruang_id) VALUES(?,1)", sid); err != nil {
+		t.Fatal(err)
+	}
+	publishTestDuty(t, database, sid)
 
 	// Trigger mode flags force_submit=1 and GetRemainingTime surfaces force_submit: true
 	respTrigger := doJSON(t, app, "POST", "/api/supervisor/force-submit", strings.NewReader(fmt.Sprintf(`{"peserta_id":1,"session_id":%d,"mode":"trigger"}`, sid)))

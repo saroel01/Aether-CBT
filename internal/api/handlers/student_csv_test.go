@@ -16,6 +16,18 @@ import (
 	"github.com/saroel01/aether-cbt/internal/utils"
 )
 
+// prepareCSVImport exercises the importer without database lookups.
+func prepareCSVImport(raw []byte, existing map[string]bool) ([]csvStudentRow, *csvImportError) {
+	rows, rowErrs, ierr := prepareCSVImportWithLookups(raw, existing, nil, nil, nil, nil)
+	if ierr != nil {
+		return nil, ierr
+	}
+	if len(rowErrs) > 0 {
+		return nil, badCSV("Row %d: %s", rowErrs[0].Row, rowErrs[0].Reason)
+	}
+	return rows, nil
+}
+
 func postCSVData(t *testing.T, app *fiber.App, path string, csvContent string) (int, []byte) {
 	t.Helper()
 	var body bytes.Buffer
@@ -324,7 +336,7 @@ func TestStudentLogin_FormulaPrefixedNoID(t *testing.T) {
 }
 
 // TestAuthLogin_RejectsSupervisorUserRole (P1-7) verifies that user accounts with role 'supervisor'
-// cannot log in via /api/auth/login, forcing supervisor auth to use room credentials.
+// cannot log in via /api/auth/login, even on older clients.
 func TestAuthLogin_RejectsSupervisorUserRole(t *testing.T) {
 	app, _, database, cleanup := newAdminTestApp(t, "admin")
 	defer cleanup()
@@ -335,8 +347,8 @@ func TestAuthLogin_RejectsSupervisorUserRole(t *testing.T) {
 		INSERT INTO users (tenant_id, username, password_hash, role, full_name, is_active)
 		VALUES (1, 'legacy_supervisor', ?, 'supervisor', 'Supervisor Account', TRUE)
 	`, hashed)
-	if err != nil {
-		t.Fatalf("insert supervisor user: %v", err)
+	if err == nil {
+		t.Fatal("room account creation should be rejected by the database")
 	}
 
 	app.Post("/api/auth/login", Login)
@@ -348,8 +360,8 @@ func TestAuthLogin_RejectsSupervisorUserRole(t *testing.T) {
 	if err != nil {
 		t.Fatalf("login request failed: %v", err)
 	}
-	if resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("expected status 403 Forbidden for supervisor login via /api/auth/login, got %d", resp.StatusCode)
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected status 401 for supervisor login via /api/auth/login, got %d", resp.StatusCode)
 	}
 }
 

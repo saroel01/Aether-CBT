@@ -16,9 +16,10 @@ Aether CBT adalah platform Computer-Based Testing (CBT) mandiri, ringan, dan mul
 1. **Proktor Desktop (Teknisi / Operator Server Lab)**:
    - Mengelola server lokal, konfigurasi jaringan LAN (IP statis/DHCP, firewall, cek port), kesiapan sistem, akun admin awal, serta backup/restore `.tar.gz` melalui aplikasi desktop native **Aether CBT Proctor** tanpa harus menghafal perintah terminal.
 2. **Admin Sekolah (Panitia Ujian)**:
-   - Mengelola master data (`Mata pelajaran`, `Kelas dan kurikulum`, `Ruang dan pengawas`, `Peserta ujian`), mengunggah `Paket soal` iSpring HTML5, membuat `Definisi ujian` & `Jadwal dan gelombang`, mencetak kartu peserta / daftar hadir / berita acara, serta mengelola nilai, koreksi esai, dan ekspor di `/admin/results`.
+   - Mengelola master data (`Mata pelajaran`, `Kelas dan kurikulum`, `Ruang ujian`, `Peserta ujian`), mengunggah `Paket soal` iSpring HTML5, membuat `Definisi ujian` & `Jadwal dan gelombang`, mencetak kartu peserta / daftar hadir / berita acara, serta mengelola nilai, koreksi esai, dan ekspor di `/admin/results`.
    - *Superadmin* mengelola banyak sekolah/tenant beserta akun admin awalnya melalui `/admin/tenants`.
-3. **Pengawas Ruang**:
+3. **Guru**:
+   - Masuk dengan akun pribadi untuk mengelola paket soal, koreksi dan analisis sesuai tugas mengajar. Akses pengawasan dibatasi pada penugasan ruang dan gelombang yang sudah diterbitkan.
    - Memproyeksikan **Token ujian** & QR login, memantau progres & pelanggaran pindah tab peserta di ruangnya secara real-time, membuka kunci peserta **Terkunci**, melakukan **Reset**, dan **Kirim paksa 2 mode** (`trigger` atau `close`).
 4. **Peserta (Siswa)**:
    - Login cepat via scan QR kartu (`no_id` terisi otomatis) + sandi + **Token ujian** gelombang, memilih gelombang yang aktif, dan mengerjakan soal iSpring dengan perlindungan anti-cheat serta ketahanan terhadap gangguan jaringan singkat.

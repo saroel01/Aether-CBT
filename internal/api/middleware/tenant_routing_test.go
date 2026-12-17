@@ -88,7 +88,7 @@ func TestTenantMiddleware_NonAPIRoutesPassThrough(t *testing.T) {
 	app.Get("/", func(c *fiber.Ctx) error { return c.SendString("root landing") })
 	app.Get("/admin", func(c *fiber.Ctx) error { return c.SendString("admin page") })
 	app.Get("/student/login", func(c *fiber.Ctx) error { return c.SendString("student login") })
-	app.Get("/supervisor/login", func(c *fiber.Ctx) error { return c.SendString("supervisor login") })
+	app.Get("/teacher/login", func(c *fiber.Ctx) error { return c.SendString("teacher login") })
 	app.Get("/_app/immutable/chunk.js", func(c *fiber.Ctx) error { return c.SendString("static js") })
 	app.Get("/api-docs", func(c *fiber.Ctx) error { return c.SendString("docs") })
 	app.Get("/apidocs/*", func(c *fiber.Ctx) error { return c.SendString("docs asset") })
@@ -97,7 +97,7 @@ func TestTenantMiddleware_NonAPIRoutesPassThrough(t *testing.T) {
 		"/",
 		"/admin",
 		"/student/login",
-		"/supervisor/login",
+		"/teacher/login",
 		"/_app/immutable/chunk.js",
 		"/api-docs",
 		"/apidocs/index.html",

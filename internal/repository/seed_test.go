@@ -22,9 +22,9 @@ func seedMapel(t *testing.T, database *sql.DB, id, tenantID int, nama, kode stri
 	t.Helper()
 	testutil.SeedMapel(t, database, id, tenantID, nama, kode)
 }
-func seedRuang(t *testing.T, database *sql.DB, id, tenantID int, nama, username string) {
+func seedRuang(t *testing.T, database *sql.DB, id, tenantID int, nama string) {
 	t.Helper()
-	testutil.SeedRuang(t, database, id, tenantID, nama, username)
+	testutil.SeedRuang(t, database, id, tenantID, nama)
 }
 func seedPeserta(t *testing.T, database *sql.DB, id, tenantID, kelasID, ruangID int, noID, nama string) {
 	t.Helper()

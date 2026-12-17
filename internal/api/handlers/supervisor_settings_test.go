@@ -18,7 +18,7 @@ func TestGetSupervisorSettingsReturnsTokenForAuthorizedExamStaff(t *testing.T) {
 	app := fiber.New()
 	app.Get("/supervisor/settings", func(c *fiber.Ctx) error {
 		c.Locals("tenant_id", 1)
-		c.Locals("role", "supervisor")
+		c.Locals("role", "admin")
 		return GetSupervisorSettings(c)
 	})
 

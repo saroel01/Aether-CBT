@@ -33,8 +33,8 @@ func TestSuggestStaffingConstraintsAndDraftOnly(t *testing.T) {
 	seed.status = "terjadwal"
 	s1 := seedContentGraph(t, database, seed)
 	exec("INSERT INTO exam_session_kelas(session_id,kelas_id) VALUES(?,1)", s1)
-	testutil.SeedRuang(t, database, 2, 1, "Ruang 2", "ruang2")
-	testutil.SeedRuang(t, database, 3, 1, "Ruang 3", "ruang3")
+	testutil.SeedRuang(t, database, 2, 1, "Ruang 2")
+	testutil.SeedRuang(t, database, 3, 1, "Ruang 3")
 	exec("INSERT INTO exam_session_ruang(session_id,ruang_id) VALUES(?,1),(?,2),(?,3)", s1, s1, s1)
 
 	// Overlapping session (starts 30 min after s1 starts).
@@ -207,7 +207,7 @@ func TestSuggestStaffingLockedConflictsAndPartialContention(t *testing.T) {
 	s1 := seedContentGraph(t, database, seed)
 	exec("UPDATE ruang SET nama_ruang='Ruang 1' WHERE id=1")
 	exec("INSERT INTO exam_session_kelas(session_id,kelas_id) VALUES(?,1)", s1)
-	testutil.SeedRuang(t, database, 2, 1, "Ruang 2", "ruang2")
+	testutil.SeedRuang(t, database, 2, 1, "Ruang 2")
 	exec("INSERT INTO exam_session_ruang(session_id,ruang_id) VALUES(?,1),(?,2)", s1, s1)
 
 	repo := repository.NewExamSessionRepository(database)

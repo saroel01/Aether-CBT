@@ -128,7 +128,7 @@ func TestRunMigrationsCreatesConflictTargetsUsedByExamFlow(t *testing.T) {
 	if _, err := testDB.Exec(`INSERT INTO kelas (tenant_id, nama_kelas) VALUES (1, 'XII IPA')`); err != nil {
 		t.Fatalf("seed kelas: %v", err)
 	}
-	if _, err := testDB.Exec(`INSERT INTO ruang (tenant_id, nama_ruang, username, password_hash) VALUES (1, 'Ruang A', 'ruang_a', 'hash')`); err != nil {
+	if _, err := testDB.Exec(`INSERT INTO ruang (tenant_id, nama_ruang) VALUES (1, 'Ruang A')`); err != nil {
 		t.Fatalf("seed ruang: %v", err)
 	}
 	if _, err := testDB.Exec(`INSERT INTO mapel (tenant_id, nama_mapel, kode_mapel) VALUES (1, 'Matematika', 'MTK')`); err != nil {
@@ -262,7 +262,7 @@ func TestContentTokenUniqueIndexEnforcesOnePerSession(t *testing.T) {
 	for _, q := range []string{
 		`INSERT OR IGNORE INTO tenants (id, slug, name) VALUES (1, 'default', 'Default School')`,
 		`INSERT INTO kelas (id, tenant_id, nama_kelas) VALUES (1, 1, 'XII IPA 1')`,
-		`INSERT INTO ruang (id, tenant_id, nama_ruang, username, password_hash) VALUES (1, 1, 'Ruang A', 'ruang_a', 'hash')`,
+		`INSERT INTO ruang (id, tenant_id, nama_ruang) VALUES (1, 1, 'Ruang A')`,
 		`INSERT INTO peserta (id, tenant_id, no_id, password, nama_peserta, kelas_id, ruang_id) VALUES (1, 1, 'p1', 'x', 'P1', 1, 1)`,
 	} {
 		if _, err := testDB.Exec(q); err != nil {
@@ -305,7 +305,7 @@ func TestSchedulingSchemaSupportsTenantScopedInserts(t *testing.T) {
 	if _, err := testDB.Exec(`INSERT INTO kelas (id, tenant_id, nama_kelas, tingkat) VALUES (1, 1, 'XII IPA 1', 'XII')`); err != nil {
 		t.Fatalf("seed kelas with tingkat: %v", err)
 	}
-	if _, err := testDB.Exec(`INSERT INTO ruang (id, tenant_id, nama_ruang, username, password_hash) VALUES (1, 1, 'Ruang A', 'ruang_a', 'hash')`); err != nil {
+	if _, err := testDB.Exec(`INSERT INTO ruang (id, tenant_id, nama_ruang) VALUES (1, 1, 'Ruang A')`); err != nil {
 		t.Fatalf("seed ruang: %v", err)
 	}
 	if _, err := testDB.Exec(`INSERT INTO mapel (id, tenant_id, nama_mapel, kode_mapel) VALUES (1, 1, 'Kimia', 'KIM')`); err != nil {
@@ -351,7 +351,7 @@ func TestLegacyCekLoginConflictTargetStillWorks(t *testing.T) {
 	if _, err := testDB.Exec(`INSERT INTO kelas (id, tenant_id, nama_kelas) VALUES (1, 1, 'XII IPA')`); err != nil {
 		t.Fatalf("seed kelas: %v", err)
 	}
-	if _, err := testDB.Exec(`INSERT INTO ruang (id, tenant_id, nama_ruang, username, password_hash) VALUES (1, 1, 'Ruang A', 'ruang_a', 'hash')`); err != nil {
+	if _, err := testDB.Exec(`INSERT INTO ruang (id, tenant_id, nama_ruang) VALUES (1, 1, 'Ruang A')`); err != nil {
 		t.Fatalf("seed ruang: %v", err)
 	}
 	if _, err := testDB.Exec(`INSERT INTO peserta (id, tenant_id, no_id, password, nama_peserta, kelas_id, ruang_id) VALUES (1, 1, '2026001', 'siswa123', 'Siswa Tes', 1, 1)`); err != nil {
@@ -479,7 +479,7 @@ func TestMigrationsRepairSentinelZeroForeignKeys(t *testing.T) {
 	for _, q := range []string{
 		`INSERT OR IGNORE INTO tenants (id, slug, name) VALUES (1, 'default', 'Default School')`,
 		`INSERT INTO kelas (id, tenant_id, nama_kelas) VALUES (7, 1, 'XII IPA 1')`,
-		`INSERT INTO ruang (id, tenant_id, nama_ruang, username, password_hash) VALUES (9, 1, 'Ruang A', 'ruang_a', 'hash')`,
+		`INSERT INTO ruang (id, tenant_id, nama_ruang) VALUES (9, 1, 'Ruang A')`,
 		// Control: a fully valid row (¬C) — preservation clause 3.2.
 		`INSERT INTO peserta (id, tenant_id, no_id, password, nama_peserta, kelas_id, ruang_id)
 		 VALUES (1, 1, 'valid', 'hash', 'Siswa Lengkap', 7, 9)`,
@@ -586,7 +586,7 @@ func TestPesertaFKRepairPreservesDataAndChildReferences(t *testing.T) {
 		`CREATE TABLE kelas (id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id INTEGER NOT NULL, nama_kelas TEXT NOT NULL, deleted_at DATETIME)`,
 		`INSERT INTO kelas (id, tenant_id, nama_kelas) VALUES (5, 1, 'XII IPA 1')`,
 		`CREATE TABLE ruang (id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id INTEGER NOT NULL, nama_ruang TEXT NOT NULL, username TEXT, password_hash TEXT)`,
-		`INSERT INTO ruang (id, tenant_id, nama_ruang, username, password_hash) VALUES (6, 1, 'Ruang A', 'ruang_a', 'hash')`,
+		`INSERT INTO ruang (id, tenant_id, nama_ruang) VALUES (6, 1, 'Ruang A')`,
 		`CREATE TABLE peserta (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			tenant_id INTEGER NOT NULL,

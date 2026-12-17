@@ -19,8 +19,6 @@ func accountTokenVersion(ctx context.Context, role string, tenantID, userID int)
 		q = `SELECT token_version FROM users WHERE id = ? AND tenant_id = ? AND is_active = TRUE AND deleted_at IS NULL`
 	case "teacher":
 		q = `SELECT a.token_version FROM teacher_account a JOIN tenants t ON t.id=a.tenant_id AND t.is_active=1 AND t.deleted_at IS NULL WHERE a.id=? AND a.tenant_id=? AND a.active=1 AND a.deleted_at IS NULL`
-	case "supervisor":
-		q = `SELECT token_version FROM ruang WHERE id = ? AND tenant_id = ? AND deleted_at IS NULL`
 	case "student":
 		q = `SELECT token_version FROM peserta WHERE id = ? AND tenant_id = ? AND deleted_at IS NULL`
 	default:

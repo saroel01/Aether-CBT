@@ -113,7 +113,7 @@ func TestRunMigrationsBootstrapsLegacyDatabase(t *testing.T) {
 	if !objectExists(t, testDB, "table", "submission_failure") {
 		t.Error("035 not applied on legacy DB")
 	}
-	for _, tbl := range []string{"users", "ruang", "peserta"} {
+	for _, tbl := range []string{"users", "peserta"} {
 		if !tableHasColumn(t, testDB, tbl, "token_version") {
 			t.Errorf("036 not applied: %s.token_version missing", tbl)
 		}

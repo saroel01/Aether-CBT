@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -14,8 +15,28 @@ import (
 	"github.com/saroel01/aether-cbt/internal/testutil"
 )
 
+// Publish real teacher assignments; account and room IDs intentionally differ.
+func publishTestDuty(t *testing.T, d *sql.DB, sid int) string {
+	t.Helper()
+	for _, q := range []string{
+		"INSERT INTO teacher_account(id,tenant_id,username,password_hash,name) VALUES(7,1,'test-a','-','Teacher A'),(8,1,'test-b','-','Teacher B')",
+		`INSERT INTO invigilation(id,tenant_id,session_id,room_id,exam_id,start_at,end_at,class_ids,room_ids,room_name,exam_name,subject,wave,teacher1_id,teacher2_id,teacher1_name,teacher2_name,state,created_by)
+ SELECT 77,tenant_id,session_id,room_id,exam_id,start_at,end_at,class_ids,room_ids,room_name,exam_name,subject,wave,7,8,'Teacher A','Teacher B','published',1 FROM staffing_wave WHERE room_id=1`,
+	} {
+		if _, err := d.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	scope := documentScope{tenant: 1, room: 1, session: sid, teacher: 7, staffing: 77}
+	waves, err := scope.waves(d, sid)
+	if err != nil || len(waves) != 1 {
+		t.Fatalf("duty: %v / %v", waves, err)
+	}
+	return waves[0].StaffingHash
+}
+
 func TestExamDocuments(t *testing.T) {
-	app, _, db, cleanup := newAdminTestApp(t, "supervisor")
+	app, _, db, cleanup := newAdminTestApp(t, "teacher")
 	defer cleanup()
 	sid := seedContentGraph(t, db, defaultTenant1Seed("doc-seed"))
 	exec := func(q string, args ...any) {
@@ -26,15 +47,19 @@ func TestExamDocuments(t *testing.T) {
 	}
 	exec("INSERT INTO exam_session_kelas(session_id,kelas_id) VALUES(?,1)", sid)
 	exec("INSERT INTO exam_session_ruang(session_id,ruang_id) VALUES(?,1)", sid)
-	testutil.SeedRuang(t, db, 2, 1, "B", "b")
+	testutil.SeedRuang(t, db, 2, 1, "B")
 	testutil.SeedPeserta(t, db, 2, 1, 1, 2, "002", "Other room")
 	testutil.SeedKelas(t, db, 2, 1, "X")
 	testutil.SeedPeserta(t, db, 3, 1, 2, 1, "003", "Other class")
 	testutil.SeedPeserta(t, db, 4, 1, 1, 1, "004", "Dewi")
-	role, room, tenant := "supervisor", 1, 1
+	hash := publishTestDuty(t, db, sid)
+	role, room, tenant := "teacher", 1, 1
 	app.Use(func(c *fiber.Ctx) error {
 		c.Locals("role", role)
-		c.Locals("user_id", room)
+		c.Locals("user_id", 7)
+		c.Locals("room_id", room)
+		c.Locals("session_id", sid)
+		c.Locals("staffing_id", 77)
 		c.Locals("tenant_id", tenant)
 		return c.Next()
 	})
@@ -78,7 +103,7 @@ func TestExamDocuments(t *testing.T) {
 	if !strings.Contains(roster, "Dewi") || strings.Contains(roster, "Other") {
 		t.Fatal(roster)
 	}
-	a := fiber.Map{"session_id": sid, "room_id": 1, "kind": "attendance", "signer": "Bu Rani", "base_version": 0}
+	a := fiber.Map{"session_id": sid, "room_id": 1, "kind": "attendance", "mode": "single", "staffing_hash": hash, "base_version": 0}
 	post("/preview", a, 400)
 	a["attendance"] = []fiber.Map{{"id": 1, "present": true}, {"id": 4, "present": false}}
 	sign := func(q fiber.Map) {
@@ -100,7 +125,7 @@ func TestExamDocuments(t *testing.T) {
 	a["strokes"] = strokes
 	role = "admin"
 	post("/sign", a, 403)
-	role = "supervisor"
+	role = "teacher"
 	room = 2
 	post("/sign", a, 403)
 	room = 1
@@ -116,18 +141,18 @@ func TestExamDocuments(t *testing.T) {
 	a["request_id"] = uuid.NewString()
 	post("/sign", a, 409)
 	room = 2
-	get(path, 404)
+	get(path, 403)
 	room = 1
 	tenant = 2
-	get(path, 404)
+	get(path, 403)
 	tenant = 1
 	role = "student"
 	get(path, 403)
 	get("/list", 403)
-	role = "supervisor"
-	post("/preview", fiber.Map{"session_id": sid, "room_id": 1, "kind": "report", "signer": "Bu Rani", "no_incident": true}, 409)
+	role = "teacher"
+	post("/preview", fiber.Map{"session_id": sid, "room_id": 1, "kind": "report", "mode": "single", "staffing_hash": hash, "no_incident": true}, 409)
 	exec("UPDATE exam_session SET status='selesai' WHERE id=?", sid)
-	r := fiber.Map{"session_id": sid, "room_id": 1, "kind": "report", "signer": "Pak Dedi", "base_version": 0}
+	r := fiber.Map{"session_id": sid, "room_id": 1, "kind": "report", "mode": "single", "staffing_hash": hash, "base_version": 0}
 	post("/preview", r, 400)
 	r["notes"] = "Peserta tidak hadir karena sakit."
 	sign(r)
@@ -142,27 +167,35 @@ func TestExamDocuments(t *testing.T) {
 		t.Fatal("report needs review")
 	}
 	exec("UPDATE exam_session SET status='dibatalkan' WHERE id=?", sid)
-	get(rosterPath, 404)
+	get(rosterPath, 403)
 	role = "admin"
 	if !bytes.Equal(get(path, 200), pdf) || !bytes.Contains(get("/list", 200), []byte(`"archived":true`)) {
 		t.Fatal("archive lost")
 	}
 }
 
-// Simulate two tabs on a room account. Both saw the same base version; only a
+// Simulate two tabs on one assigned teacher account. Both saw the same base version; only a
 // request with the same delivery key may obtain an existing acknowledgement.
 func TestExamDocumentConcurrentDelivery(t *testing.T) {
-	app, _, database, cleanup := newAdminTestApp(t, "supervisor")
+	app, _, database, cleanup := newAdminTestApp(t, "teacher")
 	defer cleanup()
 	sid := seedContentGraph(t, database, defaultTenant1Seed("doc-concurrent"))
 	if _, err := database.Exec("INSERT INTO exam_session_kelas(session_id,kelas_id) VALUES(?,1)", sid); err != nil {
 		t.Fatal(err)
 	}
+	hash := publishTestDuty(t, database, sid)
+	app.Use(func(c *fiber.Ctx) error {
+		c.Locals("user_id", 7)
+		c.Locals("room_id", 1)
+		c.Locals("session_id", sid)
+		c.Locals("staffing_id", 77)
+		return c.Next()
+	})
 	app.Post("/sign", SignExamDocument)
 	app.Post("/preview", PreviewExamDocument)
 	makeBody := func(base int, key string) []byte {
 		t.Helper()
-		q := fiber.Map{"session_id": sid, "room_id": 1, "kind": "attendance", "signer": "Pengawas Uji", "base_version": base, "attendance": []fiber.Map{{"id": 1, "present": true}}}
+		q := fiber.Map{"session_id": sid, "room_id": 1, "kind": "attendance", "mode": "single", "staffing_hash": hash, "base_version": base, "attendance": []fiber.Map{{"id": 1, "present": true}}}
 		b, _ := json.Marshal(q)
 		resp := doJSON(t, app, "POST", "/preview", bytes.NewReader(b))
 		defer resp.Body.Close()
@@ -218,7 +251,7 @@ func TestExamDocumentConcurrentDelivery(t *testing.T) {
 }
 
 func TestExamDocumentWaveAndUnassigned(t *testing.T) {
-	_, _, database, cleanup := newAdminTestApp(t, "supervisor")
+	_, _, database, cleanup := newAdminTestApp(t, "teacher")
 	defer cleanup()
 	sid := seedContentGraph(t, database, defaultTenant1Seed("doc-scope"))
 	exec := func(q string, args ...any) {
@@ -234,7 +267,7 @@ func TestExamDocumentWaveAndUnassigned(t *testing.T) {
 	if roster, err := scope.roster(database, sid); err != nil || len(roster) != 1 {
 		t.Fatalf("single room: %v %v", roster, err)
 	}
-	testutil.SeedRuang(t, database, 2, 1, "Second", "second")
+	testutil.SeedRuang(t, database, 2, 1, "Second")
 	exec("INSERT INTO exam_session_ruang(session_id,ruang_id) VALUES(?,2)", sid)
 	if roster, err := scope.roster(database, sid); err != nil || len(roster) != 0 {
 		t.Fatalf("ambiguous room: %v %v", roster, err)

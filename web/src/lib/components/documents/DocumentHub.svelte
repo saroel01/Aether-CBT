@@ -3,6 +3,7 @@
  import { goto } from '$app/navigation';
  import { apiDownloadBlob, apiRequest } from '#lib/api/client.js';
  import { authState } from '#lib/stores/auth.svelte.js';
+ import { supervisionRedirect } from '#lib/utils/portal.js';
  import { getErrorMessage } from '#lib/utils/errors.js';
  import Button from '#lib/components/ui/Button.svelte';
  import Icon from '#lib/components/ui/Icon.svelte';
@@ -25,7 +26,6 @@
  let anchor = '';
  let downloading = $state(0);
  let paperInProgress = $state<string | null>(null);
- const teacher = $derived(String(authState.role)==='teacher');
  const kinds: Kind[] = ['attendance','report'];
  const actionable = (g: Group) => !g.upcoming && !g.archived && (!g.empty || g.history.length>0);
  const current = $derived(groups.filter(actionable));
@@ -95,9 +95,12 @@
  }
 
  onMount(() => {
-  if (supervisor && (!authState.isAuthenticated || !['supervisor','teacher'].includes(authState.role ?? ''))) {
-   void goto('/supervisor/login',{replaceState:true});
-   return;
+  if (supervisor) {
+   const redirect = supervisionRedirect(authState.isAuthenticated, authState.role, authState.staffingId);
+   if (redirect) {
+    void goto(redirect,{replaceState:true});
+    return;
+   }
   }
   void load();
   const timer = setInterval(() => { if (!selection && !document.hidden && !downloading && !paperInProgress) void load(); }, 30000);
@@ -113,10 +116,8 @@
  <div class="space-y-5 [overflow-wrap:anywhere]">
   {#if supervisor}
    <div class="flex flex-wrap gap-2">
-    {#if teacher}
-     <LinkButton href="/teacher" variant="ghost" size="sm"><Icon name="arrow-left" size={16}/> Jadwal saya</LinkButton>
-    {/if}
-    {#if !teacher || groups.some(g=>!g.archived && !g.upcoming && !g.ended)}
+    <LinkButton href="/teacher" variant="ghost" size="sm"><Icon name="arrow-left" size={16}/> Jadwal saya</LinkButton>
+    {#if groups.some(g=>!g.archived && !g.upcoming && !g.ended)}
      <LinkButton href="/supervisor" variant="ghost" size="sm"><Icon name="arrow-left" size={16} /> Kembali ke ruang</LinkButton>
     {/if}
    </div>

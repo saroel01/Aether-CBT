@@ -427,7 +427,7 @@ func TestSchoolOfficialTimezonesAndDayCrossover(t *testing.T) {
 	if _, err := database.Exec("UPDATE ruang SET nama_ruang='Ruang 1' WHERE id=1"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := database.Exec("INSERT INTO ruang(id,tenant_id,nama_ruang,username,password_hash) VALUES(2,1,'Ruang 2','r2','-'),(10,1,'Ruang 10','r10','-')"); err != nil {
+	if _, err := database.Exec("INSERT INTO ruang(id,tenant_id,nama_ruang) VALUES(2,1,'Ruang 2'),(10,1,'Ruang 10')"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := database.Exec("INSERT INTO exam_session_ruang(session_id,ruang_id) VALUES(?,1),(?,2),(?,10)", sid, sid, sid); err != nil {

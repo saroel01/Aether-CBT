@@ -50,11 +50,6 @@ export function printShortcutLabel(): string {
 	return isMacOS() ? 'Cmd+P' : 'Ctrl+P';
 }
 
-export function prefersReducedMotion(): boolean {
-	if (typeof window === 'undefined' || !window.matchMedia) return false;
-	return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-}
-
 /**
  * Ref-counted scroll lock so stacked modals/drawers never clear body overflow
  * prematurely when one overlay closes while another remains open.
