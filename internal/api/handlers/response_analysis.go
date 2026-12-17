@@ -294,8 +294,8 @@ func aggregateResponses(ctx context.Context, tx *sql.Tx, scope string, args []an
 		if a.SubjectID != b.SubjectID {
 			return a.SubjectID < b.SubjectID
 		}
-		if a.position != b.position {
-			return a.position < b.position
+		if a.BankPosition != b.BankPosition {
+			return a.BankPosition < b.BankPosition
 		}
 		if a.QuestionID != b.QuestionID {
 			return a.QuestionID < b.QuestionID

@@ -68,7 +68,10 @@ func TestResponseAnalysisRandomPoolsAndSnapshots(t *testing.T) {
 	items := check("admin", "&class_id=1&package_id=10")
 	byID := map[string]map[string]any{}
 	total, unseen, shared := 0, 0, 0
-	for _, item := range items {
+	for idx, item := range items {
+		if item["bank_position"] != float64(idx+1) {
+			t.Fatal("missing stable bank order")
+		}
 		byID[item["question_id"].(string)] = item
 		n := int(item["total_attempts"].(float64))
 		total += n
@@ -108,7 +111,7 @@ func TestResponseAnalysisRandomPoolsAndSnapshots(t *testing.T) {
 	}
 	exec("UPDATE soal_package SET answer_key=replace(answer_key,'Uji','Changed') WHERE id=10")
 	for _, item := range check("admin", "") {
-		if item["not_drawn_count"] != nil || item["group_name"] != "" {
+		if item["not_drawn_count"] != nil || item["group_name"] != "" || item["bank_position"] != nil {
 			t.Fatal("mutated key trusted")
 		}
 	}

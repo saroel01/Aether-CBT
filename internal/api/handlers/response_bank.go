@@ -36,7 +36,7 @@ type responseItem struct {
 	NotDrawn     *int          `json:"not_drawn_count"`
 	SuccessRate  *float64      `json:"success_rate"`
 	Choices      []choiceCount `json:"choices,omitempty"`
-	position     int
+	BankPosition int           `json:"bank_position,omitempty"`
 	choiceMap    map[string]int
 }
 
@@ -119,7 +119,7 @@ func newResponseBank(id int, name string, source ispring.AnswerKey) *responseBan
 			return nil
 		}
 		kind := strings.ToLower(q.Type[:1]) + q.Type[1:] + "Question"
-		item := &responseItem{PackageID: id, PackageName: name, QuestionID: q.ID, QuestionType: kind, Text: q.Text, position: i + 1}
+		item := &responseItem{PackageID: id, PackageName: name, QuestionID: q.ID, QuestionType: kind, Text: q.Text, BankPosition: i + 1}
 		switch q.Type {
 		case ispring.KeyTypeMultipleChoice, ispring.KeyTypeMultipleResponse, ispring.KeyTypeTrueFalse:
 			item.choiceMap = map[string]int{}
