@@ -22,6 +22,14 @@ type Summary struct {
 	FinishTimestamp string
 }
 
+// AnswerState describes participation evidence, not scoring. A report row already
+// means the item was presented; items not drawn do not have a Question row.
+const (
+	AnswerStateAnswered = "answered"
+	AnswerStateEmpty    = "empty"
+	AnswerStateUnknown  = "unknown"
+)
+
 type Question struct {
 	ID                string
 	Type              string
@@ -34,6 +42,8 @@ type Question struct {
 	UsedAttempts      int
 	UserAnswer        string
 	CorrectAnswer     string
+	AnswerState       string
+	UserBlanks        []string // WordBank slots in report order; empty strings preserve unfilled slots
 	// Structured user answers for server-side grading (audit C1, D2), so the grader does not
 	// have to split the "a; b" display strings. Filled for MC/TF/MR, matching and sequence.
 	UserChoices []string    // selected option texts (MC/TF/MR)
@@ -121,6 +131,7 @@ type detailsXML struct {
 }
 
 type blankXML struct {
+	Value              string   `xml:",chardata"`
 	UserAnswer         string   `xml:"userAnswer,attr"`
 	UserAnswerIndex    string   `xml:"userAnswerIndex,attr"`
 	CorrectAnswerIndex string   `xml:"correctAnswerIndex,attr"`
@@ -295,6 +306,7 @@ func parseQuestion(raw rawQuestionXML) Question {
 	q.UsedAttempts, _ = parseInt(raw.UsedAttempts)
 	q.UserAnswer, q.CorrectAnswer = resolveAnswers(raw)
 	resolveStructuredAnswers(raw, &q)
+	q.AnswerState = resolveAnswerState(raw, q)
 	return q
 }
 
@@ -320,7 +332,96 @@ func resolveStructuredAnswers(raw rawQuestionXML, q *Question) {
 		for _, item := range sequenceUserItems(raw.Answers.List) {
 			q.UserOrder = append(q.UserOrder, clean(item.text))
 		}
+	case "wordBankQuestion", "whichWordQuestion":
+		if len(raw.Details.Blanks) > 0 {
+			for _, blank := range raw.Details.Blanks {
+				q.UserBlanks = append(q.UserBlanks, clean(blank.UserAnswer))
+			}
+		} else {
+			for _, word := range raw.Details.Words {
+				q.UserBlanks = append(q.UserBlanks, clean(word.UserAnswer))
+			}
+		}
 	}
+}
+
+// resolveAnswerState uses the type-specific answer fields. Points, usedAttempts,
+// and fallback display text cannot establish that a participant entered an answer.
+func resolveAnswerState(raw rawQuestionXML, q Question) string {
+	var answered, empty bool
+	switch q.Type {
+	case "multipleChoiceQuestion", "trueFalseQuestion", "pickOneQuestion", "yesNoQuestion":
+		answered, empty = answerIndexEvidence(raw.Answers.UserAnswerIndex, len(raw.Answers.List))
+	case "multipleResponseQuestion", "pickManyQuestion":
+		empty = len(raw.Answers.List) > 0
+		for _, a := range raw.Answers.List {
+			flag := strings.ToLower(strings.TrimSpace(a.Selected))
+			if parseBool(flag) {
+				answered = true
+			} else if flag != "" && flag != "false" && flag != "0" {
+				empty = false // corrupt marker is not evidence of a blank answer
+			}
+		}
+	case "matchingQuestion", "matchingSurveyQuestion":
+		answered = len(matchPairList(raw.UserAnswerNode.Matches, raw.Premises, raw.Responses, matchModePremiseResponse)) > 0
+		empty = len(raw.Premises) > 0 && len(raw.Responses) > 0 && len(raw.UserAnswerNode.Matches) == 0
+	case "dndQuestion":
+		answered = len(matchPairList(raw.UserAnswerNode.Matches, raw.Objects, raw.Destinations, matchModeObjectDestination)) > 0
+		empty = len(raw.Objects) > 0 && len(raw.Destinations) > 0 && len(raw.UserAnswerNode.Matches) == 0
+	case "sequenceQuestion", "rankingQuestion":
+		n := len(raw.Answers.List)
+		empty = n > 0
+		for _, a := range raw.Answers.List {
+			pos, hasPos := parseInt(a.UserDefinedPosition)
+			if hasPos && pos >= 0 && pos <= n {
+				answered = true
+			}
+			original, hasOriginal := parseInt(a.OriginalIndex)
+			// A report with only original indices carries the initial arrangement,
+			// not a user-defined sequence. Leave the grader's legacy fallback intact.
+			if !hasOriginal || original < 0 || original >= n || strings.TrimSpace(a.UserDefinedPosition) != "" {
+				empty = false
+			}
+		}
+	case "wordBankQuestion", "whichWordQuestion":
+		empty = len(q.UserBlanks) > 0
+		for _, slot := range q.UserBlanks {
+			answered = answered || slot != ""
+		}
+	case "fillInTheBlankQuestion", "fillInTheBlankQuestionEx", "fillInTheBlankSurveyQuestion":
+		empty = len(raw.Details.Blanks) > 0
+		for _, blank := range raw.Details.Blanks {
+			answered = answered || clean(blank.UserAnswer) != ""
+		}
+	case "multipleChoiceTextQuestion", "multipleChoiceTextSurveyQuestion":
+		empty = len(raw.Details.Blanks) > 0
+		for _, blank := range raw.Details.Blanks {
+			choice, unfilled := answerIndexEvidence(blank.UserAnswerIndex, len(blank.Answers))
+			answered = answered || choice
+			empty = empty && unfilled
+		}
+	case "typeInQuestion", "shortAnswerQuestion", "numericQuestion", "numericSurveyQuestion", "essayQuestion":
+		answered = clean(raw.UserAnswerAttr) != "" || clean(raw.UserAnswerNode.Text) != ""
+	}
+	if answered {
+		return AnswerStateAnswered
+	}
+	switch strings.ToLower(strings.TrimSpace(raw.Status)) {
+	case "unanswered", "notanswered", "notattempted", "skipped":
+		return AnswerStateEmpty
+	case "correct", "partially":
+		return AnswerStateUnknown // reported credit without an observable response
+	}
+	if empty {
+		return AnswerStateEmpty
+	}
+	return AnswerStateUnknown
+}
+
+func answerIndexEvidence(raw string, size int) (answered, empty bool) {
+	index, ok := parseInt(raw)
+	return ok && index >= 0 && index < size,
+		size > 0 && (strings.TrimSpace(raw) == "" || (ok && index == -1))
 }
 
 func defaultEvaluationEnabled(questionType string) bool {
@@ -362,6 +463,9 @@ func resolveAnswers(raw rawQuestionXML) (string, string) {
 	case "multipleChoiceTextQuestion", "multipleChoiceTextSurveyQuestion":
 		return blanksChoiceUserAnswer(raw.Details.Blanks), blanksChoiceCorrectAnswer(raw.Details.Blanks)
 	case "wordBankQuestion", "whichWordQuestion":
+		if len(raw.Details.Blanks) > 0 {
+			return blanksUserAnswer(raw.Details.Blanks), wordBankBlankCorrectAnswers(raw.Details.Blanks)
+		}
 		return wordsUserAnswer(raw.Details.Words), wordsCorrectAnswer(raw.Details.Words)
 	case "dndQuestion":
 		return matchPairs(raw.UserAnswerNode.Matches, raw.Objects, raw.Destinations, matchModeObjectDestination), matchPairs(raw.Matches, raw.Objects, raw.Destinations, matchModeObjectDestination)
@@ -563,6 +667,16 @@ func answerStringByIndex(answers []string, indexValue string) string {
 		return ""
 	}
 	return clean(answers[index])
+}
+
+// In current WordBank reports the blank body is the expected display text. The
+// correct attribute states whether the participant's placement was correct.
+func wordBankBlankCorrectAnswers(blanks []blankXML) string {
+	out := make([]string, len(blanks))
+	for i, blank := range blanks {
+		out[i] = clean(blank.Value)
+	}
+	return strings.Join(out, "; ")
 }
 
 func wordsUserAnswer(words []wordXML) string {
