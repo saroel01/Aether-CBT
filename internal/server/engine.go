@@ -837,6 +837,7 @@ func buildFiberApp(
 
 	protected.Put("/classes/:id/tingkat", adminOnly, handlers.SetClassTingkat)
 	protected.Get("/admin/soal-packages", adminOnly, handlers.ListSoalPackages)
+	handlers.RegisterBlueprintRoutes(protected, adminOnly)
 	protected.Post("/admin/soal-packages/upload", adminOnly, handlers.UploadSoalPackage)
 	protected.Delete("/admin/soal-packages/:id", adminOnly, handlers.DeleteSoalPackage)
 	protected.Get("/admin/exams", adminOnly, handlers.ListExams)

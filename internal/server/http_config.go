@@ -125,6 +125,15 @@ func BodyLimitGuard(uploadMax int64) fiber.Handler {
 		}
 
 		limit, msg := defaultBodyLimit, "Payload too large. Maximum body size is 2 MB."
+		// Reserve multipart headers in addition to the 5 MiB file cap. A streamed
+		// preview must declare its size before FormFile reads the request.
+		if c.Method() == fiber.MethodPost && strings.HasPrefix(p, "/api/admin/soal-packages/") && strings.HasSuffix(strings.TrimSuffix(p, "/"), "/blueprint/preview") {
+			if cl < 0 {
+				c.Context().SetConnectionClose()
+				return c.Status(fiber.StatusLengthRequired).JSON(fiber.Map{"error": "Ukuran berkas wajib dicantumkan."})
+			}
+			limit, msg = (5<<20)+(64<<10), "Ukuran berkas kisi-kisi maksimum 5 MB."
+		}
 		if strings.HasPrefix(p, "/api/ispring/webhook") {
 			limit, msg = webhookBodyLimit, "Webhook payload exceeds maximum allowed size (1 MB)"
 		}

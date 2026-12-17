@@ -22,10 +22,11 @@ type analysisOption struct {
 	Name string `json:"name"`
 }
 type responseAnalysis struct {
-	Packages []analysisOption `json:"packages"`
-	Sessions []analysisOption `json:"sessions"`
-	Classes  []analysisOption `json:"classes"`
-	Items    []*responseItem  `json:"items"`
+	TPCoverage []tpCoverage     `json:"tp_coverage,omitempty"`
+	Packages   []analysisOption `json:"packages"`
+	Sessions   []analysisOption `json:"sessions"`
+	Classes    []analysisOption `json:"classes"`
+	Items      []*responseItem  `json:"items"`
 }
 
 var errAnalysisLimit = errors.New("response analysis limit")
@@ -83,7 +84,7 @@ func getResponseAnalysis(c *fiber.Ctx, tenantID int) error {
 	if err := report.filters(ctx, tx, scope, args[:1+len(params)]); err != nil {
 		return failure(err)
 	}
-	banks, err := readBanks(ctx, tx, scope+filters, args)
+	banks, err := readBanks(ctx, tx, tenantID, scope+filters, args)
 	if err != nil {
 		return failure(err)
 	}
@@ -94,6 +95,7 @@ func getResponseAnalysis(c *fiber.Ctx, tenantID int) error {
 	if err := tx.Commit(); err != nil {
 		return failure(err)
 	}
+	report.TPCoverage = coverageByTP(report.Items, c.Locals("role") != "supervisor")
 	return utils.SuccessResponse(c, report, "Analisis jawaban")
 }
 
@@ -148,8 +150,8 @@ func (r *responseAnalysis) filters(ctx context.Context, tx *sql.Tx, scope string
 
 // One key per selected package, never one per attempt or question. A changed
 // key invalidates linked groups and choice distributions for the whole scope.
-func readBanks(ctx context.Context, tx *sql.Tx, scope string, args []any) (map[int]*responseBank, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT b.id,b.nama,COALESCE(b.answer_key,''),used.hash_min,used.hash_max
+func readBanks(ctx context.Context, tx *sql.Tx, tenantID int, scope string, args []any) (map[int]*responseBank, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT b.id,b.nama,COALESCE(b.answer_key,''),used.hash_min,used.hash_max,b.package_uuid,COALESCE(b.checksum,'')
  FROM soal_package b JOIN (SELECT sp.id pkg,MIN(COALESCE(h.analysis_key_hash,'')) hash_min,
  MAX(COALESCE(h.analysis_key_hash,'')) hash_max`+analysisJoins+scope+` GROUP BY sp.id) used ON used.pkg=b.id`, args...)
 	if err != nil {
@@ -157,11 +159,12 @@ func readBanks(ctx context.Context, tx *sql.Tx, scope string, args []any) (map[i
 	}
 	defer rows.Close()
 	banks := map[int]*responseBank{}
+	revisions := map[int]string{}
 	size, total := 0, 0
 	for rows.Next() {
 		var id int
-		var name, key, lo, hi string
-		if err := rows.Scan(&id, &name, &key, &lo, &hi); err != nil {
+		var name, key, lo, hi, uuid, checksum string
+		if err := rows.Scan(&id, &name, &key, &lo, &hi, &uuid, &checksum); err != nil {
 			return nil, err
 		}
 		size += len(key)
@@ -181,9 +184,18 @@ func readBanks(ctx context.Context, tx *sql.Tx, scope string, args []any) (map[i
 		}
 		if b := newResponseBank(id, name, source); b != nil {
 			banks[id] = b
+			revisions[id] = blueprintRevision(tenantID, id, uuid, checksum, lo)
 		}
 	}
-	return banks, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(banks) > 0 {
+		if err := attachBlueprints(ctx, tx, tenantID, banks, revisions); err != nil {
+			return nil, err
+		}
+	}
+	return banks, nil
 }
 
 func aggregateResponses(ctx context.Context, tx *sql.Tx, scope string, args []any, banks map[int]*responseBank, includeUnseen bool) ([]*responseItem, error) {

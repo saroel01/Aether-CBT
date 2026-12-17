@@ -37,6 +37,9 @@ type responseItem struct {
 	SuccessRate  *float64      `json:"success_rate"`
 	Choices      []choiceCount `json:"choices,omitempty"`
 	BankPosition int           `json:"bank_position,omitempty"`
+	Material     string        `json:"material,omitempty"`
+	TP           string        `json:"tp,omitempty"`
+	Indicator    string        `json:"indicator,omitempty"`
 	choiceMap    map[string]int
 }
 
