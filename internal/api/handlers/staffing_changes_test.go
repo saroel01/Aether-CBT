@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/saroel01/aether-cbt/internal/db"
 	"github.com/saroel01/aether-cbt/internal/testutil"
 )
 
@@ -346,4 +347,147 @@ func TestStaffingChangeRoomLabels(t *testing.T) {
 	if rows[1].(map[string]any)["room_name"] != "Laboratorium" || rows[0].(map[string]any)["room_name"] != "Lab 1" {
 		t.Fatal(rows)
 	}
+}
+
+func (f changeFixture) addDuty(session, a, b int, start, end string) {
+	f.t.Helper()
+	f.exec(`INSERT INTO exam_session(id,tenant_id,exam_id,nama,waktu_mulai,waktu_selesai,token,status)
+ SELECT ?,tenant_id,exam_id,'Gelombang berikut',datetime(waktu_mulai,?),datetime(waktu_mulai,?),'OTH','terjadwal' FROM exam_session WHERE id=1`, session, start, end)
+	f.exec("INSERT INTO exam_session_kelas(session_id,kelas_id) VALUES(?,1)", session)
+	f.exec(`INSERT INTO invigilation(tenant_id,session_id,room_id,exam_id,start_at,end_at,class_ids,room_ids,room_name,exam_name,subject,wave,
+ teacher1_id,teacher2_id,teacher1_name,teacher2_name,teacher1_code,teacher2_code,state,created_by)
+ SELECT tenant_id,session_id,room_id,exam_id,start_at,end_at,class_ids,room_ids,room_name,exam_name,subject,wave,
+ ?,?,?,?,?,?,'published',9 FROM staffing_wave WHERE session_id=?`, a, b, fmt.Sprintf("Guru %d", a), fmt.Sprintf("Guru %d", b), fmt.Sprintf("G%d", a), fmt.Sprintf("G%d", b), session)
+}
+
+func (f changeFixture) exchange(original, actor, target, back, status int) int {
+	f.t.Helper()
+	got := f.call(actor, teacherChanges, fmt.Sprintf(`{"assignment_id":%d,"replacement_teacher_id":%d,"exchange_assignment_id":%d}`, original, target, back), status)
+	if status != 200 {
+		return 0
+	}
+	return int(got.(map[string]any)["id"].(float64))
+}
+
+func TestStaffingChangeReciprocal(t *testing.T) {
+	f := newChangeFixture(t)
+	f.addDuty(2, 3, 4, "+24 hours", "+25 hours")
+	candidates := f.call(1, teacherChanges+"/candidates?assignment_id=1&kind=exchange", "", 200).([]any)
+	if len(candidates) != 2 || int(candidates[0].(map[string]any)["exchange_options"].([]any)[0].(map[string]any)["assignment_id"].(float64)) != 2 {
+		t.Fatal(candidates)
+	}
+	id := f.exchange(1, 1, 3, 2, 200)
+	f.checkAssignment(1, 1, 2)
+	f.checkAssignment(2, 3, 4)
+	f.decide(-9, id, "approve", 409)
+	f.decide(4, id, "accept", 404)
+	row := f.call(3, teacherChanges, "", 200).([]any)[0].(map[string]any)
+	back := row["exchange"].(map[string]any)
+	if int(back["assignment_id"].(float64)) != 2 || back["session_name"] != "Gelombang berikut" {
+		t.Fatal(row)
+	}
+	if got := f.call(4, "/teacher/schedule", "", 200).(map[string]any)["rooms"].([]any)[0].(map[string]any)["can_request_change"]; got != false {
+		t.Fatal(got)
+	}
+	f.call(4, teacherChanges, `{"assignment_id":2,"replacement_teacher_id":5}`, 409)
+	f.exchange(2, 3, 1, 1, 409)
+	f.decide(3, id, "accept", 200)
+	f.checkAssignment(1, 1, 2)
+	f.checkAssignment(2, 3, 4)
+	f.exec(`INSERT INTO signed_exam_documents(tenant_id,room_id,session_id,kind,version,attendance_version,signer,signed_at,request_id,request_hash,wave,snapshot,pdf,staffing_id,submitter_teacher_id)
+ VALUES(1,1,2,'attendance',1,1,'Guru 3','date','request','hash','wave','original',X'0102',2,3)`)
+	f.exec(`CREATE TRIGGER force_back_rollback BEFORE INSERT ON invigilation WHEN NEW.session_id=2 BEGIN SELECT RAISE(ABORT,'test'); END`)
+	f.decide(-9, id, "approve", 500)
+	f.checkAssignment(1, 1, 2)
+	f.checkAssignment(2, 3, 4)
+	f.exec("DROP TRIGGER force_back_rollback")
+	f.decide(-9, id, "approve", 200)
+	f.checkAssignment(3, 3, 2)
+	f.checkAssignment(4, 1, 4)
+	var count int
+	if err := f.db.QueryRow(`SELECT COUNT(*) FROM staffing_change c JOIN staffing_change_exchange e ON e.change_id=c.id
+ JOIN signed_exam_documents d ON d.staffing_id=e.assignment_id
+ WHERE c.status='approved' AND c.assignment_id=1 AND c.new_assignment_id=3 AND e.assignment_id=2 AND e.new_assignment_id=4
+ AND c.admin_id=9 AND c.teacher_decided_at IS NOT NULL AND c.resolved_at IS NOT NULL AND d.pdf=X'0102' AND d.snapshot='original'`).Scan(&count); err != nil || count != 1 {
+		t.Fatal(count, err)
+	}
+	f.decide(-9, id, "approve", 409)
+
+}
+
+func TestStaffingChangeReciprocalOverlapAndReverse(t *testing.T) {
+	for _, tc := range []struct {
+		name, start, end                      string
+		original, actor, target, back, status int
+	}{
+		{"same time", "+0 hour", "+1 hour", 1, 1, 3, 2, 409},
+		{"partially overlapping", "+30 minutes", "+90 minutes", 1, 1, 3, 2, 409},
+		{"earlier return", "-1 hour", "+0 hour", 1, 1, 3, 2, 200},
+		{"adjacent later return", "+1 hour", "+2 hours", 1, 1, 3, 2, 200},
+		{"same assignment", "+1 hour", "+2 hours", 1, 1, 2, 1, 409},
+		{"return belongs to another teacher", "+1 hour", "+2 hours", 1, 1, 5, 2, 409},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newChangeFixture(t)
+			f.addDuty(2, 3, 4, tc.start, tc.end)
+			id := f.exchange(tc.original, tc.actor, tc.target, tc.back, tc.status)
+			if tc.status == 200 {
+				f.decide(tc.target, id, "accept", 200)
+				f.decide(-9, id, "approve", 200)
+				f.checkAssignment(3, 3, 2)
+				f.checkAssignment(4, 1, 4)
+			}
+		})
+	}
+}
+
+func TestStaffingChangeReciprocalRevalidatesBothLegs(t *testing.T) {
+	cases := []struct{ name, query string }{
+		{"requester assigned as piket at return time", "INSERT INTO invigilation_piket(tenant_id,session_id,teacher1_id,updated_by) VALUES(1,2,1,9)"},
+		{"recipient assigned as piket at outbound time", "INSERT INTO invigilation_piket(tenant_id,session_id,teacher1_id,updated_by) VALUES(1,1,3,9)"},
+		{"return session starts", "UPDATE exam_session SET status='aktif' WHERE id=2"},
+		{"return session renamed", "UPDATE exam_session SET nama='Ujian lain' WHERE id=2"},
+		{"return package changed", "UPDATE exam SET soal_package_id=NULL"},
+		{"requester identity changes", "UPDATE teacher_account SET code='BB' WHERE id=1"},
+		{"return proctor withdraws", "UPDATE teacher_account SET active=0 WHERE id=4"},
+		{"return handoff lock", `INSERT INTO exam_handoff_peer(tenant_id,id,name,public_key,paired_by) VALUES(1,hex(zeroblob(32)),'LAN','test-peer',9);
+   INSERT INTO exam_handoff(id,tenant_id,session_id,peer_id,direction,state,snapshot_digest) VALUES('swap-test',1,2,hex(zeroblob(32)),'source','prepared',hex(zeroblob(32)))`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newChangeFixture(t)
+			f.addDuty(2, 3, 4, "+24 hours", "+25 hours")
+			id := f.exchange(1, 1, 3, 2, 200)
+			f.decide(3, id, "accept", 200)
+			f.exec(tc.query)
+			f.decide(-9, id, "approve", 409)
+			row := f.call(-9, adminChanges, "", 200).([]any)[0].(map[string]any)
+			if fmt.Sprint(row["available_actions"]) != "[reject]" || row["unavailable_reason"] == nil {
+				t.Fatal(row)
+			}
+			var n int
+			if err := f.db.QueryRow("SELECT count(*) FROM invigilation WHERE state='published' AND id IN (1,2)").Scan(&n); err != nil || n != 2 {
+				t.Fatal(n, err)
+			}
+			f.decide(-9, id, "reject", 200)
+			if err := f.db.QueryRow("SELECT count(*) FROM staffing_change_reservation").Scan(&n); err != nil || n != 0 {
+				t.Fatal(n, err)
+			}
+		})
+	}
+}
+
+func TestStaffingChangeReciprocalUpgrade061(t *testing.T) {
+	f := newChangeFixture(t)
+	f.addDuty(2, 3, 4, "+24 hours", "+25 hours")
+	id := f.create(1, 5, 200)
+	f.decide(5, id, "accept", 200)
+	f.exec("DROP TABLE staffing_change_reservation; DROP TABLE staffing_change_exchange; DELETE FROM schema_migrations WHERE version='062_staffing_exchange.sql'")
+	if err := db.RunMigrations(f.db, ""); err != nil {
+		t.Fatal(err)
+	}
+	f.exchange(2, 3, 1, 1, 409)
+	f.decide(-9, id, "approve", 200)
+	f.checkAssignment(2, 3, 4)
+	f.checkAssignment(3, 5, 2)
 }

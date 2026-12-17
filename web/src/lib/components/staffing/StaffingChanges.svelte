@@ -10,6 +10,7 @@
  import PageWindow from '../admin/PageWindow.svelte';
  import Button from '../ui/Button.svelte';
  import Modal from '../ui/Modal.svelte';
+ import ExchangePreview from './ExchangePreview.svelte';
 
  let { viewer, zone, revision, refresh, locked = false, unsaved = false }: {
   viewer: number | 'admin';
@@ -47,6 +48,17 @@
   cancel: 'Batalkan permintaan?', accept: 'Bersedia menggantikan?', decline: 'Tolak permintaan?',
   approve: 'Setujui penggantian?', reject: 'Tolak penggantian?'
  };
+ function actionLabel(action: ChangeDecision, exchange: boolean) {
+  if (exchange && action === 'accept') return 'Setuju tukar';
+  if (exchange && action === 'approve') return 'Setujui pertukaran';
+  return labels[action];
+ }
+ function actionTitle(action: ChangeDecision, exchange: boolean) {
+  if (exchange && action === 'accept') return 'Setuju bertukar jadwal?';
+  if (exchange && action === 'approve') return 'Setujui pertukaran jadwal?';
+  if (exchange && action === 'reject') return 'Tolak pertukaran jadwal?';
+  return titles[action];
+ }
  const resultText = {
   cancel: 'Permintaan dibatalkan.', accept: 'Persetujuan Anda diteruskan ke admin.',
   decline: 'Permintaan ditolak.', reject: 'Penggantian ditolak.', approve: 'Jadwal pengawas diperbarui.'
@@ -77,7 +89,7 @@
   saving = true;
   try {
    await apiRequest(endpoint + '/' + row.id + '/decision', { method: 'POST', body: { decision: action } });
-   toastState.success(resultText[action]);
+   toastState.success(action === 'reject' && row.exchange ? 'Pertukaran ditolak.' : resultText[action]);
   } catch (e) {
    toastState.error(getErrorMessage(e));
   } finally {
@@ -95,17 +107,32 @@
  {@const slot = {start_at: row.start_time, end_at: row.end_time}}
  {@const title = dutyTitle({subject: row.subject, exam_name: row.exam_name, wave: row.session_name})}
  <div class="grid min-w-0 grid-cols-1 gap-label">
-  <p class="t-body font-semibold">
-   {#if admin}
-    {person(row.replacement_name, row.replacement_code)} menggantikan {person(row.requester_name, row.requester_code)}
-   {:else if row.requester_teacher_id === viewer}
-    Permintaan kepada {person(row.replacement_name, row.replacement_code)}
+  <div class="grid gap-related">
+   {#if row.exchange}
+    <p class="t-body font-semibold">
+     {#if admin}Pertukaran jadwal
+     {:else if row.requester_teacher_id === viewer}Ajakan tukar ke {person(row.replacement_name, row.replacement_code)}
+     {:else}Ajakan tukar dari {person(row.requester_name, row.requester_code)}{/if}
+    </p>
+    <ExchangePreview source={row} target={row.exchange} {zone} outcome={row.status === 'approved' ? 'applied' : row.status.startsWith('pending_') ? 'pending' : 'not-applied'}
+     requester={row.requester_teacher_id === viewer ? 'Anda' : person(row.requester_name, row.requester_code)}
+     recipient={row.replacement_teacher_id === viewer ? 'Anda' : person(row.replacement_name, row.replacement_code)} />
    {:else}
-    Permintaan dari {person(row.requester_name, row.requester_code)}
+    <p class="t-body font-semibold">
+     {#if admin}
+      {person(row.replacement_name, row.replacement_code)} menggantikan {person(row.requester_name, row.requester_code)}
+     {:else if row.requester_teacher_id === viewer}
+      Permintaan kepada {person(row.replacement_name, row.replacement_code)}
+     {:else}
+      Permintaan dari {person(row.requester_name, row.requester_code)}
+     {/if}
+    </p>
+    <div class="grid gap-label">
+     <p class="t-sm">{row.room_name} · {title}</p>
+     <p class="t-sm text-[var(--text-secondary)]">{dutyDate(slot, zone)} · {dutyTime(slot, zone)} {schoolZoneLabel(zone)}</p>
+    </div>
    {/if}
-  </p>
-  <p class="t-sm">{row.room_name} · {title}</p>
-  <p class="t-sm text-[var(--text-secondary)]">{dutyDate(slot, zone)} · {dutyTime(slot, zone)} {schoolZoneLabel(zone)}</p>
+  </div>
   {#if row.reason}<p class="t-sm">Alasan: {row.reason}</p>{/if}
   {#if row.unavailable_reason}<p class="t-sm text-[var(--status-warning)]">{row.unavailable_reason}</p>{/if}
  </div>
@@ -115,16 +142,18 @@
  {#each list as row (row.id)}
   {@const actions = permittedDecisions(row, viewer)}
   <article class="flex flex-wrap items-center justify-between gap-compact border-t border-[var(--border-default)] p-field">
-   <div class="min-w-0 flex-[1_1_20rem]">{@render details(row)}</div>
+   <div class="min-w-0 {row.exchange ? 'flex-[1_1_30rem]' : 'flex-[1_1_20rem]'}">{@render details(row)}</div>
    <div class="flex min-w-0 flex-col gap-related sm:items-end">
     <p class="t-sm font-medium text-[var(--text-secondary)]">
-     {row.status === 'pending_teacher' && row.replacement_teacher_id === viewer ? 'Menunggu jawaban Anda' : statusText[row.status]}
+     {row.status === 'pending_teacher' && row.replacement_teacher_id === viewer ? 'Menunggu jawaban Anda' :
+      row.exchange && row.status === 'pending_teacher' ? 'Menunggu jawaban guru' :
+      row.exchange && row.status === 'declined' ? 'Ditolak guru yang diajak' : statusText[row.status]}
     </p>
     {#if actions.length}
      <div class="flex flex-wrap gap-related">
       {#each actions as action}
        <Button size="sm" variant={action === 'approve' || action === 'accept' ? 'primary' : 'secondary'}
-        disabled={loading || saving || locked || unsaved} onclick={() => choice = {row, action}}>{labels[action]}</Button>
+        disabled={loading || saving || locked || unsaved} onclick={() => choice = {row, action}}>{actionLabel(action, !!row.exchange)}</Button>
       {/each}
      </div>
     {/if}
@@ -135,13 +164,13 @@
 
 {#if error}
  <div role="alert" class="flex flex-wrap items-center gap-compact">
-  <p class="t-sm text-[var(--status-danger)]">Permintaan penggantian belum dimuat. {error}</p>
+  <p class="t-sm text-[var(--status-danger)]">Permintaan perubahan jadwal belum dimuat. {error}</p>
   <Button size="sm" variant="secondary" disabled={loading} onclick={load}>Coba lagi</Button>
  </div>
 {:else if active.length || resolved.length}
- <section aria-label="Penggantian pengawas" class="rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] [overflow-wrap:anywhere]">
+ <section aria-label="Perubahan jadwal pengawas" class="rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] [overflow-wrap:anywhere]">
   <div class="flex flex-wrap items-center justify-between gap-related px-field py-compact">
-   <h2 tabindex="-1" bind:this={heading} class="t-body font-semibold">Penggantian pengawas{active.length ? ' (' + active.length + ')' : ''}</h2>
+   <h2 tabindex="-1" bind:this={heading} class="t-body font-semibold">Perubahan jadwal pengawas{active.length ? ' (' + active.length + ')' : ''}</h2>
    {#if resolved.length}
     <Button variant="ghost" size="sm" aria-expanded={history} onclick={() => history = !history}>
      {history ? 'Tutup riwayat' : 'Riwayat (' + resolved.length + ')'}
@@ -161,7 +190,7 @@
    {/if}
   {/if}
   {#if history && resolved.length}
-   <h3 class="t-sm border-t border-[var(--border-default)] bg-[var(--bg-subtle)] px-field py-related font-semibold">Riwayat penggantian</h3>
+   <h3 class="t-sm border-t border-[var(--border-default)] bg-[var(--bg-subtle)] px-field py-related font-semibold">Riwayat perubahan jadwal</h3>
    {#if resolved.length > 5}
     <PageWindow items={resolved} unit="permintaan" size={5}>{#snippet children(list)}{@render entries(list)}{/snippet}</PageWindow>
    {:else}
@@ -173,7 +202,8 @@
 
 {#if choice}
  {@const action = choice.action}
- <Modal open title={titles[action]} size="sm" closeOnBackdrop={!saving} onclose={() => choice = undefined}>
+ {@const exchange = !!choice.row.exchange}
+ <Modal open title={actionTitle(action, exchange)} size={exchange ? 'lg' : 'sm'} closeOnBackdrop={!saving} onclose={() => choice = undefined}>
   <div class="grid grid-cols-1 gap-field [overflow-wrap:anywhere]">
    {@render details(choice.row)}
    {#if !valid && !saving}
@@ -189,7 +219,7 @@
   {#snippet footer()}
    <Button variant="secondary" disabled={saving} onclick={() => choice = undefined}>Kembali</Button>
    <Button variant={action === 'accept' || action === 'approve' ? 'primary' : 'danger'} loading={saving}
-    disabled={!valid || loading} onclick={decide}>{labels[action]}</Button>
+    disabled={!valid || loading} onclick={decide}>{actionLabel(action, exchange)}</Button>
   {/snippet}
  </Modal>
 {/if}

@@ -217,7 +217,7 @@
              {live ? 'Buka ruang' : 'Dokumen ujian'}<Icon name={live ? 'arrow-right' : 'file-text'} size={16} />
             </Button>
             {#if canRequestChange(row, viewer, now)}
-             <Button variant="ghost" size="sm" onclick={() => requested = row}>Ajukan pengganti</Button>
+             <Button variant="ghost" size="sm" onclick={() => requested = row}>Ajukan perubahan</Button>
             {/if}
            </div>
           {/if}

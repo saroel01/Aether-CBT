@@ -22,15 +22,15 @@ Di **Dokumen ujian** ada dua cara menangani daftar hadir:
 
 Admin dapat mengunduh PDF yang sudah diterima dari **Pelaksanaan → Dokumen ujian**. Perubahan pada dokumen yang ditandatangani memerlukan versi baru. Arsip yang sudah diterima tetap utuh.
 
-## Meminta pengganti pengawas
+## Meminta pengganti atau menukar jadwal pengawas
 
-Ajukan penggantian setelah jadwal terbit dan sebelum ujian dimulai. Satu permintaan hanya berlaku untuk satu tugas di ruang ujian, bukan piket atau pertukaran dua jadwal.
+Ajukan penggantian setelah jadwal terbit dan sebelum ujian dimulai. Pilih **Minta pengganti** bila guru lain hanya mengambil satu tugas Anda, atau **Tukar jadwal** bila Anda juga akan mengambil satu tugas guru tersebut. Untuk menukar jadwal, pilih dua tugas ruang yang sudah terbit, belum dimulai dan tidak bertumpang tindih. Jadwal piket tidak bisa dijadikan pertukaran.
 
-1. **Guru yang berhalangan:** di **Mengawas → Jadwal saya**, pilih **Ajukan pengganti** pada jadwal yang dimaksud. Pilih guru yang tersedia, isi alasan bila perlu, lalu pilih **Kirim permintaan**.
-2. **Guru yang diminta:** di **Mengawas → Penggantian pengawas**, periksa tanggal, jam, dan ruang. Pilih **Bersedia** atau **Tolak**.
+1. **Guru yang berhalangan:** di **Mengawas → Jadwal saya**, buka pilihan perubahan pada jadwal yang dimaksud. Pilih jenis permintaan dan guru yang tersedia. Untuk pertukaran, pilih juga satu jadwal guru tersebut. Isi alasan bila perlu, lalu pilih **Kirim permintaan**.
+2. **Guru yang diminta:** di **Mengawas → Penggantian pengawas**, periksa tanggal, jam, dan ruang. Untuk pertukaran, periksa kedua jadwal sebelum menyetujui atau menolak.
 3. **Admin:** setelah calon pengganti bersedia, buka **Pelaksanaan → Jadwal pengawas → Penugasan**. Di bagian **Penggantian pengawas**, pilih **Setujui** atau **Tolak**.
 
-**Jadwal baru berlaku setelah admin menyetujui penggantian.** Selama menunggu, guru yang mengajukan tetap bertugas dan dapat memilih **Batalkan**. Dokumen yang sudah diarsipkan tidak berubah.
+**Jadwal baru berlaku hanya setelah admin menyetujui.** Untuk pertukaran, kedua tugas berubah sekaligus. Selama menunggu, jadwal terbit tetap berlaku dan guru yang mengajukan dapat membatalkan. Jika salah satu jadwal berubah, sudah dimulai, atau bentrok dengan tugas lain, pertukaran tidak berlaku. Dokumen yang sudah diarsipkan tidak berubah.
 
 ## Cetak jadwal resmi
 

@@ -6,9 +6,9 @@ export interface ChangeCandidate {
  id: number;
  full_name: string;
  code: string;
+ exchange_options?: ChangeSlot[];
 }
-export interface StaffingChange {
- id: number;
+export interface ChangeSlot {
  assignment_id: number;
  session_id: number;
  exam_name: string;
@@ -17,6 +17,10 @@ export interface StaffingChange {
  room_name: string;
  start_time: string;
  end_time: string;
+}
+export interface StaffingChange extends ChangeSlot {
+ id: number;
+ exchange?: ChangeSlot;
  requester_teacher_id: number;
  requester_name: string;
  requester_code: string;
@@ -27,6 +31,20 @@ export interface StaffingChange {
  status: ChangeStatus;
  available_actions: readonly ChangeDecision[] | null;
  unavailable_reason?: string;
+}
+
+export function exchangeOptions(source: Pick<Duty, 'id' | 'start_at' | 'end_at'>, slots?: ChangeSlot[]) {
+ const start = Date.parse(source.start_at), end = Date.parse(source.end_at);
+ return (slots ?? []).filter(slot => {
+  const otherStart = Date.parse(slot.start_time), otherEnd = Date.parse(slot.end_time);
+  return slot.assignment_id > 0 && slot.assignment_id !== source.id && otherStart < otherEnd &&
+   (otherEnd <= start || otherStart >= end);
+ }).sort((a, b) => Date.parse(a.start_time) - Date.parse(b.start_time) || a.assignment_id - b.assignment_id);
+}
+
+export function changePayload(assignment: number, teacher: number, reason: string, exchange?: number) {
+ return { assignment_id: assignment, replacement_teacher_id: teacher, reason: reason.trim(),
+  ...(exchange ? { exchange_assignment_id: exchange } : {}) };
 }
 
 type Room = Pick<Duty, 'id' | 'state' | 'status' | 'start_at' | 'teacher1_id' | 'teacher2_id' | 'inactive' | 'stale' | 'can_request_change'>;
