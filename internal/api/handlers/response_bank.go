@@ -1,0 +1,168 @@
+package handlers
+
+import (
+	"encoding/json"
+	"slices"
+	"strings"
+
+	"github.com/saroel01/aether-cbt/internal/ispring"
+	"github.com/saroel01/aether-cbt/internal/submission"
+)
+
+type choiceCount struct {
+	Text  string `json:"text"`
+	Count int    `json:"count"`
+}
+
+// Only publish question content and aggregate evidence, never the key, raw
+// responses, participant identities or the correct order of matching pairs.
+type responseItem struct {
+	PackageID    int           `json:"soal_package_id"`
+	PackageName  string        `json:"package_nama"`
+	SubjectID    int           `json:"mapel_id"`
+	SubjectName  string        `json:"mapel_nama"`
+	SessionID    int           `json:"session_id"`
+	QuestionID   string        `json:"question_id"`
+	QuestionType string        `json:"question_type"`
+	Text         string        `json:"question_text"`
+	GroupIndex   int           `json:"group_index"`
+	GroupName    string        `json:"group_name"`
+	Correct      int           `json:"correct_count"`
+	Partial      int           `json:"partial_count"`
+	Incorrect    int           `json:"incorrect_count"`
+	Empty        int           `json:"empty_count"`
+	Unknown      int           `json:"unknown_count"`
+	Total        int           `json:"total_attempts"`
+	NotDrawn     *int          `json:"not_drawn_count"`
+	SuccessRate  *float64      `json:"success_rate"`
+	Choices      []choiceCount `json:"choices,omitempty"`
+	position     int
+	choiceMap    map[string]int
+}
+
+func (r *responseItem) add(state, status, payload string) {
+	r.Total++
+	switch state {
+	case ispring.AnswerStateAnswered:
+		switch status {
+		case "correct":
+			r.Correct++
+		case "partially", "partial":
+			r.Partial++
+		case "incorrect":
+			r.Incorrect++
+		default:
+			r.Unknown++
+		}
+		if r.choiceMap != nil && !r.recordChoices(payload) {
+			// Don't publish a partial histogram when an option cannot be matched.
+			r.choiceMap = nil
+			r.Choices = nil
+		}
+	case ispring.AnswerStateEmpty:
+		r.Empty++
+	default:
+		r.Unknown++
+	}
+}
+
+func (r *responseItem) recordChoices(payload string) bool {
+	var evidence submission.ResponseEvidence
+	if json.Unmarshal([]byte(payload), &evidence) != nil || len(evidence.Choices) == 0 || (len(evidence.Choices) > 1 && r.QuestionType != "multipleResponseQuestion") {
+		return false
+	}
+	seen := make(map[int]bool, len(evidence.Choices))
+	for _, opt := range evidence.Choices {
+		idx, ok := r.choiceMap[ispring.NormalizeText(opt)]
+		if !ok || seen[idx] {
+			return false
+		}
+		seen[idx] = true
+		r.Choices[idx].Count++
+	}
+	return true
+}
+
+func (r *responseItem) finalize() {
+	if r.Total > r.Unknown {
+		rate := 100 * float64(r.Correct) / float64(r.Total)
+		r.SuccessRate = &rate
+	} else {
+		r.Choices = nil
+	}
+}
+
+type responseBank struct {
+	items    map[string]*responseItem
+	expected []int
+	attempts int
+	complete bool
+}
+type drawEvidence struct {
+	resultID int
+	bank     *responseBank
+	counts   []int
+	seen     map[string]bool
+}
+
+func (d drawEvidence) finish() {
+	if d.bank != nil && !slices.Equal(d.counts, d.bank.expected) {
+		d.bank.complete = false
+	}
+}
+
+// The key expresses types in PascalCase; result XML uses lowerCamelCase+Question.
+func newResponseBank(id int, name string, source ispring.AnswerKey) *responseBank {
+	b := &responseBank{items: make(map[string]*responseItem, len(source.Questions)), complete: len(source.Groups) > 0}
+	for i, q := range source.Questions {
+		if strings.TrimSpace(q.ID) == "" || q.Type == "" || b.items[q.ID] != nil {
+			return nil
+		}
+		kind := strings.ToLower(q.Type[:1]) + q.Type[1:] + "Question"
+		item := &responseItem{PackageID: id, PackageName: name, QuestionID: q.ID, QuestionType: kind, Text: q.Text, position: i + 1}
+		switch q.Type {
+		case ispring.KeyTypeMultipleChoice, ispring.KeyTypeMultipleResponse, ispring.KeyTypeTrueFalse:
+			item.choiceMap = map[string]int{}
+			for idx, opt := range q.Choices {
+				norm := ispring.NormalizeText(opt)
+				if _, exists := item.choiceMap[norm]; exists || norm == "" {
+					item.Choices = nil
+					item.choiceMap = nil
+					break
+				}
+				item.choiceMap[norm] = idx
+				item.Choices = append(item.Choices, choiceCount{Text: opt})
+			}
+		}
+		b.items[q.ID] = item
+	}
+	for i, g := range source.Groups {
+		n := len(g.QuestionIDs)
+		switch g.Selection {
+		case "randomSelection":
+			if g.RandomCount <= 0 {
+				b.complete = false
+			}
+			// Like the grader, cap oversized random draws at the pool size.
+			n = min(n, g.RandomCount)
+		case "allQuestions":
+		default:
+			b.complete = false
+		}
+		b.expected = append(b.expected, n)
+		for _, qid := range g.QuestionIDs {
+			item := b.items[qid]
+			if item == nil || item.GroupIndex != 0 {
+				return nil
+			}
+			item.GroupIndex = i + 1
+			item.GroupName = g.Title
+		}
+	}
+	for _, item := range b.items {
+		if item.GroupIndex == 0 {
+			b.complete = false
+		}
+	}
+	return b
+}

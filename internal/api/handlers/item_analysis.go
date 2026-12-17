@@ -91,6 +91,9 @@ func queryItemStats(c *fiber.Ctx, tenantID int) ([]itemStat, error) {
 // GetItemAnalysis calculates question statistics and classifies difficulty based on pedagogical standards
 func GetItemAnalysis(c *fiber.Ctx) error {
 	tenantID := c.Locals("tenant_id").(int)
+	if c.Query("view") == "responses" {
+		return getResponseAnalysis(c, tenantID)
+	}
 
 	stats, err := queryItemStats(c, tenantID)
 	if err == errScopeForbidden {
