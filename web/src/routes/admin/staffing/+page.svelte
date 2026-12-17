@@ -1,4 +1,6 @@
 <script lang="ts">
+ import { loadSchoolTimezone } from '#lib/api/school.js';
+ import { schoolZoneLabel, type SchoolTimezone } from '#lib/utils/format.js';
  import { onMount } from 'svelte';
  import { beforeNavigate } from '$app/navigation';
  import { apiRequest } from '#lib/api/client.js';
@@ -42,7 +44,8 @@
  let unavailableIds = $state<number[]>([]);
 
  const waves = $derived([...new Map(rooms.map(r => [r.session_id,r])).values()]);
- const options = $derived(waves.map(r => ({value:r.session_id, label:dutyDate(r) + ' · ' + dutyTime(r) + ' · ' + dutyTitle(r)})));
+ let zone = $state<SchoolTimezone>('Asia/Jakarta');
+ const options = $derived(waves.map(r => ({value:r.session_id, label:dutyDate(r, zone) + ' · ' + dutyTime(r, zone) + ' ' + schoolZoneLabel(zone) + ' · ' + dutyTitle(r)})));
  const selected = $derived(rooms.filter(r => r.session_id === session));
  const wave = $derived(selected[0]);
  const published = $derived(selected.some(r => r.published_before || r.state === 'published'));
@@ -79,7 +82,8 @@
   busy = true;
   loadError = '';
   try {
-   const [a,b] = await Promise.all([apiRequest<Timetable>('/admin/staffing'),apiRequest<Teacher[]>('/admin/teachers')]);
+   const [a,b,loadedZone] = await Promise.all([apiRequest<Timetable>('/admin/staffing'),apiRequest<Teacher[]>('/admin/teachers'),loadSchoolTimezone()]);
+   zone = loadedZone;
    rooms = a.data.rooms;
    teachers = b.data;
    now = Date.parse(a.data.now);
@@ -243,7 +247,7 @@
    <div class="flex flex-wrap items-start justify-between gap-3 p-5">
     <div class="space-y-1">
      <h2 class="text-lg font-semibold">{dutyTitle(wave)}</h2>
-     <p class="t-sm text-[var(--text-secondary)]">{dutyDate(wave)} · {dutyTime(wave)}</p>
+     <p class="t-sm text-[var(--text-secondary)]">{dutyDate(wave, zone)} · {dutyTime(wave, zone)} {schoolZoneLabel(zone)}</p>
     </div>
     <div class="flex flex-wrap items-center gap-3">
      <span class="t-sm text-[var(--text-secondary)]">{filled} dari {selected.length} ruang lengkap</span>

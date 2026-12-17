@@ -364,6 +364,7 @@ func TestForceSubmitStudentSession_TriggerAndClose(t *testing.T) {
 		return c.Next()
 	}, StaffingAccess(false))
 	app.Post("/api/supervisor/force-submit", ForceSubmitStudentSession)
+	app.Get("/api/supervisor/cockpit", GetSupervisorCockpit)
 	app.Get("/api/student/remaining-time", GetRemainingTime)
 
 	s := defaultTenant1Seed("tok-force-submit")
@@ -400,4 +401,31 @@ func TestForceSubmitStudentSession_TriggerAndClose(t *testing.T) {
 	if _, err := repository.NewCekLoginRepository(database).GetBySession(1, 1, sid); !errors.Is(err, repository.ErrNotFound) {
 		t.Fatalf("expected cek_login deleted after close mode, got err=%v", err)
 	}
+	testutil.SeedPeserta(t, database, 2, 1, 1, 1, "p2", "Siswa 2")
+	cockpit := func() map[int]string {
+		t.Helper()
+		resp := doJSON(t, app, "GET", fmt.Sprintf("/api/supervisor/cockpit?session_id=%d", sid), nil)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("cockpit status = %d", resp.StatusCode)
+		}
+		data, _ := decodeJSON(t, resp)["data"].(map[string]interface{})
+		states := make(map[int]string)
+		for _, entry := range data["students"].([]interface{}) {
+			student := entry.(map[string]interface{})
+			states[int(student["id"].(float64))] = student["status"].(string)
+		}
+		return states
+	}
+	for i := 0; i < 2; i++ {
+		if states := cockpit(); states[1] != "closed_no_submission" || states[2] != "not_logged_in" {
+			t.Fatalf("cockpit after closing without an answer: got %+v", states)
+		}
+	}
+	if _, err := database.Exec("INSERT INTO cek_login(tenant_id,peserta_id,session_id,mapel_id,ruang_id,login_time) VALUES(1,1,?,1,1,CURRENT_TIMESTAMP)", sid); err != nil {
+		t.Fatal(err)
+	}
+	if states := cockpit(); states[1] != "in_progress" {
+		t.Fatalf("a new live attempt must take precedence: %+v", states)
+	}
+
 }

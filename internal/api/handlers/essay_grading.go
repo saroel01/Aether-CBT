@@ -32,12 +32,34 @@ type EssayAnswerResponse struct {
 	NoID            string                   `json:"no_id"`
 	NamaPeserta     string                   `json:"nama_peserta"`
 	NamaKelas       string                   `json:"nama_kelas"`
+	ExamName        string                   `json:"exam_nama,omitempty"`
+	SessionName     string                   `json:"session_nama,omitempty"`
 	NamaMapel       string                   `json:"nama_mapel"`
 	GradingState    string                   `json:"grading_state"`
 	GradeVersion    int64                    `json:"grade_version"`
 	AutomaticPoints float64                  `json:"automatic_points"`
 	CanGrade        bool                     `json:"can_grade"`
 	LastGrade       *service.EssayGradeEvent `json:"last_grade,omitempty"`
+}
+
+// essaySelection is shared by the grading inbox and every essay export.
+// Access scope remains caller-specific: teachers can list assigned essays;
+// the admin export route does not grant export privileges to teachers.
+func essaySelection(c *fiber.Ctx, tenant int, scope string, scopeArgs []any) (string, []any, bool) {
+	filter, filterArgs := resultsFilterClauses(c)
+	selection := " AND ht.status='submitted'" + scope + filter
+	args := append([]any{tenant}, scopeArgs...)
+	args = append(args, filterArgs...)
+	if state := c.Query("grading_state"); state != "" {
+		switch state {
+		case "pending", "blank", "graded", "legacy":
+		default:
+			return "", nil, false
+		}
+		selection += " AND v.grading_state=?"
+		args = append(args, state)
+	}
+	return selection, args, true
 }
 
 // GetEssayAnswers returns all essay questions answered by students, with dynamic class & subject filters
@@ -48,18 +70,9 @@ func GetEssayAnswers(c *fiber.Ctx) error {
 	if err != nil {
 		return utils.ErrorResponse(c, 403, "Akses koreksi esai tidak tersedia.")
 	}
-	filter, filterArgs := resultsFilterClauses(c)
-	selection := scope + filter
-	args := append([]any{tenant}, scopeArgs...)
-	args = append(args, filterArgs...)
-	if state := c.Query("grading_state"); state != "" {
-		switch state {
-		case "pending", "blank", "graded", "legacy":
-		default:
-			return utils.ErrorResponse(c, 400, "Filter koreksi esai tidak valid.")
-		}
-		selection += " AND v.grading_state=?"
-		args = append(args, state)
+	selection, args, ok := essaySelection(c, tenant, scope, scopeArgs)
+	if !ok {
+		return utils.ErrorResponse(c, 400, "Filter koreksi esai tidak valid.")
 	}
 	// Invigilation alone does not grant access to essay results.
 	canGrade := "0"
@@ -72,7 +85,7 @@ func GetEssayAnswers(c *fiber.Ctx) error {
 	query := `
 		SELECT htd.id, htd.hasil_tes_id, htd.question_id, COALESCE(htd.question_text, ''), COALESCE(htd.awarded_points, 0), COALESCE(htd.max_points, 0), COALESCE(htd.user_answer, ''), COALESCE(htd.correct_answer, ''),
 		       p.id AS peserta_id, p.no_id, p.nama_peserta, COALESCE(k.nama_kelas, '—') AS nama_kelas, COALESCE(m.nama_mapel, '—') AS nama_mapel,
-          v.grading_state,v.grade_version,v.automatic_points, (` + canGrade + `),
+          COALESCE(e.nama,''),COALESCE(es.nama,''),v.grading_state,v.grade_version,v.automatic_points, (` + canGrade + `),
           COALESCE(v.points,0),COALESCE(v.reason,''),COALESCE(v.actor_role,''),COALESCE(v.actor_ref,''),
           COALESCE(v.actor_name,''),COALESCE(v.actor_instance,''),COALESCE(v.at,'')
 		FROM hasil_tes_detail htd
@@ -80,9 +93,10 @@ func GetEssayAnswers(c *fiber.Ctx) error {
 		JOIN peserta p ON ht.peserta_id = p.id AND p.tenant_id = ht.tenant_id
     JOIN essay_grade_current v ON v.detail_id=htd.id
     LEFT JOIN exam_session es ON es.id=ht.exam_session_id AND es.tenant_id=ht.tenant_id
+    LEFT JOIN exam e ON e.id=es.exam_id AND e.tenant_id=ht.tenant_id
     LEFT JOIN kelas k ON k.id=ht.analysis_class_id AND k.tenant_id=ht.tenant_id
     LEFT JOIN mapel m ON m.id=ht.mapel_id AND m.tenant_id=ht.tenant_id
-    WHERE ht.tenant_id = ? AND ht.status='submitted'
+    WHERE ht.tenant_id = ?
 	` + selection + " ORDER BY p.nama_peserta ASC, htd.id ASC LIMIT ?"
 	rows, err := db.DB.QueryContext(c.Context(), query, args...)
 	if err != nil {
@@ -102,7 +116,7 @@ func GetEssayAnswers(c *fiber.Ctx) error {
 		if err := rows.Scan(
 			&r.DetailID, &r.HasilTesID, &r.QuestionID, &r.QuestionText, &r.AwardedPoints, &r.MaxPoints, &r.UserAnswer, &r.CorrectAnswer,
 			&r.PesertaID, &r.NoID, &r.NamaPeserta, &r.NamaKelas, &r.NamaMapel,
-			&r.GradingState, &r.GradeVersion, &r.AutomaticPoints, &r.CanGrade,
+			&r.ExamName, &r.SessionName, &r.GradingState, &r.GradeVersion, &r.AutomaticPoints, &r.CanGrade,
 			&e.Points, &e.Reason, &e.ActorRole, &e.ActorRef, &e.ActorName, &e.ActorInstance, &e.At,
 		); err != nil {
 			return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to read essay answer")

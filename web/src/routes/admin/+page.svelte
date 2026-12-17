@@ -15,7 +15,8 @@
 	} from '#lib/types/api.js';
 	import { copyText } from '#lib/utils/clipboard.js';
 	import { getErrorMessage } from '#lib/utils/errors.js';
-	import { formatDateTime, formatTime } from '#lib/utils/format.js';
+	import { loadSchoolTimezone } from '#lib/api/school.js';
+	import { formatDateTime, formatTime, toLocalDateTimeInput, schoolZoneLabel, type SchoolTimezone } from '#lib/utils/format.js';
 	import LoginPortal from '#lib/components/domain/LoginPortal.svelte';
 	import SubmissionFailuresBanner from '#lib/components/domain/SubmissionFailuresBanner.svelte';
 	import Button from '#lib/components/ui/Button.svelte';
@@ -26,6 +27,7 @@
 	import StatusBadge from '#lib/components/ui/StatusBadge.svelte';
 
 	let loading = $state(true);
+	let zone = $state<SchoolTimezone>('Asia/Jakarta');
 	let loadError = $state('');
 	let now = $state(Date.now());
 	let banner = $state<ReturnType<typeof SubmissionFailuresBanner>>();
@@ -67,7 +69,7 @@
 			value: s.id,
 			label: (s.exam_nama && s.nama && s.exam_nama.toLowerCase() !== s.nama.toLowerCase()
 					? `${s.exam_nama} (${s.nama})`
-					: s.exam_nama || s.nama || 'Gelombang') + ' · ' + formatDateTime(s.waktu_mulai)
+					: s.exam_nama || s.nama || 'Gelombang') + ' · ' + formatDateTime(s.waktu_mulai, zone) + ' ' + schoolZoneLabel(zone)
 		}))
 	);
 
@@ -109,8 +111,8 @@
 	] as const;
 
 	function timeRange(s: ExamSession) {
-		const sameDay = new Date(s.waktu_mulai).toDateString() === new Date(s.waktu_selesai).toDateString();
-		return formatDateTime(s.waktu_mulai) + ' – ' + (sameDay ? formatTime(s.waktu_selesai).slice(0, 5) : formatDateTime(s.waktu_selesai));
+		const sameDay = toLocalDateTimeInput(s.waktu_mulai, zone).slice(0, 10) === toLocalDateTimeInput(s.waktu_selesai, zone).slice(0, 10);
+		return formatDateTime(s.waktu_mulai, zone) + ' – ' + (sameDay ? formatTime(s.waktu_selesai, zone).slice(0, 5) : formatDateTime(s.waktu_selesai, zone)) + ' ' + schoolZoneLabel(zone);
 	}
 
 	onMount(() => {
@@ -133,7 +135,7 @@
 		loadError = '';
 		const requestToken = authState.token;
 		try {
-			const [stRes, clRes, rmRes, mpRes, pkgRes, exRes, sessRes, setRes] = await Promise.all([
+			const [stRes, clRes, rmRes, mpRes, pkgRes, exRes, sessRes, setRes, loadedZone] = await Promise.all([
 				apiRequest<Student[]>('/students'),
 				apiRequest<ClassRoom[]>('/classes'),
 				apiRequest<ExamRoom[]>('/rooms'),
@@ -141,7 +143,8 @@
 				apiRequest<SoalPackage[]>('/admin/soal-packages'),
 				apiRequest<Exam[]>('/admin/exams'),
 				apiRequest<ExamSession[]>('/admin/exam-sessions'),
-				apiRequest<ExamSettings>('/admin/settings')
+				apiRequest<ExamSettings>('/admin/settings'),
+				loadSchoolTimezone()
 			]);
 			if (authState.token !== requestToken) return;
 			now = Date.now();
@@ -153,6 +156,7 @@
 			exams = Array.isArray(exRes.data) ? exRes.data : [];
 			sessions = Array.isArray(sessRes.data) ? sessRes.data : [];
 			settings = setRes.data;
+			zone = loadedZone;
 			if (selectedSessionId === 0 && readySessions[0]) {
 				selectedSessionId = readySessions[0].id;
 			}
@@ -189,7 +193,7 @@
 			</Button>
 		</div>
 		{#if authState.role === 'admin'}
-			<SubmissionFailuresBanner bind:this={banner} />
+			<SubmissionFailuresBanner bind:this={banner} {zone} />
 		{/if}
 		{#if loading}
 			<Spinner label="Memuat data ujian…" />

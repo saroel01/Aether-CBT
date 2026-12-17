@@ -218,39 +218,111 @@ func (r *ExamSessionRepository) List(tenantID int) ([]models.ExamSession, error)
 	return sessions, rows.Err()
 }
 
-// Update overwrites the session's fields after re-validating the exam reference. It
-// returns ErrNotFound if no such session belongs to the tenant.
+// Update overwrites session fields without changing the class or room selection.
 func (r *ExamSessionRepository) Update(tenantID, id int, in SessionInput) (*models.ExamSession, error) {
-	existing, err := r.GetByID(tenantID, id)
+	return r.UpdateWithLinks(tenantID, id, in, nil, nil)
+}
+
+// UpdateWithLinks saves fields and any supplied selections in one transaction.
+// A nil selection leaves existing links intact. An empty non-nil selection clears them.
+func (r *ExamSessionRepository) UpdateWithLinks(tenantID, id int, in SessionInput, kelasIDs, ruangIDs []int) (*models.ExamSession, error) {
+	return r.updateSession(tenantID, id, in.ExamID, &in, kelasIDs, ruangIDs)
+}
+
+var ErrSessionRequiresClasses = errors.New("active session requires classes")
+
+// ReplaceParticipants leaves schedule, token, and status intact. Verify the displayed
+// exam did not change before applying choices collected for that exam.
+func (r *ExamSessionRepository) ReplaceParticipants(tenantID, id, examID int, kelasIDs, ruangIDs []int) error {
+	_, err := r.updateSession(tenantID, id, examID, nil, kelasIDs, ruangIDs)
+	return err
+}
+
+func (r *ExamSessionRepository) updateSession(tenantID, id, examID int, in *SessionInput, kelasIDs, ruangIDs []int) (*models.ExamSession, error) {
+	tx, err := r.db.Begin()
 	if err != nil {
 		return nil, err
 	}
-	if err := r.validateExam(tenantID, in.ExamID); err != nil {
-		return nil, err
-	}
-	status := in.Status
-	if status == "" {
-		status = models.SessionStatusDraft
-	}
-	policy := existing.KeyExposurePolicy
-	if strings.TrimSpace(in.KeyExposurePolicy) != "" {
-		policy = normalizeKeyExposurePolicy(in.KeyExposurePolicy)
-	}
-	if policy == "" {
-		policy = models.KeyExposurePolicyUnspecified
-	}
-	res, err := r.db.Exec(`
-		UPDATE exam_session SET
-			exam_id = ?, nama = ?, waktu_mulai = ?, waktu_selesai = ?, token = ?, status = ?, key_exposure_policy = ?, updated_at = CURRENT_TIMESTAMP
-		WHERE id = ? AND tenant_id = ? AND deleted_at IS NULL
-	`, in.ExamID, in.Nama, sqlDatetime(in.WaktuMulai), sqlDatetime(in.WaktuSelesai), in.Token, status, policy, id, tenantID)
-	if err != nil {
-		return nil, err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
+	defer tx.Rollback() //nolint:errcheck
+	existing, err := scanExamSession(tx.QueryRow("SELECT "+examSessionColumns+" FROM exam_session WHERE id = ? AND tenant_id = ? AND deleted_at IS NULL", id, tenantID))
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
-	return r.GetByID(tenantID, id)
+	if err != nil {
+		return nil, err
+	}
+	if in == nil && examID != existing.ExamID {
+		return nil, ErrConflict
+	}
+	if in == nil && existing.Status == models.SessionStatusAktif && len(kelasIDs) == 0 {
+		return nil, ErrSessionRequiresClasses
+	}
+	for _, scope := range []struct {
+		table string
+		ids   []int
+	}{{"exam", []int{examID}}, {"kelas", kelasIDs}, {"ruang", ruangIDs}} {
+		for _, ref := range scope.ids {
+			var n int
+			err := tx.QueryRow("SELECT COUNT(*) FROM "+scope.table+" WHERE id = ? AND tenant_id = ? AND deleted_at IS NULL", ref, tenantID).Scan(&n)
+			if err != nil {
+				return nil, err
+			}
+			if n != 1 {
+				return nil, ErrInvalidReference
+			}
+		}
+	}
+	// Remove only a supplied class selection before changing the exam. This allows
+	// replacing the classes and switching packages together without temporarily
+	// validating the old classes against the new package's scope.
+	if kelasIDs != nil {
+		if _, err := tx.Exec("DELETE FROM exam_session_kelas WHERE session_id = ?", id); err != nil {
+			return nil, err
+		}
+	}
+	if in != nil {
+		status := in.Status
+		if status == "" {
+			status = models.SessionStatusDraft
+		}
+		policy := existing.KeyExposurePolicy
+		if strings.TrimSpace(in.KeyExposurePolicy) != "" {
+			policy = normalizeKeyExposurePolicy(in.KeyExposurePolicy)
+		}
+		if policy == "" {
+			policy = models.KeyExposurePolicyUnspecified
+		}
+		if _, err := tx.Exec(`
+		UPDATE exam_session SET exam_id = ?, nama = ?, waktu_mulai = ?, waktu_selesai = ?,
+			token = ?, status = ?, key_exposure_policy = ?, updated_at = CURRENT_TIMESTAMP
+		WHERE id = ? AND tenant_id = ? AND deleted_at IS NULL
+	`, in.ExamID, in.Nama, sqlDatetime(in.WaktuMulai), sqlDatetime(in.WaktuSelesai), in.Token, status, policy, id, tenantID); err != nil {
+			return nil, err
+		}
+	}
+	for _, kelasID := range kelasIDs {
+		if _, err := tx.Exec("INSERT OR IGNORE INTO exam_session_kelas (session_id, kelas_id) VALUES (?, ?)", id, kelasID); err != nil {
+			return nil, err
+		}
+	}
+	if ruangIDs != nil {
+		if _, err := tx.Exec("DELETE FROM exam_session_ruang WHERE session_id = ?", id); err != nil {
+			return nil, err
+		}
+		for _, ruangID := range ruangIDs {
+			if _, err := tx.Exec("INSERT OR IGNORE INTO exam_session_ruang (session_id, ruang_id) VALUES (?, ?)", id, ruangID); err != nil {
+				return nil, err
+			}
+		}
+	}
+	updated, err := scanExamSession(tx.QueryRow("SELECT "+examSessionColumns+" FROM exam_session WHERE id = ? AND tenant_id = ?", id, tenantID))
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return updated, nil
 }
 
 // Delete soft-deletes the session (it can no longer be found via the tenant-scoped

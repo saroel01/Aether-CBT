@@ -35,7 +35,7 @@ type LiveStudentStatus struct {
 	TotalQuestions int        `json:"total_questions"`
 	Locked         bool       `json:"locked"`
 	// Status is the effective per-session state: not_logged_in | in_progress | locked |
-	// submitted (Requirement 11.1, 11.2). Computed server-side from cek_login + hasil_tes.
+	// submitted | closed_no_submission. Computed from leases, receipts, results and history.
 	Status string `json:"status"`
 }
 
@@ -92,7 +92,10 @@ func fetchScopedRoomStatus(tenantID, ruangID, sessionID int, teacher bool) ([]Li
 		       EXISTS(SELECT 1 FROM submission_intake si
 		              WHERE si.tenant_id = p.tenant_id AND si.peserta_id = p.id
 		                AND si.session_id = COALESCE(NULLIF(?, 0), cl.session_id)
-		                AND si.status IN ('accepted','grading'))
+		                AND si.status IN ('accepted','grading')),
+               COALESCE((SELECT h.attempt_status FROM cek_login_history h
+                   WHERE h.tenant_id = p.tenant_id AND h.peserta_id = p.id` + strings.ReplaceAll(hasilScope, "h.exam_session_id", "h.session_id") + `
+                   ORDER BY h.id DESC LIMIT 1), '')
 		FROM peserta p
 		LEFT JOIN kelas k ON p.kelas_id = k.id AND k.tenant_id = p.tenant_id
 		LEFT JOIN cek_login cl ON cl.id = (
@@ -115,7 +118,8 @@ func fetchScopedRoomStatus(tenantID, ruangID, sessionID int, teacher bool) ([]Li
 			)
 		  )
 	`
-	args = append(args, hasilArgs...)
+	args = append(args, hasilArgs...) // history in SELECT
+	args = append(args, hasilArgs...) // results in JOIN
 	args = append(args, tenantID, ruangID, ruangID, sessionID, sessionID)
 	if teacher {
 		if sessionID <= 0 || ruangID <= 0 {
@@ -135,6 +139,7 @@ func fetchScopedRoomStatus(tenantID, ruangID, sessionID int, teacher bool) ([]Li
 	for rows.Next() {
 		var s LiveStudentStatus
 		var awaitingGrade bool
+		var archivedState string
 		var loginTimeNull, waktuSelesaiNull sql.NullTime
 		var mapelIDNull, sessionIDNull sql.NullInt64
 		var lockedInt int
@@ -146,7 +151,7 @@ func fetchScopedRoomStatus(tenantID, ruangID, sessionID int, teacher bool) ([]Li
 			&s.ID, &s.NoID, &s.NamaPeserta, &s.KelasID, &s.NamaKelas,
 			&s.IsLoggedIn, &loginTimeNull, &mapelIDNull, &sessionIDNull, &lockedInt, &namaMapelNull,
 			&skorNull, &skorMaksNull, &hasilStatusNull, &scoreSourceNull, &waktuSelesaiNull,
-			&s.TabSwitches, &s.AnsweredCount, &s.TotalQuestions, &awaitingGrade,
+			&s.TabSwitches, &s.AnsweredCount, &s.TotalQuestions, &awaitingGrade, &archivedState,
 		); err != nil {
 			return nil, err
 		}
@@ -188,6 +193,8 @@ func fetchScopedRoomStatus(tenantID, ruangID, sessionID int, teacher bool) ([]Li
 			// an earlier wave's score while the current answer is queued.
 			s.Status = "submitted"
 			s.Skor, s.SkorMaks, s.ScoreSource, s.HasilStatus, s.WaktuSelesai = nil, nil, nil, nil, nil
+		} else if s.Status == "not_logged_in" && archivedState == "closed_no_submission" {
+			s.Status = "closed_no_submission"
 		}
 		list = append(list, s)
 	}

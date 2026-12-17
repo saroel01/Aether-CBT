@@ -1,4 +1,6 @@
 <script lang="ts">
+ import { loadSchoolTimezone } from '#lib/api/school.js';
+ import { schoolZoneLabel, type SchoolTimezone } from '#lib/utils/format.js';
  import { onMount } from 'svelte';
  import { page } from '$app/state';
  import TeachingWorkspace from '#lib/components/teaching/TeachingWorkspace.svelte';
@@ -35,6 +37,7 @@
 
  let rows = $state<Duty[]>([]);
  let busy = $state(false);
+ let zone = $state<SchoolTimezone>('Asia/Jakarta');
  let error = $state('');
  let now = $state(Date.now());
  let offset = 0;
@@ -53,7 +56,7 @@
  const days = $derived.by(() => {
   const result = new Map<string, Duty[]>();
   for (const room of ordered) {
-   const label = dutyDate(room);
+   const label = dutyDate(room, zone);
    if (!result.has(label)) result.set(label, []);
    result.get(label)!.push(room);
   }
@@ -64,7 +67,8 @@
   if (busy) return;
   busy = true;
   try {
-   const { data } = await apiRequest<Timetable>('/teacher/schedule');
+   const [{ data }, loadedZone] = await Promise.all([apiRequest<Timetable>('/teacher/schedule'), loadSchoolTimezone()]);
+   zone = loadedZone;
    rows = data.rooms ?? [];
    offset = Date.parse(data.now) - Date.now();
    now = Date.now() + offset;
@@ -177,7 +181,7 @@
          {@const live = !past && now >= Date.parse(row.start_at)}
          <article class:live>
           <div class="time">
-           <p class="tabular t-body font-semibold">{dutyTime(row)}</p>
+           <p class="tabular t-body font-semibold">{dutyTime(row, zone)} {schoolZoneLabel(zone)}</p>
            <p class="status t-sm">{live ? 'Berlangsung' : past ? 'Selesai' : 'Terjadwal'}</p>
           </div>
           <div class="grid min-w-0 grid-cols-1 gap-label">

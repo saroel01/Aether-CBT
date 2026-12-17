@@ -159,3 +159,74 @@ func assertNoLinkRows(t *testing.T, database *sql.DB, query string) {
 		t.Errorf("cross-tenant write leaked %d row(s): %s", n, query)
 	}
 }
+
+func TestUpdateExamSession_RollsBackWhenRoomWriteFails(t *testing.T) {
+	app, adminOnly, database, cleanup := newAdminTestApp(t, "admin")
+	defer cleanup()
+	app.Put("/api/admin/exam-sessions/:id", adminOnly, UpdateExamSession)
+	testutil.SeedTenant(t, database, 1, "default", "Default School")
+	testutil.SeedMapel(t, database, 1, 1, "Kimia", "KIM")
+	testutil.SeedExam(t, database, 1, 1, 1, nil)
+	testutil.SeedExamSession(t, database, 1, 1, 1, "2026-06-01 08:00:00", "2026-06-01 10:00:00", "TOK", "draft")
+	testutil.SeedKelas(t, database, 1, 1, "XI-1")
+	testutil.SeedKelas(t, database, 2, 1, "XI-2")
+	testutil.SeedRuang(t, database, 1, 1, "Ruang A")
+	testutil.SeedRuang(t, database, 2, 1, "Ruang B")
+	for _, query := range []string{
+		"INSERT INTO exam_session_kelas (session_id,kelas_id) VALUES (1,1)",
+		"INSERT INTO exam_session_ruang (session_id,ruang_id) VALUES (1,1)",
+		"CREATE TRIGGER reject_room_write BEFORE INSERT ON exam_session_ruang WHEN NEW.ruang_id = 2 BEGIN SELECT RAISE(ABORT,'simulated room write failure'); END",
+	} {
+		if _, err := database.Exec(query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var before string
+	if err := database.QueryRow("SELECT waktu_mulai FROM exam_session WHERE id=1").Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+	body := `{"exam_id":1,"waktu_mulai":"2026-06-01T09:00:00Z","waktu_selesai":"2026-06-01T10:00:00Z","token":"TOK","status":"draft","kelas_ids":[2],"ruang_ids":[2]}`
+	resp := doJSON(t, app, "PUT", "/api/admin/exam-sessions/1", strings.NewReader(body))
+	if resp.StatusCode < 400 {
+		t.Fatalf("failed room write reported as successful: %d", resp.StatusCode)
+	}
+	var after string
+	var classID, roomID int
+	if err := database.QueryRow(`SELECT s.waktu_mulai,k.kelas_id,r.ruang_id
+		FROM exam_session s JOIN exam_session_kelas k ON k.session_id=s.id
+		JOIN exam_session_ruang r ON r.session_id=s.id WHERE s.id=1`).Scan(&after, &classID, &roomID); err != nil {
+		t.Fatal(err)
+	}
+	if after != before || classID != 1 || roomID != 1 {
+		t.Fatalf("failed save left partial changes: start=%q (was %q), class=%d, room=%d", after, before, classID, roomID)
+	}
+}
+
+func TestReplaceExamSessionParticipants_PreservesNewerSchedule(t *testing.T) {
+	app, adminOnly, database, cleanup := newAdminTestApp(t, "admin")
+	defer cleanup()
+	app.Put("/api/admin/exam-sessions/:id/participants", adminOnly, ReplaceSessionParticipants)
+	testutil.SeedTenant(t, database, 1, "default", "Default School")
+	testutil.SeedMapel(t, database, 1, 1, "Kimia", "KIM")
+	testutil.SeedExam(t, database, 1, 1, 1, nil)
+	testutil.SeedExamSession(t, database, 1, 1, 1, "2026-06-01 09:00:00", "2026-06-01 10:00:00", "TOK", "draft")
+	testutil.SeedKelas(t, database, 1, 1, "XI-1")
+	testutil.SeedRuang(t, database, 1, 1, "Ruang A")
+
+	// The participant dialog was already open when another tab changed the start time.
+	body := `{"exam_id":1,"kelas_ids":[1],"ruang_ids":[1]}`
+	resp := doJSON(t, app, "PUT", "/api/admin/exam-sessions/1/participants", strings.NewReader(body))
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("link status=%d want 200: %v", resp.StatusCode, decodeJSON(t, resp))
+	}
+	var timeUnchanged bool
+	var classID, roomID int
+	if err := database.QueryRow(`SELECT unixepoch(s.waktu_mulai)=unixepoch('2026-06-01 09:00:00'),k.kelas_id,r.ruang_id
+		FROM exam_session s JOIN exam_session_kelas k ON k.session_id=s.id
+		JOIN exam_session_ruang r ON r.session_id=s.id WHERE s.id=1`).Scan(&timeUnchanged, &classID, &roomID); err != nil {
+		t.Fatal(err)
+	}
+	if !timeUnchanged || classID != 1 || roomID != 1 {
+		t.Fatalf("time unchanged=%v, class=%d, room=%d", timeUnchanged, classID, roomID)
+	}
+}

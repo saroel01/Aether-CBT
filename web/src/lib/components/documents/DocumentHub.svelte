@@ -1,4 +1,6 @@
 <script lang="ts">
+ import { loadSchoolTimezone } from '#lib/api/school.js';
+ import type { SchoolTimezone } from '#lib/utils/format.js';
  import { onMount, tick } from 'svelte';
  import { goto } from '$app/navigation';
  import { apiDownloadBlob, apiRequest } from '#lib/api/client.js';
@@ -15,6 +17,7 @@
 
  let { supervisor = false }: { supervisor?: boolean } = $props();
  let groups = $state<Group[]>([]);
+ let zone = $state<SchoolTimezone>('Asia/Jakarta');
  let loading = $state(true);
  let busy = $state(false);
  let message = $state('');
@@ -33,7 +36,7 @@
  const finished = $derived(current.filter(complete).length);
  const filtered = $derived(groups.filter(g =>
   (!incomplete || (actionable(g) && !complete(g))) &&
-  [g.room,g.wave,g.exam,g.subject,dateTime(g.start)].join(' ').toLowerCase().includes(search.trim().toLowerCase())
+  [g.room,g.wave,g.exam,g.subject,dateTime(g.start,zone)].join(' ').toLowerCase().includes(search.trim().toLowerCase())
  ));
  const key = (g:Group) => 'document-' + g.session_id + '-' + g.room_id;
  const paperKey = (g:Group,k:Kind) => key(g)+'-paper-'+k;
@@ -43,7 +46,8 @@
   busy = true;
   error = '';
   try {
-   const res = await apiRequest<Group[]>('/exam-documents');
+   const [res, loadedZone] = await Promise.all([apiRequest<Group[]>('/exam-documents'),loadSchoolTimezone()]);
+   zone = loadedZone;
    groups = res.data;
   } catch (err) {
    groups=[];
@@ -111,7 +115,7 @@
 <svelte:head><title>Dokumen ujian | Aether CBT</title></svelte:head>
 
 {#if selection}
- <DocumentEditor group={selection.group} kind={selection.kind} onclose={close} />
+ <DocumentEditor {zone} group={selection.group} kind={selection.kind} onclose={close} />
 {:else}
  <div class="space-y-5 [overflow-wrap:anywhere]">
   {#if supervisor}
@@ -151,7 +155,7 @@
      <div class="flex flex-wrap items-center justify-between gap-2 p-4 sm:px-6 sm:py-5">
       <div>
        <h2 class="text-lg font-semibold">{g.room} · {g.exam}</h2>
-       <p class="muted mt-1">{g.wave} · {dateTime(g.start)}</p>
+       <p class="muted mt-1">{g.wave} · {dateTime(g.start,zone)}</p>
       </div>
       {#if g.archived}<span class="muted">Arsip</span>
       {:else if g.upcoming}<span class="muted">Belum dimulai</span>
@@ -207,11 +211,11 @@
          <h4 class="font-semibold">{labels[k]}</h4>
          {#if stale}<p class="text-sm text-[var(--status-warning)]">Daftar hadir berubah. Perlu tanda tangan baru.</p>
          {:else if latestDoc}<p class="text-sm text-[var(--status-success)]">Diterima · {latestDoc.signer}</p>
-         {:else if waiting && !g.archived}<p class="muted">Tersedia setelah gelombang selesai · {dateTime(g.end)}</p>
+         {:else if waiting && !g.archived}<p class="muted">Tersedia setelah gelombang selesai · {dateTime(g.end,zone)}</p>
          {:else if blocked && supervisor && !g.archived}<p class="muted">Kirim daftar hadir terlebih dahulu.</p>
          {:else}<p class="muted">Belum diterima</p>{/if}
          {#if latestDoc?.submitted_by && latestDoc.submitted_by!==latestDoc.signer}<p class="muted">Dikirim oleh {latestDoc.submitted_by}</p>{/if}
-         {#if latestDoc}<p class="muted">Versi {latestDoc.version} · {dateTime(latestDoc.signed_at)}</p>{/if}
+         {#if latestDoc}<p class="muted">Versi {latestDoc.version} · {dateTime(latestDoc.signed_at,zone)}</p>{/if}
         </div>
        </div>
        <div class="flex flex-wrap items-center gap-2">
@@ -234,7 +238,7 @@
        {#each g.history as r (r.id)}
         <div class="mt-3 flex flex-wrap items-center justify-between gap-2">
          <div><p class="text-sm">{labels[r.kind]} · Versi {r.version} {r.kind==='report' ? '(daftar hadir v'+r.attendance_version+')' : ''}</p>
-         <p class="muted">{r.signer} · {dateTime(r.signed_at)}</p>{#if r.submitted_by && r.submitted_by!==r.signer}<p class="muted">Dikirim oleh {r.submitted_by}</p>{/if}</div>
+         <p class="muted">{r.signer} · {dateTime(r.signed_at,zone)}</p>{#if r.submitted_by && r.submitted_by!==r.signer}<p class="muted">Dikirim oleh {r.submitted_by}</p>{/if}</div>
          <Button size="sm" variant="ghost" disabled={!!downloading || !!paperInProgress} onclick={() => download(r)}>Unduh PDF</Button>
         </div>
        {/each}

@@ -475,6 +475,16 @@ func resultsFilterClauses(c *fiber.Ctx) (string, []any) {
 		b.WriteString(" AND ht.analysis_room_id = ?")
 		args = append(args, ruangID)
 	}
+	// A scoped package link must not fall back to other exams or infer a
+	// historical package from the exam's current configuration.
+	if raw := strings.TrimSpace(c.Query("package_id")); raw != "" {
+		id, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || id <= 0 {
+			return " AND 0", nil
+		}
+		b.WriteString(" AND ht.analysis_package_id = ?")
+		args = append(args, id)
+	}
 	if mapelID := c.QueryInt("mapel_id", 0); mapelID > 0 {
 		b.WriteString(" AND ht.mapel_id = ?")
 		args = append(args, mapelID)
@@ -958,10 +968,16 @@ func ExportEssayResults(c *fiber.Ctx) error {
 	tenantID := c.Locals("tenant_id").(int)
 	format := strings.ToLower(c.Params("format"))
 
-	selection, args, err := resultSelection(c, tenantID, maxExportRows)
+	scope, scopeArgs, err := resultScope(c)
 	if err != nil {
 		return utils.ErrorResponse(c, fiber.StatusForbidden, "Unauthorized access")
 	}
+
+	selection, args, ok := essaySelection(c, tenantID, scope, scopeArgs)
+	if !ok {
+		return utils.ErrorResponse(c, 400, "Filter koreksi esai tidak valid.")
+	}
+	args = append(args, maxExportRows+1)
 
 	// Get Tenant Name for headers
 	var tenantName string

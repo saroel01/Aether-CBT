@@ -103,7 +103,7 @@ func TestGoldenGetEssayAnswers(t *testing.T) {
 			string(row["automatic_points"]) != string(row["awarded_points"]) {
 			t.Fatalf("legacy grade metadata mismatch at row %d", i)
 		}
-		for _, key := range []string{"grading_state", "grade_version", "can_grade", "automatic_points"} {
+		for _, key := range []string{"grading_state", "grade_version", "can_grade", "automatic_points", "exam_nama", "session_nama"} {
 			delete(row, key)
 		}
 	}

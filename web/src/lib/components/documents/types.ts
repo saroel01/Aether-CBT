@@ -1,3 +1,5 @@
+import { formatDateTime, schoolZoneLabel, type SchoolTimezone } from '../../utils/format.ts';
+
 export const labels = { attendance: 'Daftar hadir', report: 'Berita acara' };
 export type Kind = keyof typeof labels;
 export type Stroke = [number, number][];
@@ -59,9 +61,7 @@ export function latest(g: Group, kind: Kind): Receipt | undefined {
  return g.history.find((item) => item.kind === kind);
 }
 
-export const dateTime = (date: string) => new Date(date).toLocaleString('id-ID', {
- day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit'
-});
+export const dateTime = (date: string, zone: SchoolTimezone) => formatDateTime(date, zone) + ' ' + schoolZoneLabel(zone);
 
 // Local HTTP exam networks don't expose crypto.randomUUID.
 export function requestId() {

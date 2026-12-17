@@ -19,7 +19,8 @@
 	} from '#lib/types/api.js';
 	import { copyText, generateSessionToken, type ExamTokenMode } from '#lib/utils/clipboard.js';
 	import { getErrorMessage } from '#lib/utils/errors.js';
-	import { formatDateTime, localInputToRFC3339, toLocalDateTimeInput } from '#lib/utils/format.js';
+	import { loadSchoolTimezone } from '#lib/api/school.js';
+	import { formatDateTime, localInputToRFC3339, toLocalDateTimeInput, schoolZoneLabel, type SchoolTimezone } from '#lib/utils/format.js';
 	import Button from '#lib/components/ui/Button.svelte';
 	import ConfirmDialog from '#lib/components/ui/ConfirmDialog.svelte';
 	import EmptyState from '#lib/components/ui/EmptyState.svelte';
@@ -34,6 +35,8 @@
 
 	let loading = $state(true);
 	let loadError = $state('');
+	let zone = $state<SchoolTimezone | null>(null);
+	const zoneLabel = $derived(zone ? schoolZoneLabel(zone) : '');
 	let sessions = $state<ExamSession[]>([]);
 	let exams = $state<Exam[]>([]);
 	let packages = $state<SoalPackage[]>([]);
@@ -169,14 +172,16 @@
 		loading = true;
 		loadError = '';
 		try {
-			const [sRes, eRes, pRes, cRes, rRes] = await Promise.all([
+			const [sRes, eRes, pRes, cRes, rRes, loadedZone] = await Promise.all([
 				apiRequest<ExamSession[]>('/admin/exam-sessions'),
 				apiRequest<Exam[]>('/admin/exams'),
 				apiRequest<SoalPackage[]>('/admin/soal-packages'),
 				apiRequest<ClassRoom[]>('/classes'),
 				apiRequest<ExamRoom[]>('/rooms'),
+				loadSchoolTimezone(),
 				loadHandoff()
 			]);
+			zone = loadedZone;
 			sessions = Array.isArray(sRes.data) ? sRes.data : [];
 			exams = Array.isArray(eRes.data) ? eRes.data : [];
 			packages = Array.isArray(pRes.data) ? pRes.data : [];
@@ -190,14 +195,15 @@
 	}
 
 	function openCreate(): void {
+		if (!zone) return;
 		editingId = null;
 		const readyExam = exams.find((ex) => Boolean(ex.soal_package_id)) ?? exams[0];
 		formExamId = readyExam?.id ?? 0;
 		formNama = '';
 		const now = new Date();
 		const later = new Date(now.getTime() + 2 * 3600 * 1000);
-		formStart = toLocalDateTimeInput(now.toISOString());
-		formEnd = toLocalDateTimeInput(later.toISOString());
+		formStart = toLocalDateTimeInput(now.toISOString(), zone);
+		formEnd = toLocalDateTimeInput(later.toISOString(), zone);
 		formToken = generateSessionToken();
 		formStatus = 'terjadwal';
 		formKeyPolicy = 'unspecified';
@@ -207,11 +213,12 @@
 	}
 
 	function openEdit(s: ExamSession): void {
+		if (!zone) return;
 		editingId = s.id;
 		formExamId = s.exam_id;
 		formNama = s.nama ?? '';
-		formStart = toLocalDateTimeInput(s.waktu_mulai);
-		formEnd = toLocalDateTimeInput(s.waktu_selesai);
+		formStart = toLocalDateTimeInput(s.waktu_mulai, zone);
+		formEnd = toLocalDateTimeInput(s.waktu_selesai, zone);
 		formToken = s.token;
 		formStatus = s.status;
 		formKeyPolicy = s.key_exposure_policy ?? 'unspecified';
@@ -221,8 +228,8 @@
 	}
 
 	function isWindowOverOneDay(): boolean {
-		const startMs = new Date(formStart).getTime();
-		const endMs = new Date(formEnd).getTime();
+		const startMs = Date.parse(localInputToRFC3339(formStart, zone ?? undefined));
+		const endMs = Date.parse(localInputToRFC3339(formEnd, zone ?? undefined));
 		if (Number.isNaN(startMs) || Number.isNaN(endMs)) return false;
 		return endMs - startMs > 24 * 3600 * 1000;
 	}
@@ -232,7 +239,7 @@
 			toastState.error('Ujian, waktu mulai/selesai, dan token ujian wajib diisi.');
 			return;
 		}
-		if (!(Date.parse(formEnd) > Date.parse(formStart))) {
+		if (!(zone && Date.parse(localInputToRFC3339(formEnd, zone)) > Date.parse(localInputToRFC3339(formStart, zone)))) {
 			toastState.error('Waktu selesai harus setelah waktu mulai.');
 			return;
 		}
@@ -259,8 +266,8 @@
 			const payload = {
 				exam_id: Number(formExamId),
 				nama: formNama.trim() || fallbackName,
-				waktu_mulai: localInputToRFC3339(formStart),
-				waktu_selesai: localInputToRFC3339(formEnd),
+				waktu_mulai: localInputToRFC3339(formStart, zone ?? undefined),
+				waktu_selesai: localInputToRFC3339(formEnd, zone ?? undefined),
 				token: formToken.trim().toUpperCase(),
 				status: targetStatus,
 				key_exposure_policy: formKeyPolicy,
@@ -351,22 +358,19 @@
 		}
 		linking = true;
 		try {
-			const updates = await Promise.allSettled([
-				apiRequest(`/admin/exam-sessions/${linkTarget.id}/classes`, {
-					method: 'PUT',
-					body: { ids: Array.from(selectedClassIds) }
-				}),
-				apiRequest(`/admin/exam-sessions/${linkTarget.id}/rooms`, {
-					method: 'PUT',
-					body: { ids: Array.from(selectedRoomIds) }
-				})
-			]);
-			for (const update of updates) if (update.status === 'rejected') throw update.reason;
+			await apiRequest(`/admin/exam-sessions/${linkTarget.id}/participants`, {
+				method: 'PUT',
+				body: {
+					exam_id: linkTarget.exam_id,
+					kelas_ids: Array.from(selectedClassIds),
+					ruang_ids: Array.from(selectedRoomIds)
+				}
+			});
 			toastState.success('Kelas dan ruang diperbarui.');
 			linkTarget = null;
 			await loadAll();
 		} catch (err: unknown) {
-			toastState.error(getErrorMessage(err, 'Periksa kembali kelas dan ruang. Sebagian perubahan mungkin sudah tersimpan.'));
+			toastState.error(getErrorMessage(err, 'Kelas dan ruang belum disimpan. Periksa pilihan lalu coba lagi.'));
 			await loadAll();
 		} finally {
 			linking = false;
@@ -483,8 +487,8 @@
 											{/if}
 										</td>
 										<td data-label="Waktu ujian" class="t-dense tabular px-4 py-3 text-[var(--text-secondary)]">
-											<div>{formatDateTime(s.waktu_mulai)}</div>
-											<div class="text-[var(--text-muted)]">sampai {formatDateTime(s.waktu_selesai)}</div>
+											<div>{formatDateTime(s.waktu_mulai, zone ?? undefined)} {zoneLabel}</div>
+											<div class="text-[var(--text-muted)]">sampai {formatDateTime(s.waktu_selesai, zone ?? undefined)} {zoneLabel}</div>
 										</td>
 										<td data-label="Token ujian" class="px-4 py-3">
 											{#if canShareToken(transfer?.state, s.status)}
@@ -558,7 +562,7 @@
 {/if}
 
 {#if selectedWave !== null}
-	<HandoffDialog {sessions} initial={selectedWave} onclose={closeHandoff} />
+	<HandoffDialog {sessions} zone={zone ?? undefined} initial={selectedWave} onclose={closeHandoff} />
 {/if}
 
 <Modal bind:open={showModal} title={editingId ? 'Ubah gelombang ujian' : 'Buat gelombang ujian'} size="lg">
@@ -623,8 +627,8 @@
 		/>
 
 		<div class="grid grid-cols-1 gap-field sm:grid-cols-2">
-			<Input label="Waktu mulai" type="datetime-local" bind:value={formStart} required />
-			<Input label="Waktu selesai" type="datetime-local" bind:value={formEnd} required />
+			<Input label={'Waktu mulai ('+zoneLabel+')'} type="datetime-local" bind:value={formStart} required />
+			<Input label={'Waktu selesai ('+zoneLabel+')'} type="datetime-local" bind:value={formEnd} required />
 		</div>
 
 		<TokenField label="Token ujian" bind:value={formToken} required />

@@ -21,6 +21,7 @@ import (
 )
 
 func RegisterSchoolRoutes(protected fiber.Router, adminOnly fiber.Handler) {
+	protected.Get("/school-timezone", readSchoolTimezone)
 	const profile = "/admin/school-profile"
 	const schedule = "/admin/supervisor-schedule"
 	protected.Get(profile, adminOnly, schoolAccess, schoolSettings)
@@ -31,6 +32,23 @@ func RegisterSchoolRoutes(protected fiber.Router, adminOnly fiber.Handler) {
 	protected.Put(schedule+"/piket", adminOnly, schoolAccess, saveSchoolPiket)
 	protected.Get(schedule+"/pdf", adminOnly, schoolAccess, schoolSchedule)
 	protected.Post(schedule+"/pdf", adminOnly, schoolAccess, schoolSchedule)
+}
+
+// Scheduling staff only need the zone, never profile assets or officer records.
+func readSchoolTimezone(c *fiber.Ctx) error {
+	c.Set("Cache-Control", "private, no-store")
+	role, _ := c.Locals("role").(string)
+	tenant, _ := c.Locals("tenant_id").(int)
+	if tenant < 1 || (role != "admin" && role != "superadmin" && role != "teacher") {
+		return utils.ErrorResponse(c, 403, "Zona sekolah hanya tersedia bagi guru dan administrator.")
+	}
+	var raw string
+	err := db.DB.QueryRow("SELECT COALESCE(timezone,'') FROM school_profiles WHERE tenant_id=?", tenant).Scan(&raw)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return schoolFailure(c)
+	}
+	_, zone, _ := schoolLocation(raw)
+	return utils.SuccessResponse(c, fiber.Map{"timezone": zone}, "")
 }
 
 func schoolAccess(c *fiber.Ctx) error {

@@ -3,7 +3,8 @@ import { authState } from '#lib/stores/auth.svelte.js';
 import { ApiError } from '#lib/utils/errors.js';
 
 export type SchoolImage = 'logo' | 'stamp' | 'principal' | 'deputy';
-export type SchoolTimezone = 'Asia/Jakarta' | 'Asia/Makassar' | 'Asia/Jayapura';
+import type { SchoolTimezone } from '#lib/utils/format.js';
+export type { SchoolTimezone } from '#lib/utils/format.js';
 
 export const SCHOOL_TIMEZONES: { value: SchoolTimezone; label: string; short: string }[] = [
  { value: 'Asia/Jakarta', label: 'WIB (Waktu Indonesia Barat · Asia/Jakarta)', short: 'WIB' },
@@ -14,6 +15,11 @@ export const SCHOOL_TIMEZONES: { value: SchoolTimezone; label: string; short: st
 export function normalizeSchoolTimezone(tz?: string): SchoolTimezone {
  if (tz === 'Asia/Makassar' || tz === 'Asia/Jayapura') return tz;
  return 'Asia/Jakarta';
+}
+
+export async function loadSchoolTimezone(): Promise<SchoolTimezone> {
+ const { data } = await apiRequest<{timezone: string}>('/school-timezone');
+ return normalizeSchoolTimezone(data.timezone);
 }
 
 export interface SchoolIdentity {

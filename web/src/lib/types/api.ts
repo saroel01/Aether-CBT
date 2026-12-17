@@ -213,7 +213,7 @@ export interface ExamResultRow {
 	waktu_selesai?: string | null;
 }
 
-export type StudentLiveState = 'not_logged_in' | 'in_progress' | 'locked' | 'submitted';
+export type StudentLiveState = 'not_logged_in' | 'in_progress' | 'locked' | 'submitted' | 'closed_no_submission';
 export type ScoreSource = 'server' | 'mixed' | 'client' | 'unmatched';
 
 export interface LiveStudentStatus {
@@ -342,6 +342,8 @@ export interface EssayAnswer {
 	nama_peserta: string;
 	nama_kelas: string;
 	nama_mapel: string;
+	exam_nama?: string;
+	session_nama?: string;
 }
 
 export interface GradeEssayResponse {

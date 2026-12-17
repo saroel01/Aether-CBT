@@ -1,4 +1,5 @@
 <script lang="ts">
+ import type { SchoolTimezone } from '#lib/utils/format.js';
  import { onMount, tick } from 'svelte';
  import { apiRequest } from '#lib/api/client.js';
  import { ApiError, getErrorMessage } from '#lib/utils/errors.js';
@@ -8,8 +9,8 @@
  import SignaturePad from './SignaturePad.svelte';
  import { dateTime, latest, requestId, labels, type Kind, type Group, type Preview, type Student, type Receipt, type Stroke } from './types.js';
 
- let {group,kind,onclose}: {
-  group:Group;kind:Kind;onclose:(receipt?:Receipt,refresh?:boolean)=>void;
+ let {group,kind,onclose,zone}: {
+  group:Group;zone:SchoolTimezone;kind:Kind;onclose:(receipt?:Receipt,refresh?:boolean)=>void;
  } = $props();
  let students = $state<Student[]>([]);
  let loading = $state(false);
@@ -243,7 +244,7 @@
     {/if}
    </section>
    <section class="panel space-y-4">
-    <p class="muted">{dateTime(group.start)} · Versi {base+1}</p>
+    <p class="muted">{dateTime(group.start,zone)} · Versi {base+1}</p>
     {#if kind==='report'}
      <fieldset class="space-y-3">
       <legend class="font-semibold">Siapa yang menandatangani?</legend>

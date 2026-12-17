@@ -14,7 +14,8 @@
 	import { copyText } from '#lib/utils/clipboard.js';
 	import { supervisionRedirect } from '#lib/utils/portal.js';
 	import { getErrorMessage } from '#lib/utils/errors.js';
-	import { formatDateTime, formatTime } from '#lib/utils/format.js';
+	import { loadSchoolTimezone } from '#lib/api/school.js';
+	import { formatDateTime, formatTime, toLocalDateTimeInput, schoolZoneLabel, type SchoolTimezone } from '#lib/utils/format.js';
 	import SubmissionFailuresBanner from '#lib/components/domain/SubmissionFailuresBanner.svelte';
 	import BrandMark from '#lib/components/ui/BrandMark.svelte';
 	import Button from '#lib/components/ui/Button.svelte';
@@ -34,6 +35,8 @@
 	type FilterMode = 'all' | StudentLiveState;
 
 	let loading = $state(true);
+	let zone = $state<SchoolTimezone | null>(null);
+	const zoneLabel = $derived(zone ? schoolZoneLabel(zone) : '');
 	let hasLinkedSession = $state(false);
 	let activeSessions = $state<RoomSessionSummary[]>([]);
 	let selectedSessionId = $state<number>(0);
@@ -77,7 +80,8 @@
 		{ value: 'in_progress', label: 'Mengerjakan' },
 		{ value: 'locked', label: 'Terkunci' },
 		{ value: 'submitted', label: 'Selesai' },
-		{ value: 'not_logged_in', label: 'Belum masuk' }
+		{ value: 'not_logged_in', label: 'Belum masuk' },
+		{ value: 'closed_no_submission', label: 'Ditutup tanpa jawaban' }
 	];
 
 	const activeSession = $derived(
@@ -96,7 +100,7 @@
 
 	const counts = $derived.by(() => {
 		const tally: Record<FilterMode, number> = {
-			all: students.length, not_logged_in: 0, in_progress: 0, locked: 0, submitted: 0
+			all: students.length, not_logged_in: 0, in_progress: 0, locked: 0, submitted: 0, closed_no_submission: 0
 		};
 		for (const student of students) tally[student.status]++;
 		return tally;
@@ -115,7 +119,16 @@
 		});
 	});
 
-	function statusLabel(state: StudentLiveState): string {
+	function sessionTime(s: RoomSessionSummary): string {
+        if (!zone) return '';
+        const date = (iso: string) => toLocalDateTimeInput(iso, zone ?? undefined).slice(0,10);
+        const end = date(s.waktu_mulai) === date(s.waktu_selesai)
+            ? formatTime(s.waktu_selesai, zone).slice(0,5)
+            : formatDateTime(s.waktu_selesai, zone);
+        return formatDateTime(s.waktu_mulai, zone) + ' – ' + end + ' ' + zoneLabel;
+    }
+
+    function statusLabel(state: StudentLiveState): string {
 		switch (state) {
 			case 'in_progress':
 				return 'Mengerjakan';
@@ -123,6 +136,8 @@
 				return 'Terkunci';
 			case 'submitted':
 				return 'Selesai';
+			case 'closed_no_submission':
+				return 'Ditutup tanpa jawaban';
 			default:
 				return 'Belum masuk';
 		}
@@ -136,6 +151,8 @@
 				return 'danger';
 			case 'submitted':
 				return 'success';
+			case 'closed_no_submission':
+				return 'warning';
 			default:
 				return 'neutral';
 		}
@@ -152,8 +169,12 @@
 		switching = requestedId !== selectedSessionId;
 		try {
 			const query = requestedId > 0 ? `?session_id=${requestedId}` : '';
-			const res = await apiRequest<SupervisorRoomStatusData>(`/supervisor/cockpit${query}`);
+			const [res, loadedZone] = await Promise.all([
+                apiRequest<SupervisorRoomStatusData>(`/supervisor/cockpit${query}`),
+                zone ? Promise.resolve(zone) : loadSchoolTimezone()
+            ]);
 			if (request !== requestNumber) return;
+			zone = loadedZone;
 			const payload = res.data;
 			const nextId = payload.selected_session_id ?? 0;
 			if (selectedSessionId !== nextId) {
@@ -169,7 +190,7 @@
 			students = (Array.isArray(payload.students) ? payload.students : [])
 				.sort((a, b) => numericOrder.compare(a.no_id, b.no_id));
 			if (!initial) void failuresBanner?.refresh();
-			lastUpdated = formatTime(new Date().toISOString());
+			lastUpdated = formatTime(new Date().toISOString(), zone);
 		} catch (err: unknown) {
 			if (request === requestNumber) {
 				students = []; activeSessions = []; selectedSessionId = 0;
@@ -443,7 +464,7 @@
 				{:else}
 					<h2 class="text-lg font-semibold">{sessionOptions[0]?.label}</h2>
 				{/if}
-				<p class="t-sm tabular mt-1.5 text-[var(--text-secondary)]">{formatDateTime(activeSession.waktu_mulai)} – {formatDateTime(activeSession.waktu_selesai)}</p>
+				<p class="t-sm tabular mt-1.5 text-[var(--text-secondary)]">{sessionTime(activeSession)}</p>
 				{#if activeSession.has_package === false}
 					<p class="t-sm font-medium text-[var(--status-warning)]">Soal belum tersedia. Hubungi admin.</p>
 				{/if}
@@ -468,7 +489,7 @@
 	{/if}
 
 	{#if hasLinkedSession && !roomError}
-		<SubmissionFailuresBanner bind:this={failuresBanner} ondecided={() => void fetchLiveRoom()} />
+		<SubmissionFailuresBanner zone={zone ?? undefined} bind:this={failuresBanner} ondecided={() => void fetchLiveRoom()} />
 	{/if}
 
 	{#if switching}
@@ -585,7 +606,7 @@
 				<div class="content">
 					<div>
 						<h2 class="text-xl font-semibold sm:text-3xl">{sessionOptions.find((s) => s.value === projection)?.label}</h2>
-						<p class="tabular my-2 text-[var(--text-secondary)]">{formatDateTime(activeSession.waktu_mulai)} – {formatTime(activeSession.waktu_selesai)}</p>
+						<p class="tabular my-2 text-[var(--text-secondary)]">{sessionTime(activeSession)}</p>
 						<p class="mt-5 text-lg">Token ujian</p>
 						<p class="token">{activeSession.token}</p>
 					</div>
@@ -734,7 +755,7 @@
 	.session > div:nth-child(2) { max-width: 20rem; }
 	.summary {
 		display: grid;
-		grid-template-columns: repeat(5, minmax(0, 1fr));
+		grid-template-columns: repeat(6, minmax(0, 1fr));
 		border-bottom: 1px solid var(--border-default);
 	}
 	.summary button { display: grid; text-align: left; padding: 1rem 1.25rem; gap: .2rem; color: var(--text-secondary); }

@@ -4,7 +4,7 @@
 	import type { ExamSession } from '#lib/types/api.js';
 	import { isPendingEssayCount } from '#lib/utils/essay-grading.js';
 	import { getErrorMessage } from '#lib/utils/errors.js';
-	import { formatDateTime, toLocalDateTimeInput } from '#lib/utils/format.js';
+	import { formatDateTime, toLocalDateTimeInput, schoolZoneLabel, type SchoolTimezone } from '#lib/utils/format.js';
 	import {
 		canPair, displayFingerprint, handoffStep, incomingWave, readCard, readDirectory, writeCard,
 		handoffDocuments, handoffDocumentLabel, readArchivedDocuments, latestAttendanceVersions, staleReportAttendanceVersion,
@@ -19,8 +19,8 @@
 	import Select from '#lib/components/ui/Select.svelte';
 	import Spinner from '#lib/components/ui/Spinner.svelte';
 
-	const { sessions, initial, onclose }: {
-		sessions: ExamSession[]; initial: number; onclose: (changed: boolean) => void;
+	const { sessions, initial, onclose, zone = 'Asia/Jakarta' }: {
+		sessions: ExamSession[]; initial: number; zone?: SchoolTimezone; onclose: (changed: boolean) => void;
 	} = $props();
 
 	const path = '/admin/handoff';
@@ -84,14 +84,14 @@
 
 	function waveName(s: ExamSession) {
 		const names = new Set([s.exam_nama?.trim(), s.nama?.trim()].filter(Boolean));
-		return [...names, formatDateTime(s.waktu_mulai)].join(' · ');
+		return [...names, formatDateTime(s.waktu_mulai, zone)].join(' · ');
 	}
 	function waveWindow(s: ExamSession) {
-		const from = toLocalDateTimeInput(s.waktu_mulai);
-		const to = toLocalDateTimeInput(s.waktu_selesai);
-		const start = formatDateTime(s.waktu_mulai);
+		const from = toLocalDateTimeInput(s.waktu_mulai, zone);
+		const to = toLocalDateTimeInput(s.waktu_selesai, zone);
+		const start = formatDateTime(s.waktu_mulai, zone);
 		return from && to && from.slice(0, 10) === to.slice(0, 10) ?
-			start + '–' + to.slice(11).replace(':', '.') : start + ' sampai ' + formatDateTime(s.waktu_selesai);
+			start + '–' + to.slice(11).replace(':', '.') : start + ' sampai ' + formatDateTime(s.waktu_selesai, zone);
 	}
 	function reset() {
 		file = undefined;
@@ -468,7 +468,7 @@
 											<li class="line py-related">
 												<div>
 													<p class="font-semibold text-[var(--text-primary)]">{handoffDocumentLabel(doc.kind)} · {doc.room}</p>
-													<p>{doc.signer || 'Pengawas'}{doc.signed_at ? ' · ' + formatDateTime(doc.signed_at) : ''}{doc.version > 1 ? ' · Versi ' + doc.version : ''}</p>
+													<p>{doc.signer || 'Pengawas'}{doc.signed_at ? ' · ' + formatDateTime(doc.signed_at, zone) + ' ' + schoolZoneLabel(zone) : ''}{doc.version > 1 ? ' · Versi ' + doc.version : ''}</p>
 													{#if doc.submitted_by && !doc.signer.includes(doc.submitted_by)}
 														<p>Dikirim oleh {doc.submitted_by}</p>
 													{/if}

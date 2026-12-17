@@ -101,12 +101,14 @@
 		if (mpRes.status === 'fulfilled' && Array.isArray(mpRes.value.data)) subjects = mpRes.value.data;
 	}
 
-	function essayQuery(forList = false) {
+	function essayQuery() {
 		const params = new URLSearchParams();
 		const chosenClass = teacher ? safeId(page.url.searchParams.get('class_id')) : filterKelasId;
 		if (chosenClass > 0) params.set('kelas_id', String(chosenClass));
 		if (waveId) params.set('session_id', String(waveId));
-		if (forList && reviewFilter === 'pending') params.set('grading_state', 'pending');
+		const selectedPackage = page.url.searchParams.get('package_id');
+		if (selectedPackage) params.set('package_id', selectedPackage);
+		if (reviewFilter === 'pending') params.set('grading_state', 'pending');
 		if (filterMapelId > 0) params.set('mapel_id', String(filterMapelId));
 		if (filterNoId) params.set('no_id', filterNoId);
 		if (filterResultId) params.set('hasil_tes_id', filterResultId);
@@ -123,7 +125,7 @@
 		conflict = false;
 		conflictDetailId = null;
 		try {
-			const query = essayQuery(true);
+			const query = essayQuery();
 			const res = await apiRequest<EssayAnswer[]>(`${listPath}${query}`);
 			if (request !== requestNumber) return;
 			const fresh = Array.isArray(res.data) ? res.data : [];
@@ -318,7 +320,7 @@
 										{item.nama_peserta} <span class="tabular font-normal text-[var(--text-muted)]">({item.no_id})</span>
 									</h2>
 									<p class="t-sm text-[var(--text-muted)]">
-										{item.nama_kelas} · {item.nama_mapel}
+										{[item.nama_kelas, item.nama_mapel, item.exam_nama, item.session_nama].filter(Boolean).join(' · ')}
 									</p>
 								</div>
 								<div class="t-sm tabular text-[var(--text-secondary)]">

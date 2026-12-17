@@ -239,7 +239,7 @@ func UpdateExamSession(c *fiber.Ctx) error {
 		}
 	}
 	repo := repository.NewExamSessionRepository(db.DB)
-	sess, err := repo.Update(tenantID, id, payload.Input)
+	sess, err := repo.UpdateWithLinks(tenantID, id, payload.Input, payload.KelasIDs, payload.RuangIDs)
 	if err != nil {
 		if handled, response := teachingScheduleError(c, err); handled {
 			return response
@@ -248,21 +248,40 @@ func UpdateExamSession(c *fiber.Ctx) error {
 		case errors.Is(err, repository.ErrNotFound):
 			return utils.ErrorResponse(c, fiber.StatusNotFound, "Exam session not found")
 		case errors.Is(err, repository.ErrInvalidReference):
-			return utils.ErrorResponse(c, fiber.StatusBadRequest, "Referenced exam not found in tenant")
+			return utils.ErrorResponse(c, fiber.StatusBadRequest, "Ujian, kelas, atau ruang yang dipilih sudah tidak tersedia.")
 		}
 		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to update exam session")
 	}
-	if payload.HasKelasIDs {
-		if err := repo.ReplaceClasses(tenantID, id, payload.KelasIDs); err != nil {
-			return mapLinkError(c, err, "classes")
-		}
-	}
-	if payload.HasRuangIDs {
-		if err := repo.ReplaceRooms(tenantID, id, payload.RuangIDs); err != nil {
-			return mapLinkError(c, err, "rooms")
-		}
-	}
 	return utils.SuccessResponse(c, sess, "Exam session updated")
+}
+
+// ReplaceSessionParticipants updates both selections without overwriting the schedule.
+func ReplaceSessionParticipants(c *fiber.Ctx) error {
+	tenantID := c.Locals("tenant_id").(int)
+	id, err := c.ParamsInt("id")
+	if err != nil || id <= 0 {
+		return utils.ErrorResponse(c, fiber.StatusBadRequest, "Gelombang tidak sah.")
+	}
+	var req struct {
+		ExamID   int    `json:"exam_id"`
+		KelasIDs *[]int `json:"kelas_ids"`
+		RuangIDs *[]int `json:"ruang_ids"`
+	}
+	if err := c.BodyParser(&req); err != nil || req.ExamID <= 0 || req.KelasIDs == nil || req.RuangIDs == nil {
+		return utils.ErrorResponse(c, fiber.StatusBadRequest, "Pilihan ujian, kelas, dan ruang harus disertakan.")
+	}
+	repo := repository.NewExamSessionRepository(db.DB)
+	err = repo.ReplaceParticipants(tenantID, id, req.ExamID, *req.KelasIDs, *req.RuangIDs)
+	switch {
+	case err == nil:
+		return utils.SuccessResponse(c, nil, "Kelas dan ruang diperbarui.")
+	case errors.Is(err, repository.ErrConflict):
+		return utils.ErrorResponse(c, fiber.StatusConflict, "Ujian pada gelombang berubah. Muat ulang sebelum memilih peserta.")
+	case errors.Is(err, repository.ErrSessionRequiresClasses):
+		return utils.ErrorResponse(c, fiber.StatusBadRequest, "Pilih minimal satu kelas untuk gelombang aktif.")
+	default:
+		return mapLinkError(c, err, "kelas dan ruang")
+	}
 }
 
 // DeleteExamSession soft-deletes a session (Requirement 4.7).

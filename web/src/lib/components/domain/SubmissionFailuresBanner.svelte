@@ -4,7 +4,7 @@
 	import { toastState } from '#lib/stores/toast.svelte.js';
 	import type { SubmissionFailure, SubmissionReviewItem } from '#lib/types/api.js';
 	import { getErrorMessage } from '#lib/utils/errors.js';
-	import { formatDateTime } from '#lib/utils/format.js';
+	import { formatDateTime, type SchoolTimezone } from '#lib/utils/format.js';
 	import Button from '#lib/components/ui/Button.svelte';
 	import Icon from '#lib/components/ui/Icon.svelte';
 	import Input from '#lib/components/ui/Input.svelte';
@@ -13,10 +13,11 @@
 
 	interface Props {
 		alwaysShow?: boolean;
+		zone?: SchoolTimezone;
 		ondecided?: () => void;
 	}
 
-	let { alwaysShow = false, ondecided }: Props = $props();
+	let { alwaysShow = false, zone, ondecided }: Props = $props();
 
 	let failures = $state<SubmissionFailure[]>([]);
 	let reviews = $state<SubmissionReviewItem[]>([]);
@@ -179,7 +180,7 @@
 									<td class="t-sm py-2 pr-4 text-[var(--text-secondary)]">
 										{item.quarantine_reason || item.last_error || '-'}
 									</td>
-									<td class="t-sm tabular py-2 pr-4 text-[var(--text-muted)]">{formatDateTime(item.submitted_at)}</td>
+									<td class="t-sm tabular py-2 pr-4 text-[var(--text-muted)]">{formatDateTime(item.submitted_at, zone)}</td>
 									<td class="t-sm py-2 text-right">
 										{#if item.status === 'pending_review'}
 											<div class="inline-flex flex-wrap items-center gap-2">
@@ -217,7 +218,7 @@
 								<tr>
 									<td class="t-sm tabular py-2 pr-4 font-medium text-[var(--text-primary)]">{item.no_id}</td>
 									<td class="t-sm py-2 pr-4 text-[var(--status-warning)]">{item.error_message}</td>
-									<td class="t-sm tabular py-2 text-[var(--text-muted)]">{formatDateTime(item.submitted_at)}</td>
+									<td class="t-sm tabular py-2 text-[var(--text-muted)]">{formatDateTime(item.submitted_at, zone)}</td>
 								</tr>
 							{/each}
 						</tbody>
