@@ -137,11 +137,12 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
 }
 
 export async function apiDownloadBlob(path: string, fallbackFilename: string,
-	post?: { body: unknown; contentType: string }): Promise<void> {
+	options?: { body?: unknown; contentType: string }): Promise<void> {
+	const post = options?.body !== undefined;
 	const res = await fetch(apiUrl(path), {
 		method: post ? 'POST' : 'GET',
 		headers: buildHeaders(!post),
-		body: post ? JSON.stringify(post.body) : undefined,
+		body: post ? JSON.stringify(options?.body) : undefined,
 		signal: post ? AbortSignal.timeout(120_000) : undefined
 	});
 	if (res.status === 401) {
@@ -162,11 +163,11 @@ export async function apiDownloadBlob(path: string, fallbackFilename: string,
 	const match = /filename="?([^";]+)"?/i.exec(disposition);
 	const filename = match?.[1] ?? fallbackFilename;
 
-	if (post && res.headers.get('content-type')?.split(';')[0]?.trim() !== post.contentType) {
+	if (options && res.headers.get('content-type')?.split(';')[0]?.trim() !== options.contentType) {
 		throw new ApiError('Server tidak mengirim berkas yang diminta. Periksa status sebelum mengulang.', 502);
 	}
 	const blob = await res.blob();
-	if (post && !blob.size) throw new ApiError('Berkas yang diterima kosong. Periksa status sebelum mengulang.', 502);
+	if (options && !blob.size) throw new ApiError('Berkas yang diterima kosong. Periksa status sebelum mengulang.', 502);
 	saveBlob(blob, filename);
 }
 

@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { readCard, writeCard, displayFingerprint, canPair, handoffStep, readDirectory, incomingWave, canShareToken } from '../src/lib/utils/handoff.ts';
+import { readCard, writeCard, displayFingerprint, canPair, handoffStep, readDirectory, incomingWave, canShareToken, handoffDocuments, readArchivedDocuments, handoffDocumentLabel, latestAttendanceVersions, staleReportAttendanceVersion } from '../src/lib/utils/handoff.ts';
 
 const here = '4'.repeat(64);
 const peer = { id: 'f'.repeat(64), identity: 'aether1:' + 'A'.repeat(130) };
@@ -30,6 +30,39 @@ describe('Serah terima gelombang', () => {
 });
 
 describe('Gelombang lintas server', () => {
+	it('only offers documents for the paired eligible local phase and stays independent of scores', () => {
+		for (const state of [undefined, 'prepared', 'imported', 'assigned', 'active', 'sealed', 'returned'] as const) {
+			assert.equal(handoffDocuments(undefined, state, 'selesai'), null);
+		}
+		assert.equal(handoffDocuments(true, undefined, 'selesai'), null);
+		assert.equal(handoffDocuments(true, 'imported', 'draft'), null);
+		assert.equal(handoffDocuments(true, 'assigned', 'terjadwal'), 'import');
+		assert.equal(handoffDocuments(true, 'returned', 'selesai'), 'import');
+		assert.equal(handoffDocuments(true, 'active', 'aktif'), 'wait');
+		assert.equal(handoffDocuments(true, 'active', 'selesai'), 'export');
+		assert.equal(handoffDocuments(true, 'sealed', 'selesai'), 'export');
+	});
+	it('validates PDF archive entries and uses human document names', () => {
+		const row = { id: 3, room: 'Lab 1', kind: 'attendance', signer: 'Pengawas', submitted_by: 'Pengawas',
+			version: 2, attendance_version: 2, signed_at: '2026-12-19T09:30:00Z' };
+		assert.deepEqual(readArchivedDocuments([row]), [row]);
+		assert.equal(handoffDocumentLabel(row.kind), 'Daftar hadir');
+		assert.equal(handoffDocumentLabel('report'), 'Berita acara');
+		for (const bad of [null, [row, row], [{ ...row, id: '3' }], [{ ...row, kind: 'audio' }], [{ ...row, version: 0 }]]) {
+			assert.throws(() => readArchivedDocuments(bad));
+		}
+	});
+	it('warns on a report linked to an older attendance version, only within the same room', () => {
+		const stub = { signer: 'Pengawas', submitted_by: 'Pengawas', attendance_version: 1 };
+		const report = { ...stub, id: 1, room: 'A', kind: 'report', version: 9 };
+		const a = { ...stub, id: 2, room: 'A', kind: 'attendance', version: 2, attendance_version: 2 };
+		const b = { ...a, id: 3, room: 'B', version: 4, attendance_version: 4 };
+		const latest = latestAttendanceVersions([report, a, b]);
+		assert.equal(staleReportAttendanceVersion(report, latest), 2);
+		assert.equal(staleReportAttendanceVersion({ ...report, attendance_version: 2 }, latest), null);
+		assert.equal(staleReportAttendanceVersion({ ...report, room: 'C' }, latest), null);
+		assert.equal(staleReportAttendanceVersion(a, latest), null);
+	});
 	it('does not start a new transfer for running, cancelled or completed waves', () => {
 		assert.equal(handoffStep(undefined, 'draft')?.action, 'prepare');
 		assert.equal(handoffStep(undefined, 'draft')?.importState, null);

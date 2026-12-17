@@ -2,12 +2,15 @@
 	import { onMount, tick } from 'svelte';
 	import { apiRequest, apiDownloadBlob, saveBlob } from '#lib/api/client.js';
 	import type { ExamSession } from '#lib/types/api.js';
+	import { isPendingEssayCount } from '#lib/utils/essay-grading.js';
 	import { getErrorMessage } from '#lib/utils/errors.js';
 	import { formatDateTime, toLocalDateTimeInput } from '#lib/utils/format.js';
 	import {
 		canPair, displayFingerprint, handoffStep, incomingWave, readCard, readDirectory, writeCard,
-		type PublicCard, type Directory
+		handoffDocuments, handoffDocumentLabel, readArchivedDocuments, latestAttendanceVersions, staleReportAttendanceVersion,
+		type PublicCard, type Directory, type ArchivedHandoffDocument
 	} from '#lib/utils/handoff.js';
+	import PageWindow from '#lib/components/admin/PageWindow.svelte';
 	import Button from '#lib/components/ui/Button.svelte';
 	import ConfirmDialog from '#lib/components/ui/ConfirmDialog.svelte';
 	import Icon from '#lib/components/ui/Icon.svelte';
@@ -40,18 +43,35 @@
 	let selection = $state(0);
 	let peerId = $state('');
 	let file = $state.raw<File>();
-	let confirm = $state<'send' | 'receive' | 'abandon' | null>(null);
+	let docFile = $state(false);
+	let confirm = $state<'send' | 'receive' | 'abandon' | 'docs-send' | 'docs-receive' | null>(null);
+	let importedResult = $state<number>();
+	let pendingEssayCount = $state(0);
+	let documents = $state<ArchivedHandoffDocument[]>([]);
+	let docsLoading = $state(false);
+	let docsError = $state('');
+	let docsRequest = 0;
 	let error = $state('');
 	let notice = $state('');
 	let region = $state<HTMLDivElement>();
 	let cardPicker = $state<HTMLInputElement>();
 	let filePicker = $state<HTMLInputElement>();
+	let docsPicker = $state<HTMLInputElement>();
 
 	const incoming = $derived(selection === -1);
 	const wave = $derived(waves.find(s => s.id === selection));
 	const transfer = $derived(directory?.sessions.find(t => t.session_id === selection));
 	const peer = $derived(directory?.peers.find(p => p.id === (transfer?.peer_id ?? peerId)));
 	const step = $derived(incoming ? incomingWave : wave ? handoffStep(transfer, wave.status) : null);
+	const attendanceVersions = $derived(latestAttendanceVersions(documents));
+	const docsFlow = $derived(peer && wave && transfer?.documents_available === true ?
+		handoffDocuments(directory?.documents_ready, transfer.state, wave.status) : null);
+	const documentPath = $derived(wave && peer ? path + '/sessions/' + wave.id + '/documents' : '');
+	const docsConfirm = $derived(confirm === 'docs-send' || confirm === 'docs-receive');
+	const examTip = $derived(directory?.essay_return_ready === true ?
+		(directory?.local_corrections_ready === true ? 'Koreksi esai akan ikut bersama hasil.' : 'Esai yang perlu dikoreksi diselesaikan di server asal setelah hasil dikirim.') :
+		'Gunakan satu server bila perlu koreksi manual.');
+	const docTip = $derived(directory?.documents_ready === true ? 'Untuk mengirim dokumen bertanda tangan, siapkan penugasan pengawas yang cocok di kedua server.' : 'Dokumen bertanda tangan tidak ikut bersama hasil.');
 	const pairValid = $derived(card && directory && canPair(directory.identity.id, directory.peers, card.id, name));
 	const sendLabel = $derived(step?.action ?
 		(transfer?.state === 'prepared' || transfer?.state === 'sealed' ? 'Unduh ulang' : downloads[step.action]) : '');
@@ -75,6 +95,9 @@
 	}
 	function reset() {
 		file = undefined;
+		docFile = false;
+		importedResult = undefined;
+		pendingEssayCount = 0;
 		card = undefined;
 		name = '';
 		checked = false;
@@ -95,6 +118,8 @@
 	async function run(work: () => Promise<void>, write = false) {
 		busy = true;
 		error = notice = '';
+		importedResult = undefined;
+		pendingEssayCount = 0;
 		if (write) changed = true;
 		try {
 			await work();
@@ -154,7 +179,7 @@
 		}, true);
 	}
 
-	function chooseFile(el: HTMLInputElement) {
+	function chooseFile(el: HTMLInputElement, forDocs = false) {
 		const incoming = el.files?.[0];
 		el.value = '';
 		if (!incoming || busy) return;
@@ -164,6 +189,41 @@
 			return;
 		}
 		file = incoming;
+		docFile = forDocs;
+	}
+
+	async function loadDocuments(url: string, peerId: string) {
+		const seq = ++docsRequest;
+		docsLoading = true;
+		docsError = '';
+		try {
+			const { data } = await apiRequest<unknown>(url + '?peer_id=' + encodeURIComponent(peerId));
+			const fresh = readArchivedDocuments(data);
+			if (seq === docsRequest) documents = fresh;
+		} catch (err) {
+			if (seq === docsRequest) {
+				documents = [];
+				docsError = getErrorMessage(err, 'Gagal memuat dokumen yang diterima.');
+			}
+		} finally {
+			if (seq === docsRequest) docsLoading = false;
+		}
+	}
+	$effect(() => {
+		if (docsFlow === 'import' && peer && !pairing) {
+			void loadDocuments(documentPath, peer.id);
+		} else {
+			docsRequest++;
+			documents = [];
+			docsError = '';
+			docsLoading = false;
+		}
+	});
+
+	function downloadArchived(doc: ArchivedHandoffDocument) {
+		if (!documentPath || docsFlow !== 'import') return;
+		const url = documentPath + '/' + doc.id;
+		void run(() => apiDownloadBlob(url, handoffDocumentLabel(doc.kind) + '.pdf', { contentType: 'application/pdf' }));
 	}
 
 	function submit() {
@@ -173,7 +233,33 @@
 		const id = wave?.id ?? 0;
 		const peer_id = peer.id;
 		const target = peer.name;
-		if (action === 'send' && step.action) {
+		if (action === 'docs-send' && id && docsFlow === 'export') {
+			void run(async () => {
+				await apiDownloadBlob(documentPath, 'Dokumen-' + id + '.aether',
+					{ body: { peer_id }, contentType: 'application/octet-stream' });
+				file = undefined;
+				notice = 'Unduhan dokumen dimulai. Impor berkas ini di ' + target + '.';
+			});
+		} else if (action === 'docs-receive' && id && docsFlow === 'import' && docFile && file) {
+			const targetPath = documentPath;
+			const body = new FormData();
+			body.set('peer_id', peer_id);
+			body.set('kind', 'documents');
+			body.set('session_id', String(id));
+			body.set('file', file);
+			void run(async () => {
+				const { data } = await apiRequest<{ status: string; session_id: number; documents_count: number; deduplicated?: boolean }>(
+					path + '/import', { method: 'POST', body, timeoutMs: 120000 });
+				file = undefined;
+				if (data?.status !== 'documents_imported' || data.session_id !== id ||
+					!Number.isSafeInteger(data.documents_count) || data.documents_count <= 0) {
+					throw new Error('Penerimaan dokumen belum terkonfirmasi. Segarkan arsip sebelum mengulang.');
+				}
+				await loadDocuments(targetPath, peer_id);
+				notice = data.deduplicated ? 'Berkas dokumen sudah pernah diterima.' :
+					`${data.documents_count} dokumen dari ${target} diterima.`;
+			}, true);
+		} else if (action === 'send' && step.action) {
 			const kind = step.action;
 			void run(async () => {
 				await apiDownloadBlob(path + '/sessions/' + id + '/' + kind, kind + '-' + id + '.aether',
@@ -194,7 +280,7 @@
 				}
 				notice = 'Persiapan dibatalkan. Berkas lama tidak bisa digunakan untuk membuka ujian.';
 			}, true);
-		} else if (action === 'receive' && file && step.importState) {
+		} else if (action === 'receive' && file && !docFile && step.importState) {
 			const body = new FormData();
 			const expected = step.importState;
 			body.set('peer_id', peer_id);
@@ -202,7 +288,7 @@
 			if (id) body.set('session_id', String(id));
 			body.set('file', file);
 			void run(async () => {
-				const { data } = await apiRequest<{ status: string; session_id: number; deduplicated?: boolean }>(path + '/import',
+				const { data } = await apiRequest<{ status: string; session_id: number; deduplicated?: boolean; pending_essay_count?: number }>(path + '/import',
 					{ method: 'POST', body, timeoutMs: 120000 });
 				file = undefined;
 				await load();
@@ -221,6 +307,10 @@
 				}
 				notice = data.deduplicated ? 'Berkas sudah pernah diterima. Tidak ada data yang digandakan.' :
 					'Berkas dari ' + target + ' diterima.';
+				if (expected === 'returned' && isPendingEssayCount(data.pending_essay_count)) {
+					importedResult = data.session_id;
+					pendingEssayCount = data.pending_essay_count;
+				}
 			}, true);
 		}
 	}
@@ -230,6 +320,12 @@
 	<div class="stack t-sm" tabindex="-1" bind:this={region}>
 		{#if error}<p class="alert" role="alert">{error}</p>{/if}
 		{#if notice}<p class="success" role="status">{notice}</p>{/if}
+		{#if importedResult}
+			<div class="line">
+				<p class="font-semibold text-[var(--status-warning)]">{pendingEssayCount} esai perlu dikoreksi</p>
+				<a href={'/admin/results?session_id=' + importedResult} class="font-medium text-[var(--accent)] underline underline-offset-4">Lihat hasil ujian</a>
+			</div>
+		{/if}
 		{#if busy}
 			<Spinner label="Memeriksa serah terima..." />
 		{:else if !directory}
@@ -324,7 +420,7 @@
 							{#if transfer?.state === 'prepared'}
 								<div><Button size="sm" variant="ghost" onclick={() => confirm = 'abandon'}>Batalkan persiapan</Button></div>
 							{/if}
-							{#if file && receiveLabel}
+							{#if file && !docFile && receiveLabel}
 								<div class="box">
 									<p>{file.name} · {Math.ceil(file.size / 1024).toLocaleString('id-ID')} KB</p>
 									<div class="line">
@@ -334,6 +430,69 @@
 								</div>
 							{/if}
 						{/if}
+					{/if}
+					{#if docsFlow && peer}
+						<section aria-label="Dokumen bertanda tangan" class="stack border-t border-[var(--border-default)] pt-field">
+							<h3>Dokumen bertanda tangan</h3>
+							{#if docsFlow === 'wait'}
+								<p>Tersedia setelah gelombang selesai.</p>
+							{:else if docsFlow === 'export'}
+								<div><Button size="sm" variant="secondary" onclick={() => confirm = 'docs-send'}>
+									<Icon name="download" size={16} />Unduh berkas dokumen
+								</Button></div>
+							{:else}
+								<div class="line">
+									<input type="file" hidden bind:this={docsPicker} onchange={e => chooseFile(e.currentTarget, true)} />
+									<Button size="sm" variant="secondary" onclick={() => docsPicker?.click()}>
+										<Icon name="upload" size={16} />Terima dokumen
+									</Button>
+									{#if docsError}
+										<Button size="sm" variant="ghost" onclick={() => { if (peer) void loadDocuments(documentPath, peer.id); }}>Segarkan arsip</Button>
+									{/if}
+								</div>
+								{#if file && docFile}
+									<div class="box">
+										<p>{file.name} · {Math.ceil(file.size / 1024).toLocaleString('id-ID')} KB</p>
+										<div class="line">
+											<Button size="sm" onclick={() => confirm = 'docs-receive'}>Periksa dan impor dokumen</Button>
+											<Button size="sm" variant="ghost" onclick={() => file = undefined}>Batal</Button>
+										</div>
+									</div>
+								{/if}
+								{#if docsError}<p role="alert">{docsError}</p>{/if}
+								{#if docsLoading}<Spinner label="Memuat dokumen..." />{/if}
+								{#snippet rows(docs: ArchivedHandoffDocument[])}
+									<ul class="divide-y divide-[var(--border-default)]">
+										{#each docs as doc (doc.id)}
+											{@const recentAttendance = staleReportAttendanceVersion(doc, attendanceVersions)}
+											<li class="line py-related">
+												<div>
+													<p class="font-semibold text-[var(--text-primary)]">{handoffDocumentLabel(doc.kind)} · {doc.room}</p>
+													<p>{doc.signer || 'Pengawas'}{doc.signed_at ? ' · ' + formatDateTime(doc.signed_at) : ''}{doc.version > 1 ? ' · Versi ' + doc.version : ''}</p>
+													{#if doc.submitted_by && !doc.signer.includes(doc.submitted_by)}
+														<p>Dikirim oleh {doc.submitted_by}</p>
+													{/if}
+													{#if recentAttendance}
+														<p class="text-[var(--status-warning)]">Merujuk daftar hadir versi {doc.attendance_version}. Versi terbaru: {recentAttendance}.</p>
+													{/if}
+												</div>
+												<Button size="sm" variant="ghost" aria-label={`Unduh PDF ${handoffDocumentLabel(doc.kind)} ${doc.room}${doc.version > 1 ? ' versi ' + doc.version : ''}`} onclick={() => downloadArchived(doc)}>
+													<Icon name="download" size={16} />PDF
+												</Button>
+											</li>
+										{/each}
+									</ul>
+								{/snippet}
+								{#if documents.length > 6}
+									<PageWindow items={documents} size={6} unit="dokumen" placeholder="Cari ruang atau dokumen"
+										searchText={doc => doc.room + ' ' + handoffDocumentLabel(doc.kind)}>
+										{#snippet children(visible)}{@render rows(visible)}{/snippet}
+									</PageWindow>
+								{:else if documents.length}
+									{@render rows(documents)}
+								{/if}
+							{/if}
+						</section>
 					{/if}
 				{/if}
 			{/if}
@@ -345,13 +504,18 @@
 	<ConfirmDialog open title="Batalkan persiapan?"
 		message={waveName(wave) + ' tetap di server ini. Berkas lama untuk ' + peer.name + ' tidak dapat digunakan untuk mengaktifkan ujian.'}
 		confirmLabel="Batalkan persiapan" cancelLabel="Kembali" oncancel={() => confirm = null} onconfirm={submit} />
+{:else if docsConfirm && wave && peer}
+	<ConfirmDialog open title={confirm === 'docs-send' ? 'Unduh berkas dokumen' : 'Terima dokumen'}
+		message={waveName(wave) + ' · ' + (confirm === 'docs-send' ? 'Ke ' : 'Dari ') + peer.name + '. Berkas ini tidak mengubah hasil ujian.'}
+		variant="primary" confirmLabel={confirm === 'docs-send' ? 'Unduh berkas' : 'Impor dokumen'}
+		oncancel={() => confirm = null} onconfirm={submit} />
 {:else if confirm && (wave || incoming) && peer}
 	<ConfirmDialog open title={confirm === 'send' ? sendLabel : receiveLabel}
 		message={(wave ? waveName(wave) : 'Gelombang baru') + ' · ' + (confirm === 'send' ? 'Ke ' : 'Dari ') + peer.name + '. ' +
 			(confirm === 'receive' && transfer?.state === 'prepared' ? 'Setelah bukti cocok, gelombang ini dikunci di server asal. Hanya server tujuan yang boleh menjalankan ujian.' :
 			confirm === 'receive' ? 'Server akan memeriksa berkas sebelum mengimpor data.' :
 			transfer?.state === 'active' ? 'Hasil akan dikunci dan ujian tidak bisa dibuka kembali.' :
-			!transfer ? 'Izin ujian beralih saat Anda menerima bukti dari server tujuan. Gunakan satu server bila perlu koreksi manual atau dokumen bertanda tangan.' :
+			!transfer ? 'Izin ujian beralih saat Anda menerima bukti dari server tujuan. ' + examTip + ' ' + docTip :
 			'Gunakan berkas ini hanya pada server pasangan tersebut.')}
 		variant="primary" confirmLabel={confirm === 'send' ? 'Unduh berkas' : 'Impor berkas'}
 		oncancel={() => confirm = null} onconfirm={submit} />

@@ -22,6 +22,7 @@ const (
 	Acknowledgement = "acknowledgement"
 	Activation      = "activation"
 	Results         = "results"
+	Documents       = "documents"
 
 	// Limit the transport before buffering it and separately cap any archive
 	// expansion when decoding the payload.
@@ -134,6 +135,8 @@ func header(kind, from, to string) ([]byte, error) {
 		code = 3
 	case Results:
 		code = 4
+	case Documents:
+		code = 5
 	default:
 		return nil, errEnvelope
 	}

@@ -125,7 +125,9 @@ func resultContext(ctx context.Context, tx *sql.Tx, h Handoff, ids SnapshotLocal
     WHEN EXISTS (SELECT 1 FROM cek_login WHERE tenant_id=?1 AND session_id=?2)
         THEN 'masih ada peserta yang sedang ujian'
     WHEN EXISTS (SELECT 1 FROM signed_exam_documents WHERE tenant_id=?1 AND session_id=?2)
-
+        AND NOT EXISTS (SELECT 1 FROM exam_handoff_document_plan p
+            JOIN exam_handoff x ON x.id=p.handoff_id
+            WHERE p.handoff_id=?4 AND x.tenant_id=?1 AND x.session_id=?2)
         THEN 'dokumen bertanda tangan belum dapat dipindahkan bersama hasil'
     WHEN EXISTS (SELECT 1 FROM submission_review_audit WHERE tenant_id=?1 AND session_id=?2)
         THEN 'gelombang dengan riwayat peninjauan atau perubahan perangkat belum didukung'
@@ -133,7 +135,7 @@ func resultContext(ctx context.Context, tx *sql.Tx, h Handoff, ids SnapshotLocal
       OR EXISTS (SELECT 1 FROM failed_submissions WHERE tenant_id=?1 AND no_id IN roster)
       OR EXISTS (SELECT 1 FROM submission_failure WHERE tenant_id=?1 AND validasi=(?1 || '_' || no_id || '_' || ?2))
         THEN 'periksa kiriman peserta yang tertunda atau gagal'
-    ELSE '' END FROM soal_package WHERE tenant_id=?1 AND id=?3`, h.TenantID, h.SessionID, ids.Package).Scan(&raw, &blocked)
+    ELSE '' END FROM soal_package WHERE tenant_id=?1 AND id=?3`, h.TenantID, h.SessionID, ids.Package, h.ID).Scan(&raw, &blocked)
 	if err != nil {
 		return wave, nil, err
 	}

@@ -42,8 +42,12 @@ export interface Transfer {
 	peer_id: string;
 	state: State;
 	action: Action;
+	documents_available?: boolean;
 }
 export interface Directory {
+	documents_ready?: boolean;
+	essay_return_ready?: boolean;
+	local_corrections_ready?: boolean;
 	identity: Peer & PublicCard;
 	peers: Peer[];
 	sessions: Transfer[];
@@ -90,6 +94,59 @@ export function handoffStep(row: Transfer | undefined, status: string): Step | n
 	if (status === 'selesai') return { ...step, hint: 'Kembalikan hasil ke server asal setelah semua jawaban tersimpan.' };
 	return { ...step, action: '', hint: status === 'aktif' ? step.hint :
 		'Tutup dialog, lalu pilih Aktifkan di daftar gelombang. Bagikan token dari server ini kepada peserta.' };
+}
+
+/** Document delivery never grants exam authority or imports scores. */
+export function handoffDocuments(ready: boolean | undefined, state: State | undefined, status: string) {
+	if (ready !== true || !state) return null;
+	if (state === 'assigned' || state === 'returned') return 'import' as const;
+	if (state === 'sealed' || state === 'active') return status === 'selesai' ? 'export' as const : 'wait' as const;
+	return null;
+}
+
+export interface ArchivedHandoffDocument {
+	id: number;
+	room: string;
+	kind: string;
+	version: number;
+	attendance_version: number;
+	signer: string;
+	submitted_by: string;
+	signed_at?: string;
+}
+
+export function readArchivedDocuments(value: unknown): ArchivedHandoffDocument[] {
+	const unreadable = new Error('Daftar dokumen belum dapat dibaca. Segarkan lalu coba lagi.');
+	if (!Array.isArray(value)) throw unreadable;
+	const ids = new Set<number>();
+	for (const row of value) {
+		if (!row || !Number.isSafeInteger(row.id) || row.id <= 0 || ids.has(row.id) ||
+			typeof row.room !== 'string' || (row.kind !== 'attendance' && row.kind !== 'report') ||
+			!Number.isSafeInteger(row.version) || row.version <= 0 ||
+			!Number.isSafeInteger(row.attendance_version) || row.attendance_version <= 0 ||
+			typeof row.signer !== 'string' || typeof row.submitted_by !== 'string' || (row.signed_at && typeof row.signed_at !== 'string')) throw unreadable;
+		ids.add(row.id);
+	}
+	return value;
+}
+
+export function handoffDocumentLabel(kind: string) {
+	if (kind === 'attendance' || kind === 'absensi') return 'Daftar hadir';
+	if (kind === 'report' || kind === 'berita_acara') return 'Berita acara';
+	return 'Dokumen ujian';
+}
+
+export function latestAttendanceVersions(docs: ArchivedHandoffDocument[]) {
+	const versions = new Map<string, number>();
+	for (const doc of docs) {
+		if (doc.kind === 'attendance') versions.set(doc.room, Math.max(versions.get(doc.room) ?? 0, doc.version));
+	}
+	return versions;
+}
+
+export function staleReportAttendanceVersion(doc: ArchivedHandoffDocument, latest: ReadonlyMap<string, number>) {
+	const version = latest.get(doc.room);
+	return doc.kind === 'report' && version !== undefined && doc.attendance_version < version ? version : null;
 }
 
 export function readDirectory(raw: unknown): Directory {

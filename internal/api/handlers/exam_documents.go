@@ -17,6 +17,7 @@ import (
 	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
 	"github.com/saroel01/aether-cbt/internal/db"
+	"github.com/saroel01/aether-cbt/internal/service"
 	"github.com/saroel01/aether-cbt/internal/utils"
 )
 
@@ -245,6 +246,8 @@ func (s documentScope) snapshot(q documentDB, in documentInput) (documentSnapsho
 }
 func snapshotError(c *fiber.Ctx, err error) error {
 	switch {
+	case errors.Is(err, service.ErrHandoffConflict):
+		return handoffTransferError(c, err)
 	case errors.Is(err, errDocDenied):
 		return docDenied(c)
 	case errors.Is(err, errDocOngoing):
@@ -278,6 +281,9 @@ func PreviewExamDocument(c *fiber.Ctx) error {
 	}
 	if msg != "" {
 		return utils.ErrorResponse(c, 400, msg)
+	}
+	if err := validateSigningHandoff(c, db.DB, s, in.SessionID); err != nil {
+		return snapshotError(c, err)
 	}
 	d, err := s.snapshot(db.DB, in)
 	if err != nil {
@@ -320,6 +326,9 @@ func SignExamDocument(c *fiber.Ctx) error {
 	if msg != "" {
 		return utils.ErrorResponse(c, 400, msg)
 	}
+	if err := validateSigningHandoff(c, db.DB, s, in.SessionID); err != nil {
+		return snapshotError(c, err)
+	}
 	if err := s.checkWave(db.DB, in.SessionID); err != nil {
 		return snapshotError(c, err)
 	}
@@ -352,6 +361,9 @@ func SignExamDocument(c *fiber.Ctx) error {
 		return docFailure(c)
 	}
 	defer tx.Rollback()
+	if err := validateSigningHandoff(c, tx, s, in.SessionID); err != nil {
+		return snapshotError(c, err)
+	}
 	if old, err := s.replay(tx, in.SessionID, in.RequestID, hash); err == nil {
 		return utils.SuccessResponse(c, old, "Dokumen sudah diterima.")
 	} else if !errors.Is(err, sql.ErrNoRows) {
@@ -379,4 +391,8 @@ func SignExamDocument(c *fiber.Ctx) error {
 	}
 	r.ID = int(id)
 	return utils.SuccessResponse(c, r, "Dokumen diterima.")
+}
+
+func validateSigningHandoff(c *fiber.Ctx, q service.HandoffDocumentDB, s documentScope, session int) error {
+	return service.ValidateHandoffDocumentSigning(c.UserContext(), q, int64(s.tenant), int64(session), int64(s.room), int64(s.staffing), int64(s.teacher))
 }

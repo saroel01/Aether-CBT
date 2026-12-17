@@ -20,19 +20,30 @@ import (
 type HandoffCoordinator struct {
 	DB                     *sql.DB
 	PackageRoot, QueueRoot string
+	Now                    func() time.Time
+}
+
+func (h HandoffCoordinator) now() time.Time {
+	if h.Now != nil {
+		return h.Now()
+	}
+	return time.Now()
 }
 
 type HandoffImportResult struct {
-	Status       string `json:"status"`
-	SessionID    int64  `json:"session_id"`
-	Deduplicated bool   `json:"deduplicated"`
+	Status            string `json:"status"`
+	SessionID         int64  `json:"session_id"`
+	Deduplicated      bool   `json:"deduplicated"`
+	DocumentsCount    int    `json:"documents_count,omitempty"`
+	PendingEssayCount *int   `json:"pending_essay_count,omitempty"`
 }
 
 type waveMessage struct {
-	Version    int
-	ID, Digest string
-	Wave       *WavePackage `json:",omitempty"`
-	Results    *WaveResults `json:",omitempty"`
+	Version            int
+	ID, Digest         string
+	Wave               *WavePackage `json:",omitempty"`
+	Results            *WaveResults `json:",omitempty"`
+	DocumentPlanDigest string       `json:",omitempty"`
 }
 
 func (h HandoffCoordinator) Export(ctx context.Context, tenantID, sessionID int64, peerID, action string) ([]byte, error) {
@@ -62,8 +73,16 @@ func (h HandoffCoordinator) Export(ctx context.Context, tenantID, sessionID int6
 			if err != nil {
 				return err
 			}
+			if step == "" {
+				msg.Wave.DocumentPlan, err = captureDocumentPlan(ctx, tx, Handoff{TenantID: tenantID, SessionID: sessionID}, msg.Wave.Snapshot)
+			} else {
+				msg.Wave.DocumentPlan, _, err = loadDocumentPlan(ctx, tx, local.ID)
+			}
+			if err != nil {
+				return err
+			}
 			msg.Digest, err = msg.Wave.Digest()
-			if err == nil && msg.Wave.Snapshot.Start <= time.Now().Unix() {
+			if err == nil && msg.Wave.Snapshot.Start <= h.now().Unix() {
 				return fmt.Errorf("%w: jadwal ujian sudah dimulai", ErrHandoffConflict)
 			}
 			return err
@@ -82,12 +101,21 @@ func (h HandoffCoordinator) Export(ctx context.Context, tenantID, sessionID int6
 		if local.SnapshotDigest != msg.Digest {
 			return nil, ErrHandoffConflict
 		}
+		msg.DocumentPlanDigest, err = msg.Wave.DocumentPlan.digest()
+		if err != nil {
+			return nil, err
+		}
 		// Finish envelope generation before applying any lasting change.
 		wire, err := sealWaveMessage(secret, peer, kind, msg)
 		if err != nil {
 			return nil, err
 		}
-		err = lifecycle.Prepare(ctx, local, h.verifyWave(local, true))
+		err = lifecycle.Prepare(ctx, local, func(ctx context.Context, tx *sql.Tx) error {
+			if err := h.verifyWave(local, true)(ctx, tx); err != nil {
+				return err
+			}
+			return placeDocumentPlan(ctx, tx, local, msg.Wave.Snapshot, msg.Wave.DocumentPlan, false)
+		})
 		if err != nil {
 			return nil, err
 		}
@@ -97,13 +125,27 @@ func (h HandoffCoordinator) Export(ctx context.Context, tenantID, sessionID int6
 		if step != "imported" {
 			return nil, ErrHandoffConflict
 		}
-		err = h.inspect(ctx, func(tx *sql.Tx) error { return h.verifyWave(local, true)(ctx, tx) })
+		err = h.inspect(ctx, func(tx *sql.Tx) error {
+			var err error
+			_, msg.DocumentPlanDigest, err = loadDocumentPlan(ctx, tx, local.ID)
+			if err != nil {
+				return err
+			}
+			return h.verifyHandoffPlan(local, true, msg.DocumentPlanDigest)(ctx, tx)
+		})
 	case "activate":
 		kind = handoff.Activation
 		if step != "assigned" {
 			return nil, ErrHandoffConflict
 		}
-		err = h.inspect(ctx, func(tx *sql.Tx) error { return h.verifyWave(local, false)(ctx, tx) })
+		err = h.inspect(ctx, func(tx *sql.Tx) error {
+			var err error
+			_, msg.DocumentPlanDigest, err = loadDocumentPlan(ctx, tx, local.ID)
+			if err != nil {
+				return err
+			}
+			return h.verifyHandoffPlan(local, false, msg.DocumentPlanDigest)(ctx, tx)
+		})
 	case "return":
 		kind = handoff.Results
 		if step != "active" && step != "sealed" {
@@ -220,8 +262,16 @@ func (h HandoffCoordinator) Import(ctx context.Context, tenantID, sessionID int6
 	lifecycle := HandoffLifecycle{DB: h.DB}
 	local := Handoff{ID: msg.ID, PeerID: peerID, SnapshotDigest: msg.Digest, TenantID: tenantID, SessionID: sessionID}
 	if kind == handoff.Exam {
+		docDigest, e := msg.Wave.DocumentPlan.digest()
+		if e != nil || docDigest != msg.DocumentPlanDigest {
+			return out, ErrHandoffConflict
+		}
 		existing, phase, foundErr := readLocalTransfer(ctx, h.DB, tenantID, 0, peerID, msg.ID)
 		if foundErr == nil && phase == "imported" && existing.SnapshotDigest == msg.Digest {
+			_, current, e := loadDocumentPlan(ctx, h.DB, existing.ID)
+			if e != nil || current != docDigest {
+				return out, ErrHandoffConflict
+			}
 			digest, err := msg.Wave.Digest()
 			if err != nil || digest != msg.Digest {
 				return out, ErrHandoffConflict
@@ -234,7 +284,7 @@ func (h HandoffCoordinator) Import(ctx context.Context, tenantID, sessionID int6
 		if !errors.Is(foundErr, sql.ErrNoRows) {
 			return out, ErrHandoffConflict
 		}
-		if msg.Wave.Snapshot.Start <= time.Now().Unix() {
+		if msg.Wave.Snapshot.Start <= h.now().Unix() {
 			return out, ErrHandoffConflict
 		}
 		id, err := lifecycle.StageWavePackage(ctx, local, h.PackageRoot, msg.Wave)
@@ -248,10 +298,18 @@ func (h HandoffCoordinator) Import(ctx context.Context, tenantID, sessionID int6
 	switch kind {
 	case handoff.Acknowledgement:
 		out.Status, out.Deduplicated = "assigned", phase == "assigned"
-		err = lifecycle.Assign(ctx, local, h.verifyWave(local, true))
+		_, digest, e := loadDocumentPlan(ctx, h.DB, local.ID)
+		if e != nil || digest != msg.DocumentPlanDigest {
+			return out, ErrHandoffConflict
+		}
+		err = lifecycle.Assign(ctx, local, h.verifyHandoffPlan(local, true, digest))
 	case handoff.Activation:
 		out.Status, out.Deduplicated = "active", phase == "active"
-		err = lifecycle.Activate(ctx, local, h.verifyWave(local, false))
+		_, digest, e := loadDocumentPlan(ctx, h.DB, local.ID)
+		if e != nil || digest != msg.DocumentPlanDigest {
+			return out, ErrHandoffConflict
+		}
+		err = lifecycle.Activate(ctx, local, h.verifyHandoffPlan(local, false, digest))
 	case handoff.Results:
 		out.Status, out.Deduplicated = "returned", phase == "returned"
 		digest, e := msg.Results.Digest()
@@ -268,10 +326,43 @@ func (h HandoffCoordinator) Import(ctx context.Context, tenantID, sessionID int6
 			}
 			return AcceptWaveResults(ctx, tx, local, ids, msg.Results)
 		})
+		if err == nil {
+			var pending int
+			err = h.DB.QueryRowContext(ctx, `SELECT count(*) FROM essay_grade_current c
+			JOIN hasil_tes r ON r.id=c.result_id WHERE r.tenant_id=? AND r.exam_session_id=? AND c.grading_state='pending'`,
+				tenantID, sessionID).Scan(&pending)
+			if err == nil {
+				out.PendingEssayCount = &pending
+			}
+		}
 	default:
 		return out, ErrHandoffConflict
 	}
 	return out, err
+}
+
+func (h HandoffCoordinator) verifyHandoffPlan(local Handoff, before bool, digest string) HandoffHook {
+	return func(ctx context.Context, tx *sql.Tx) error {
+		if err := h.verifyWave(local, before)(ctx, tx); err != nil {
+			return err
+		}
+		if digest == "" {
+			return nil
+		}
+		w, _, err := ReadWaveSnapshot(ctx, tx, local.TenantID, local.SessionID)
+		if err != nil {
+			return err
+		}
+		plan, err := captureDocumentPlan(ctx, tx, local, w)
+		if err != nil {
+			return err
+		}
+		got, err := plan.digest()
+		if err != nil || got != digest {
+			return fmt.Errorf("%w: penugasan pengawas berubah", ErrHandoffConflict)
+		}
+		return nil
+	}
 }
 
 func readLocalTransfer(ctx context.Context, database *sql.DB, tenantID, sessionID int64, peerID, id string) (Handoff, string, error) {
@@ -309,7 +400,7 @@ func (h HandoffCoordinator) currentIDs(ctx context.Context, tx *sql.Tx, local Ha
 	if err != nil {
 		return ids, err
 	}
-	if d != local.SnapshotDigest || (before && p.Snapshot.Start <= time.Now().Unix()) {
+	if d != local.SnapshotDigest || (before && p.Snapshot.Start <= h.now().Unix()) {
 		return ids, fmt.Errorf("%w: jadwal, paket, atau daftar peserta telah berubah", ErrHandoffConflict)
 	}
 	return ids, nil

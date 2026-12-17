@@ -23,8 +23,9 @@ import (
 // Metadata binds package, key, optional blueprint and roster; the media
 // digest separately binds the exact bytes served to students.
 type WavePackage struct {
-	Snapshot WaveSnapshot   `json:"snapshot"`
-	Media    *handoff.Media `json:"media"`
+	Snapshot     WaveSnapshot      `json:"snapshot"`
+	Media        *handoff.Media    `json:"media"`
+	DocumentPlan *WaveDocumentPlan `json:"document_plan,omitempty"`
 }
 
 func (p *WavePackage) Digest() (string, error) {
@@ -108,6 +109,9 @@ func (s HandoffLifecycle) StageWavePackage(ctx context.Context, h Handoff, root 
 	if digest != h.SnapshotDigest {
 		return 0, ErrHandoffConflict
 	}
+	if err := validateDocumentPlan(p.DocumentPlan, p.Snapshot); err != nil {
+		return 0, err
+	}
 	key, err := p.checkedKey()
 	if err != nil {
 		return 0, err
@@ -184,8 +188,8 @@ func (s HandoffLifecycle) StageWavePackage(ctx context.Context, h Handoff, root 
 			return 0, err
 		}
 		session, err := handoffInsert(ctx, tx, `INSERT INTO exam_session(tenant_id,exam_id,nama,waktu_mulai,waktu_selesai,token,key_exposure_policy,status)
-			VALUES(?,?,nullif(?,''),?,?,?,?,'draft')`, h.TenantID, exam, w.Wave, time.Unix(w.Start, 0).UTC().Format(time.RFC3339),
-			time.Unix(w.End, 0).UTC().Format(time.RFC3339), token, w.KeyPolicy)
+			VALUES(?,?,nullif(?,''),?,?,?,?,'draft')`, h.TenantID, exam, w.Wave, time.Unix(w.Start, 0).UTC().Format(time.DateTime),
+			time.Unix(w.End, 0).UTC().Format(time.DateTime), token, w.KeyPolicy)
 		if err != nil {
 			return 0, err
 		}
@@ -213,6 +217,11 @@ func (s HandoffLifecycle) StageWavePackage(ctx context.Context, h Handoff, root 
 		}
 		if a != b {
 			return 0, localRosterError(sql.ErrNoRows)
+		}
+		localHandoff := h
+		localHandoff.SessionID = session
+		if err := placeDocumentPlan(ctx, tx, localHandoff, w, p.DocumentPlan, true); err != nil {
+			return 0, err
 		}
 		return session, nil
 	})

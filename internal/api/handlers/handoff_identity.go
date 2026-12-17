@@ -44,6 +44,9 @@ func RegisterHandoffRoutes(r fiber.Router, adminOnly fiber.Handler, ready bool, 
 	r.Post("/admin/handoff/peers", adminOnly, gate, pairHandoffPeer)
 	r.Post("/admin/handoff/sessions/:id/abandon", adminOnly, gate, abandonPreparation)
 	r.Post("/admin/handoff/import", adminOnly, gate, importHandoff(coordinator))
+	r.Post("/admin/handoff/sessions/:id/documents", adminOnly, gate, exportHandoffDocs(coordinator))
+	r.Get("/admin/handoff/sessions/:id/documents", adminOnly, gate, listHandoffDocs(coordinator))
+	r.Get("/admin/handoff/sessions/:id/documents/:archive_id", adminOnly, gate, downloadHandoffDoc(coordinator))
 	for _, action := range []string{"prepare", "receipt", "activate", "return"} {
 		r.Post("/admin/handoff/sessions/:id/"+action, adminOnly, gate, exportHandoff(coordinator, action))
 	}
@@ -101,7 +104,9 @@ func getHandoffIdentity(c *fiber.Ctx) error {
 	}
 	sessions := []fiber.Map{}
 	actions := map[string]string{"prepared": "prepare", "imported": "receipt", "assigned": "activate", "active": "return", "sealed": "return", "returned": ""}
-	rows, err = tx.QueryContext(ctx, "SELECT session_id,peer_id,state,id FROM exam_handoff WHERE tenant_id=? AND state<>'abandoned' ORDER BY session_id", tenant)
+	rows, err = tx.QueryContext(ctx, `SELECT session_id,peer_id,state,id,EXISTS(
+		SELECT 1 FROM exam_handoff_document_plan p WHERE p.handoff_id=exam_handoff.id)
+		FROM exam_handoff WHERE tenant_id=? AND state<>'abandoned' ORDER BY session_id`, tenant)
 	if err != nil {
 		return handoffIdentityError(c)
 	}
@@ -109,19 +114,23 @@ func getHandoffIdentity(c *fiber.Ctx) error {
 	for rows.Next() {
 		var sid int64
 		var peerID, state, transferID string
-		if err = rows.Scan(&sid, &peerID, &state, &transferID); err != nil {
+		var docs bool
+		if err = rows.Scan(&sid, &peerID, &state, &transferID, &docs); err != nil {
 			return handoffIdentityError(c)
 		}
 		action, ok := actions[state]
 		if !ok {
 			return handoffIdentityError(c)
 		}
-		sessions = append(sessions, fiber.Map{"transfer_id": transferID, "session_id": sid, "peer_id": peerID, "state": state, "action": action})
+		sessions = append(sessions, fiber.Map{"transfer_id": transferID, "session_id": sid, "peer_id": peerID, "state": state, "action": action, "documents_available": docs})
 	}
 	if rows.Err() != nil {
 		return handoffIdentityError(c)
 	}
-	return utils.SuccessResponse(c, fiber.Map{"ready": true, "identity": card, "peers": peers, "sessions": sessions}, "Identitas server")
+	return utils.SuccessResponse(c, fiber.Map{
+		"ready": true, "documents_ready": true, "essay_return_ready": true, "local_corrections_ready": true,
+		"identity": card, "peers": peers, "sessions": sessions,
+	}, "Identitas server")
 }
 
 func pairHandoffPeer(c *fiber.Ctx) error {

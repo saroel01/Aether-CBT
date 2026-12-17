@@ -7,7 +7,7 @@ Gunakan satu server saja bila persiapan, ujian, dan analisis bisa berlangsung di
 - Gunakan instalasi terpisah dengan versi Aether yang sama, identitas sekolah yang cocok, serta daftar siswa, kelas, dan ruang yang sama untuk sesi tersebut. Setiap siswa di kelas sesi harus punya ruang. Akun, sandi, dan kode sesi tidak ikut dipindahkan. Pastikan siswa bisa masuk ke server lokal dengan akun lokalnya.
 - Pasangkan kedua server pada menu **Serah-terima ujian**, jika tersedia di rilis Anda. Cocokkan sidik jari identitas kedua server melalui jalur terpisah, misalnya dengan membandingkan kode pada kedua layar bersama panitia. Jangan pasangkan kode dari orang yang tidak dikenal. Jangan buat server kedua dengan menyalin basis data yang sudah dipasangkan, karena itu menduplikasi identitas perangkat.
 - Sediakan paket iSpring dan tautkan kelas serta ruang di VPS sebelum membuat berkas persiapan. Kisi-kisi Excel bersifat opsional. Soal dan kisi-kisi yang tersimpan akan terbawa, sehingga guru tidak perlu mengunggah ZIP atau Excel dua kali.
-- Alur ini untuk iSpring dengan kunci penuh atau sebagian, tanpa esai, pemeriksaan manual atau sengketa jawaban, dan tanpa pengiriman absensi maupun berita acara bertanda tangan. Gunakan alur satu server atau dokumen manual untuk kebutuhan tersebut. Pengiriman yang belum selesai perlu dibereskan sebelum hasil diambil.
+- Selesaikan kiriman yang masih diproses atau disengketakan sebelum mengambil hasil. Dokumen bertanda tangan dikirim terpisah dari hasil.
 
 ## Urutan kerja
 
@@ -16,9 +16,19 @@ Gunakan satu server saja bila persiapan, ujian, dan analisis bisa berlangsung di
 3. **VPS:** unggah bukti siap dan unduh berkas izin mulai. Sejak bukti diterima, sesi tidak dapat dijalankan dari VPS. Soal, jadwal, kisi-kisi, dan daftar terkait dikunci sampai hasil kembali.
 4. **Server lokal:** unggah izin mulai, kemudian jalankan sesi seperti biasa dengan kode dari server lokal. Tidak memerlukan internet selama ujian.
 5. **Server lokal:** selesaikan sesi dan pastikan kiriman tidak sedang diproses. Unduh berkas hasil.
-6. **VPS:** impor hasil ke sesi asal, lalu cocokkan jumlah peserta yang mengirim dan yang tidak mengikuti. Hasil yang sama tidak dicatat dua kali. Versi yang berbeda ditolak, bukan menimpa hasil sebelumnya.
+6. **VPS:** impor hasil ke sesi asal, lalu cocokkan jumlah peserta yang mengirim dan yang tidak mengirim. Hasil yang sama tidak dicatat dua kali. Versi yang berbeda ditolak, bukan menimpa hasil sebelumnya. Status kiriman bukan bukti hadir atau tidak hadir.
+
+Koreksi esai yang belum selesai dapat dilanjutkan di VPS. Riwayat koreksi yang dilakukan di server lokal ikut bersama hasil. Kiriman terlambat atau yang memerlukan penyelesaian khusus mengikuti pembatasan pada daftar kiriman; jangan menyamakannya dengan esai yang belum dikoreksi.
 
 Berkas dapat dipindahkan lewat penyimpanan sekolah atau media lepas-pasang. Walaupun isinya terenkripsi untuk server pasangan, tetap simpan dan pindahkan dengan prosedur panitia untuk berkas ujian.
+
+## Daftar hadir dan berita acara
+
+1. **Sebelum membuat berkas persiapan:** terbitkan penugasan dua pengawas untuk setiap ruang di VPS. Buat akun pengawas di server lokal dengan nama pengguna dan nama lengkap yang sama. Kata sandi tidak disalin.
+2. **Di server lokal:** pengawas diberi akses sesuai ruang. Isi daftar hadir, lalu tanda tangani berita acara yang terkait pada versi daftar hadir tersebut. Satu tanda tangan tetap sah untuk alur ini bila hanya satu pengawas bisa menandatangani. Tanda tangani sebelum daftar peserta atau penugasan ruang berubah.
+3. **Sesudah sesi selesai:** unduh **Dokumen ujian** dari server lokal dan impor pada gelombang asal di VPS. Ini boleh dilakukan setelah nilai dikirim. Dokumen yang sama tidak menambah salinan; tanda tangan maupun isi PDF tidak dibuat ulang di VPS.
+
+Opsi ini tidak muncul pada gelombang yang dibuat sebelum dukungan dokumen tersedia atau yang tidak memiliki penugasan lengkap saat disiapkan. Cetakan yang belum ditandatangani tidak masuk dalam berkas dokumen.
 
 ## Jika berkas hilang atau rencana berubah
 

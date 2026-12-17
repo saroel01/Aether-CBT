@@ -133,7 +133,7 @@ func readHandoffUpload(c *fiber.Ctx) (handoffUpload, error) {
 		if x.session != 0 {
 			return x, invalidHandoffUpload
 		}
-	case handoff.Acknowledgement, handoff.Activation, handoff.Results:
+	case handoff.Acknowledgement, handoff.Activation, handoff.Results, handoff.Documents:
 		if x.session == 0 {
 			return x, invalidHandoffUpload
 		}
@@ -184,7 +184,13 @@ func importHandoff(coordinator service.HandoffCoordinator) fiber.Handler {
 			return utils.ErrorResponse(c, 400, "Pilih satu berkas serah terima untuk tahap dan server yang sesuai.")
 		}
 		tenant := c.Locals("tenant_id").(int)
-		result, err := coordinator.Import(c.UserContext(), int64(tenant), upload.session, upload.peer, upload.kind, upload.wire)
+		var result service.HandoffImportResult
+		if upload.kind == handoff.Documents {
+			actor := c.Locals("user_id").(int)
+			result, err = coordinator.ImportDocuments(c.UserContext(), int64(tenant), upload.session, int64(actor), upload.peer, upload.wire)
+		} else {
+			result, err = coordinator.Import(c.UserContext(), int64(tenant), upload.session, upload.peer, upload.kind, upload.wire)
+		}
 		if err != nil {
 			return handoffTransferError(c, err)
 		}
