@@ -1059,7 +1059,7 @@ func gradeAndPersistIntakeTx(ctx context.Context, tx *sql.Tx, rec IntakeRecord, 
 	}
 
 	// 4. Authoritative server-side grading against package answer key when available.
-	key, err := loadAnswerKey(ctx, tx, rec.TenantID, rec.SessionID)
+	key, snapshot, err := loadAnswerKey(ctx, tx, rec.TenantID, rec.SessionID)
 	if err != nil {
 		return err
 	}
@@ -1126,24 +1126,8 @@ func gradeAndPersistIntakeTx(ctx context.Context, tx *sql.Tx, rec IntakeRecord, 
 		return fmt.Errorf("select hasil_tes id: %w", err)
 	}
 
-	if _, err := tx.ExecContext(ctx, `DELETE FROM hasil_tes_detail WHERE hasil_tes_id = ?`, hasilTesID); err != nil {
-		return fmt.Errorf("delete hasil_tes_detail: %w", err)
-	}
-	for _, q := range graded.Questions {
-		questionText := q.Text
-		if questionText == "" {
-			questionText = "Teks soal tidak tersedia"
-		}
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO hasil_tes_detail (
-				hasil_tes_id, question_id, question_text, question_type,
-				status, awarded_points, max_points, user_answer, correct_answer
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`, hasilTesID, q.ID, questionText, q.Type, q.Status,
-			q.AwardedPoints, q.MaxPoints, q.UserAnswer, q.CorrectAnswer,
-		); err != nil {
-			return fmt.Errorf("insert hasil_tes_detail (question_id=%s): %w", q.ID, err)
-		}
+	if err := replaceDetails(ctx, tx, hasilTesID, snapshot, len(detailReport.Questions), graded.Questions); err != nil {
+		return err
 	}
 
 	// 6. Archive (if cek_login_history exists) & delete active cek_login row scoped by attempt_token.

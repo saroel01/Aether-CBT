@@ -1,0 +1,69 @@
+package submission
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+
+	"github.com/saroel01/aether-cbt/internal/ispring"
+)
+
+type analysisSnapshot struct {
+	packageID sql.NullInt64
+	keyHash   string
+}
+
+// ResponseEvidence is the structured student response only. Never include correct
+// answers here or split the old display string: an option can contain semicolons.
+type ResponseEvidence struct {
+	Choices []string    `json:"choices,omitempty"`
+	Pairs   [][2]string `json:"pairs,omitempty"`
+	Order   []string    `json:"order,omitempty"`
+	Blanks  []string    `json:"blanks,omitempty"`
+}
+
+// replaceDetails is shared by durable intake and the legacy queue worker.
+// Snapshot and answers are in the same transaction as the unmodified final score.
+func replaceDetails(ctx context.Context, tx *sql.Tx, resultID int, snapshot analysisSnapshot, originalCount int, questions []ispring.Question) error {
+	// A duplicate or filtered-out item means the report isn't a reliable draw list.
+	if originalCount != len(questions) {
+		snapshot.keyHash = ""
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE hasil_tes SET analysis_package_id=?,analysis_key_hash=?,
+ analysis_class_id=(SELECT p.kelas_id FROM peserta p WHERE p.id=hasil_tes.peserta_id AND p.tenant_id=hasil_tes.tenant_id)
+ WHERE id=?`, snapshot.packageID, snapshot.keyHash, resultID); err != nil {
+		return fmt.Errorf("capture result provenance: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM hasil_tes_detail WHERE hasil_tes_id = ?", resultID); err != nil {
+		return fmt.Errorf("delete hasil_tes_detail: %w", err)
+	}
+	for _, q := range questions {
+		text := q.Text
+		if text == "" {
+			text = "Teks soal tidak tersedia"
+		}
+		state := q.AnswerState
+		if state == "" {
+			state = ispring.AnswerStateUnknown
+		}
+		var evidence any
+		if state == ispring.AnswerStateAnswered {
+			raw, err := json.Marshal(ResponseEvidence{Choices: q.UserChoices, Pairs: q.UserPairs, Order: q.UserOrder, Blanks: q.UserBlanks})
+			if err != nil {
+				return fmt.Errorf("encode response: %w", err)
+			}
+			if len(raw) > 2 {
+				evidence = string(raw)
+			}
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO hasil_tes_detail (
+   hasil_tes_id,question_id,question_text,question_type,status,awarded_points,max_points,
+   user_answer,correct_answer,answer_state,response_json
+ ) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+			resultID, q.ID, text, q.Type, q.Status, q.AwardedPoints, q.MaxPoints, q.UserAnswer, q.CorrectAnswer, state, evidence); err != nil {
+			return fmt.Errorf("insert hasil_tes_detail (question_id=%s): %w", q.ID, err)
+		}
+	}
+	return nil
+}

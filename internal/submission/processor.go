@@ -209,7 +209,7 @@ func (p *Processor) processOneInTx(ctx context.Context, tx *sql.Tx, job *Submiss
 
 	// Step 4b: grade on the server from the package answer key when one exists (audit C1).
 	// sp/awardedPoints from the client are then ignored for every gradable question.
-	key, err := loadAnswerKey(ctx, tx, job.TenantID, sessionID)
+	key, snapshot, err := loadAnswerKey(ctx, tx, job.TenantID, sessionID)
 	if err != nil {
 		return err
 	}
@@ -286,31 +286,8 @@ func (p *Processor) processOneInTx(ctx context.Context, tx *sql.Tx, job *Submiss
 		return fmt.Errorf("select hasil_tes id after upsert: %w", err)
 	}
 
-	// Step 8: DELETE existing hasil_tes_detail for that hasil_tes_id (replace strategy, Req 14.3).
-	if _, err = tx.ExecContext(ctx,
-		"DELETE FROM hasil_tes_detail WHERE hasil_tes_id = ?", hasilTesID,
-	); err != nil {
-		return fmt.Errorf("delete hasil_tes_detail: %w", err)
-	}
-
-	// Step 9: INSERT N new hasil_tes_detail rows.
-	if hasilTesID > 0 {
-		for _, q := range graded.Questions {
-			questionText := q.Text
-			if questionText == "" {
-				questionText = "Teks soal tidak tersedia"
-			}
-			if _, err = tx.ExecContext(ctx, `
-				INSERT INTO hasil_tes_detail (
-					hasil_tes_id, question_id, question_text, question_type,
-					status, awarded_points, max_points, user_answer, correct_answer
-				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-			`, hasilTesID, q.ID, questionText, q.Type, q.Status,
-				q.AwardedPoints, q.MaxPoints, q.UserAnswer, q.CorrectAnswer,
-			); err != nil {
-				return fmt.Errorf("insert hasil_tes_detail (question_id=%s): %w", q.ID, err)
-			}
-		}
+	if err := replaceDetails(ctx, tx, hasilTesID, snapshot, len(detailReport.Questions), graded.Questions); err != nil {
+		return err
 	}
 
 	// Step 10: DELETE only the cek_login row for THIS attempt_token, leaving any other
@@ -329,33 +306,35 @@ func (p *Processor) processOneInTx(ctx context.Context, tx *sql.Tx, job *Submiss
 // or nil when the attempt has no session, the exam has no package, or the package has no
 // stored key (audit C1, D1). A corrupt key is treated as absent so the result is still
 // recorded, labelled as client-reported.
-func loadAnswerKey(ctx context.Context, tx *sql.Tx, tenantID int, sessionID sql.NullInt64) (*ispringparser.AnswerKey, error) {
+func loadAnswerKey(ctx context.Context, tx *sql.Tx, tenantID int, sessionID sql.NullInt64) (*ispringparser.AnswerKey, analysisSnapshot, error) {
+	var snap analysisSnapshot
 	if !sessionID.Valid {
-		return nil, nil
+		return nil, snap, nil
 	}
 	var raw sql.NullString
 	err := tx.QueryRowContext(ctx, `
-		SELECT sp.answer_key
+		SELECT sp.id,sp.answer_key
 		FROM exam_session es
 		JOIN exam e ON e.id = es.exam_id AND e.tenant_id = es.tenant_id
 		JOIN soal_package sp ON sp.id = e.soal_package_id AND sp.tenant_id = e.tenant_id
 		WHERE es.id = ? AND es.tenant_id = ?
-	`, sessionID.Int64, tenantID).Scan(&raw)
+	`, sessionID.Int64, tenantID).Scan(&snap.packageID, &raw)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
+		return nil, snap, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("load answer key (session %d): %w", sessionID.Int64, err)
+		return nil, snap, fmt.Errorf("load answer key (session %d): %w", sessionID.Int64, err)
 	}
 	if !raw.Valid || strings.TrimSpace(raw.String) == "" {
-		return nil, nil
+		return nil, snap, nil
 	}
 	var key ispringparser.AnswerKey
 	if err := json.Unmarshal([]byte(raw.String), &key); err != nil || len(key.Questions) == 0 {
 		log.Printf("[PROCESSOR] unusable answer key for session %d: %v", sessionID.Int64, err)
-		return nil, nil
+		return nil, snap, nil
 	}
-	return &key, nil
+	snap.keyHash = PayloadHash(raw.String)
+	return &key, snap, nil
 }
 
 // Process is a convenience wrapper around ProcessBatch for single-job callers: with a batch of

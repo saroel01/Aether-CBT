@@ -84,7 +84,7 @@ func setupTestDB(t *testing.T) func() {
 			exam_session_id INTEGER,
 			skor REAL,
 			skor_maks REAL,
-			score_source TEXT NOT NULL DEFAULT 'client',
+			analysis_package_id INTEGER, analysis_class_id INTEGER, analysis_key_hash TEXT, score_source TEXT NOT NULL DEFAULT 'client',
 			detail_xml TEXT,
 			status TEXT,
 			validasi TEXT NOT NULL,
@@ -106,7 +106,7 @@ func setupTestDB(t *testing.T) func() {
 			awarded_points REAL,
 			max_points REAL,
 			user_answer TEXT,
-			correct_answer TEXT
+			correct_answer TEXT, answer_state TEXT DEFAULT 'unknown', response_json TEXT
 		);`,
 		`CREATE TABLE IF NOT EXISTS kelas (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
