@@ -1,168 +1,332 @@
 <script lang="ts">
+	import { onMount, tick } from 'svelte';
+	import { apiRequest } from '#lib/api/client.js';
 	import LoadIssue from '#lib/components/admin/LoadIssue.svelte';
 	import PageWindow from '#lib/components/admin/PageWindow.svelte';
-	import { onMount } from 'svelte';
-	import { apiRequest } from '#lib/api/client.js';
-	import type { ItemDifficultyAnalysis } from '#lib/types/api.js';
-	import { getErrorMessage } from '#lib/utils/errors.js';
+	import Button from '#lib/components/ui/Button.svelte';
 	import EmptyState from '#lib/components/ui/EmptyState.svelte';
-	import Select, { type SelectOption } from '#lib/components/ui/Select.svelte';
+	import Icon from '#lib/components/ui/Icon.svelte';
+	import Select from '#lib/components/ui/Select.svelte';
 	import Spinner from '#lib/components/ui/Spinner.svelte';
-	import StatusBadge, { type StatusTone } from '#lib/components/ui/StatusBadge.svelte';
+	import type { ItemDifficultyAnalysis } from '#lib/types/api.js';
+	import { ApiError, getErrorMessage } from '#lib/utils/errors.js';
+	import {
+		breakdown, classify, groupLabel, legacyAnalysis, outcomes, packageLabel, rowsFor,
+		type Analysis, type AnalysisRow, type View
+	} from '#lib/utils/responseAnalysis.js';
 
+	const views = {
+		item: { label: 'Per soal', title: 'Pertanyaan', unit: 'butir soal', search: 'Cari soal, jenis, atau grup' },
+		type: { label: 'Jenis soal', title: 'Jenis soal', unit: 'jenis soal', search: 'Cari jenis soal' },
+		group: { label: 'Grup iSpring', title: 'Grup iSpring', unit: 'grup', search: 'Cari grup atau paket' }
+	};
+	const modes: View[] = ['item', 'type', 'group'];
+	const number = new Intl.NumberFormat('id-ID');
+	const rate = new Intl.NumberFormat('id-ID', { maximumFractionDigits: 1 });
 	let loading = $state(true);
 	let loadError = $state('');
-	let items = $state<ItemDifficultyAnalysis[]>([]);
-	let selectedPackage = $state('all');
+	let data = $state.raw<Analysis>({ packages: [], sessions: [], classes: [], items: [] });
+	let packageId = $state(0);
+	let sessionId = $state(0);
+	let classId = $state(0);
+	let legacy = $state(false);
+	let view = $state<View>('item');
+	let drill = $state.raw<AnalysisRow | null>(null);
+	let viewBar = $state<HTMLDivElement>();
+	let request = 0;
 
-	const packageOptions = $derived.by<ReadonlyArray<SelectOption<string>>>(() => {
-		const seen = new Map<string, string>();
-		for (const item of items) {
-			const key = String(item.soal_package_id);
-			if (!seen.has(key)) {
-				seen.set(key, item.package_nama || `Paket #${item.soal_package_id}`);
-			}
-		}
-		return [
-			{ value: 'all', label: 'Semua paket soal' },
-			...Array.from(seen.entries()).map(([value, label]) => ({ value, label }))
-		];
-	});
+	const hasFilters = $derived(Boolean(packageId || sessionId || classId));
+	const selectedItems = $derived(legacy && packageId
+		? data.items.filter(q => q.soal_package_id === packageId) : data.items);
+	const current = $derived(drill ? 'item' : view);
+	const active = $derived(views[current]);
+	const items = $derived(drill?.items ?? selectedItems);
+	const sessions = $derived(new Map(data.sessions.map(s => [s.id, s.name])));
+	const rows = $derived(rowsFor(items, current, sessions));
+	const total = $derived(breakdown(items));
+	const shown = $derived(items.filter(q => q.total_attempts > 0).length);
 
-	const filteredItems = $derived.by(() => {
-		if (selectedPackage === 'all') return items;
-		return items.filter((i) => String(i.soal_package_id) === selectedPackage);
-	});
-
-	const summary = $derived.by(() => {
-		const list = filteredItems;
-		if (list.length === 0) return { avg: 0, hard: 0, easy: 0 };
-		let sum = 0;
-		let hard = 0;
-		let easy = 0;
-		for (const q of list) {
-			sum += q.success_rate;
-			if (q.success_rate < 50) hard++;
-			if (q.success_rate >= 70) easy++;
-		}
-		return {
-			avg: sum / list.length,
-			hard,
-			easy
-		};
-	});
-
-	function difficultyTone(cls: string): StatusTone {
-		if (cls.includes('Sukar')) return 'danger';
-		if (cls === 'Sedang') return 'warning';
-		return 'success';
+	function options(label: string, choices: Analysis['packages']) {
+		return [{ value: 0, label }, ...choices.map(({ id, name }) => ({ value: id, label: name }))];
 	}
 
 	async function loadAnalysis(): Promise<void> {
+		const ticket = ++request;
+		drill = null;
 		loading = true;
 		loadError = '';
+		const params = new URLSearchParams({ view: 'responses' });
+		if (packageId) params.set('package_id', String(packageId));
+		if (sessionId) params.set('session_id', String(sessionId));
+		if (classId) params.set('class_id', String(classId));
 		try {
-			const res = await apiRequest<ItemDifficultyAnalysis[]>('/admin/results/item-analysis');
-			items = Array.isArray(res.data) ? res.data : [];
+			const res = await apiRequest<Analysis | ItemDifficultyAnalysis[] | null>('/admin/results/item-analysis?' + params);
+			if (ticket !== request) return;
+			const report = res.data;
+			if (!report || Array.isArray(report)) {
+				if (classId || sessionId) throw new Error('Versi server ini belum mendukung filter gelombang dan kelas.');
+				legacy = true;
+				data = legacyAnalysis(report ?? []);
+				view = 'item';
+			} else {
+				legacy = false;
+				data = {
+					packages: report.packages ?? [], sessions: report.sessions ?? [],
+					classes: report.classes ?? [], items: report.items ?? []
+				};
+			}
 		} catch (err: unknown) {
-			loadError = getErrorMessage(err, 'Gagal memuat analisis butir soal.');
+			if (ticket !== request) return;
+			// On very large cohorts the server still supplies the available filters.
+			if (err instanceof ApiError && err.status === 422 && err.data) {
+				const filters = err.data as Partial<Analysis>;
+				data = {
+					packages: filters.packages ?? [], sessions: filters.sessions ?? [],
+					classes: filters.classes ?? [], items: []
+				};
+				loadError = 'Data terlalu banyak. Pilih paket, gelombang, atau kelas untuk mempersempit hasil.';
+			} else {
+				loadError = getErrorMessage(err, 'Gagal memuat analisis butir soal.');
+			}
 		} finally {
-			loading = false;
+			if (ticket === request) loading = false;
 		}
 	}
 
-	onMount(() => {
-		void loadAnalysis();
-	});
+	function filterChanged() {
+		drill = null;
+		if (!legacy) void loadAnalysis();
+	}
+
+	function resetFilters() {
+		packageId = sessionId = classId = 0;
+		filterChanged();
+	}
+
+	async function switchDrill(row: AnalysisRow | null) {
+		drill = row;
+		await tick();
+		if (!viewBar) return;
+		viewBar.querySelector<HTMLButtonElement>(row ? 'button' : 'button[aria-pressed=true]')?.focus();
+		viewBar.scrollIntoView({ block: 'nearest' });
+	}
+
+	function searchRow(row: AnalysisRow) {
+		const first = row.items[0]!;
+		return [row.label, row.subtitle, current === 'item'
+			? [first.question_id, groupLabel(first), packageLabel(first, sessions)].join(' ') : ''].join(' ');
+	}
+
+	onMount(() => { void loadAnalysis(); });
 </script>
 
 <svelte:head>
-	<title>Analisis Butir Soal | Aether CBT</title>
+	<title>Analisis butir soal | Aether CBT</title>
 </svelte:head>
 
-<div class="flex flex-col gap-6">
-	<div class="flex flex-wrap items-end justify-between gap-4">
-		<div>
-			<h1 class="t-section text-[var(--text-primary)]">Analisis butir soal</h1>
+<div class="analysis">
+	<header class="flex flex-wrap items-center justify-between gap-related">
+		<h1 class="t-section">Analisis butir soal</h1>
+		{#if hasFilters}
+			<Button variant="secondary" size="sm" onclick={resetFilters}>Hapus filter</Button>
+		{/if}
+	</header>
+
+	{#if !loading || data.packages.length || data.sessions.length || data.classes.length}
+		<div class="filters" class:legacy>
+			<Select label="Paket soal" options={options('Semua paket', data.packages)} bind:value={packageId} onchange={filterChanged} />
+			{#if !legacy}
+				<Select label="Gelombang" options={options('Semua', data.sessions)} bind:value={sessionId} onchange={filterChanged} />
+				<Select label="Kelas" ariaLabel="Kelas saat hasil dicatat" options={options('Semua', data.classes)} bind:value={classId} onchange={filterChanged} />
+			{/if}
 		</div>
-		<div class="w-full sm:w-64">
-			<Select label="Paket soal" options={packageOptions} bind:value={selectedPackage} />
-		</div>
-	</div>
+	{/if}
 
 	{#if loading}
-		<Spinner label="Menghitung statistik butir soal..." />
+		<Spinner label="Memuat analisis…" />
 	{:else if loadError}
 		<LoadIssue message={loadError} retry={loadAnalysis} />
-	{:else if filteredItems.length === 0}
-		<div class="rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)]">
-			<EmptyState
-				icon="bar-chart"
-				title="Belum ada data analisis"
-				description="Statistik butir soal muncul otomatis setelah peserta mengirimkan hasil ujian."
-			/>
+	{:else if selectedItems.length === 0}
+		<div class="panel">
+			<EmptyState icon="bar-chart" title={hasFilters ? 'Tidak ada hasil untuk pilihan ini' : 'Belum ada hasil ujian'} />
 		</div>
 	{:else}
-		<section class="grid grid-cols-1 divide-y divide-[var(--border-default)] overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] sm:grid-cols-3 sm:divide-x sm:divide-y-0">
-			<div class="px-5 py-4">
-				<p class="t-sm text-[var(--text-muted)]">Rata-rata jawaban benar per butir</p>
-				<p class="t-section tabular mt-1 text-[var(--accent)]">{summary.avg.toFixed(1)}%</p>
+		<section class="panel summary" aria-label="Ringkasan jawaban">
+			<div class="flex flex-wrap items-baseline justify-between gap-related">
+				<h2 class="t-body font-semibold">{drill?.label ?? 'Ringkasan jawaban'}</h2>
+				<p class="t-sm tabular text-[var(--text-secondary)]" role="status">
+					{number.format(shown)}{shown !== items.length ? ' dari ' + number.format(items.length) : ''} soal · {number.format(total.total_attempts)} kali tampil
+				</p>
 			</div>
-			<div class="px-5 py-4">
-				<p class="t-sm text-[var(--text-muted)]">Butir dengan &lt; 50% benar</p>
-				<p class="t-section tabular mt-1 text-[var(--status-danger)]">{summary.hard}</p>
-			</div>
-			<div class="px-5 py-4">
-				<p class="t-sm text-[var(--text-muted)]">Butir dengan ≥ 70% benar</p>
-				<p class="t-section tabular mt-1 text-[var(--status-success)]">{summary.easy}</p>
-			</div>
+			{#if total.total_attempts > 0}
+				<div class="strip" aria-hidden="true">
+					{#each outcomes as outcome}
+						<span style:background={outcome.color} style:flex-grow={total[outcome.key]}></span>
+					{/each}
+				</div>
+				<dl>
+					{#each outcomes as outcome}
+						<div>
+							<dt class="t-sm"><span style:background={outcome.color}></span>{outcome.label}</dt>
+							<dd class="tabular">{number.format(total[outcome.key])}</dd>
+						</div>
+					{/each}
+				</dl>
+			{/if}
 		</section>
 
-		<section class="overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)]">
-			<PageWindow items={filteredItems} unit="butir soal"
-				placeholder="Cari kode, pertanyaan, atau paket"
-				searchText={(row) => [row.question_id, row.question_text, row.package_nama].join(' ')}>
-				{#snippet children(visible)}
-					<div class="overflow-x-auto">
-						<table aria-label="Daftar butir soal" class="w-full border-collapse text-left">
+		<section class="panel" aria-label="Rincian jawaban">
+			<div class="views" bind:this={viewBar}>
+				{#if drill}
+					<button type="button" onclick={() => void switchDrill(null)}>
+						<Icon name="arrow-left" size={16} /> Kembali ke {views[view].title.toLowerCase()}
+					</button>
+				{:else}
+					{#each modes as mode}
+						{#if !legacy || mode !== 'group'}
+							<button type="button" aria-pressed={mode === view} onclick={() => (view = mode)}>
+								{views[mode].label}
+							</button>
+						{/if}
+					{/each}
+				{/if}
+			</div>
+			{#key current + ':' + packageId}
+				<PageWindow items={rows} unit={active.unit} placeholder={active.search} searchText={searchRow} size={10}>
+					{#snippet children(visible)}
+						<table aria-label={active.title} class="t-sm tabular">
 							<thead>
-								<tr class="border-b border-[var(--border-default)] bg-[var(--bg-subtle)]/50 text-[var(--text-muted)]">
-									<th scope="col" class="t-sm px-5 py-2.5 font-medium">Kode</th>
-									<th scope="col" class="t-sm px-4 py-2.5 font-medium">Pertanyaan</th>
-									<th scope="col" class="t-sm px-4 py-2.5 font-medium">Benar / Total</th>
-									<th scope="col" class="t-sm px-4 py-2.5 font-medium">Daya serap</th>
-									<th scope="col" class="t-sm px-5 py-2.5 font-medium">Klasifikasi</th>
+								<tr>
+									<th scope="col">{active.title}</th>
+									<th scope="col">Tampil</th>
+									{#each outcomes as outcome}
+										<th scope="col">{outcome.label}</th>
+									{/each}
+									<th scope="col">% benar</th>
 								</tr>
 							</thead>
-							<tbody class="divide-y divide-[var(--border-default)]">
-								{#each visible as q (`${q.soal_package_id}-${q.question_id}`)}
-									<tr class="ui-transition hover:bg-[var(--bg-subtle)]/45">
-										<td data-label="Kode" class="t-dense tabular px-5 py-2.5 font-medium text-[var(--text-primary)]">{q.question_id}</td>
-										<td data-label="Pertanyaan" class="t-dense max-w-md px-4 py-2.5 text-[var(--text-secondary)]">
-											<div class="whitespace-pre-wrap">{q.question_text}</div>
-											{#if selectedPackage === 'all'}<p class="t-dense mt-1 text-[var(--text-muted)]">{q.package_nama}</p>{/if}
+							<tbody>
+								{#each visible as row (row)}
+									{@const first = row.items[0]!}
+									{@const s = row.stats}
+									<tr>
+										<td>
+											{#if current === 'item'}
+												<p class="whitespace-pre-wrap">{row.label}</p>
+												<p class="meta">
+													{row.subtitle}{first.group_index > 0 ? ' · ' + groupLabel(first) : ''}{!packageId || first.session_id ? ' · ' + packageLabel(first, sessions) : ''}
+												</p>
+												{#if first.not_drawn_count != null && first.not_drawn_count > 0}
+													<p class="meta">Tidak mendapat soal: {number.format(first.not_drawn_count)}</p>
+												{/if}
+												{#if first.choices?.length}
+													<details>
+														<summary>Pilihan yang tercatat</summary>
+														<ul>
+															{#each first.choices as choice}
+																<li><span>{choice.text}</span><strong>{number.format(choice.count)}</strong></li>
+															{/each}
+														</ul>
+													</details>
+												{/if}
+											{:else}
+												<button class="drill" type="button" onclick={() => void switchDrill(row)}>
+													{row.label}<Icon name="arrow-right" size={15} />
+												</button>
+												<p class="meta">{row.subtitle ? row.subtitle + ' · ' : ''}{number.format(row.items.length)} soal</p>
+											{/if}
 										</td>
-										<td data-label="Benar / Total" class="t-dense tabular px-4 py-2.5 text-[var(--text-secondary)]">
-											{q.correct_count} / {q.total_attempts}
-										</td>
-										<td data-label="Daya serap" class="t-dense tabular px-4 py-2.5 font-semibold text-[var(--text-primary)]">
-											{q.success_rate.toFixed(1)}%
-											<div class="mt-1 h-1.5 w-20 rounded bg-[var(--bg-subtle)]" aria-hidden="true">
-												<div class="h-full rounded bg-[var(--accent)]" style:width={Math.max(0, Math.min(100, q.success_rate)) + '%'}></div>
-											</div>
-										</td>
-										<td data-label="Klasifikasi" class="px-5 py-2.5">
-											<StatusBadge tone={difficultyTone(q.difficulty_classification)}>
-												{q.difficulty_classification}
-											</StatusBadge>
+										<td class="present"><span>Tampil</span>{number.format(s.total_attempts)}</td>
+										{#each outcomes as outcome}
+											<td><span>{outcome.label}</span>{s.total_attempts ? number.format(s[outcome.key]) : '—'}</td>
+										{/each}
+										<td class="rate">
+											{#if s.success_rate !== null}
+												<strong>{rate.format(s.success_rate)}%<span>{' '}benar</span></strong>
+												{#if current === 'item' && !s.unknown_count}
+													<p class="meta">{classify(s.success_rate)}</p>
+												{/if}
+											{:else}
+												<span class="text-[var(--text-muted)]">{s.total_attempts ? 'Tidak pasti' : 'Belum tampil'}</span>
+											{/if}
 										</td>
 									</tr>
 								{/each}
 							</tbody>
 						</table>
-					</div>
-				{/snippet}
-			</PageWindow>
+					{/snippet}
+				</PageWindow>
+			{/key}
 		</section>
 	{/if}
 </div>
+
+<style>
+	.analysis {
+		display: grid;
+		grid-template-columns: minmax(0,1fr);
+		gap: var(--spacing-group);
+		container-type: inline-size;
+		--field-label-gap: var(--spacing-label);
+		--listing-toolbar-space: var(--spacing-compact);
+		--listing-cell-inset: var(--spacing-compact);
+	}
+	.filters { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 5fr) minmax(0, 3fr); gap: var(--spacing-compact); }
+	.filters.legacy { grid-template-columns: minmax(0, 24rem); }
+	.panel { border: 1px solid var(--border-default); border-radius: .75rem; background: var(--bg-surface); }
+	.summary { padding: var(--spacing-field) var(--spacing-group); }
+	.strip { display: flex; margin-block: var(--spacing-compact); height: var(--spacing-related); border-radius: .25rem; overflow: hidden; }
+	dl { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: var(--spacing-related); }
+	dt { display: flex; align-items: center; gap: var(--spacing-related); color: var(--text-secondary); }
+	dt span { width: .5rem; height: .5rem; flex: none; border-radius: 2px; }
+	dd { white-space: nowrap; font: 700 1.25rem/1.45 var(--font-display); padding-inline-start: var(--spacing-field); }
+	.views { display: flex; gap: var(--spacing-group); padding-inline: var(--spacing-field); border-bottom: 1px solid var(--border-default); scroll-margin-top: 5rem; }
+	.views button, .drill {
+		display: inline-flex; align-items: center; gap: var(--spacing-related);
+		font-size: var(--text-sm); font-weight: 600; text-align: left;
+	}
+	.views button { color: var(--text-muted); min-height: 3rem; border-bottom: 3px solid transparent; padding-block: var(--spacing-related); }
+	.views button[aria-pressed=true], .views button:hover { color: var(--accent); border-color: currentColor; }
+	.drill, summary { color: var(--accent); }
+	.drill { max-width: 100%; }
+	.drill :global(svg) { flex-shrink: 0; }
+	.drill:hover, summary:hover { text-decoration: underline; }
+	summary { cursor: pointer; width: fit-content; min-height: 1.5rem; padding-top: var(--spacing-related); }
+	ul { display: grid; gap: var(--spacing-related); margin-top: var(--spacing-related); font-weight: 400; }
+	li { display: flex; gap: var(--spacing-related); justify-content: space-between; }
+	table { border-collapse: collapse; width: 100%; text-align: right; }
+	.analysis tbody td, .summary { overflow-wrap: anywhere; }
+	th, td { padding-block: var(--spacing-field); vertical-align: top; }
+	th { vertical-align: middle; padding-block: var(--spacing-compact); }
+	th:first-child, td:first-child { text-align: left; width: 40%; }
+	th:last-child, td:last-child { width: 14%; }
+	tr + tr, tbody { border-top: 1px solid var(--border-default); }
+	.meta { margin-top: var(--spacing-label); color: var(--text-muted); font-weight: 400; }
+	.rate strong { color: var(--accent); }
+	td:not(.rate) > span, .rate strong span { display: none; }
+	@container (max-width: 52rem) {
+		table, tbody { display: block; }
+		thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+		.analysis tbody tr { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: var(--spacing-related) var(--spacing-group); padding: var(--spacing-field); }
+		.analysis tbody td, .analysis tbody td:first-child, .analysis tbody td:last-child { display: flex; justify-content: space-between; gap: var(--spacing-label); padding: 0; width: auto; text-align: left; }
+		.analysis tbody td:first-child { display: block; grid-column: 1/-1; padding-bottom: var(--spacing-related); }
+		.analysis tbody td:not(:first-child) { overflow-wrap: normal; }
+		td.rate { grid-column: 1/-1; align-items: baseline; }
+		td:not(.rate) > span, .rate strong span { display: inline; color: var(--text-muted); }
+		.rate strong span { color: inherit; }
+	}
+	@container (max-width: 42rem) {
+		.filters { grid-template-columns: repeat(2,minmax(0,1fr)); }
+		.filters :global(> :first-child) { grid-column: 1/-1; }
+		.summary { padding: var(--spacing-field); }
+		dl { grid-template-columns: 1fr 1fr; gap: var(--spacing-related) var(--spacing-field); }
+		dl div { display: flex; align-items: center; justify-content: space-between; gap: var(--spacing-label); }
+		dd { font: 650 var(--text-sm)/1.45 var(--font-sans); padding-inline-start: 0; }
+		.views { gap: var(--spacing-field); }
+		.views button { min-height: 2.75rem; }
+	}
+	@container (max-width: 21rem) {
+		.views { gap: var(--spacing-compact); padding-inline: var(--spacing-compact); }
+		.views button { font-size: var(--text-dense); }
+	}
+</style>

@@ -59,7 +59,7 @@
 			</div>
 		{/if}
 		<p role="status" class="t-sm tabular text-[var(--text-secondary)]">
-			{#if pages > 1}{start + 1}–{start + visible.length} dari {/if}{matches.length} {unit}
+			{#if pages > 1}{start + 1}–{start + visible.length} dari{' '}{/if}{matches.length} {unit}
 		</p>
 		{#if pages > 1}{@render controls(false)}{/if}
 	</div>
