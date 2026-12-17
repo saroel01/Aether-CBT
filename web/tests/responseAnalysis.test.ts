@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-	breakdown, classify, coverageFor, evidenceFor, groupLabel, rowsFor, typeLabel, legacyAnalysis,
+	breakdown, classify, coverageFor, evidenceFor, groupLabel, rateLabel, rowsFor, typeLabel, legacyAnalysis,
 	type ResponseItem
 } from '../src/lib/utils/responseAnalysis.ts';
 
@@ -52,6 +52,15 @@ describe('Analisis jawaban', () => {
 			total_attempts: 10, success_rate: 50
 		});
 		assert.equal(rowsFor(rows, 'type')[0]?.stats.success_rate, 50);
+	});
+	it('qualifies known correct percentages when some evidence is missing', () => {
+		assert.equal(rateLabel(sample), 'benar terkonfirmasi');
+		const mixed = rowsFor([sample, neverDrawn], 'group')[0]!.stats;
+		assert.equal(rateLabel(mixed), 'benar terkonfirmasi');
+		assert.equal(mixed.success_rate, 37.5);
+		assert.equal(rateLabel({ ...sample, unknown_count: 0, incorrect_count: 3 }), 'benar');
+		assert.equal(rateLabel(neverDrawn), 'Belum tampil');
+		assert.equal(rateLabel({ ...neverDrawn, total_attempts: 3, unknown_count: 3 }), 'Tidak pasti');
 	});
 	it('distinguishes zero, unknown and not presented', () => {
 		assert.equal(breakdown([neverDrawn]).success_rate, null);

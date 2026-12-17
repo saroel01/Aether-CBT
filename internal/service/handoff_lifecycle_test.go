@@ -12,6 +12,12 @@ import (
 	"github.com/saroel01/aether-cbt/internal/testutil"
 )
 
+// Stage is for fixtures with an existing destination session. Production uses
+// StageProvisioned to create the session and its authority in one transaction.
+func (s HandoffLifecycle) Stage(ctx context.Context, h Handoff, hook HandoffHook) error {
+	return s.create(ctx, h, "destination", "imported", hook)
+}
+
 func handoffExec(t *testing.T, conn *sql.DB, query string, args ...any) {
 	t.Helper()
 	if _, err := conn.Exec(query, args...); err != nil {

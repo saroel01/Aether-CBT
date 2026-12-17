@@ -74,6 +74,12 @@ export function packageLabel(q: ResponseItem, sessions?: ReadonlyMap<number, str
 	return q.package_nama || q.mapel_nama || 'Tanpa paket';
 }
 
+// The denominator includes all presentations, even those with unresolved answers.
+export function rateLabel(stats: Breakdown): string {
+	if (stats.success_rate === null) return stats.total_attempts ? 'Tidak pasti' : 'Belum tampil';
+	return stats.unknown_count ? 'benar terkonfirmasi' : 'benar';
+}
+
 export function classify(rate: number | null): string {
 	if (rate === null) return '';
 	if (rate > 85) return 'Sangat mudah';

@@ -1,4 +1,4 @@
-package main
+package server
 
 import (
 	"bytes"
@@ -13,8 +13,8 @@ import (
 )
 
 func newBodyLimitTestApp(uploadMax int64) *fiber.App {
-	app := fiber.New(newFiberConfig())
-	app.Use(bodyLimitGuard(uploadMax))
+	app := fiber.New(NewFiberConfig())
+	app.Use(BodyLimitGuard(uploadMax))
 	ok := func(c *fiber.Ctx) error { return c.SendStatus(fiber.StatusOK) }
 	app.Post("/api/auth/login", ok)
 	app.Post("/api/ispring/webhook", ok)
@@ -86,15 +86,15 @@ func TestBodyLimitGuard(t *testing.T) {
 }
 
 func TestNewFiberConfigTimeouts(t *testing.T) {
-	cfg := newFiberConfig()
-	if cfg.BodyLimit != globalBodyLimit || !cfg.StreamRequestBody || cfg.WriteTimeout == 0 || cfg.ReadTimeout == 0 {
+	cfg := NewFiberConfig()
+	if cfg.BodyLimit != GlobalBodyLimit || !cfg.StreamRequestBody || cfg.WriteTimeout == 0 || cfg.ReadTimeout == 0 {
 		t.Errorf("unexpected config: body=%d stream=%v read=%v write=%v", cfg.BodyLimit, cfg.StreamRequestBody, cfg.ReadTimeout, cfg.WriteTimeout)
 	}
 }
 
 func TestStaticCacheControl(t *testing.T) {
 	app := fiber.New()
-	app.Use(staticCacheControl())
+	app.Use(StaticCacheControl())
 	app.Get("/*", func(c *fiber.Ctx) error { return c.SendString("x") })
 	for path, want := range map[string]string{
 		"/_app/immutable/entry/app.js": "public, max-age=31536000, immutable",
@@ -115,7 +115,7 @@ func TestStaticCacheControl(t *testing.T) {
 // as immutable.
 func TestStaticCacheControlSPAFallback(t *testing.T) {
 	app := fiber.New()
-	app.Use(staticCacheControl())
+	app.Use(StaticCacheControl())
 	app.Get("/*", func(c *fiber.Ctx) error {
 		c.Type("html")
 		return c.SendString("<!doctype html>")

@@ -16,7 +16,7 @@
 	import type { ItemDifficultyAnalysis } from '#lib/types/api.js';
 	import { ApiError, getErrorMessage } from '#lib/utils/errors.js';
 	import {
-		breakdown, classify, coverageFor, evidenceFor, groupLabel, legacyAnalysis, outcomes, packageLabel, rowsFor,
+		breakdown, classify, coverageFor, evidenceFor, groupLabel, legacyAnalysis, outcomes, packageLabel, rateLabel, rowsFor,
 		type Analysis, type AnalysisRow, type View
 	} from '#lib/utils/responseAnalysis.js';
 
@@ -278,7 +278,7 @@
 									{#each outcomes as outcome}
 										<th scope="col">{outcome.label}</th>
 									{/each}
-									<th scope="col">% benar</th>
+									<th scope="col">% {total.success_rate === null ? 'benar' : rateLabel(total)}</th>
 								</tr>
 							</thead>
 							<tbody>
@@ -336,12 +336,12 @@
 										{/each}
 										<td class="rate">
 											{#if s.success_rate !== null}
-												<strong>{rate.format(s.success_rate)}%<span>{' '}benar</span></strong>
+												<strong>{rate.format(s.success_rate)}%<span>{' '}{rateLabel(s)}</span></strong>
 												{#if current === 'item' && !s.unknown_count && s.total_attempts >= 10}
 													<p class="meta">{classify(s.success_rate)}</p>
 												{/if}
 											{:else}
-												<span class="text-[var(--text-muted)]">{s.total_attempts ? 'Tidak pasti' : 'Belum tampil'}</span>
+												<span class="text-[var(--text-muted)]">{rateLabel(s)}</span>
 											{/if}
 										</td>
 									</tr>

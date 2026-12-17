@@ -67,10 +67,6 @@ func documentScheduleIn(start, end time.Time, tz string) string {
 	return date(a) + " " + a.Format("15.04") + " " + zoneLabel + " – " + date(b) + " " + b.Format("15.04") + " " + zoneLabel
 }
 
-func documentSchedule(start, end time.Time) string {
-	return documentScheduleIn(start, end, "Asia/Jakarta")
-}
-
 // Positions and wrapping are measured in millimetres (A4, portrait).
 // Unified monochrome-safe school document family shared with Jadwal Pengawas.
 type examSheet struct {

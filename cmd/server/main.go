@@ -64,7 +64,3 @@ func getEnvString(key, fallback string) string {
 	}
 	return value
 }
-
-func proxyConfig(raw string) []string {
-	return server.ProxyConfig(raw)
-}

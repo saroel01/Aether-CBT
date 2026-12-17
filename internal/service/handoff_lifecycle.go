@@ -40,10 +40,6 @@ func (s HandoffLifecycle) Prepare(ctx context.Context, h Handoff, hook HandoffHo
 	return s.create(ctx, h, "source", "prepared", hook)
 }
 
-func (s HandoffLifecycle) Stage(ctx context.Context, h Handoff, hook HandoffHook) error {
-	return s.create(ctx, h, "destination", "imported", hook)
-}
-
 // StageProvisioned binds a fresh session and its authority atomically. The
 // caller supplies authenticated source metadata; provision must write only to
 // tx and return the new local session ID. It is not called during a replay of
