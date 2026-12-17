@@ -12,7 +12,7 @@ import (
 	"github.com/xuri/excelize/v2"
 )
 
-var errorsFormula = errors.New("Ubah rumus dan galat Excel menjadi nilai biasa sebelum mengunggah.")
+var errFormula = errors.New("Ubah rumus dan galat Excel menjadi nilai biasa sebelum mengunggah.")
 
 // Scan the required XML parts in memory, never extract paths or open relation
 // targets outside the zip. Keep the entire document bounded, including repeated
@@ -53,7 +53,7 @@ func attr(e xml.StartElement, name string) string {
 }
 
 // richText handles split runs in both Word cells and Excel shared/inline strings.
-func richText(dec *xml.Decoder, root xml.StartElement) (string, int, error) {
+func richText(dec *xml.Decoder, root xml.StartElement, merge *string) (string, int, error) {
 	var s strings.Builder
 	span := 1
 	for {
@@ -73,6 +73,13 @@ func richText(dec *xml.Decoder, root xml.StartElement) (string, int, error) {
 			case "p", "tab", "br":
 				if s.Len() > 0 {
 					s.WriteString(" ")
+				}
+			case "vMerge":
+				if merge != nil {
+					*merge = attr(e, "val")
+					if *merge == "" {
+						*merge = "continue"
+					}
 				}
 			case "gridSpan":
 				span, err = strconv.Atoi(attr(e, "val"))
@@ -99,15 +106,17 @@ func richText(dec *xml.Decoder, root xml.StartElement) (string, int, error) {
 
 func (d *document) word(f *zip.File) error {
 	var t table
-	var cells []string
+	var previous [maxColumns]string
 	n := 0
 	return scan(f, func(dec *xml.Decoder, e xml.StartElement) error {
 		switch e.Name.Local {
 		case "tbl":
 			t = table{}
+			previous = [maxColumns]string{}
 		case "tr":
 			n++
-			cells = nil
+			var cells []string
+			var merged [maxColumns]string
 			for {
 				tok, err := dec.Token()
 				if err != nil {
@@ -116,12 +125,23 @@ func (d *document) word(f *zip.File) error {
 				switch sub := tok.(type) {
 				case xml.StartElement:
 					if sub.Name.Local == "tc" {
-						text, span, err := richText(dec, sub)
+						var merge string
+						text, span, err := richText(dec, sub, &merge)
 						if err != nil {
 							return err
 						}
 						if len(cells)+span > maxColumns {
 							return errSize
+						}
+						col := len(cells)
+						if merge != "" && t.teachingColumn(col) {
+							if merge == "continue" {
+								if text != "" {
+									return errHeaders
+								}
+								text = previous[col]
+							}
+							merged[col] = text
 						}
 						cells = append(cells, text)
 						for i := 1; i < span; i++ {
@@ -130,6 +150,7 @@ func (d *document) word(f *zip.File) error {
 					}
 				case xml.EndElement:
 					if sub.Name == e.Name {
+						previous = merged
 						return d.add(&t, n, cells)
 					}
 				}
@@ -167,7 +188,7 @@ func (d *document) excel(parts map[string]*zip.File) error {
 			if len(ss) >= 100000 {
 				return errSize
 			}
-			v, _, err := richText(dec, e)
+			v, _, err := richText(dec, e, nil)
 			ss = append(ss, v)
 			return err
 		}); err != nil {
@@ -188,6 +209,10 @@ func (d *document) excel(parts map[string]*zip.File) error {
 			return errFormat
 		}
 		used[target] = true
+		ranges, err := verticalMerges(parts[target])
+		if err != nil {
+			return err
+		}
 		var t table
 		n := 0
 		return scan(parts[target], func(dec *xml.Decoder, e xml.StartElement) error {
@@ -234,6 +259,21 @@ func (d *document) excel(parts map[string]*zip.File) error {
 					cells[col-1] = v
 				case xml.EndElement:
 					if cell.Name == e.Name {
+						for _, m := range ranges[n] {
+							if !t.teachingColumn(m.col) {
+								continue
+							}
+							for len(cells) <= m.col {
+								cells = append(cells, "")
+							}
+							if n == m.first {
+								m.text = cells[m.col]
+							} else if cells[m.col] == "" {
+								cells[m.col] = m.text
+							} else {
+								return errHeaders
+							}
+						}
 						return d.add(&t, n, cells)
 					}
 				}
@@ -253,9 +293,9 @@ func excelValue(dec *xml.Decoder, e xml.StartElement, ss []string) (string, erro
 		case xml.StartElement:
 			switch sub.Name.Local {
 			case "f":
-				return "", errorsFormula
+				return "", errFormula
 			case "is":
-				value, _, err = richText(dec, sub)
+				value, _, err = richText(dec, sub, nil)
 				if err != nil {
 					return "", err
 				}
@@ -274,10 +314,63 @@ func excelValue(dec *xml.Decoder, e xml.StartElement, ss []string) (string, erro
 					}
 					value = ss[i]
 				case "e":
-					return "", errorsFormula
+					return "", errFormula
 				}
 				return value, nil
 			}
 		}
 	}
+}
+
+// Never infer a mapping by filling down blank cells. Only explicit vertical
+// merges in an ordinary teacher table carry metadata, not numbers or IDs.
+func (t *table) teachingColumn(col int) bool {
+	if t.bound {
+		return false
+	}
+	for _, key := range []string{"material", "tp", "indicator"} {
+		if i, ok := t.columns[key]; ok && i == col {
+			return true
+		}
+	}
+	return false
+}
+
+type mergeRange struct {
+	col, first int
+	text       string
+}
+
+// Excel writes merge declarations after its rows. Index the bounded ranges
+// before reading the cells so a labelled group works even with sparse rows.
+func verticalMerges(f *zip.File) (map[int][]*mergeRange, error) {
+	ranges := make(map[int][]*mergeRange)
+	remaining := maxRows * maxColumns
+	err := scan(f, func(_ *xml.Decoder, e xml.StartElement) error {
+		if e.Name.Local != "mergeCell" {
+			return nil
+		}
+		left, right, ok := strings.Cut(attr(e, "ref"), ":")
+		if !ok {
+			return errFormat
+		}
+		x, a, e1 := excelize.CellNameToCoordinates(left)
+		y, b, e2 := excelize.CellNameToCoordinates(right)
+		if e1 != nil || e2 != nil || b < a || y < x {
+			return errFormat
+		}
+		if b == a || x != y {
+			return nil
+		}
+		if b-a+1 > maxRows || b-a+1 > remaining {
+			return errSize
+		}
+		remaining -= b - a + 1
+		m := &mergeRange{col: x - 1, first: a}
+		for n := a; n <= b; n++ {
+			ranges[n] = append(ranges[n], m)
+		}
+		return nil
+	})
+	return ranges, err
 }

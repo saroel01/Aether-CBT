@@ -35,6 +35,16 @@ func TestPackageTemplate(t *testing.T) {
 	}
 	defer f.Close()
 	const sheet = "Kisi-kisi"
+	for _, cell := range []string{"E4", "F4", "G6"} {
+		id, err := f.GetCellStyle(sheet, cell)
+		if err != nil {
+			t.Fatal(err)
+		}
+		style, err := f.GetStyle(id)
+		if err != nil || style.NumFmt != 49 {
+			t.Fatal("teacher labels must preserve literal codes", cell, style, err)
+		}
+	}
 	for _, c := range []string{"H", "I"} {
 		if visible, err := f.GetColVisible(sheet, c); err != nil || visible {
 			t.Fatal(c, visible, err)
@@ -152,5 +162,42 @@ func TestRejectInvalidFiles(t *testing.T) {
 	rows, err := Parse("a.xlsx", save(t, f))
 	if err == nil && (len(rows) == 0 || rows[0].Problem == "") {
 		t.Fatal("formula accepted")
+	}
+}
+
+func TestMergedTeacherLabels(t *testing.T) {
+	f := excelize.NewFile()
+	defer f.Close()
+	for c, v := range map[string]string{"A1": "No. soal", "B1": "Materi", "C1": "TP", "A2": "1", "B2": "Kinetika", "C2": "Laju reaksi", "A3": "2", "A4": "3", "C4": "Ion"} {
+		if err := f.SetCellStr("Sheet1", c, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := f.MergeCell("Sheet1", "B2", "B3"); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := Parse("m.xlsx", save(t, f))
+	if err != nil || len(rows) != 3 || rows[1].Material != "Kinetika" || rows[1].TP != "" || rows[2].Material != "" {
+		t.Fatalf("merge: %+v %v", rows, err)
+	}
+	doc := `<document><tbl><tr><tc><t>No. soal</t></tc><tc><t>Materi</t></tc><tc><t>TP</t></tc></tr><tr><tc><t>1</t></tc><tc><vMerge val="restart"/><t>Kinetika</t></tc><tc><t>Laju reaksi</t></tc></tr><tr><tc><t>2</t></tc><tc><vMerge/></tc><tc/></tr><tr><tc><t>3</t></tc><tc/><tc><t>Ion</t></tc></tr></tbl></document>`
+	rows, err = Parse("m.docx", zipped(t, map[string]string{"word/document.xml": doc}))
+	if err != nil || len(rows) != 3 || rows[1].Material != "Kinetika" || rows[1].TP != "" || rows[2].Material != "" {
+		t.Fatalf("word merge: %+v %v", rows, err)
+	}
+}
+
+func TestLongLabels(t *testing.T) {
+	data, err := Template("XI", "pkg", []Item{{ID: "id", Position: 1, TP: strings.Repeat("Suhu dan konsentrasi. ", 15)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := excelize.OpenReader(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if h, err := f.GetRowHeight(sheet, 4); err != nil || h < 140 {
+		t.Fatal(h, err)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/xuri/excelize/v2"
 )
@@ -81,16 +82,26 @@ func Template(name, fingerprint string, items []Item) ([]byte, error) {
 		if err := f.SetCellInt(sheet, "A"+strconv.Itoa(r), int64(item.Position)); err != nil {
 			return nil, err
 		}
+		lines := 4
 		for j, s := range []string{Preview(item.Text), item.Group, item.Type, item.Material, item.TP, item.Indicator, item.ID, fingerprint} {
 			if len(s) > 4096 {
 				return nil, errors.New("Teks kisi-kisi terlalu panjang.")
+			}
+			// Reserve room for existing wrapped labels, not just the short prompt.
+			if j < 6 {
+				chars := []int{32, 13, 15, 18, 25, 26}[j]
+				total := 0
+				for _, line := range strings.Split(s, "\n") {
+					total += max(1, (utf8.RuneCountInString(line)+chars-1)/chars)
+				}
+				lines = max(lines, total)
 			}
 			cell, _ := excelize.CoordinatesToCellName(j+2, r)
 			if err := f.SetCellStr(sheet, cell, s); err != nil {
 				return nil, err
 			}
 		}
-		if err := f.SetRowHeight(sheet, r, 56); err != nil {
+		if err := f.SetRowHeight(sheet, r, float64(min(405, lines*14))); err != nil {
 			return nil, err
 		}
 	}
@@ -111,6 +122,10 @@ func Template(name, fingerprint string, items []Item) ([]byte, error) {
 			Font:      &excelize.Font{Family: "Calibri", Size: block.size, Color: block.fg, Bold: block.bold},
 			Fill:      excelize.Fill{Type: "pattern", Pattern: 1, Color: []string{block.bg}},
 			Alignment: &excelize.Alignment{Horizontal: block.align, Vertical: "center", WrapText: true},
+		}
+		if block.start == "E4" {
+			// Preserve TP codes such as 01, 3.10 or 1-2 as text, not numbers or dates.
+			style.NumFmt = 49
 		}
 		if block.align == "left" {
 			style.Alignment.Indent = 1
