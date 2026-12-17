@@ -420,7 +420,8 @@ func TestPropertyISpringWebhookHappyPathEnqueuesMatchingJob(t *testing.T) {
 
 		req := httptest.NewRequest("POST", "/webhook", strings.NewReader(form.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		resp, err := app.Test(req)
+		// The request durably enqueues a job; filesystem sync can be slow in Windows CI.
+		resp, err := app.Test(req, 10_000)
 		if err != nil {
 			rt.Fatalf("app.Test: %v", err)
 		}
