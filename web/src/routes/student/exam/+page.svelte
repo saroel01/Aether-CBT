@@ -75,41 +75,20 @@
 	let retryCount = $state(0);
 	let isSubmitting = $state(false);
 
-	// Iframe & responsive scaling
+	// Iframe
 	let iframeEl = $state<HTMLIFrameElement | null>(null);
-	let nativeW = $state(984);
-	let nativeH = $state(676);
-	let stageW = $state(0);
-	let stageH = $state(0);
-	let stablePortraitH = 0;
 	let iframeLoaded = $state(false);
 	let iframeError = $state(false);
 
 	// Fullscreen & orientation
+	let viewportWidth = $state(0);
+	let viewportHeight = $state(0);
 	let canFullscreen = $state(false);
 	let isFullscreen = $state(false);
 	let dismissPortraitHint = $state(false);
 
-	const effectiveH = $derived.by(() => {
-		// Prevent mobile virtual keyboard resize from shrinking the iSpring canvas while typing.
-		if (stageW > 0 && stageW < 640 && stablePortraitH > stageH && stageH < stablePortraitH * 0.72) {
-			return stablePortraitH;
-		}
-		return stageH;
-	});
-
-	const scaleMetrics = $derived.by(() => {
-		const w = stageW > 0 ? stageW : nativeW;
-		const h = effectiveH > 0 ? effectiveH : nativeH;
-		const s = Math.min(w / nativeW, h / nativeH);
-		return {
-			scale: s,
-			offsetX: Math.max(0, (w - nativeW * s) / 2),
-			offsetY: Math.max(0, (h - nativeH * s) / 2)
-		};
-	});
-
-	const isNarrowPortrait = $derived(stageW > 0 && stageH > 0 && stageW < 560 && stageH > stageW * 1.15);
+	// Use viewport height, which is unaffected by showing or hiding the hint.
+	const isNarrowPortrait = $derived(viewportWidth > 0 && viewportWidth < 560 && viewportHeight > viewportWidth * 1.15);
 	const timerTone = $derived(
 		remainingSeconds > 0 && remainingSeconds <= 60
 			? 'text-[var(--status-danger)]'
@@ -188,16 +167,6 @@
 				return;
 			}
 			iframeError = false;
-			// Detect custom iSpring canvas dimensions if declared on body/player container.
-			const playerRoot = doc.querySelector<HTMLElement>('#content, .player, [data-width]');
-			if (playerRoot) {
-				const dw = Number(playerRoot.getAttribute('data-width') || 0);
-				const dh = Number(playerRoot.getAttribute('data-height') || 0);
-				if (dw >= 400 && dh >= 300) {
-					nativeW = dw;
-					nativeH = dh;
-				}
-			}
 		} catch {
 			iframeError = false;
 		}
@@ -873,12 +842,6 @@
 		};
 	});
 
-	$effect(() => {
-		if (stageW > 0 && stageW < 640 && stageH > stablePortraitH) {
-			stablePortraitH = stageH;
-		}
-	});
-
 	onDestroy(() => {
 		clearAllTimers();
 	});
@@ -887,6 +850,8 @@
 <svelte:head>
 	<title>{examLabel} | Aether CBT</title>
 </svelte:head>
+
+<svelte:window bind:innerWidth={viewportWidth} bind:innerHeight={viewportHeight} />
 
 <div
 	role="application"
@@ -951,12 +916,9 @@
 		</div>
 	{/if}
 
-	<!-- Responsive iSpring Exam Canvas -->
-	<main
-		class="relative flex-1 overflow-hidden"
-		bind:clientWidth={stageW}
-		bind:clientHeight={stageH}
-	>
+	<!-- Give the embedded player its actual viewport. An outer scale changes the
+	     relationship between its pointer coordinates and drag targets. -->
+	<main class="relative min-h-0 flex-1 overflow-hidden">
 		{#if iframeError}
 			<div role="alert" class="h-full overflow-y-auto px-4 py-6 text-center">
 				<h2 class="t-section text-[var(--text-primary)]">Soal belum dapat ditampilkan</h2>
@@ -977,21 +939,16 @@
 			{#if !iframeLoaded}
 				<p class="absolute inset-0 z-10 grid place-items-center bg-[var(--bg-exam-stage)] text-[var(--text-secondary)]" role="status">Memuat soal…</p>
 			{/if}
-			<div
-				style="width: {nativeW}px; height: {nativeH}px; transform: translate({scaleMetrics.offsetX}px, {scaleMetrics.offsetY}px) scale({scaleMetrics.scale}); transform-origin: top left;"
-				class="overflow-hidden bg-white shadow-[var(--shadow-surface)]"
-			>
-				<iframe
-					bind:this={iframeEl}
-					id="exam-iframe"
-					title="Lembar soal ujian"
-					src={apiUrl('/exam/content/index.html')}
-					sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
-					allow="fullscreen; autoplay"
-					onload={onIframeLoad}
-					class="h-full w-full border-0"
-				></iframe>
-			</div>
+			<iframe
+				bind:this={iframeEl}
+				id="exam-iframe"
+				title="Lembar soal ujian"
+				src={apiUrl('/exam/content/index.html')}
+				sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
+				allow="fullscreen; autoplay"
+				onload={onIframeLoad}
+				class="block h-full w-full border-0 bg-white"
+			></iframe>
 		{/if}
 	</main>
 </div>
