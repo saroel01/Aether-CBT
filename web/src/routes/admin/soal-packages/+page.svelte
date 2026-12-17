@@ -130,11 +130,12 @@
 </svelte:head>
 
 <div class="flex flex-col gap-6">
-	<div>
-		<h1 class="t-section text-[var(--text-primary)]">Paket soal</h1>
-		<p class="t-sm prose-measure mt-1 text-[var(--text-muted)]">
-			Gunakan berkas ZIP hasil ekspor HTML5 dari iSpring.
-		</p>
+	<div class="flex flex-wrap items-center justify-between gap-3">
+		<div>
+			<h1 class="t-section text-[var(--text-primary)]">Paket soal</h1>
+			<p class="t-sm prose-measure mt-1 text-[var(--text-muted)]">Gunakan berkas ZIP hasil ekspor HTML5 dari iSpring.</p>
+		</div>
+		<LinkButton href="/admin/teaching" variant="secondary"><Icon name="users" size={16} />Unggah atas nama guru</LinkButton>
 	</div>
 
 	<form

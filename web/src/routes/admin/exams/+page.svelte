@@ -163,7 +163,8 @@
 
 	onMount(() => {
 		void loadAll().then(() => {
-			const id = Number(new URLSearchParams(window.location.search).get('package_id'));
+			const query = new URLSearchParams(window.location.search);
+			const id = Number(query.get('package_id'));
 			if (!id || loadError) return;
 			if (!packages.some((pkg) => pkg.id === id)) {
 				toastState.error('Paket yang dipilih tidak tersedia.');
@@ -171,6 +172,11 @@
 			}
 			openCreate();
 			formPackageId = id;
+			const subjectId = Number(query.get('mapel_id'));
+			if (subjectId && subjects.some(subject => subject.id === subjectId)) {
+				formMapelId = subjectId;
+				formTingkat = '';
+			}
 		});
 	});
 </script>

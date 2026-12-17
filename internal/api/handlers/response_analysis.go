@@ -49,7 +49,7 @@ const analysisJoins = `
 `
 
 func getResponseAnalysis(c *fiber.Ctx, tenantID int) error {
-	scope, params, err := resultScope(c)
+	scope, params, err := responseScope(c)
 	if err != nil {
 		return utils.ErrorResponse(c, 403, "Unauthorized access")
 	}
@@ -68,6 +68,12 @@ func getResponseAnalysis(c *fiber.Ctx, tenantID int) error {
 	}
 	c.Set("Cache-Control", "no-store")
 	var report responseAnalysis
+	if c.Locals("role") == "teacher" {
+		report.Packages = []analysisOption{}
+		report.Sessions = []analysisOption{}
+		report.Classes = []analysisOption{}
+		report.Items = []*responseItem{}
+	}
 	failure := func(err error) error {
 		if errors.Is(err, errAnalysisLimit) {
 			report.Items = []*responseItem{}
@@ -88,14 +94,16 @@ func getResponseAnalysis(c *fiber.Ctx, tenantID int) error {
 	if err != nil {
 		return failure(err)
 	}
-	report.Items, err = aggregateResponses(ctx, tx, scope+filters, args, banks, c.Locals("role") != "supervisor")
+	role, _ := c.Locals("role").(string)
+	includeUnseen := role == "admin" || role == "superadmin"
+	report.Items, err = aggregateResponses(ctx, tx, scope+filters, args, banks, includeUnseen)
 	if err != nil {
 		return failure(err)
 	}
 	if err := tx.Commit(); err != nil {
 		return failure(err)
 	}
-	report.TPCoverage = coverageByTP(report.Items, c.Locals("role") != "supervisor")
+	report.TPCoverage = coverageByTP(report.Items, includeUnseen)
 	return utils.SuccessResponse(c, report, "Analisis jawaban")
 }
 

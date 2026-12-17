@@ -29,6 +29,9 @@ func CreateExam(c *fiber.Ctx) error {
 	}
 	exam, err := repository.NewExamRepository(db.DB).Create(tenantID, in)
 	if err != nil {
+		if handled, response := teachingScheduleError(c, err); handled {
+			return response
+		}
 		if errors.Is(err, repository.ErrInvalidReference) {
 			return utils.ErrorResponse(c, fiber.StatusBadRequest, "Referenced mapel or soal package not found in tenant")
 		}
@@ -50,6 +53,9 @@ func UpdateExam(c *fiber.Ctx) error {
 	}
 	exam, err := repository.NewExamRepository(db.DB).Update(tenantID, id, in)
 	if err != nil {
+		if handled, response := teachingScheduleError(c, err); handled {
+			return response
+		}
 		switch {
 		case errors.Is(err, repository.ErrNotFound):
 			return utils.ErrorResponse(c, fiber.StatusNotFound, "Exam not found")

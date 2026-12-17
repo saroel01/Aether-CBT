@@ -268,56 +268,44 @@ func (r *ExamSessionRepository) Delete(tenantID, id int) error {
 // checked before any write, or the whole operation is rejected (Requirement 4.7).
 // Already-linked classes are a no-op (INSERT OR IGNORE).
 func (r *ExamSessionRepository) AttachClasses(tenantID, sessionID int, kelasIDs []int) error {
-	ownsSession, err := r.tenantOwnsSession(tenantID, sessionID)
-	if err != nil {
-		return err
-	}
-	if !ownsSession {
-		return ErrNotFound
-	}
-	for _, kelasID := range kelasIDs {
-		ok, err := r.tenantHasRow("kelas", tenantID, kelasID)
-		if err != nil {
-			return err
-		}
-		if !ok {
-			return ErrInvalidReference
-		}
-	}
-	for _, kelasID := range kelasIDs {
-		if _, err := r.db.Exec(`INSERT OR IGNORE INTO exam_session_kelas (session_id, kelas_id) VALUES (?, ?)`, sessionID, kelasID); err != nil {
-			return err
-		}
-	}
-	return nil
+	return r.attachSessionLinks(tenantID, sessionID, "kelas", kelasIDs)
 }
 
-// AttachRooms links the given rooms to the session; the session must belong to the tenant
-// (ErrNotFound) and every room must belong to the tenant (ErrInvalidReference), both checked
-// before any write (Requirement 4.7). Already-linked rooms are a no-op.
+// AttachRooms links the given rooms to the session, with the same atomicity
+// and tenant checks as AttachClasses.
 func (r *ExamSessionRepository) AttachRooms(tenantID, sessionID int, ruangIDs []int) error {
-	ownsSession, err := r.tenantOwnsSession(tenantID, sessionID)
+	return r.attachSessionLinks(tenantID, sessionID, "ruang", ruangIDs)
+}
+
+// table is a compile-time constant chosen only by the two methods above.
+// All errors, including scope or handoff guards, roll back the whole batch.
+func (r *ExamSessionRepository) attachSessionLinks(tenantID, sessionID int, table string, ids []int) error {
+	tx, err := r.db.BeginTx(context.Background(), &sql.TxOptions{Isolation: sql.LevelSerializable})
 	if err != nil {
 		return err
 	}
-	if !ownsSession {
+	defer tx.Rollback()
+	var exists bool
+	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM exam_session WHERE id=? AND tenant_id=? AND deleted_at IS NULL)`, sessionID, tenantID).Scan(&exists); err != nil {
+		return err
+	}
+	if !exists {
 		return ErrNotFound
 	}
-	for _, ruangID := range ruangIDs {
-		ok, err := r.tenantHasRow("ruang", tenantID, ruangID)
-		if err != nil {
+	for _, id := range ids {
+		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM `+table+` WHERE id=? AND tenant_id=? AND deleted_at IS NULL)`, id, tenantID).Scan(&exists); err != nil {
 			return err
 		}
-		if !ok {
+		if !exists {
 			return ErrInvalidReference
 		}
 	}
-	for _, ruangID := range ruangIDs {
-		if _, err := r.db.Exec(`INSERT OR IGNORE INTO exam_session_ruang (session_id, ruang_id) VALUES (?, ?)`, sessionID, ruangID); err != nil {
+	for _, id := range ids {
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO exam_session_`+table+`(session_id,`+table+`_id) VALUES(?,?)`, sessionID, id); err != nil {
 			return err
 		}
 	}
-	return nil
+	return tx.Commit()
 }
 
 // RoomSessionSummary describes an active/scheduled session that applies to a room.
@@ -729,7 +717,8 @@ func (r *ExamSessionRepository) SessionsForPeserta(tenantID, pesertaID int) ([]m
 // scheduling service selects the effective one. Returns ErrNotFound when none match.
 func (r *ExamSessionRepository) FindByToken(tenantID int, token string) ([]models.ExamSession, error) {
 	rows, err := r.db.Query(
-		`SELECT `+examSessionColumns+` FROM exam_session WHERE tenant_id = ? AND token = ? AND deleted_at IS NULL`,
+		`SELECT `+examSessionColumns+` FROM exam_session WHERE tenant_id = ? AND token = ? AND deleted_at IS NULL
+		AND NOT EXISTS (SELECT 1 FROM exam_handoff_run_lock h WHERE h.session_id=exam_session.id)`,
 		tenantID, token,
 	)
 	if err != nil {

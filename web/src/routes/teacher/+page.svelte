@@ -1,5 +1,8 @@
 <script lang="ts">
  import { onMount } from 'svelte';
+ import { page } from '$app/state';
+ import TeachingWorkspace from '#lib/components/teaching/TeachingWorkspace.svelte';
+ import ItemAnalysis from '#lib/components/admin/ItemAnalysis.svelte';
  import { goto } from '$app/navigation';
  import { apiRequest } from '#lib/api/client.js';
  import { authState } from '#lib/stores/auth.svelte.js';
@@ -14,6 +17,14 @@
  import Icon from '#lib/components/ui/Icon.svelte';
  import Spinner from '#lib/components/ui/Spinner.svelte';
  import EmptyState from '#lib/components/ui/EmptyState.svelte';
+
+ const tabs = [
+  {id: 'mengawas', label: 'Mengawas', href: '/teacher'},
+  {id: 'mengajar', label: 'Mengajar', href: '/teacher?tab=mengajar'},
+  {id: 'analisis', label: 'Analisis', href: '/teacher?tab=analisis'}
+ ];
+ const tab = $derived(tabs.find(t => t.id === page.url.searchParams.get('tab')) ?? tabs[0]!);
+ const allowed = $derived(authState.isAuthenticated && authState.role === 'teacher');
 
  let rows = $state<Duty[]>([]);
  let busy = $state(false);
@@ -68,16 +79,20 @@
   finally { passwordBusy = false; }
  }
  onMount(() => {
-  if (authState.role !== 'teacher') { void goto('/teacher/login', {replaceState: true}); return; }
-  void refresh();
+  if (!allowed) void goto('/teacher/login', {replaceState: true});
+ });
+ $effect(() => {
+  if (!allowed || tab.id !== 'mengawas') return;
+  queueMicrotask(() => void refresh());
   const tick = setInterval(() => now = Date.now() + offset, 1000);
   const poll = setInterval(() => { if (!document.hidden) void refresh(); }, 30000);
   return () => { clearInterval(tick); clearInterval(poll); };
  });
 </script>
 
-<svelte:head><title>Jadwal saya | Aether CBT</title></svelte:head>
+<svelte:head><title>{tab.id === 'mengawas' ? 'Jadwal saya' : tab.label} | Aether CBT</title></svelte:head>
 
+{#if allowed}
 <header class="border-b border-[var(--border-default)] bg-[var(--bg-surface)]">
  <div class="mx-auto flex min-h-16 max-w-5xl flex-wrap items-center justify-between gap-2 px-4 py-2 sm:px-8">
   <BrandMark size="sm" />
@@ -87,13 +102,23 @@
    <Button variant="ghost" size="sm" aria-label="Keluar" onclick={logout}><Icon name="logout" size={16} /><span class="hidden sm:inline">Keluar</span></Button>
   </div>
  </div>
+ <div class="mx-auto flex max-w-5xl flex-wrap-reverse items-center justify-between gap-x-5 px-4 sm:px-8">
+  <nav aria-label="Menu guru" class="flex gap-4 sm:gap-7">
+   {#each tabs as entry}
+    <a href={entry.href} aria-current={entry.id === tab.id ? 'page' : undefined} class="tab t-sm" class:current={entry.id === tab.id}>{entry.label}</a>
+   {/each}
+  </nav>
+  <p class="t-sm truncate py-1 text-[var(--text-secondary)]">{authState.user?.full_name}</p>
+ </div>
 </header>
-<main class="mx-auto max-w-5xl px-4 py-7 [overflow-wrap:anywhere] sm:px-8 sm:py-12">
+<main class="mx-auto max-w-5xl px-4 py-6 [overflow-wrap:anywhere] sm:px-8 sm:py-8">
+ {#if tab.id === 'mengajar'}
+  <TeachingWorkspace />
+ {:else if tab.id === 'analisis'}
+  <ItemAnalysis teacher />
+ {:else}
  <div class="flex flex-wrap items-center justify-between gap-3">
-  <div>
-   <p class="t-body mb-1 text-[var(--text-muted)]">{authState.user?.full_name}</p>
-   <h1 class="t-section">Jadwal saya</h1>
-  </div>
+  <h1 class="t-section">Jadwal saya</h1>
   <Button variant="secondary" size="sm" disabled={busy} onclick={() => void refresh()}><Icon name="refresh" size={16} />Segarkan</Button>
  </div>
  <div class="mt-6 flex gap-5 border-b border-[var(--border-default)]">
@@ -132,6 +157,7 @@
    </article>
   {/each}
  {/if}
+ {/if}
 </main>
 <Modal bind:open={passwordOpen} title="Ganti kata sandi" size="sm">
  <form class="space-y-4" onsubmit={changePassword}>
@@ -141,6 +167,7 @@
   <Button type="submit" fullWidth loading={passwordBusy}>Simpan kata sandi</Button>
  </form>
 </Modal>
+{/if}
 <style>
  .tab { color:var(--text-secondary); border-bottom:2px solid transparent; font-weight:500; padding-block:.8rem; cursor:pointer }
  .current { color:var(--accent); border-color:var(--accent) }

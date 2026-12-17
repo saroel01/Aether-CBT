@@ -21,7 +21,7 @@
  let rooms = $state<Duty[]>([]);
  let session = $state(0);
  let now = $state(Date.now());
- let accounts = $state(false);
+ let accounts = $state(typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('tab') === 'guru');
  let busy = $state(true);
  let saving = $state(false);
  let loadError = $state('');
@@ -195,6 +195,7 @@
   <p role="alert" class="text-[var(--status-danger)]">{loadError}</p>
   <Button variant="secondary" onclick={() => void load()}>Coba lagi</Button>
  {:else if accounts}
+  <LinkButton variant="secondary" href="/admin/teaching"><Icon name="book" size={16} />Tugas mengajar</LinkButton>
   {#if missingCodeCount > 0}
    <p class="rounded-xl border border-[var(--status-warning)]/35 bg-[var(--status-warning-soft,transparent)] px-4 py-3 text-sm text-[var(--status-warning)]">
     {missingCodeCount} akun guru aktif belum memiliki kode pengawas. Lengkapi kode (2–4 huruf/angka kapital) agar jadwal resmi cetak menampilkan kode yang jelas.

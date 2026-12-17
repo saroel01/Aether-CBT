@@ -82,7 +82,24 @@ func StaticCacheControl() fiber.Handler {
 }
 
 func isUploadPath(p string) bool {
-	return strings.HasPrefix(p, "/api/admin/soal-packages/upload")
+	p = strings.TrimSuffix(p, "/")
+	switch p {
+	case "/api/admin/soal-packages/upload", "/api/admin/teaching/packages", "/api/teacher/teaching/packages":
+		return true
+	}
+	return false
+}
+
+func isBlueprintPreview(p string) bool {
+	p = strings.TrimSuffix(p, "/")
+	for _, prefix := range []string{"/api/admin/soal-packages/", "/api/admin/teaching/packages/", "/api/teacher/teaching/packages/"} {
+		if tail, ok := strings.CutPrefix(p, prefix); ok {
+			if id, ok := strings.CutSuffix(tail, "/blueprint/preview"); ok && id != "" && !strings.Contains(id, "/") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func payloadTooLarge(c *fiber.Ctx, msg string) error {
@@ -127,7 +144,7 @@ func BodyLimitGuard(uploadMax int64) fiber.Handler {
 		limit, msg := defaultBodyLimit, "Payload too large. Maximum body size is 2 MB."
 		// Reserve multipart headers in addition to the 5 MiB file cap. A streamed
 		// preview must declare its size before FormFile reads the request.
-		if c.Method() == fiber.MethodPost && strings.HasPrefix(p, "/api/admin/soal-packages/") && strings.HasSuffix(strings.TrimSuffix(p, "/"), "/blueprint/preview") {
+		if c.Method() == fiber.MethodPost && isBlueprintPreview(p) {
 			if cl < 0 {
 				c.Context().SetConnectionClose()
 				return c.Status(fiber.StatusLengthRequired).JSON(fiber.Map{"error": "Ukuran berkas wajib dicantumkan."})

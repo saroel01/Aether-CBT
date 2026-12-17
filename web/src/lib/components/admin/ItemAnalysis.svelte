@@ -1,0 +1,414 @@
+<script lang="ts">
+	import { onMount, tick } from 'svelte';
+	import { apiRequest } from '#lib/api/client.js';
+	import BlueprintDialog from '#lib/components/admin/BlueprintDialog.svelte';
+	import Modal from '#lib/components/ui/Modal.svelte';
+	import { hasTags } from '#lib/utils/blueprint.js';
+	import LoadIssue from '#lib/components/admin/LoadIssue.svelte';
+	import PageWindow from '#lib/components/admin/PageWindow.svelte';
+	import Button from '#lib/components/ui/Button.svelte';
+	import EmptyState from '#lib/components/ui/EmptyState.svelte';
+	import Icon from '#lib/components/ui/Icon.svelte';
+	import Select from '#lib/components/ui/Select.svelte';
+	import Spinner from '#lib/components/ui/Spinner.svelte';
+	import type { ItemDifficultyAnalysis } from '#lib/types/api.js';
+	import { ApiError, getErrorMessage } from '#lib/utils/errors.js';
+	import {
+		breakdown, classify, coverageFor, evidenceFor, groupLabel, legacyAnalysis, outcomes, packageLabel, rowsFor,
+		type Analysis, type AnalysisRow, type View
+	} from '#lib/utils/responseAnalysis.js';
+
+	const { teacher = false }: { teacher?: boolean } = $props();
+	const endpoint = $derived(teacher ? '/teacher/teaching/item-analysis' : '/admin/results/item-analysis');
+
+	const views = {
+		item: { label: 'Per soal', title: 'Pertanyaan', unit: 'butir soal', search: 'Cari soal, jenis, atau grup' },
+		type: { label: 'Jenis soal', title: 'Jenis soal', unit: 'jenis soal', search: 'Cari jenis soal' },
+		group: { label: 'Grup iSpring', title: 'Grup iSpring', unit: 'grup', search: 'Cari grup atau paket' },
+		material: { label: 'Materi', title: 'Materi', unit: 'kelompok', search: 'Cari materi atau paket' },
+		tp: { label: 'Tujuan pembelajaran', title: 'Tujuan pembelajaran', unit: 'kelompok', search: 'Cari tujuan atau paket' }
+	};
+	const modes: View[] = ['item', 'type', 'group', 'material', 'tp'];
+	const number = new Intl.NumberFormat('id-ID');
+	const rate = new Intl.NumberFormat('id-ID', { maximumFractionDigits: 1 });
+	let loading = $state(true);
+	let loadError = $state('');
+	let data = $state.raw<Analysis>({ packages: [], sessions: [], classes: [], items: [] });
+	let packageId = $state(0);
+	let sessionId = $state(0);
+	let classId = $state(0);
+	let legacy = $state(false);
+	let view = $state<View>('item');
+	let drill = $state.raw<AnalysisRow | null>(null);
+	let viewBar = $state<HTMLDivElement>();
+	let request = 0;
+	let choosingPackage = $state(false);
+	let target = $state<Analysis['packages'][number]>();
+	const selectedPackage = $derived(data.packages.find(p => p.id === packageId) ??
+		(!packageId && data.packages.length === 1 ? data.packages[0] : undefined));
+	const mapped = $derived(data.items.some(q => hasTags(q) && q.soal_package_id === selectedPackage?.id));
+
+	function openBlueprint() {
+		if (selectedPackage) target = selectedPackage;
+		else choosingPackage = true;
+	}
+
+	function closeBlueprint(changed: boolean) {
+		if (changed) {
+			packageId = target!.id;
+			void loadAnalysis();
+		}
+		target = undefined;
+	}
+
+	const hasFilters = $derived(Boolean(packageId || sessionId || classId));
+	const selectedItems = $derived(legacy && packageId
+		? data.items.filter(q => q.soal_package_id === packageId) : data.items);
+	const current = $derived(drill ? 'item' : view);
+	const active = $derived(views[current]);
+	const coverage = $derived(current === 'material' || current === 'tp' ? coverageFor(selectedItems, current) : null);
+	const tpCoverage = $derived(new Map((data.tp_coverage ?? []).map(c =>
+		[JSON.stringify([c.soal_package_id, c.tp.trim()]), c])));
+	const items = $derived(drill?.items ?? selectedItems);
+	const sessions = $derived(new Map(data.sessions.map(s => [s.id, s.name])));
+	const rows = $derived(rowsFor(items, current, sessions));
+	const total = $derived(breakdown(items));
+	const shown = $derived(items.filter(q => q.total_attempts > 0).length);
+
+	function options(label: string, choices: Analysis['packages']) {
+		return [{ value: 0, label }, ...choices.map(({ id, name }) => ({ value: id, label: name }))];
+	}
+
+	async function loadAnalysis(): Promise<void> {
+		const ticket = ++request;
+		drill = null;
+		loading = true;
+		loadError = '';
+		const params = new URLSearchParams({ view: 'responses' });
+		if (packageId) params.set('package_id', String(packageId));
+		if (sessionId) params.set('session_id', String(sessionId));
+		if (classId) params.set('class_id', String(classId));
+		try {
+			const res = await apiRequest<Analysis | ItemDifficultyAnalysis[] | null>(endpoint + '?' + params);
+			if (ticket !== request) return;
+			const report = res.data;
+			if (!report || Array.isArray(report)) {
+				if (teacher || classId || sessionId) throw new Error('Versi server ini belum mendukung filter gelombang dan kelas.');
+				legacy = true;
+				data = legacyAnalysis(report ?? []);
+				view = 'item';
+			} else {
+				legacy = false;
+				data = {
+					packages: report.packages ?? [], sessions: report.sessions ?? [],
+					classes: report.classes ?? [], items: report.items ?? [], tp_coverage: report.tp_coverage
+				};
+				if ((view === 'material' || view === 'tp') && !coverageFor(data.items, view).linked) view = 'item';
+			}
+		} catch (err: unknown) {
+			if (ticket !== request) return;
+			// On very large cohorts the server still supplies the available filters.
+			if (teacher) data = { packages: [], sessions: [], classes: [], items: [] };
+			if (err instanceof ApiError && err.status === 422 && err.data) {
+				const filters = err.data as Partial<Analysis>;
+				data = {
+					packages: filters.packages ?? [], sessions: filters.sessions ?? [],
+					classes: filters.classes ?? [], items: []
+				};
+				loadError = 'Data terlalu banyak. Pilih paket, gelombang, atau kelas untuk mempersempit hasil.';
+			} else {
+				loadError = getErrorMessage(err, 'Gagal memuat analisis butir soal.');
+			}
+		} finally {
+			if (ticket === request) loading = false;
+		}
+	}
+
+	function filterChanged() {
+		drill = null;
+		if (!legacy) void loadAnalysis();
+	}
+
+	function resetFilters() {
+		packageId = sessionId = classId = 0;
+		filterChanged();
+	}
+
+	async function switchDrill(row: AnalysisRow | null) {
+		drill = row;
+		await tick();
+		if (!viewBar) return;
+		viewBar.querySelector<HTMLButtonElement>(row ? 'button' : 'button[aria-pressed=true]')?.focus();
+		viewBar.scrollIntoView({ block: 'nearest' });
+	}
+
+	function searchRow(row: AnalysisRow) {
+		const first = row.items[0]!;
+		return [row.label, row.subtitle, current === 'item'
+			? [first.question_id, groupLabel(first), packageLabel(first, sessions), first.material, first.tp, first.indicator].join(' ') : ''].join(' ');
+	}
+
+	onMount(() => { void loadAnalysis(); });
+</script>
+
+<svelte:head>
+	<title>Analisis butir soal | Aether CBT</title>
+</svelte:head>
+
+<div class="analysis">
+	<header class="flex flex-wrap items-center justify-between gap-related">
+		<h1 class="t-section">Analisis butir soal</h1>
+		<div class="flex flex-wrap gap-related">
+			{#if hasFilters}
+				<Button variant="ghost" size="sm" onclick={resetFilters}>Hapus filter</Button>
+			{/if}
+			{#if !teacher && !legacy && data.packages.length}
+				<Button variant="secondary" size="sm" disabled={loading} onclick={openBlueprint}>
+					<Icon name="book" size={16} /> {mapped || !selectedPackage ? 'Kelola kisi-kisi' : 'Hubungkan kisi-kisi'}
+				</Button>
+			{/if}
+		</div>
+	</header>
+
+	{#if !loading || data.packages.length || data.sessions.length || data.classes.length}
+		<div class="filters" class:legacy>
+			<Select label="Paket soal" options={options('Semua paket', data.packages)} bind:value={packageId} onchange={filterChanged} />
+			{#if !legacy}
+				<Select label="Gelombang" options={options('Semua', data.sessions)} bind:value={sessionId} onchange={filterChanged} />
+				<Select label="Kelas" ariaLabel="Kelas saat hasil dicatat" options={options('Semua', data.classes)} bind:value={classId} onchange={filterChanged} />
+			{/if}
+		</div>
+	{/if}
+
+	{#if loading}
+		<Spinner label="Memuat analisis…" />
+	{:else if loadError}
+		<LoadIssue message={loadError} retry={loadAnalysis} />
+	{:else if selectedItems.length === 0}
+		<div class="panel">
+			<EmptyState icon="bar-chart" title={hasFilters ? 'Tidak ada hasil untuk pilihan ini' : teacher ? 'Belum ada hasil ujian yang selesai' : 'Belum ada hasil ujian'} />
+		</div>
+	{:else}
+		<section class="panel summary" aria-label="Ringkasan jawaban">
+			<div class="flex flex-wrap items-baseline justify-between gap-related">
+				<h2 class="t-body font-semibold">{drill?.label ?? 'Ringkasan jawaban'}</h2>
+				<p class="t-sm tabular text-[var(--text-secondary)]" role="status">
+					{number.format(shown)}{shown !== items.length ? ' dari ' + number.format(items.length) : ''} soal · {number.format(total.total_attempts)} kali tampil
+				</p>
+			</div>
+			{#if total.total_attempts > 0}
+				<div class="strip" aria-hidden="true">
+					{#each outcomes as outcome}
+						<span style:background={outcome.color} style:flex-grow={total[outcome.key]}></span>
+					{/each}
+				</div>
+				<dl>
+					{#each outcomes as outcome}
+						<div>
+							<dt class="t-sm"><span style:background={outcome.color}></span>{outcome.label}</dt>
+							<dd class="tabular">{number.format(total[outcome.key])}</dd>
+						</div>
+					{/each}
+				</dl>
+			{/if}
+		</section>
+
+		<section class="panel" aria-label="Rincian jawaban">
+			<div class="views" bind:this={viewBar}>
+				{#if drill}
+					<button type="button" onclick={() => void switchDrill(null)}>
+						<Icon name="arrow-left" size={16} /> Kembali ke {views[view].title.toLowerCase()}
+					</button>
+				{:else}
+					{#each modes as mode}
+						{#if mode === 'item' || mode === 'type' || (!legacy && (mode === 'group' || selectedItems.some(q => q[mode]?.trim())))}
+							<button type="button" aria-pressed={mode === view} onclick={() => (view = mode)}>
+								{views[mode].label}
+							</button>
+						{/if}
+					{/each}
+				{/if}
+			</div>
+			{#if coverage}
+				<div class="coverage t-sm tabular">
+					<strong>{coverage.linked} dari {selectedItems.length} soal memiliki {active.title.toLowerCase()}</strong>
+					<span>{coverage.shown} di antaranya tampil</span>
+				</div>
+			{/if}
+			{#key current + ':' + packageId}
+				<PageWindow items={rows} unit={active.unit} placeholder={active.search} searchText={searchRow} size={10}>
+					{#snippet children(visible)}
+						<table aria-label={active.title} class="t-sm tabular">
+							<thead>
+								<tr>
+									<th scope="col">{active.title}</th>
+									<th scope="col">Tampil</th>
+									{#each outcomes as outcome}
+										<th scope="col">{outcome.label}</th>
+									{/each}
+									<th scope="col">% benar</th>
+								</tr>
+							</thead>
+							<tbody>
+								{#each visible as row (row)}
+									{@const first = row.items[0]!}
+									{@const s = row.stats}
+									{@const tp = current === 'tp' && first.tp ? tpCoverage.get(JSON.stringify([first.soal_package_id, first.tp.trim()])) : null}
+									{@const advice = !legacy && (current === 'item' || ((current === 'material' || current === 'tp') && first[current]))
+										? evidenceFor(row.items, current) : null}
+									<tr>
+										<td>
+											{#if current === 'item'}
+												<p class="whitespace-pre-wrap">{row.label}</p>
+												<p class="meta">
+													{row.subtitle}{first.group_index > 0 ? ' · ' + groupLabel(first) : ''}{!packageId || first.session_id ? ' · ' + packageLabel(first, sessions) : ''}
+												</p>
+												{#if first.material}<p class="meta">Materi: {first.material}</p>{/if}
+												{#if first.tp}<p class="meta">Tujuan: {first.tp}</p>{/if}
+												{#if first.indicator}<p class="meta">Indikator: {first.indicator}</p>{/if}
+												{#if first.not_drawn_count != null && first.not_drawn_count > 0}
+													<p class="meta">Tidak mendapat soal: {number.format(first.not_drawn_count)}</p>
+												{/if}
+												{#if first.choices?.length}
+													<details>
+														<summary>Pilihan yang tercatat</summary>
+														<ul>
+															{#each first.choices as choice}
+																<li><span>{choice.text}</span><strong>{number.format(choice.count)}</strong></li>
+															{/each}
+														</ul>
+													</details>
+												{/if}
+											{:else}
+												<button class="drill" type="button" onclick={() => void switchDrill(row)}>
+													{row.label}<Icon name="arrow-right" size={15} />
+												</button>
+												<p class="meta">
+													{row.subtitle ? row.subtitle + ' · ' : ''}
+													{#if tp}
+														{tp.mapped_questions} soal terhubung · {tp.observed_questions} tampil · {tp.bank_complete ? 'Cakupan lengkap' : 'Cakupan sebagian'}
+													{:else if coverage}
+														{row.items.filter(q => q.total_attempts > 0).length} dari {row.items.length} soal tampil
+													{:else}
+														{number.format(row.items.length)} soal
+													{/if}
+												</p>
+											{/if}
+											{#if advice}
+												<p class="advice"><strong>{advice.label === 'Bukti belum cukup' ? '' : 'Saran: '}{advice.label}.</strong> {advice.reason}</p>
+											{/if}
+										</td>
+										<td class="present"><span>Tampil</span>{number.format(s.total_attempts)}</td>
+										{#each outcomes as outcome}
+											<td><span>{outcome.label}</span>{s.total_attempts ? number.format(s[outcome.key]) : '—'}</td>
+										{/each}
+										<td class="rate">
+											{#if s.success_rate !== null}
+												<strong>{rate.format(s.success_rate)}%<span>{' '}benar</span></strong>
+												{#if current === 'item' && !s.unknown_count && s.total_attempts >= 10}
+													<p class="meta">{classify(s.success_rate)}</p>
+												{/if}
+											{:else}
+												<span class="text-[var(--text-muted)]">{s.total_attempts ? 'Tidak pasti' : 'Belum tampil'}</span>
+											{/if}
+										</td>
+									</tr>
+								{/each}
+							</tbody>
+						</table>
+					{/snippet}
+				</PageWindow>
+			{/key}
+		</section>
+	{/if}
+</div>
+
+{#if choosingPackage}
+	<Modal open title="Pilih paket untuk kisi-kisi" onclose={() => (choosingPackage = false)}>
+		<PageWindow items={data.packages} unit="paket" placeholder="Cari paket" searchText={p => p.name} size={8}>
+			{#snippet children(visible)}
+				{#each visible as pkg}
+					<button type="button" class="flex w-full items-center justify-between gap-3 border-b border-[var(--border-default)] p-3 text-left break-all hover:bg-[var(--bg-subtle)]"
+						onclick={() => { target = pkg; choosingPackage = false; }}>
+						{pkg.name}<Icon name="arrow-right" size={16} />
+					</button>
+				{/each}
+			{/snippet}
+		</PageWindow>
+	</Modal>
+{:else if target}
+	<BlueprintDialog packageId={target.id} name={target.name} onclose={closeBlueprint} />
+{/if}
+
+<style>
+	.analysis {
+		display: grid;
+		grid-template-columns: minmax(0,1fr);
+		gap: var(--spacing-group);
+		container-type: inline-size;
+		--field-label-gap: var(--spacing-label);
+		--listing-toolbar-space: var(--spacing-compact);
+		--listing-cell-inset: var(--spacing-compact);
+	}
+	.filters { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 5fr) minmax(0, 3fr); gap: var(--spacing-compact); }
+	.filters.legacy { grid-template-columns: minmax(0, 24rem); }
+	.panel { border: 1px solid var(--border-default); border-radius: .75rem; background: var(--bg-surface); }
+	.summary { padding: var(--spacing-field) var(--spacing-group); }
+	.strip { display: flex; margin-block: var(--spacing-compact); height: var(--spacing-related); border-radius: .25rem; overflow: hidden; }
+	dl { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: var(--spacing-related); }
+	dt { display: flex; align-items: center; gap: var(--spacing-related); color: var(--text-secondary); }
+	dt span { width: .5rem; height: .5rem; flex: none; border-radius: 2px; }
+	dd { white-space: nowrap; font: 700 1.25rem/1.45 var(--font-display); padding-inline-start: var(--spacing-field); }
+	.coverage { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--spacing-related); padding: var(--spacing-compact) var(--spacing-field); background: var(--bg-subtle); color: var(--text-secondary); }
+	.advice { margin-top: var(--spacing-related); font-weight: 400; color: var(--text-secondary); }
+	.advice strong { font-weight: 600; }
+	.views { display: flex; flex-wrap: wrap; row-gap: 0; column-gap: var(--spacing-group); padding-inline: var(--spacing-field); border-bottom: 1px solid var(--border-default); scroll-margin-top: 5rem; }
+	.views button, .drill {
+		display: inline-flex; align-items: center; gap: var(--spacing-related);
+		font-size: var(--text-sm); font-weight: 600; text-align: left;
+	}
+	.views button { color: var(--text-muted); min-height: 3rem; border-bottom: 3px solid transparent; padding-block: var(--spacing-related); }
+	.views button[aria-pressed=true], .views button:hover { color: var(--accent); border-color: currentColor; }
+	.drill, summary { color: var(--accent); }
+	.drill { max-width: 100%; }
+	.drill :global(svg) { flex-shrink: 0; }
+	.drill:hover, summary:hover { text-decoration: underline; }
+	summary { cursor: pointer; width: fit-content; min-height: 1.5rem; padding-top: var(--spacing-related); }
+	ul { display: grid; gap: var(--spacing-related); margin-top: var(--spacing-related); font-weight: 400; }
+	li { display: flex; gap: var(--spacing-related); justify-content: space-between; }
+	table { border-collapse: collapse; width: 100%; text-align: right; }
+	.analysis tbody td, .summary { overflow-wrap: anywhere; }
+	th, td { padding-block: var(--spacing-field); vertical-align: top; }
+	th { vertical-align: middle; padding-block: var(--spacing-compact); }
+	th:first-child, td:first-child { text-align: left; width: 40%; }
+	th:last-child, td:last-child { width: 14%; }
+	tr + tr, tbody { border-top: 1px solid var(--border-default); }
+	.meta { margin-top: var(--spacing-label); color: var(--text-muted); font-weight: 400; }
+	.rate strong { color: var(--accent); }
+	td:not(.rate) > span, .rate strong span { display: none; }
+	@container (max-width: 52rem) {
+		table, tbody { display: block; }
+		thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+		.analysis tbody tr { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: var(--spacing-related) var(--spacing-group); padding: var(--spacing-field); }
+		.analysis tbody td, .analysis tbody td:first-child, .analysis tbody td:last-child { display: flex; justify-content: space-between; gap: var(--spacing-label); padding: 0; width: auto; text-align: left; }
+		.analysis tbody td:first-child { display: block; grid-column: 1/-1; padding-bottom: var(--spacing-related); }
+		.analysis tbody td:not(:first-child) { overflow-wrap: normal; }
+		td.rate { grid-column: 1/-1; align-items: baseline; }
+		td:not(.rate) > span, .rate strong span { display: inline; color: var(--text-muted); }
+		.rate strong span { color: inherit; }
+	}
+	@container (max-width: 42rem) {
+		.filters { grid-template-columns: repeat(2,minmax(0,1fr)); }
+		.filters :global(> :first-child) { grid-column: 1/-1; }
+		.summary { padding: var(--spacing-field); }
+		dl { grid-template-columns: 1fr 1fr; gap: var(--spacing-related) var(--spacing-field); }
+		dl div { display: flex; align-items: center; justify-content: space-between; gap: var(--spacing-label); }
+		dd { font: 650 var(--text-sm)/1.45 var(--font-sans); padding-inline-start: 0; }
+		.views { column-gap: var(--spacing-field); }
+		.views button { min-height: 2.75rem; }
+	}
+	@container (max-width: 21rem) {
+		.views { column-gap: var(--spacing-compact); padding-inline: var(--spacing-compact); }
+		.views button { font-size: var(--text-dense); }
+	}
+</style>

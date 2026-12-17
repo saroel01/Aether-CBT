@@ -62,6 +62,7 @@
 		{
 			title: 'Persiapan',
 			items: [
+				{ href: '/admin/teaching', label: 'Tugas mengajar', icon: 'book' },
 				{ href: '/admin/soal-packages', label: 'Paket soal', icon: 'archive' },
 				{ href: '/admin/exams', label: 'Daftar ujian', icon: 'file-text' }
 			]

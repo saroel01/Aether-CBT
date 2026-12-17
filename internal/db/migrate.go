@@ -254,7 +254,8 @@ func isBusyErr(err error) bool {
 
 // splitSQLStatements splits migration SQL into individual statements. It respects
 // single-quoted string literals (so a ';' inside a value does not split the statement)
-// and strips SQL line comments ('--' to end of line). Empty / whitespace-only
+// and strips SQL line comments ('--' to end of line). Explicit Goose-style
+// StatementBegin/StatementEnd comment markers keep trigger bodies intact. Empty / whitespace-only
 // statements are dropped.
 //
 // This keeps the splitter robust against values containing ';' (a future INSERT or
@@ -265,6 +266,7 @@ func splitSQLStatements(content string) []string {
 		stmts []string
 		buf   strings.Builder
 		inStr bool
+		block bool
 	)
 
 	flush := func() {
@@ -279,9 +281,19 @@ func splitSQLStatements(content string) []string {
 
 		// Line comment: skip to end of line (only when not inside a string literal).
 		if !inStr && ch == '-' && i+1 < len(content) && content[i+1] == '-' {
+			start := i
 			for i < len(content) && content[i] != '\n' {
 				i++
 			}
+			switch strings.TrimSpace(content[start:i]) {
+			case "-- +goose StatementBegin":
+				flush()
+				block = true
+			case "-- +goose StatementEnd":
+				flush()
+				block = false
+			}
+			buf.WriteByte('\n')
 			continue
 		}
 
@@ -300,7 +312,7 @@ func splitSQLStatements(content string) []string {
 		}
 
 		// Statement terminator outside a string literal.
-		if !inStr && ch == ';' {
+		if !inStr && !block && ch == ';' {
 			flush()
 			i++
 			continue

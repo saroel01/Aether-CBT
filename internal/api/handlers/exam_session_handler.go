@@ -196,6 +196,9 @@ func CreateExamSession(c *fiber.Ctx) error {
 		sess, err = repo.Create(tenantID, payload.Input)
 	}
 	if err != nil {
+		if handled, response := teachingScheduleError(c, err); handled {
+			return response
+		}
 		if errors.Is(err, repository.ErrConflict) {
 			return utils.ErrorResponse(c, fiber.StatusConflict, "Session token overlaps another session's window")
 		}
@@ -227,9 +230,20 @@ func UpdateExamSession(c *fiber.Ctx) error {
 	if err := newSchedulingService().ValidateUpdateWithLinks(tenantID, id, payload.Input, kelasOverride); err != nil {
 		return mapScheduleError(c, err)
 	}
+	if payload.HasKelasIDs {
+		if err := precheckTeachingClasses(c.UserContext(), tenantID, payload.Input.ExamID, payload.KelasIDs); err != nil {
+			if handled, response := teachingScheduleError(c, err); handled {
+				return response
+			}
+			return teachingError(c)
+		}
+	}
 	repo := repository.NewExamSessionRepository(db.DB)
 	sess, err := repo.Update(tenantID, id, payload.Input)
 	if err != nil {
+		if handled, response := teachingScheduleError(c, err); handled {
+			return response
+		}
 		switch {
 		case errors.Is(err, repository.ErrNotFound):
 			return utils.ErrorResponse(c, fiber.StatusNotFound, "Exam session not found")
@@ -390,6 +404,9 @@ func attachSession(c *fiber.Ctx, kind string, replace bool) error {
 }
 
 func mapLinkError(c *fiber.Ctx, err error, kind string) error {
+	if handled, response := teachingScheduleError(c, err); handled {
+		return response
+	}
 	switch {
 	case errors.Is(err, repository.ErrNotFound):
 		return utils.ErrorResponse(c, fiber.StatusNotFound, "Exam session not found")

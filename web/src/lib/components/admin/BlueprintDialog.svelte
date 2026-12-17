@@ -13,14 +13,16 @@
 	import Spinner from '#lib/components/ui/Spinner.svelte';
 	import PageWindow from './PageWindow.svelte';
 
-	const { packageId, name, onclose }: {
+	const { packageId, name, onclose, packageBase = '/admin/soal-packages', initialFile }: {
+		packageBase?: '/admin/soal-packages' | '/teacher/teaching/packages' | '/admin/teaching/packages';
+		initialFile?: File;
 		packageId: number; name: string; onclose: (changed: boolean) => void;
 	} = $props();
 
 	const statuses = { matched: 'Cocok', review: 'Perlu diperiksa', unmatched: 'Tidak cocok' };
 	type Filter = keyof typeof statuses | 'all';
 	const filters: Filter[] = ['all', 'matched', 'review', 'unmatched'];
-	const path = $derived('/admin/soal-packages/' + packageId + '/blueprint');
+	const path = $derived(packageBase + '/' + packageId + '/blueprint');
 	let bank = $state.raw<Blueprint>();
 	let changed = false;
 	let saved = $state(0);
@@ -37,6 +39,7 @@
 	let filter = $state<Filter>('all');
 	let unlinked = $state(false);
 	const questions = $derived(bank?.questions ?? []);
+	const locked = $derived(!!bank?.blueprint_locked);
 	const linked = $derived(questions.filter(hasTags).length);
 	const listing = $derived(unlinked ? questions.filter(q => !hasTags(q)) : questions);
 	const visibleRows = $derived((preview ?? []).filter(r => filter === 'all' || r.status === filter));
@@ -103,7 +106,11 @@
 		const el = e.currentTarget as HTMLInputElement;
 		const file = el.files?.[0];
 		el.value = '';
-		if (!file || !bank || busy || stale) return;
+		await previewFile(file);
+	}
+
+	async function previewFile(file?: File) {
+		if (!file || !bank || busy || stale || locked) return;
 		saved = 0;
 		message = '';
 		if (!/\.xlsx$/i.test(file.name) || file.size > 5 * 1024 * 1024) {
@@ -128,7 +135,7 @@
 	}
 
 	function edit(list: BankQuestion[]) {
-		if (!list.length || busy || stale) return;
+		if (!list.length || busy || stale || locked) return;
 		const q = list.length === 1 ? list[0] : undefined;
 		input = { material: q?.material ?? '', tp: q?.tp ?? '', indicator: q?.indicator ?? '' };
 		editing = list;
@@ -138,7 +145,7 @@
 	}
 
 	async function save() {
-		if (!bank || busy || stale || !changes.length || (!preview && invalid)) return;
+		if (!bank || busy || stale || locked || !changes.length || (!preview && invalid)) return;
 		confirming = false;
 		busy = 'saving';
 		message = '';
@@ -164,7 +171,9 @@
 		return [q.bank_position, q.question_text, q.group_name, q.material, q.tp, q.indicator].join(' ');
 	}
 
-	onMount(() => { void load(); });
+	onMount(() => {
+		void load().then(() => { if (initialFile && bank) void previewFile(initialFile); });
+	});
 </script>
 
 {#snippet tags(data: Tags)}
@@ -198,6 +207,8 @@
 		<div class="line">
 			<div>
 				<h3 class="t-body font-semibold">{name}</h3>
+				{#if initialFile && !saved}<p role="status" class="text-[var(--status-success)]">Paket soal sudah tersimpan.</p>{/if}
+				{#if locked}<p class="muted">Kisi-kisi terkunci.</p>{/if}
 				{#if bank && !preview && !editing.length}
 					<p class="muted">{linked} dari {questions.length} soal terhubung</p>
 				{/if}
@@ -207,10 +218,12 @@
 					<Button variant="secondary" size="sm" onclick={download} disabled={!!busy || stale} loading={busy === 'template'}>
 						<Icon name="download" size={16} /> Unduh template Excel
 					</Button>
+					{#if !locked}
 					<input type="file" class="hidden" aria-label="Berkas kisi-kisi" accept=".xlsx" bind:this={source} onchange={readFile} />
 					<Button size="sm" onclick={() => source?.click()} disabled={!!busy || stale} loading={busy === 'reading'}>
 						<Icon name="upload" size={16} /> Impor kisi-kisi
 					</Button>
+					{/if}
 				</div>
 			{/if}
 		</div>
@@ -281,7 +294,7 @@
 				{/each}
 			{:else}
 				<div class="line">
-					<p class="muted">Excel (.xlsx), maksimal 5 MB. Gunakan nomor soal di paket, bukan urutan acak peserta.</p>
+					{#if !locked}<p class="muted">Excel (.xlsx), maksimal 5 MB. Gunakan nomor soal di paket, bukan urutan acak peserta.</p>{/if}
 					{#if linked && linked < questions.length}
 						<label class="inline-flex items-center gap-2"><input type="checkbox" bind:checked={unlinked} onchange={() => (selected = [])} /> Belum terhubung</label>
 					{/if}
@@ -290,16 +303,18 @@
 					<PageWindow items={listing} unit="soal" placeholder="Cari soal, materi, atau tujuan" searchText={search} size={10}>
 						{#snippet children(visible)}
 							{#each visible as q (q.question_id)}
-								<div class="entry">
+								<div class="entry" class:locked>
+									{#if !locked}
 									<label class="check">
 										<input type="checkbox" aria-label={'Pilih soal ' + q.bank_position} disabled={!!busy || stale} checked={selected.includes(q.question_id)}
 											onchange={e => (selected = e.currentTarget.checked ? [...selected, q.question_id] : selected.filter(id => id !== q.question_id))} />
 									</label>
+									{/if}
 									<div>{@render question(q)}</div>
 									<div class="proposal">
 										{#if hasTags(q)}{@render tags(q)}{:else}<p class="muted">Belum terhubung</p>{/if}
 									</div>
-									<Button variant="secondary" size="sm" disabled={!!busy || stale} aria-label={'Ubah soal ' + q.bank_position} onclick={() => edit([q])}>Ubah</Button>
+									{#if !locked}<Button variant="secondary" size="sm" disabled={!!busy || stale} aria-label={'Ubah soal ' + q.bank_position} onclick={() => edit([q])}>Ubah</Button>{/if}
 								</div>
 							{/each}
 						{/snippet}
@@ -355,6 +370,7 @@
 	.attention { color: var(--status-warning); }
 	.list { max-height: min(52dvh, 32rem); overflow: auto; overscroll-behavior: contain; border: 1px solid var(--border-default); border-radius: .75rem; }
 	.entry { display: grid; grid-template-columns: auto minmax(0,1.2fr) minmax(0,1fr) auto; align-items: start; gap: var(--spacing-compact); padding: var(--spacing-field); }
+	.entry.locked { grid-template-columns: minmax(0,1.2fr) minmax(0,1fr); }
 	.entry + .entry { border-top: 1px solid var(--border-default); }
 	.check { min-height: 2.25rem; cursor: pointer; }
 	input[type=checkbox] { accent-color: var(--accent); width: 1.125rem; height: 1.125rem; }
@@ -368,6 +384,8 @@
 	textarea { border: 1px solid var(--border-control); border-radius: .5rem; background: var(--bg-surface); padding: var(--spacing-compact); width: 100%; }
 	@container (max-width: 36rem) {
 		.entry { grid-template-columns: auto minmax(0,1fr) auto; padding: var(--spacing-compact); gap: var(--spacing-related); }
+		.entry.locked { grid-template-columns: minmax(0,1fr); }
+		.locked .proposal { grid-column: 1; }
 		.proposal { grid-column: 2/-1; grid-row: 2; }
 		.list { max-height: 43dvh; }
 		.actions { gap: var(--spacing-label); }

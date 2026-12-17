@@ -59,6 +59,7 @@ type blueprintQuestion struct {
 type blueprintDocument struct {
 	Revision            string              `json:"revision"`
 	Version             int                 `json:"version"`
+	BlueprintLocked     bool                `json:"blueprint_locked,omitempty"`
 	Questions           []blueprintQuestion `json:"questions"`
 	byID                map[string]int
 	tenantID, packageID int
@@ -79,7 +80,11 @@ func readBlueprint(c *fiber.Ctx, tx *sql.Tx) (*blueprintDocument, error) {
 	if err != nil || id <= 0 || tenantID <= 0 {
 		return nil, errBlueprintPackage
 	}
-	d := &blueprintDocument{tenantID: tenantID, packageID: id, byID: map[string]int{}}
+	_, lockErr := teachingBlueprintCheck(c, tx, id, true)
+	if lockErr != nil && !errors.Is(lockErr, errTeachingLock) {
+		return nil, lockErr
+	}
+	d := &blueprintDocument{tenantID: tenantID, packageID: id, byID: map[string]int{}, BlueprintLocked: errors.Is(lockErr, errTeachingLock)}
 	var key, uuid, checksum string
 	ctx := c.UserContext()
 	err = tx.QueryRowContext(ctx, `SELECT nama,package_uuid,COALESCE(checksum,''),COALESCE(answer_key,'') FROM soal_package WHERE tenant_id=? AND id=? AND deleted_at IS NULL`, tenantID, id).Scan(&d.name, &uuid, &checksum, &key)
@@ -115,6 +120,8 @@ func readBlueprint(c *fiber.Ctx, tx *sql.Tx) (*blueprintDocument, error) {
 
 func blueprintFailure(c *fiber.Ctx, err error) error {
 	switch {
+	case errors.Is(err, errTeachingLock):
+		return utils.ErrorResponse(c, 409, "Kisi-kisi dikunci setelah ujian dijadwalkan atau penugasan berubah.")
 	case errors.Is(err, errBlueprintPackage):
 		return utils.ErrorResponse(c, 400, "Paket tidak valid.")
 	case errors.Is(err, sql.ErrNoRows):
@@ -181,6 +188,10 @@ func saveBlueprint(c *fiber.Ctx) error {
 	conflict := func() error {
 		return utils.ErrorResponse(c, 409, "Paket atau kisi-kisi sudah berubah. Muat ulang sebelum menyimpan.")
 	}
+	owner, err := teachingBlueprintCheck(c, tx, d.packageID, true)
+	if err != nil {
+		return blueprintFailure(c, err)
+	}
 	if d.Revision != edit.Revision || d.Version != *edit.Version {
 		return conflict()
 	}
@@ -225,6 +236,11 @@ func saveBlueprint(c *fiber.Ctx) error {
 			return conflict()
 		}
 		d.Version++
+		if owner != 0 {
+			if err := teachingEvent(ctx, tx, c, owner, "blueprint", nil, d.packageID, d.Version); err != nil {
+				return blueprintFailure(c, err)
+			}
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return blueprintFailure(c, err)

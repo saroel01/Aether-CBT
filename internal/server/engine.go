@@ -776,6 +776,7 @@ func buildFiberApp(
 	protected.Get("/student/remaining-time", authenticatedExamUsers, handlers.GetRemainingTime)
 
 	handlers.RegisterStaffingRoutes(protected, adminOnly)
+	handlers.RegisterTeachingRoutes(protected, adminOnly)
 	handlers.RegisterSchoolRoutes(protected, adminOnly)
 	protected.Get("/admin/settings", adminOnly, handlers.GetSettings)
 	protected.Post("/admin/settings", adminOnly, handlers.UpdateSettings)

@@ -1,0 +1,170 @@
+package service
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/saroel01/aether-cbt/internal/ispring"
+)
+
+const snapshotVersion = 1
+
+// WaveSnapshot is the exact, credential-free portable description of one
+// wave. Its digest is independent of SQLite IDs and of local login/session
+// tokens. Binary package content is verified separately against the manifest
+// and must not be inferred from mutable app paths.
+type WaveSnapshot struct {
+	Version                                                            int
+	School, Subject, SubjectCode, Exam, Level, Wave                    string
+	Start, End, Minutes                                                int64
+	Minimum                                                            float64
+	ShuffleQuestions, ShuffleAnswers                                   bool
+	KeyPolicy, PackageChecksum, KeyHash, KeyExposure, PackageAssurance string
+	Classes                                                            []HandoffNamedClass
+	Rooms                                                              []string
+	Students                                                           []HandoffStudent
+}
+
+type HandoffNamedClass struct{ Name, Level string }
+type HandoffStudent struct{ Number, Name, Class, Room string }
+
+// SnapshotLocalIDs is never sent as wave metadata; it translates validated
+// natural identities into installation-specific IDs for the persistence layer.
+type SnapshotLocalIDs struct {
+	Exam, Package, Subject   int64
+	Classes, Rooms, Students map[string]int64
+}
+
+func (s WaveSnapshot) Digest() (string, error) {
+	b, err := json.Marshal(s)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:]), nil
+}
+
+// ReadWaveSnapshot must be invoked in the same write transaction as the
+// lifecycle transition. The caller separately pins the trusted school identity,
+// authenticates the peer, and verifies the installed content manifest. This
+// first, intentionally strict path requires explicit room and class links and
+// an iSpring answer key. Unsupported evidence must never be dropped silently.
+func ReadWaveSnapshot(ctx context.Context, tx *sql.Tx, tenantID, sessionID int64) (WaveSnapshot, SnapshotLocalIDs, error) {
+	s := WaveSnapshot{Version: snapshotVersion, Classes: []HandoffNamedClass{}, Rooms: []string{}, Students: []HandoffStudent{}}
+	ids := SnapshotLocalIDs{Classes: map[string]int64{}, Rooms: map[string]int64{}, Students: map[string]int64{}}
+	var answerKey, status string
+	err := tx.QueryRowContext(ctx, `SELECT t.slug, m.nama_mapel, coalesce(m.kode_mapel,''),
+		coalesce(e.nama,''),coalesce(e.tingkat,''),coalesce(s.nama,''),unixepoch(s.waktu_mulai),unixepoch(s.waktu_selesai),
+		e.durasi_menit,e.kkm,e.shuffle_questions,e.shuffle_answers,s.key_exposure_policy,coalesce(p.checksum,''),
+		coalesce(p.answer_key,''),p.client_key_exposure,coalesce(p.answer_key_status,''),s.status,
+		e.id,p.id,m.id
+		FROM exam_session s
+		JOIN tenants t ON t.id=s.tenant_id AND t.deleted_at IS NULL AND t.is_active=1
+		JOIN exam e ON e.id=s.exam_id AND e.tenant_id=s.tenant_id AND e.deleted_at IS NULL
+		JOIN mapel m ON m.id=e.mapel_id AND m.tenant_id=s.tenant_id AND m.deleted_at IS NULL
+		JOIN soal_package p ON p.id=e.soal_package_id AND p.tenant_id=s.tenant_id AND p.deleted_at IS NULL
+		WHERE s.tenant_id=? AND s.id=? AND s.deleted_at IS NULL`, tenantID, sessionID).Scan(
+		&s.School, &s.Subject, &s.SubjectCode, &s.Exam, &s.Level, &s.Wave, &s.Start, &s.End,
+		&s.Minutes, &s.Minimum, &s.ShuffleQuestions, &s.ShuffleAnswers, &s.KeyPolicy, &s.PackageChecksum, &answerKey,
+		&s.KeyExposure, &s.PackageAssurance, &status, &ids.Exam, &ids.Package, &ids.Subject)
+	if errors.Is(err, sql.ErrNoRows) {
+		return s, ids, fmt.Errorf("%w: ujian dan paket soal harus tersedia", ErrHandoffConflict)
+	}
+	if err != nil {
+		return s, ids, err
+	}
+	if !validHandoffDigest(s.PackageChecksum) || (s.PackageAssurance != "full" && s.PackageAssurance != "partial") ||
+		answerKey == "" || s.Start >= s.End ||
+		(status != "draft" && status != "terjadwal" && status != "aktif" && status != "selesai") {
+		return s, ids, fmt.Errorf("%w: paket harus memiliki kunci yang dapat diperiksa dan jadwal yang valid", ErrHandoffConflict)
+	}
+	var key ispring.AnswerKey
+	if err := json.Unmarshal([]byte(answerKey), &key); err != nil ||
+		key.Version != ispring.AnswerKeyVersion || key.Status != s.PackageAssurance || len(key.Questions) == 0 {
+		return s, ids, fmt.Errorf("%w: paket tidak memiliki kunci soal yang dapat diverifikasi", ErrHandoffConflict)
+	}
+	for _, q := range key.Questions {
+		if strings.EqualFold(q.Type, "Essay") || strings.EqualFold(q.Type, "essayQuestion") {
+			return s, ids, fmt.Errorf("%w: ujian dengan esai belum dapat dipindahkan", ErrHandoffConflict)
+		}
+	}
+	keyHash := sha256.Sum256([]byte(answerKey))
+	s.KeyHash = hex.EncodeToString(keyHash[:])
+	if err := snapshotRows(ctx, tx, `SELECT k.id,k.nama_kelas,coalesce(k.tingkat,'')
+		FROM exam_session_kelas lk LEFT JOIN kelas k ON k.id=lk.kelas_id AND k.tenant_id=? AND k.deleted_at IS NULL
+		WHERE lk.session_id=? ORDER BY k.nama_kelas COLLATE BINARY`, tenantID, sessionID, func(rows *sql.Rows) error {
+		var id int64
+		var c HandoffNamedClass
+		if err := rows.Scan(&id, &c.Name, &c.Level); err != nil {
+			return err
+		}
+		ids.Classes[c.Name] = id
+		s.Classes = append(s.Classes, c)
+		return nil
+	}); err != nil {
+		return s, ids, err
+	}
+	if err := snapshotRows(ctx, tx, `SELECT r.id,r.nama_ruang
+		FROM exam_session_ruang lk LEFT JOIN ruang r ON r.id=lk.ruang_id AND r.tenant_id=? AND r.deleted_at IS NULL
+		WHERE lk.session_id=? ORDER BY r.nama_ruang COLLATE BINARY`, tenantID, sessionID, func(rows *sql.Rows) error {
+		var id int64
+		var name string
+		if err := rows.Scan(&id, &name); err != nil {
+			return err
+		}
+		ids.Rooms[name] = id
+		s.Rooms = append(s.Rooms, name)
+		return nil
+	}); err != nil {
+		return s, ids, err
+	}
+	if len(s.Rooms) == 0 || len(s.Classes) == 0 {
+		return s, ids, fmt.Errorf("%w: tautkan kelas dan ruang terlebih dahulu", ErrHandoffConflict)
+	}
+	if err := snapshotRows(ctx, tx, `SELECT p.id,p.no_id,p.nama_peserta,k.nama_kelas,r.nama_ruang
+		FROM peserta p
+		JOIN exam_session_kelas lk ON lk.kelas_id=p.kelas_id AND lk.session_id=?
+		JOIN kelas k ON k.id=p.kelas_id AND k.tenant_id=p.tenant_id AND k.deleted_at IS NULL
+		JOIN exam_session_ruang lr ON lr.ruang_id=p.ruang_id AND lr.session_id=lk.session_id
+		JOIN ruang r ON r.id=p.ruang_id AND r.tenant_id=p.tenant_id AND r.deleted_at IS NULL
+		WHERE p.tenant_id=? AND p.deleted_at IS NULL
+		ORDER BY p.no_id COLLATE BINARY LIMIT 5001`, sessionID, tenantID, func(rows *sql.Rows) error {
+		var id int64
+		var p HandoffStudent
+		if err := rows.Scan(&id, &p.Number, &p.Name, &p.Class, &p.Room); err != nil {
+			return err
+		}
+		if strings.TrimSpace(p.Number) == "" {
+			return ErrHandoffConflict
+		}
+		ids.Students[p.Number] = id
+		s.Students = append(s.Students, p)
+		return nil
+	}); err != nil {
+		return s, ids, err
+	}
+	if len(s.Students) == 0 || len(s.Students) > 5000 {
+		return s, ids, fmt.Errorf("%w: peserta harus berjumlah 1–5000", ErrHandoffConflict)
+	}
+	return s, ids, nil
+}
+
+func snapshotRows(ctx context.Context, tx *sql.Tx, q string, tenantOrSession, sessionOrTenant int64, iterate func(*sql.Rows) error) error {
+	rows, err := tx.QueryContext(ctx, q, tenantOrSession, sessionOrTenant)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		if err := iterate(rows); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
+}

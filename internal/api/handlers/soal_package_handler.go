@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -38,8 +39,8 @@ func SetSoalStorageDir(dir string) { soalStorageDir = dir }
 // UploadSoalPackage accepts a ZIP multipart upload, stores it safely, and records its
 // metadata (Requirement 3.1, 3.8).
 func UploadSoalPackage(c *fiber.Ctx) error {
-	tenantID := c.Locals("tenant_id").(int)
-	uploadedBy, _ := c.Locals("user_id").(int)
+	tenantID, uploadedBy, role := teachingActor(c)
+	delegated := c.Locals("teaching_upload") == true
 
 	file, err := c.FormFile("file")
 	if err != nil {
@@ -54,6 +55,19 @@ func UploadSoalPackage(c *fiber.Ctx) error {
 		return utils.ErrorResponse(c, fiber.StatusRequestEntityTooLarge, "Package exceeds the configured size limit")
 	}
 
+	var ids []int
+	if delegated {
+		raw := c.FormValue("assignment_ids")
+		if len(raw) > 4096 || json.Unmarshal([]byte(raw), &ids) != nil || len(ids) == 0 || len(ids) > 128 {
+			return utils.ErrorResponse(c, 400, "Pilih satu atau beberapa kelas untuk paket ini.")
+		}
+		if _, err := teachingUploadGrants(c.UserContext(), db.DB, tenantID, uploadedBy, role, ids); err != nil {
+			if errors.Is(err, errTeachingGrant) {
+				return utils.ErrorResponse(c, 403, "Pilih kelas aktif dari guru, mata pelajaran, dan semester yang sama.")
+			}
+			return teachingError(c)
+		}
+	}
 	slug, err := tenantSlug(tenantID)
 	if err != nil {
 		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to resolve tenant")
@@ -89,7 +103,7 @@ func UploadSoalPackage(c *fiber.Ctx) error {
 		nama = res.PackageUUID
 	}
 	checksum := res.Checksum
-	pkg, err := repository.NewSoalPackageRepository(db.DB).Create(tenantID, repository.SoalPackageInput{
+	in := repository.SoalPackageInput{
 		Nama:               nama,
 		PackageUUID:        res.PackageUUID,
 		EntryPath:          res.EntryPath,
@@ -101,10 +115,23 @@ func UploadSoalPackage(c *fiber.Ctx) error {
 		AnswerKeyStatus:    res.AnswerKeyStatus,
 		ClientKeyExposure:  res.ClientKeyExposure,
 		GradingSummaryJSON: res.GradingSummaryJSON,
-	})
+	}
+	var pkg any
+	if delegated {
+		// teacher_account IDs and users IDs occupy different namespaces.
+		if role == "teacher" {
+			in.UploadedBy = nil
+		}
+		pkg, err = persistTeachingPackage(c, in, ids)
+	} else {
+		pkg, err = repository.NewSoalPackageRepository(db.DB).Create(tenantID, in)
+	}
 	if err != nil {
 		// Best-effort cleanup of orphaned files if metadata insert fails (Property 3).
 		_ = soalpkg.RemovePackage(soalStorageDir, slug, res.PackageUUID)
+		if errors.Is(err, errTeachingGrant) {
+			return utils.ErrorResponse(c, 403, "Penugasan mengajar sudah berubah. Pilih kembali kelas.")
+		}
 		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to record package metadata")
 	}
 	return utils.SuccessResponse(c, pkg, "Package uploaded")

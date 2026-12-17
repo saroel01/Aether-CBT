@@ -103,6 +103,9 @@ func setupStudentAuthFlowDB(t *testing.T) {
 			updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 			deleted_at DATETIME
 		);`,
+		// This small auth fixture contains no transfers; migration 050 creates
+		// the production view, exercised separately with two migrated databases.
+		`CREATE VIEW exam_handoff_run_lock AS SELECT tenant_id, id AS session_id FROM exam_session WHERE 0;`,
 	}
 	for _, schema := range schemas {
 		if _, err := db.DB.Exec(schema); err != nil {

@@ -70,6 +70,18 @@ func scanSoalPackage(s scanner) (*models.SoalPackage, error) {
 
 // Create inserts a new package metadata row and returns the created record (Requirement 3.6).
 func (r *SoalPackageRepository) Create(tenantID int, in SoalPackageInput) (*models.SoalPackage, error) {
+	return createSoalPackage(r.db, tenantID, in)
+}
+
+// CreateSoalPackageTx allows callers to persist package metadata and its ownership atomically.
+func CreateSoalPackageTx(tx *sql.Tx, tenantID int, in SoalPackageInput) (*models.SoalPackage, error) {
+	return createSoalPackage(tx, tenantID, in)
+}
+
+func createSoalPackage(db interface {
+	Exec(string, ...any) (sql.Result, error)
+	QueryRow(string, ...any) *sql.Row
+}, tenantID int, in SoalPackageInput) (*models.SoalPackage, error) {
 	entryPath := in.EntryPath
 	if entryPath == "" {
 		entryPath = "index.html"
@@ -90,7 +102,7 @@ func (r *SoalPackageRepository) Create(tenantID int, in SoalPackageInput) (*mode
 	if in.GradingSummaryJSON != "" {
 		summaryJSON = in.GradingSummaryJSON
 	}
-	res, err := r.db.Exec(`
+	res, err := db.Exec(`
 		INSERT INTO soal_package (tenant_id, nama, package_uuid, entry_path, ispring_version, total_size, checksum, uploaded_by, answer_key, answer_key_status, client_key_exposure, grading_summary_json)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`, tenantID, in.Nama, in.PackageUUID, entryPath, in.IspringVersion, in.TotalSize, in.Checksum, in.UploadedBy, answerKey, keyStatus, keyExposure, summaryJSON)
@@ -101,7 +113,7 @@ func (r *SoalPackageRepository) Create(tenantID int, in SoalPackageInput) (*mode
 	if err != nil {
 		return nil, err
 	}
-	return r.GetByID(tenantID, int(id))
+	return scanSoalPackage(db.QueryRow(`SELECT `+soalPackageColumns+` FROM soal_package WHERE id=? AND tenant_id=? AND deleted_at IS NULL`, id, tenantID))
 }
 
 // GetByID returns the package for the tenant, or ErrNotFound (Requirement 3.9, 15.2).

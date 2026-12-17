@@ -7,7 +7,7 @@ export interface BankQuestion extends Change {
 	group_name: string;
 }
 interface Version { revision: string; version: number }
-export interface Blueprint extends Version { questions: BankQuestion[] }
+export interface Blueprint extends Version { blueprint_locked?: boolean; questions: BankQuestion[] }
 export interface PreviewRow extends Change {
 	row: number;
 	bank_position: number;
