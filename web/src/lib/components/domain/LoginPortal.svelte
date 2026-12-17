@@ -93,7 +93,8 @@
 					kelas_id: data.kelas_id ?? data.user?.kelas_id ?? 0,
 					ruang_id: data.ruang_id ?? data.user?.ruang_id ?? 0
 				},
-				cleanToken
+				cleanToken,
+				data.session_id
 			);
 			await goto('/student/select-subject');
 		} catch (err: unknown) {

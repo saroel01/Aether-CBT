@@ -2,6 +2,7 @@ package ops
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -28,6 +29,10 @@ type RestoreResult struct {
 //
 // Callers must stop any running Aether CBT server before calling RestoreDatabase.
 func RestoreDatabase(backupPath, targetPath string) (*RestoreResult, error) {
+	return restoreDatabase(backupPath, targetPath, VerifySQLiteFile)
+}
+
+func restoreDatabase(backupPath, targetPath string, verifyInstalled func(string) error) (*RestoreResult, error) {
 	if strings.TrimSpace(backupPath) == "" {
 		return nil, fmt.Errorf("backup file path is required")
 	}
@@ -100,28 +105,59 @@ func RestoreDatabase(backupPath, targetPath string) (*RestoreResult, error) {
 		return nil, fmt.Errorf("verify staged database: %w", err)
 	}
 
-	// Step 3: Remove stale WAL/SHM sidecar files so SQLite does not replay old WAL frames onto the restored DB.
-	for _, suffix := range []string{"-wal", "-shm"} {
-		sidecar := targetPath + suffix
-		if _, err := os.Stat(sidecar); err == nil {
-			if err := os.Remove(sidecar); err != nil {
-				return nil, fmt.Errorf("remove stale sidecar %s (is the server still running?): %w", sidecar, err)
-			}
-			res.RemovedSidecars = append(res.RemovedSidecars, sidecar)
-		}
+	// Checkpointed sidecars belong to the pre-restore database, not the staged one.
+	if res.RemovedSidecars, err = removeDatabaseSidecars(targetPath); err != nil {
+		return nil, err
 	}
-
 	if err := os.Rename(tmpPath, targetPath); err != nil {
-		_ = os.Remove(tmpPath)
 		return nil, fmt.Errorf("replace target database (ensure server is stopped): %w", err)
 	}
 
-	// Step 5: Verify the restored file opens cleanly with WAL + FK + integrity_check.
-	if err := VerifySQLiteFile(targetPath); err != nil {
-		return res, fmt.Errorf("post-restore verification failed: %w", err)
+	if err := verifyInstalled(targetPath); err != nil {
+		verifyErr := fmt.Errorf("post-restore verification failed: %w", err)
+		if rollbackErr := rollbackDatabase(targetPath, res.SafetyBackup, stage); rollbackErr != nil {
+			return res, errors.Join(verifyErr, fmt.Errorf("basis data lama belum pulih; salinan pengaman: %q: %w", res.SafetyBackup, rollbackErr))
+		}
+		return res, verifyErr
 	}
 
 	return res, nil
+}
+
+func removeDatabaseSidecars(target string) ([]string, error) {
+	var removed []string
+	for _, suffix := range []string{"-wal", "-shm"} {
+		sidecar := target + suffix
+		if err := os.Remove(sidecar); err == nil {
+			removed = append(removed, sidecar)
+		} else if !os.IsNotExist(err) {
+			return removed, fmt.Errorf("remove stale sidecar %s (is the server still running?): %w", sidecar, err)
+		}
+	}
+	return removed, nil
+}
+
+func rollbackDatabase(target, backup, stage string) error {
+	if backup == "" {
+		if _, err := removeDatabaseSidecars(target); err != nil {
+			return err
+		}
+		return os.Remove(target) // The destination did not exist before restore.
+	}
+	replacement := filepath.Join(stage, "rollback.db")
+	if err := copyFileDurable(backup, replacement); err != nil {
+		return err
+	}
+	if err := VerifySQLiteFile(replacement); err != nil {
+		return err
+	}
+	if _, err := removeDatabaseSidecars(target); err != nil {
+		return err
+	}
+	if err := os.Rename(replacement, target); err != nil {
+		return err
+	}
+	return VerifySQLiteFile(target)
 }
 
 func copyFileDurable(src, dst string) error {

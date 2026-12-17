@@ -111,6 +111,50 @@ func readStaffing(q staffDB, tenant, session, teacher int) ([]staffRoom, error) 
 	return list, nil
 }
 
+type personalPiket struct {
+	Session  int       `json:"session_id"`
+	Exam     string    `json:"exam_name"`
+	Wave     string    `json:"wave"`
+	Subject  string    `json:"subject"`
+	Start    time.Time `json:"start_at"`
+	End      time.Time `json:"end_at"`
+	Status   string    `json:"status"`
+	First    int       `json:"teacher1_id"`
+	Second   int       `json:"teacher2_id"`
+	Name1    string    `json:"teacher1_name"`
+	Name2    string    `json:"teacher2_name"`
+	Inactive bool      `json:"inactive"`
+}
+
+func readPersonalPiket(q staffDB, tenant, teacher int) ([]personalPiket, error) {
+	// Choose one representative slot for metadata. Piket stays one entry per
+	// session, and deliberately has no room or invigilation credential.
+	rows, err := q.Query(`SELECT p.session_id,w.exam_name,w.wave,w.subject,w.start_at,w.end_at,w.status,
+ COALESCE(p.teacher1_id,0),COALESCE(p.teacher2_id,0),p.teacher1_name,p.teacher2_name,
+ (p.teacher1_id IS NOT NULL AND t1.id IS NULL) OR (p.teacher2_id IS NOT NULL AND t2.id IS NULL)
+ FROM invigilation_piket p
+ JOIN staffing_wave w ON w.tenant_id=p.tenant_id AND w.session_id=p.session_id
+   AND w.room_id=(SELECT MIN(v.room_id) FROM published_staffing v
+                  WHERE v.tenant_id=p.tenant_id AND v.session_id=p.session_id)
+ LEFT JOIN teacher_account t1 ON t1.id=p.teacher1_id AND t1.tenant_id=p.tenant_id AND t1.active=1 AND t1.deleted_at IS NULL
+ LEFT JOIN teacher_account t2 ON t2.id=p.teacher2_id AND t2.tenant_id=p.tenant_id AND t2.active=1 AND t2.deleted_at IS NULL
+ WHERE p.tenant_id=? AND ? IN(t1.id,t2.id)
+ ORDER BY julianday(w.start_at), w.session_id`, tenant, teacher)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []personalPiket{}
+	for rows.Next() {
+		var p personalPiket
+		if err := rows.Scan(&p.Session, &p.Exam, &p.Wave, &p.Subject, &p.Start, &p.End, &p.Status, &p.First, &p.Second, &p.Name1, &p.Name2, &p.Inactive); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
 func MySchedule(c *fiber.Ctx) error {
 	c.Set("Cache-Control", "private, no-store")
 	tenant, user := c.Locals("tenant_id").(int), c.Locals("user_id").(int)
@@ -121,7 +165,11 @@ func MySchedule(c *fiber.Ctx) error {
 	if err != nil {
 		return staffError(c)
 	}
-	return utils.SuccessResponse(c, fiber.Map{"rooms": rs, "now": time.Now()}, "OK")
+	piket, err := readPersonalPiket(db.DB, tenant, user)
+	if err != nil {
+		return staffError(c)
+	}
+	return utils.SuccessResponse(c, fiber.Map{"rooms": rs, "piket": piket, "now": time.Now()}, "OK")
 }
 
 func AdminStaffing(c *fiber.Ctx) error {

@@ -483,3 +483,73 @@ func TestSchoolOfficialTimezonesAndDayCrossover(t *testing.T) {
 		}
 	}
 }
+
+func TestTeacherScheduleIncludesPiketWithoutRoomAssignment(t *testing.T) {
+	app, admin, database, cleanup := newAdminTestApp(t, "teacher")
+	defer cleanup()
+	user := 3
+	app.Use(func(c *fiber.Ctx) error { c.Locals("user_id", user); return c.Next() })
+	app.Get("/teacher/schedule", MySchedule)
+	app.Get("/supervisor/cockpit", StaffingAccess(false), GetSupervisorCockpit)
+	RegisterSchoolRoutes(app, admin)
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := database.Exec(query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sid := seedContentGraph(t, database, defaultTenant1Seed("piket-personal"))
+	exec("INSERT INTO exam_session_kelas(session_id,kelas_id) VALUES(?,1)", sid)
+	exec("INSERT INTO exam_session_ruang(session_id,ruang_id) VALUES(?,1)", sid)
+	exec("INSERT INTO teacher_account(id,tenant_id,username,password_hash,name) VALUES(3,1,'piket.a','-','Guru Piket A'),(4,1,'piket.b','-','Guru Piket B')")
+	exec("INSERT INTO invigilation_piket(tenant_id,session_id,teacher1_id,teacher2_id,teacher1_name,teacher2_name,updated_by) VALUES(1,?,3,4,'Guru Piket A','Guru Piket B',1)", sid)
+	fetch := func(expected int) {
+		t.Helper()
+		r := doJSON(t, app, "GET", "/teacher/schedule", nil)
+		defer r.Body.Close()
+		var out struct {
+			Data struct {
+				Rooms []staffRoom `json:"rooms"`
+				Piket []struct {
+					Session int    `json:"session_id"`
+					Name1   string `json:"teacher1_name"`
+				} `json:"piket"`
+			} `json:"data"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&out); err != nil {
+			t.Fatal(err)
+		}
+		if r.StatusCode != 200 || len(out.Data.Rooms) != 0 || len(out.Data.Piket) != expected {
+			t.Fatalf("unexpected personal duties: %+v, status %d", out.Data, r.StatusCode)
+		}
+		if expected > 0 && out.Data.Piket[0].Session != sid {
+			t.Fatal("wrong session")
+		}
+	}
+	// Twenty rooms from the same wave must not duplicate the personal piket row.
+	for room := 2; room <= 20; room++ {
+		exec("INSERT INTO ruang(id,tenant_id,nama_ruang) VALUES(?,1,?)", room, fmt.Sprintf("Ruang %d", room))
+		exec("INSERT INTO exam_session_ruang(session_id,ruang_id) VALUES(?,?)", sid, room)
+		for slot := 0; slot < 2; slot++ {
+			id := 100 + room*2 + slot
+			name := fmt.Sprintf("Pengawas %d", id)
+			exec("INSERT INTO teacher_account(id,tenant_id,username,password_hash,name) VALUES(?,1,?,'-',?)", id, fmt.Sprintf("guru.%d", id), name)
+		}
+	}
+	fetch(0)
+	publishTestDuty(t, database, sid)
+	exec(`INSERT INTO invigilation(tenant_id,session_id,room_id,exam_id,start_at,end_at,class_ids,room_ids,room_name,exam_name,subject,wave,teacher1_id,teacher2_id,teacher1_name,teacher2_name,state,created_by)
+ SELECT tenant_id,session_id,room_id,exam_id,start_at,end_at,class_ids,room_ids,room_name,exam_name,subject,wave,
+        100+room_id*2,101+room_id*2,'Guru 1','Guru 2','published',1
+ FROM staffing_wave WHERE room_id>1 AND session_id=?`, sid)
+	fetch(1)
+	r := doJSON(t, app, "GET", "/supervisor/cockpit", nil)
+	r.Body.Close()
+	if r.StatusCode != 403 {
+		t.Fatalf("piket is not a room assignment: %d", r.StatusCode)
+	}
+	exec("UPDATE invigilation_piket SET teacher1_id=4, teacher2_id=NULL, teacher1_name='Guru Piket B', teacher2_name='' WHERE tenant_id=1 AND session_id=?", sid)
+	fetch(0)
+	user = 4
+	fetch(1)
+}

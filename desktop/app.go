@@ -600,12 +600,9 @@ func (a *App) RestoreArchiveDialog() (*ops.ArchiveRestoreResult, error) {
 	res, err := ops.RestoreArchive(srcPath, dbPath, soalDir)
 	if err != nil {
 		a.logs.Add("error", "restore", fmt.Sprintf("Restore gagal: %v", err))
-		if wasRunning {
-			if restartErr := a.engine.Start(context.Background(), a.buildEngineOptions()); restartErr != nil {
-				return nil, fmt.Errorf("%w; server gagal dinyalakan kembali: %v", err, restartErr)
-			}
-		}
-		return nil, err
+		// Even if the database rollback succeeded, the package rollback may
+		// have failed. Restart only after an entirely successful restore.
+		return nil, fmt.Errorf("server tetap berhenti; periksa cadangan dan pemulihan: %w", err)
 	}
 
 	a.logs.Add("info", "restore", fmt.Sprintf("Restore berhasil dari %s (backup keamanan: %s)", res.RestoredFrom, res.SafetyBackup))

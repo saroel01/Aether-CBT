@@ -12,10 +12,6 @@
 //   - 'aether_submission_started'  a serialized final report, before the network responds.
 //   - 'aether_result'  fired for a result submission's response or transport failure, so the page can show
 //                      the completion modal even before the server-side queue processes it.
-//   - 'aether_progress' { answered, total }  a best-effort count of answered questions so the
-//                      page can record periodic progress. The iSpring player markup varies
-//                      across versions, so the count is heuristic (checked inputs / answered-
-//                      style classes) and is only a coarse signal; the server is authoritative.
 (function () {
   "use strict";
 
@@ -327,36 +323,7 @@
     });
   }
 
-  // Best-effort progress reporting (Task 47). iSpring QuizMaker's player markup differs by
-  // version, so we use a heuristic: count answer inputs that look "answered" (checked radios/
-  // checkboxes, non-empty text inputs) versus a total derived from question containers. The
-  // numbers are coarse and meant only to let the exam page show live progress; the server's
-  // cek_login row remains the source of truth.
-  function countAnswered() {
-    var doc = document;
-    if (!doc || !doc.querySelectorAll) { return null; }
-    try {
-      var answered = 0;
-      // Checked single/multiple-choice inputs.
-      answered += doc.querySelectorAll('input[type="radio"]:checked, input[type="checkbox"]:checked').length;
-      // Non-empty text inputs commonly used by fill-in / type-in questions.
-      doc.querySelectorAll('input[type="text"], input[type="number"], textarea').forEach(function (el) {
-        if (el.value && String(el.value).trim().length > 0) { answered += 1; }
-      });
-      // Heuristic total: distinct question wrappers (iSpring uses elements with class names
-      // containing "question" / "slide"). Fallback to answered count so progress never divides
-      // by zero or reports an impossible fraction.
-      var total = doc.querySelectorAll('[class*="question"], [class*="slide-item"]').length || answered || 0;
-      return { answered: answered, total: total };
-    } catch (e) { return null; }
-  }
-
-  // Poll progress on a light interval. The exam page debounces these into periodic writes, so
-  // 2000ms keeps the DOM scans cheap while still feeling live.
-  if (typeof window !== "undefined") {
-    setInterval(function () {
-      var c = countAnswered();
-      if (c) { notifyParent("aether_progress", c); }
-    }, 2000);
-  }
+  // QuizMaker exports do not share a verified runtime question/progress contract.
+  // In particular, checked boxes, drag targets and rendered slides are not questions.
+  // Do not report a live count from markup. Final reports are unaffected.
 })();

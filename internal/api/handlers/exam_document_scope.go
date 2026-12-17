@@ -296,11 +296,58 @@ func ExamDocumentRoster(c *fiber.Ctx) error {
 	if len(waves) != 1 {
 		return docMissing(c)
 	}
-	list, err := s.roster(db.DB, id)
+	tx, err := db.DB.Begin()
 	if err != nil {
 		return docFailure(c)
 	}
-	return utils.SuccessResponse(c, list, "")
+	defer tx.Rollback()
+	list, err := s.roster(tx, id)
+	if err != nil {
+		return docFailure(c)
+	}
+	baseArg := c.Query("base_version")
+	if baseArg == "" {
+		return utils.SuccessResponse(c, list, "")
+	}
+	base, err := strconv.Atoi(baseArg)
+	if err != nil || base < 0 {
+		return utils.ErrorResponse(c, 400, "Versi daftar hadir tidak valid.")
+	}
+	var previous documentSnapshot
+	var version int
+	var raw []byte
+	err = tx.QueryRow(`SELECT version,snapshot FROM signed_exam_documents
+	 WHERE tenant_id=? AND room_id=? AND session_id=? AND kind='attendance' ORDER BY version DESC LIMIT 1`,
+		s.tenant, s.room, id).Scan(&version, &raw)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return docFailure(c)
+	}
+	if base != version {
+		return snapshotError(c, errDocChanged)
+	}
+	needsReview, removed := 0, 0
+	if version != 0 {
+		if json.Unmarshal(raw, &previous) != nil {
+			return docFailure(c)
+		}
+		saved := make(map[int]documentStudent, len(previous.Students))
+		for _, item := range previous.Students {
+			saved[item.ID] = item
+		}
+		for i, item := range list {
+			old, found := saved[item.ID]
+			delete(saved, item.ID)
+			if found && old.Name == item.Name && old.Number == item.Number && old.Class == item.Class && old.Present != nil {
+				list[i].Present = old.Present
+			} else {
+				needsReview++
+			}
+		}
+		removed = len(saved)
+	}
+	return utils.SuccessResponse(c, fiber.Map{
+		"students": list, "needs_review": needsReview, "removed": removed,
+	}, "")
 }
 
 func DownloadExamDocument(c *fiber.Ctx) error {

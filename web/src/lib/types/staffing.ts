@@ -34,7 +34,11 @@ export interface Duty {
  published_before?: boolean;
 }
 
-export interface Timetable { rooms: Duty[]; now: string }
+export type PiketDuty = Pick<Duty,'session_id' | 'exam_name' | 'subject' | 'wave' | 'start_at' |
+ 'end_at' | 'status' | 'teacher1_id' | 'teacher2_id' | 'teacher1_name' | 'teacher2_name' | 'inactive'>;
+export type PersonalDuty = Duty | PiketDuty;
+
+export interface Timetable { rooms: Duty[]; piket?: PiketDuty[]; now: string }
 
 export interface SuggestConflict {
  room_id: number;
@@ -90,18 +94,18 @@ export interface SuggestResponse {
 const day = (timeZone: SchoolTimezone) => new Intl.DateTimeFormat('id-ID', { timeZone, weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
 const hour = (timeZone: SchoolTimezone) => new Intl.DateTimeFormat('id-ID', { timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 
-export function dutyDate(row: Duty, zone: SchoolTimezone = 'Asia/Jakarta') {
+export function dutyDate(row: PersonalDuty, zone: SchoolTimezone = 'Asia/Jakarta') {
  return day(zone).format(new Date(row.start_at));
 }
-export function dutyTime(row: Duty, zone: SchoolTimezone = 'Asia/Jakarta') {
+export function dutyTime(row: PersonalDuty, zone: SchoolTimezone = 'Asia/Jakarta') {
  const start = new Date(row.start_at);
  const end = new Date(row.end_at);
  const date = day(zone), clock = hour(zone);
  return clock.format(start) + ' – ' + (date.format(start) !== date.format(end) ? date.format(end) + ', ' : '') + clock.format(end);
 }
-export function dutyTitle(row: Duty) {
+export function dutyTitle(row: PersonalDuty) {
  return [...new Set([row.subject, row.exam_name, row.wave].filter(Boolean))].join(' · ');
 }
-export function isOver(row: Duty, now: number) {
+export function isOver(row: PersonalDuty, now: number) {
  return row.status === 'selesai' || Date.parse(row.end_at) <= now;
 }

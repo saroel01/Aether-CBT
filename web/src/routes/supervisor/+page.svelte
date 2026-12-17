@@ -537,7 +537,6 @@
 								<th class="t-sm px-4 py-2.5 font-medium">Peserta</th>
 								<th class="t-sm px-3 py-2.5 font-medium">Kelas</th>
 								<th class="t-sm px-3 py-2.5 font-medium">Status</th>
-								<th class="t-sm px-3 py-2.5 font-medium">Terjawab</th>
 								<th class="t-sm px-3 py-2.5 font-medium">Pindah tab</th>
 								<th class="t-sm px-3 py-2.5 font-medium">Skor</th>
 								<th class="t-sm px-4 py-2.5 text-right font-medium">Tindakan</th>
@@ -553,14 +552,6 @@
 									<td class="t-sm px-3 py-2.5 text-[var(--text-secondary)]">{s.nama_kelas}</td>
 									<td class="px-3 py-2.5">
 										<StatusBadge tone={statusTone(s.status)}>{statusLabel(s.status)}</StatusBadge>
-									</td>
-									<td class="t-sm tabular px-3 py-2.5 text-[var(--text-secondary)]">
-										{#if s.total_questions > 0}
-											{s.answered_count}/{s.total_questions}
-											<progress value={s.answered_count} max={s.total_questions} aria-label="Soal terjawab"></progress>
-										{:else}
-											-
-										{/if}
 									</td>
 									<td class="t-sm tabular px-3 py-2.5 {s.tab_switches > 0 ? 'font-semibold text-[var(--status-danger)]' : 'text-[var(--text-muted)]'}">
 										{s.tab_switches}
@@ -770,18 +761,6 @@
 	.attention { color: var(--status-danger); font-weight: 700; }
 	.roster tbody td:first-child { max-width: 17rem; }
 	.roster td:last-child { width: 18rem; }
-	progress {
-		display: block;
-		width: 4rem;
-		height: .32rem;
-		margin-top: .2rem;
-		appearance: none;
-		border: none;
-		background: var(--bg-subtle);
-	}
-	progress::-webkit-progress-bar { background: var(--bg-subtle); }
-	progress::-webkit-progress-value { background: var(--accent); }
-	progress::-moz-progress-bar { background: var(--accent); }
 	@media (max-width: 66rem) {
 		.roster th, .roster td { padding-inline: .65rem; }
 		.roster td:last-child { width: 16rem; }

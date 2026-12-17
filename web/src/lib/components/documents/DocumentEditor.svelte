@@ -13,6 +13,8 @@
   group:Group;zone:SchoolTimezone;kind:Kind;onclose:(receipt?:Receipt,refresh?:boolean)=>void;
  } = $props();
  let students = $state<Student[]>([]);
+ let needsReview = $state(0);
+ let removed = $state(0);
  let loading = $state(false);
  let busy = $state(false);
  let error = $state('');
@@ -62,9 +64,17 @@
   loading = true;
   error = '';
   try {
-   const url = '/exam-documents/roster?session_id='+group.session_id+'&room_id='+group.room_id;
-   students = (await apiRequest<Student[]>(url)).data;
-  } catch(err) { error = getErrorMessage(err,'Daftar peserta belum tersedia.'); }
+   const url = '/exam-documents/roster?session_id='+group.session_id+'&room_id='+group.room_id+'&base_version='+base;
+   const {data} = await apiRequest<{students:Student[]; needs_review:number; removed:number}>(url);
+   students = data.students;
+   needsReview = data.needs_review;
+   removed = data.removed;
+  } catch(err) {
+   if (err instanceof ApiError && err.status === 409) {
+    stale = true;
+    error = 'Daftar hadir sudah berubah. Buka kembali dokumen terbaru.';
+   } else error = getErrorMessage(err,'Daftar peserta belum tersedia.');
+  }
   finally { loading=false; }
  }
 
@@ -209,10 +219,16 @@
     {#if kind==='attendance'}
      <div class="flex flex-wrap items-center justify-between gap-2">
       <h2 class="font-semibold">{students.length} peserta</h2>
-      <Button size="sm" variant="secondary" disabled={busy || !unmarked} onclick={() => {
+      <Button size="sm" variant="secondary" disabled={busy || !unmarked || needsReview > 0} onclick={() => {
        for (const s of students) if (s.present===null) s.present=true;
       }}>{absent ? 'Tandai sisanya hadir' : 'Tandai semua hadir'}</Button>
      </div>
+     {#if needsReview || removed}
+      <p role="status" class="text-sm text-[var(--status-warning)]">
+       {#if needsReview}{needsReview} peserta baru atau berubah perlu diperiksa. {/if}
+       {#if removed}{removed} peserta tidak lagi ada dalam daftar.{/if}
+      </p>
+     {/if}
      <div class="counts">
       <div><strong>{present}</strong>Hadir</div>
       <div><strong>{absent}</strong>Tidak hadir</div>

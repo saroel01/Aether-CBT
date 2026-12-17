@@ -10,7 +10,7 @@
  import { apiRequest } from '#lib/api/client.js';
  import { authState } from '#lib/stores/auth.svelte.js';
  import { toastState } from '#lib/stores/toast.svelte.js';
- import { dutyDate, dutyTitle, dutyTime, isOver, type Duty, type Timetable } from '#lib/types/staffing.js';
+ import { dutyDate, dutyTitle, dutyTime, isOver, type Duty, type PersonalDuty, type Timetable } from '#lib/types/staffing.js';
  import { getErrorMessage } from '#lib/utils/errors.js';
  import Button from '#lib/components/ui/Button.svelte';
  import BrandMark from '#lib/components/ui/BrandMark.svelte';
@@ -35,7 +35,7 @@
  });
  const allowed = $derived(authState.isAuthenticated && authState.role === 'teacher');
 
- let rows = $state<Duty[]>([]);
+ let rows = $state<PersonalDuty[]>([]);
  let busy = $state(false);
  let zone = $state<SchoolTimezone>('Asia/Jakarta');
  let error = $state('');
@@ -54,7 +54,7 @@
  const visible = $derived(rows.filter(r => isOver(r, now) === past));
  const ordered = $derived(past ? [...visible].reverse() : visible);
  const days = $derived.by(() => {
-  const result = new Map<string, Duty[]>();
+  const result = new Map<string, PersonalDuty[]>();
   for (const room of ordered) {
    const label = dutyDate(room, zone);
    if (!result.has(label)) result.set(label, []);
@@ -69,7 +69,8 @@
   try {
    const [{ data }, loadedZone] = await Promise.all([apiRequest<Timetable>('/teacher/schedule'), loadSchoolTimezone()]);
    zone = loadedZone;
-   rows = data.rooms ?? [];
+   rows = [...(data.rooms ?? []), ...(data.piket ?? [])]
+    .sort((a, b) => Date.parse(a.start_at) - Date.parse(b.start_at) || a.session_id - b.session_id);
    offset = Date.parse(data.now) - Date.now();
    now = Date.now() + offset;
    if (firstLoad) {
@@ -176,7 +177,7 @@
       <section class="grid grid-cols-1 gap-compact">
        <h2 class="t-body font-semibold">{date}</h2>
        <div class="surface">
-        {#each rooms as row (row.id)}
+        {#each rooms as row ('id' in row ? 'room-'+row.id : 'piket-'+row.session_id)}
          {@const partner = row.teacher1_id === authState.user?.id ? row.teacher2_name : row.teacher1_name}
          {@const live = !past && now >= Date.parse(row.start_at)}
          <article class:live>
@@ -185,7 +186,7 @@
            <p class="status t-sm">{live ? 'Berlangsung' : past ? 'Selesai' : 'Terjadwal'}</p>
           </div>
           <div class="grid min-w-0 grid-cols-1 gap-label">
-           <h3 class="t-body font-bold">{row.room_name}</h3>
+           <h3 class="t-body font-bold">{'room_name' in row ? row.room_name : 'Piket ujian'}</h3>
            <p class="t-body">{dutyTitle(row)}</p>
            {#if !past && row.inactive}
             <p class="t-sm text-[var(--status-warning)]">Akun {partner} nonaktif. Hubungi panitia untuk pengganti.</p>
@@ -193,9 +194,11 @@
             <p class="t-sm flex items-center gap-related text-[var(--text-secondary)]"><Icon name="users" class="shrink-0" size={16} />Bersama {partner}</p>
            {/if}
           </div>
-          <Button variant={live ? 'primary' : 'secondary'} onclick={() => open(row, live)}>
-           {live ? 'Buka ruang' : 'Dokumen ujian'}<Icon name={live ? 'arrow-right' : 'file-text'} size={16} />
-          </Button>
+          {#if 'id' in row}
+           <Button variant={live ? 'primary' : 'secondary'} onclick={() => open(row, live)}>
+            {live ? 'Buka ruang' : 'Dokumen ujian'}<Icon name={live ? 'arrow-right' : 'file-text'} size={16} />
+           </Button>
+          {/if}
          </article>
         {/each}
        </div>

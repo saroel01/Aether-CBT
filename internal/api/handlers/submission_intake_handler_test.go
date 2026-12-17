@@ -187,3 +187,62 @@ func TestISpringWebhook_QuarantineProtocolV2vsLegacyAndReviewAuth(t *testing.T) 
 		t.Fatalf("expected graded submission_status, got %s", string(stBytes))
 	}
 }
+
+func TestStudentReceiptRecheckBySessionAndExactReceipt(t *testing.T) {
+	app, _, cleanup := setupDurableIntakeHandlerEnv(t)
+	defer cleanup()
+	_, err := db.DB.Exec(`
+		INSERT INTO submission_intake
+			(receipt_id, tenant_id, peserta_id, no_id, session_id, attempt_token, validasi,
+			 payload_sha256, detail_xml, status, submitted_at)
+		VALUES
+			('rcpt-check', 1, 101, '2026101', 9, 'tok-check', 'valid-check', ?, '<private/>', 'pending_review', CURRENT_TIMESTAMP),
+			('rcpt-old', 1, 101, '2026101', 9, 'tok-check', 'valid-old', ?, '<private/>', 'rejected', CURRENT_TIMESTAMP)
+	`, strings.Repeat("a", 64), strings.Repeat("b", 64))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := db.DB.Exec(`INSERT INTO cek_login
+		(tenant_id, peserta_id, session_id, attempt_token, login_time)
+		VALUES (1, 101, 9, 'tok-check', CURRENT_TIMESTAMP)`); err != nil {
+		t.Fatal(err)
+	}
+	assertStatus := func(query, expected, receiptID string, current bool) {
+		t.Helper()
+		resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/api/student/submission-status?"+query, nil), -1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got struct {
+			Data struct {
+				Status         string `json:"submission_status"`
+				ReceiptID      string `json:"receipt_id"`
+				CurrentAttempt bool   `json:"current_attempt"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(body, &got); err != nil {
+			t.Fatalf("receipt JSON: %s", body)
+		}
+		if resp.StatusCode != http.StatusOK || got.Data.Status != expected || got.Data.ReceiptID != receiptID || got.Data.CurrentAttempt != current || strings.Contains(string(body), "private") {
+			t.Fatalf("unexpected receipt response %d: %s", resp.StatusCode, body)
+		}
+	}
+
+	assertStatus("session_id=9", "pending_review", "rcpt-check", true)
+	assertStatus("session_id=10", "not_found", "", false)
+	assertStatus("attempt_token=tok-check&session_id=9&receipt_id=rcpt-old", "rejected", "rcpt-old", true)
+	if _, err := db.DB.Exec("UPDATE submission_intake SET status = 'approved' WHERE receipt_id = 'rcpt-check'"); err != nil {
+		t.Fatal(err)
+	}
+	assertStatus("session_id=9&receipt_id=rcpt-check", "graded", "rcpt-check", true)
+	if _, err := db.DB.Exec("UPDATE cek_login SET attempt_token = 'replacement-token' WHERE tenant_id = 1 AND peserta_id = 101 AND session_id = 9"); err != nil {
+		t.Fatal(err)
+	}
+	assertStatus("session_id=9&receipt_id=rcpt-old", "rejected", "rcpt-old", false)
+}

@@ -18,6 +18,8 @@ Gunakan satu server saja bila persiapan, ujian, dan analisis bisa berlangsung di
 5. **Server lokal:** selesaikan sesi dan pastikan kiriman tidak sedang diproses. Unduh berkas hasil.
 6. **VPS:** impor hasil ke sesi asal, lalu cocokkan jumlah peserta yang mengirim dan yang tidak mengirim. Hasil yang sama tidak dicatat dua kali. Versi yang berbeda ditolak, bukan menimpa hasil sebelumnya. Status kiriman bukan bukti hadir atau tidak hadir.
 
+Jika pengawas memindahkan perangkat peserta, selesaikan ujiannya dan pastikan jawaban sudah dinilai sebelum mengirim hasil. Jejak pemindahan ikut bersama hasil; simpan catatan asli di server lokal. Kedua server perlu versi baru untuk mengirim hasil yang memuat jejak pindah perangkat. Berkas lama tanpa jejak tersebut masih dapat diterima di versi baru.
+
 Koreksi esai yang belum selesai dapat dilanjutkan di VPS. Riwayat koreksi yang dilakukan di server lokal ikut bersama hasil. Kiriman terlambat atau yang memerlukan penyelesaian khusus mengikuti pembatasan pada daftar kiriman; jangan menyamakannya dengan esai yang belum dikoreksi.
 
 Berkas dapat dipindahkan lewat penyimpanan sekolah atau media lepas-pasang. Walaupun isinya terenkripsi untuk server pasangan, tetap simpan dan pindahkan dengan prosedur panitia untuk berkas ujian.

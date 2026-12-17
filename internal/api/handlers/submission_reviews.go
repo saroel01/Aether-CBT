@@ -31,13 +31,15 @@ type SubmissionReviewItem struct {
 }
 
 // GetStudentSubmissionStatus lets an authenticated student verify the durable server state
-// (accepted, pending_review, graded, rejected) of their own attempt_token.
+// (accepted, pending_review, graded, rejected) of their own attempt or session.
 func GetStudentSubmissionStatus(c *fiber.Ctx) error {
 	tenantID, _ := c.Locals("tenant_id").(int)
 	pesertaID, _ := c.Locals("user_id").(int)
 	attemptToken := strings.TrimSpace(c.Query("attempt_token"))
-	if attemptToken == "" {
-		return utils.ErrorResponse(c, fiber.StatusBadRequest, "attempt_token is required")
+	sessionID := c.QueryInt("session_id", 0)
+	receiptID := strings.TrimSpace(c.Query("receipt_id"))
+	if attemptToken == "" && sessionID <= 0 {
+		return utils.ErrorResponse(c, fiber.StatusBadRequest, "attempt_token or session_id is required")
 	}
 	if SubmissionIntake == nil {
 		return utils.SuccessResponse(c, fiber.Map{
@@ -45,7 +47,7 @@ func GetStudentSubmissionStatus(c *fiber.Ctx) error {
 		}, "Submission intake not configured")
 	}
 
-	rec, err := SubmissionIntake.GetStatusByAttemptToken(c.Context(), tenantID, pesertaID, attemptToken)
+	rec, err := SubmissionIntake.GetStatusForStudent(c.Context(), tenantID, pesertaID, attemptToken, sessionID, receiptID)
 	if err != nil {
 		if errors.Is(err, submission.ErrIntakeNotFound) {
 			return utils.SuccessResponse(c, fiber.Map{
@@ -61,6 +63,7 @@ func GetStudentSubmissionStatus(c *fiber.Ctx) error {
 	}
 	return utils.SuccessResponse(c, fiber.Map{
 		"receipt_id":        rec.ReceiptID,
+		"current_attempt":   rec.CurrentAttempt,
 		"payload_sha256":    rec.PayloadSHA256,
 		"submission_status": status,
 		"quarantine_reason": rec.QuarantineReason,

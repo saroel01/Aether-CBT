@@ -16,6 +16,7 @@
 		type ClientSubmissionState,
 		type SubmissionScope
 	} from '#lib/exam/pendingSubmission.js';
+	import { readStudentReceipt, receiptLabel } from '#lib/exam/studentReceipt.js';
 	import { authState } from '#lib/stores/auth.svelte.js';
 	import { toastState } from '#lib/stores/toast.svelte.js';
 	import { deadlineFromServerRemaining, formatHMS, makeCountdown, type Countdown } from '#lib/timer.js';
@@ -70,6 +71,10 @@
 	let submissionState = $state<ClientSubmissionState>('local_only');
 	let submissionReceiptId = $state('');
 	let submissionErrorDetail = $state('');
+	let receiptDisposition = $state<'rejected' | 'failed' | null>(null);
+	let checkingReceipt = $state(false);
+	let destroyed = false;
+	let receiptCheckError = $state('');
 	let localSaveFailed = $state(false);
 	let localSaveError = $state('');
 	let retryCount = $state(0);
@@ -98,16 +103,12 @@
 				: 'text-[var(--text-primary)]'
 	);
 
-	// Progress debounce state
-	let latestProgress = $state<{ answered: number; total: number } | null>(null);
-	const resultVisible = $derived(submitted || submissionPending || lateRejected || quarantinedReview || sessionSuperseded);
+	const resultVisible = $derived(submitted || submissionPending || lateRejected || quarantinedReview || receiptDisposition !== null || sessionSuperseded);
 	const allowFinish = $derived(iframeLoaded && !iframeError && !locked && !resultVisible && !forceSubmitSent);
-	let lastSentProgress = '';
 
 	// Timer handles cleaned up strictly onDestroy
 	let tickTimer: ReturnType<typeof setInterval> | null = null;
 	let resyncTimer: ReturnType<typeof setInterval> | null = null;
-	let progressTimer: ReturnType<typeof setInterval> | null = null;
 	let healthTimer: ReturnType<typeof setInterval> | null = null;
 	let lockPollTimer: ReturnType<typeof setInterval> | null = null;
 	let retryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -118,7 +119,6 @@
 	function clearAllTimers(): void {
 		if (tickTimer) clearInterval(tickTimer);
 		if (resyncTimer) clearInterval(resyncTimer);
-		if (progressTimer) clearInterval(progressTimer);
 		if (healthTimer) clearInterval(healthTimer);
 		if (lockPollTimer) clearInterval(lockPollTimer);
 		if (retryTimer) clearTimeout(retryTimer);
@@ -295,8 +295,57 @@
 		submissionState = state;
 		if (receiptId) submissionReceiptId = receiptId;
 		submitted = true;
+		receiptDisposition = null;
 		showConfirmExit = false;
 		showResultModal = true;
+	}
+
+	// A receipt can change after the first response or survive a lost response.
+	// Query it before resending a saved payload, on open/reconnect, and on demand.
+	async function checkSubmissionReceipt(showError = false): Promise<boolean> {
+		if (!attemptToken || (submitted && submissionState === 'graded') || checkingReceipt) return false;
+		checkingReceipt = true;
+		receiptCheckError = '';
+		try {
+			const query = new URLSearchParams({ attempt_token: attemptToken, session_id: String(sessionId) });
+			if (submissionReceiptId) query.set('receipt_id', submissionReceiptId);
+			const res = await apiRequest<unknown>(`/student/submission-status?${query}`, { timeoutMs: 4000 });
+			if (destroyed || (submitted && submissionState === 'graded')) return false;
+			const record = readStudentReceipt(res.data, submissionReceiptId);
+			if (!record) {
+				if (showError) receiptCheckError = 'Status tanda terima belum dapat dipastikan.';
+				return false;
+			}
+			if (record.state === 'accepted' || record.state === 'graded') {
+				markAcceptedOrGraded(record.state, record.id);
+			} else if (record.state === 'pending_review') {
+				// Never replace a confirmed acceptance with a duplicate review receipt.
+				if (!submitted) {
+					receiptDisposition = null;
+					markQuarantinedForReview(record.id, record.hash);
+				}
+			} else {
+				if (retryTimer) clearTimeout(retryTimer);
+				retryTimer = null;
+				receiptDisposition = record.state;
+				submitted = false;
+				showResultModal = false;
+				submissionReceiptId = record.id;
+				lateRejected = false;
+				quarantinedReview = false;
+				submissionPending = false;
+				// Do not discard a captured copy or retry a review decision.
+				if (pendingPayload) savePendingPayload(pendingPayload, 'pending_review', {
+					receiptId: record.id, payloadHash: record.hash
+				});
+			}
+			return true;
+		} catch {
+			if (showError) receiptCheckError = 'Status belum dapat diperiksa. Coba lagi setelah tersambung.';
+			return false;
+		} finally {
+			checkingReceipt = false;
+		}
 	}
 
 	async function copyBackupPayload(): Promise<void> {
@@ -320,7 +369,15 @@
 
 	async function retrySubmission(): Promise<void> {
 		if (locked || isSubmitting || !pendingPayload || submitted || !shouldAutoRetry(submissionState)) return;
+		if (checkingReceipt) {
+			scheduleNextRetry(1000);
+			return;
+		}
 		isSubmitting = true;
+		if (await checkSubmissionReceipt() || destroyed || !pendingPayload || submitted || locked || sessionSuperseded) {
+			isSubmitting = false;
+			return;
+		}
 		retryCount++;
 		const controller = new AbortController();
 		const deadline = setTimeout(() => controller.abort(), 12_000);
@@ -401,10 +458,7 @@
 			submissionPending = false;
 			return;
 		}
-		if (restored.record.state === 'local_only') {
-			submissionPending = true;
-			void retrySubmission();
-		}
+		if (restored.record.state === 'local_only') submissionPending = true;
 	}
 
 	// ---- Anti-Cheat & Offline Infraction Queue ----
@@ -532,7 +586,7 @@
 
 	// ---- Server Time Sync & Force Submit ----
 	function triggerForceSubmit(): void {
-		if (forceSubmitSent || submitted || lateRejected) return;
+		if (forceSubmitSent || resultVisible || checkingReceipt || locked) return;
 		forceSubmitSent = true;
 		showConfirmExit = false;
 		try {
@@ -628,6 +682,8 @@
 					void flushOfflineInfractions();
 					if (submissionPending && pendingPayload && shouldAutoRetry(submissionState)) {
 						void retrySubmission();
+					} else {
+						void checkSubmissionReceipt();
 					}
 				}
 				return;
@@ -655,8 +711,6 @@
 			error?: string;
 			errorContentType?: string;
 			payload?: string;
-			answered?: number;
-			total?: number;
 		} | null;
 		if (!data || data.aether !== true) return;
 
@@ -702,36 +756,6 @@
 			} else {
 				needsManualSubmit = true;
 			}
-		} else if (data.type === 'aether_progress') {
-			if (typeof data.answered === 'number' && typeof data.total === 'number') {
-				latestProgress = { answered: data.answered, total: data.total };
-			}
-		}
-	}
-
-	async function flushProgress(): Promise<void> {
-		if (!latestProgress || submitted || locked || sessionSuperseded || !isOnline || !sessionId) return;
-		const key = `${latestProgress.answered}/${latestProgress.total}`;
-		if (key === lastSentProgress) return;
-		lastSentProgress = key;
-		try {
-			await apiRequest('/student/progress', {
-				method: 'POST',
-				body: {
-					peserta_id: pesertaId,
-					session_id: sessionId,
-					attempt_token: attemptToken,
-					device_id: authState.getDeviceId(),
-					answered_count: latestProgress.answered,
-					total_questions: latestProgress.total
-				}
-			});
-		} catch (err: unknown) {
-			if (isSupersededExamLease(err)) {
-				markSessionSuperseded(err);
-				return;
-			}
-			lastSentProgress = '';
 		}
 	}
 
@@ -774,6 +798,8 @@
 		canFullscreen = supportsFullscreen();
 		armIframeTimeout();
 		restorePendingSubmission();
+		if (submissionPending) void retrySubmission();
+		else void checkSubmissionReceipt();
 		void syncRemainingTime();
 
 		const onFsChange = () => {
@@ -820,9 +846,6 @@
 			}
 		}, 15_000);
 
-		progressTimer = setInterval(() => {
-			void flushProgress();
-		}, 5000);
 
 		healthTimer = setInterval(() => {
 			void pingHealth();
@@ -840,6 +863,7 @@
 	});
 
 	onDestroy(() => {
+		destroyed = true;
 		clearAllTimers();
 	});
 </script>
@@ -863,11 +887,6 @@
 		<div class="min-w-0 max-[479px]:sr-only">
 			<h1 class="t-body truncate font-semibold" title={examLabel}>{examLabel}</h1>
 		</div>
-		{#if latestProgress && latestProgress.total > 0}
-			<p class="t-sm tabular hidden shrink-0 text-[var(--text-secondary)] lg:block">
-				{latestProgress.answered} dari {latestProgress.total} terjawab
-			</p>
-		{/if}
 		<div role="timer" aria-label="Sisa waktu ujian" class="tabular flex shrink-0 items-center gap-2 font-semibold {timerTone}">
 			<Icon name="clock" size={17} />
 			<span class="t-sm hidden font-medium min-[360px]:max-[479px]:inline lg:inline">Sisa waktu</span>
@@ -959,9 +978,6 @@
 <Modal open={showConfirmExit && allowFinish && !showCheatModal} onclose={() => (showConfirmExit = false)} title="Akhiri ujian sekarang?" size="sm">
 	<p class="t-body text-[var(--text-secondary)]">
 		<strong>{examLabel}</strong><br />
-		{#if latestProgress && latestProgress.total > 0}
-			{latestProgress.answered} dari {latestProgress.total} soal terjawab.<br />
-		{/if}
 		Setelah dikirim, jawaban tidak dapat diubah. Tunggu konfirmasi penerimaan sebelum keluar.
 	</p>
 	{#snippet footer()}
@@ -981,7 +997,7 @@
 </Modal>
 
 <!-- Server Lock Overlay -->
-<Modal open={locked && !submitted && !sessionSuperseded} title="Sesi ujian dikunci sementara" size="sm" closeOnBackdrop={false}>
+<Modal open={locked && !submitted && !quarantinedReview && !receiptDisposition && !sessionSuperseded} title="Sesi ujian dikunci sementara" size="sm" closeOnBackdrop={false}>
 	<div class="flex flex-col gap-3">
 		<div class="inline-flex h-11 w-11 items-center justify-center rounded-lg bg-[var(--status-danger-soft)] text-[var(--status-danger)]">
 			<Icon name="lock" size={20} />
@@ -1053,7 +1069,7 @@
 </Modal>
 
 <!-- Quarantined Late Submission (202 Pending Review) Modal -->
-<Modal open={quarantinedReview && !submitted && !locked && !sessionSuperseded} title="Menunggu pemeriksaan pengawas" size="sm" closeOnBackdrop={false}>
+<Modal open={quarantinedReview && !submitted} title="Menunggu pemeriksaan pengawas" size="sm" closeOnBackdrop={false}>
 	<div class="flex flex-col gap-3">
 		<div class="rounded-lg border border-[var(--status-warning)]/40 bg-[var(--status-warning-soft)] px-3 py-2.5">
 			<p class="t-sm font-semibold text-[var(--status-warning)]">Jawaban belum dinilai</p>
@@ -1064,8 +1080,9 @@
 			{/if}
 		</div>
 		<p class="t-body text-[var(--text-secondary)]">
-			{submissionErrorDetail || 'Kiriman Anda diterima dalam antrean pemeriksaan karena melewati batas waktu atau sesi telah ditutup. Jawaban belum menjadi nilai final sebelum diputuskan oleh pengawas ruang atau admin.'}
+			Kiriman diterima untuk diperiksa. Tunjukkan tanda terima kepada pengawas.
 		</p>
+		{#if receiptCheckError}<p role="status" class="t-sm text-[var(--status-warning)]">{receiptCheckError}</p>{/if}
 	</div>
 	{#snippet footer()}
 		{#if pendingPayload}
@@ -1073,12 +1090,24 @@
 				Salin cadangan
 			</Button>
 		{/if}
+		<Button variant="secondary" loading={checkingReceipt} onclick={() => void checkSubmissionReceipt(true)}>Cek status</Button>
 		<Button variant="primary" onclick={handleFinishAndExit}>Kembali ke daftar sesi</Button>
 	{/snippet}
 </Modal>
 
+{#if receiptDisposition}
+	<Modal open={!submitted} title={receiptLabel(receiptDisposition)} size="sm" closeOnBackdrop={false}>
+		<p class="t-body text-[var(--text-secondary)]">Tunjukkan tanda terima kepada pengawas.</p>
+		<p class="t-sm tabular mt-2 [overflow-wrap:anywhere]">Kode tanda terima: <strong>{submissionReceiptId}</strong></p>
+		{#snippet footer()}
+			{#if pendingPayload}<Button variant="secondary" onclick={() => void copyBackupPayload()}>Salin cadangan</Button>{/if}
+			<Button variant="primary" onclick={handleFinishAndExit}>Kembali ke daftar sesi</Button>
+		{/snippet}
+	</Modal>
+{/if}
+
 <!-- Session Superseded / Transferred Modal -->
-<Modal open={sessionSuperseded && !submitted} title="Sesi pada perangkat ini tidak lagi aktif" size="sm" closeOnBackdrop={false}>
+<Modal open={sessionSuperseded && !submitted && !quarantinedReview && !receiptDisposition} title="Sesi pada perangkat ini tidak lagi aktif" size="sm" closeOnBackdrop={false}>
 	<p class="t-body text-[var(--text-secondary)]">
 		{supersededMessage || 'Sesi ujian Anda telah dipindahkan ke perangkat lain atau ditutup oleh pengawas ruang. Perangkat ini tidak dapat lagi memperbarui jawaban.'}
 	</p>
@@ -1097,6 +1126,7 @@
 				Jawaban masuk antrean penilaian.
 			{/if}
 		</p>
+		{#if receiptCheckError}<p role="status" class="t-sm text-[var(--status-warning)]">{receiptCheckError}</p>{/if}
 		{#if submissionReceiptId}
 			<p class="t-sm tabular [overflow-wrap:anywhere] rounded-lg border border-[var(--border-default)] bg-[var(--bg-subtle)] px-3 py-2 text-[var(--text-secondary)]">
 				Kode tanda terima: <span class="font-semibold text-[var(--text-primary)]">{submissionReceiptId}</span>
@@ -1104,6 +1134,9 @@
 		{/if}
 	</div>
 	{#snippet footer()}
+		{#if submissionState === 'accepted'}
+			<Button variant="secondary" loading={checkingReceipt} onclick={() => void checkSubmissionReceipt(true)}>Cek status</Button>
+		{/if}
 		<Button variant="primary" onclick={handleFinishAndExit}>Kembali ke daftar sesi</Button>
 	{/snippet}
 </Modal>

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"mime/multipart"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -19,6 +20,7 @@ import (
 	"github.com/gofiber/fiber/v2"
 	"github.com/saroel01/aether-cbt/internal/api/middleware"
 	"github.com/saroel01/aether-cbt/internal/db"
+	"github.com/saroel01/aether-cbt/internal/repository"
 	"github.com/saroel01/aether-cbt/internal/service"
 	"github.com/saroel01/aether-cbt/internal/soalpkg"
 	"github.com/saroel01/aether-cbt/internal/submission"
@@ -29,6 +31,23 @@ import (
 // The admin principal is supplied by test middleware. The score and answer rows
 // come from the real intake and grading pipeline, not prefilled result tables.
 func TestHandoffRoundTripGradedAnswerHTTP(t *testing.T) {
+	testHandoffRoundTrip(t, false, "")
+}
+
+func TestHandoffRoundTripDeviceTransferHTTP(t *testing.T) {
+	testHandoffRoundTrip(t, true, "")
+}
+
+func TestHandoffRoundTripVPSProxy(t *testing.T) {
+	nginx := os.Getenv("AETHER_TEST_NGINX")
+	if nginx == "" {
+		t.Skip("set AETHER_TEST_NGINX to the Nginx executable for the large loopback integration test")
+	}
+	testHandoffRoundTrip(t, false, nginx)
+}
+
+func testHandoffRoundTrip(t *testing.T, withTransfer bool, nginx string) {
+	t.Helper()
 	original := db.DB
 	defer func() { db.DB = original }()
 	must := func(err error) {
@@ -83,7 +102,7 @@ func TestHandoffRoundTripGradedAnswerHTTP(t *testing.T) {
 		t.Helper()
 		conn, cleanup := testutil.NewMigratedDB(t)
 		t.Cleanup(cleanup)
-		s := &site{db: conn, app: fiber.New(), root: t.TempDir()}
+		s := &site{db: conn, app: fiber.New(fiber.Config{BodyLimit: 4 << 20, StreamRequestBody: true, DisablePreParseMultipartForm: true}), root: t.TempDir()}
 		queue := t.TempDir()
 		for _, name := range []string{"pending", "processing", "failed"} {
 			must(os.Mkdir(filepath.Join(queue, name), 0700))
@@ -92,6 +111,9 @@ func TestHandoffRoundTripGradedAnswerHTTP(t *testing.T) {
 		exec(s, "INSERT INTO kelas(id,tenant_id,nama_kelas) VALUES(?,1,'XI')", base)
 		exec(s, "INSERT INTO ruang(id,tenant_id,nama_ruang) VALUES(?,1,'A')", base)
 		exec(s, "INSERT INTO peserta(id,tenant_id,no_id,password,nama_peserta,kelas_id,ruang_id) VALUES(?,1,'001','test','Siswa Contoh',?,?)", base, base, base)
+		if withTransfer {
+			exec(s, "INSERT INTO peserta(id,tenant_id,no_id,password,nama_peserta,kelas_id,ruang_id) VALUES(?,1,'002','test','Siswa Pembanding',?,?)", base+1, base, base)
+		}
 		api := s.app.Group("/api", func(c *fiber.Ctx) error {
 			c.Locals("tenant_id", 1)
 			c.Locals("user_id", 1)
@@ -118,8 +140,21 @@ func TestHandoffRoundTripGradedAnswerHTTP(t *testing.T) {
 	const sample = `{"d":{"sl":{"g":[{"T":"G","s":{"st":"allQuestions"},"S":[{"i":"q1","tp":"MultipleChoice","D":{"d":["2 + 2 = ?"]},"s":{"e":{"t":"byQuestion","pt":10}},"C":{"chs":[{"c":true,"t":{"d":["4"]}},{"c":false,"t":{"d":["5"]}}]}}]}]}}}`
 	_, err = entry.Write([]byte(`<script>var data = "` + base64.StdEncoding.EncodeToString([]byte(sample)) + `";</script>`))
 	must(err)
+	zipLimit := int64(32 << 10)
+	if nginx != "" {
+		// Model a content package with legitimate media. The small ZIP expands
+		// to 79 MiB; the encrypted JSON wire representation exceeds 100 MiB.
+		media, err := z.Create("media.bin")
+		must(err)
+		block := make([]byte, 1<<20)
+		for range 79 {
+			_, err := media.Write(block)
+			must(err)
+		}
+		zipLimit = 10 << 20
+	}
 	must(z.Close())
-	pkg, err := soalpkg.Store(bytes.NewReader(b.Bytes()), src.root, soalpkg.StoreOptions{TenantSlug: "default", MaxFiles: 4, MaxBytes: 32 << 10})
+	pkg, err := soalpkg.Store(bytes.NewReader(b.Bytes()), src.root, soalpkg.StoreOptions{TenantSlug: "default", MaxFiles: 4, MaxBytes: zipLimit})
 	must(err)
 	src.sid = 10
 	exec(src, "INSERT INTO soal_package(id,tenant_id,nama,package_uuid,answer_key,answer_key_status,checksum) VALUES(10,1,'Test',?,?,?,?)", pkg.PackageUUID, pkg.AnswerKeyJSON, pkg.AnswerKeyStatus, pkg.Checksum)
@@ -146,6 +181,37 @@ func TestHandoffRoundTripGradedAnswerHTTP(t *testing.T) {
 		must(err)
 		must(w.Close())
 		var result struct{ Data service.HandoffImportResult }
+		if nginx != "" && kind == "exam" {
+			if len(file) <= 100<<20 {
+				t.Fatalf("expected archive above 100 MiB, got %d bytes", len(file))
+			}
+			db.DB = to.db
+			host := startHandoffTestProxy(t, to.app, nginx)
+			client := &http.Client{Timeout: time.Minute}
+			postProxy := func(route string) (int, []byte) {
+				t.Helper()
+				req, err := http.NewRequest("POST", host+route, bytes.NewReader(buf.Bytes()))
+				must(err)
+				req.Header.Set("Content-Type", w.FormDataContentType())
+				req.Header.Set("Expect", "100-continue")
+				res, err := client.Do(req)
+				must(err)
+				defer res.Body.Close()
+				payload, err := io.ReadAll(res.Body)
+				must(err)
+				return res.StatusCode, payload
+			}
+			if status, _ := postProxy("/api/admin/soal-packages/upload"); status != 413 {
+				t.Fatalf("ordinary route must retain its lower limit, got HTTP %d", status)
+			}
+			status, raw := postProxy("/api/admin/handoff/import")
+			if status != 200 {
+				t.Fatalf("proxy refused valid %d-byte handoff: %d %s", len(file), status, raw)
+			}
+			t.Logf("Nginx accepted a legitimate %d-byte envelope on the handoff route only", len(file))
+			must(json.Unmarshal(raw, &result))
+			return result.Data
+		}
 		must(json.Unmarshal(call(to, "POST", "import", w.FormDataContentType(), &buf), &result))
 		return result.Data
 	}
@@ -166,15 +232,52 @@ func TestHandoffRoundTripGradedAnswerHTTP(t *testing.T) {
 		call(lan, "PUT", strconv.FormatInt(lan.sid, 10), "application/json", bytes.NewReader(payload))
 	}
 	setStatus("aktif")
-	exec(lan, "INSERT INTO cek_login(tenant_id,peserta_id,mapel_id,session_id,attempt_token,login_time) VALUES(1,20,20,?,'test-attempt',CURRENT_TIMESTAMP)", lan.sid)
+	exec(lan, "INSERT INTO cek_login(tenant_id,peserta_id,mapel_id,session_id,attempt_id,attempt_token,device_id,login_time) VALUES(1,20,20,?,'attempt-001','test-attempt','device-original',CURRENT_TIMESTAMP)", lan.sid)
+	token := "test-attempt"
+	const reason = "Komputer ujian berhenti"
+	if withTransfer {
+		token = "test-attempt-replacement"
+		_, err := repository.NewCekLoginRepository(lan.db).TransferDevice(1, 20, int(lan.sid), 1, "admin", reason, token, "content-replacement")
+		must(err)
+		// The normal continuation claims the rotated lease on a new device.
+		lease, err := repository.NewCekLoginRepository(lan.db).StartOrResume(1, 20, int(lan.sid), "device-replacement", "unused-new-attempt", "unused-new-token")
+		must(err)
+		if lease.AttemptToken != token {
+			t.Fatal("replacement device did not retain the rotated attempt")
+		}
+		exec(lan, "INSERT INTO cek_login(tenant_id,peserta_id,mapel_id,session_id,attempt_id,attempt_token,login_time) VALUES(1,21,20,?,'attempt-002','test-attempt-control',CURRENT_TIMESTAMP)", lan.sid)
+		raw, err := json.Marshal(fiber.Map{"peer_id": src.card.ID})
+		must(err)
+		req := httptest.NewRequest("POST", fmt.Sprintf("/api/admin/handoff/sessions/%d/return", lan.sid), bytes.NewReader(raw))
+		req.Header.Set("Content-Type", "application/json")
+		db.DB = lan.db
+		res, err := lan.app.Test(req, -1)
+		must(err)
+		res.Body.Close()
+		if res.StatusCode != 409 {
+			t.Fatalf("open attempts must still block export, got HTTP %d", res.StatusCode)
+		}
+		var state string
+		must(lan.db.QueryRow("SELECT state FROM exam_handoff WHERE session_id=?", lan.sid).Scan(&state))
+		if state != "active" {
+			t.Fatalf("failed return must not seal the session, got %s", state)
+		}
+	}
 	const xml = `<quizReport version="1"><questions><multipleChoiceQuestion id="q1" evaluationEnabled="true" maxPoints="10" awardedPoints="10" status="correct"><direction><text>2 + 2 = ?</text></direction><answers correctAnswerIndex="0" userAnswerIndex="0"><answer><text>4</text></answer><answer><text>5</text></answer></answers></multipleChoiceQuestion></questions></quizReport>`
 	svc := submission.NewIntakeService(lan.db)
 	ctx := t.Context()
-	_, err = svc.RecordFinalSubmission(ctx, submission.IntakeRequest{TenantID: 1, PesertaID: 20, NoID: "001", MapelID: sql.NullInt64{Valid: true, Int64: 20}, SessionID: sql.NullInt64{Valid: true, Int64: lan.sid}, AttemptToken: "test-attempt", Validasi: fmt.Sprintf("1_001_%d", lan.sid), ScoreRaw: "10", MaxScoreRaw: "10", DetailXML: xml, SubmittedAt: time.Now().UTC()})
+	_, err = svc.RecordFinalSubmission(ctx, submission.IntakeRequest{TenantID: 1, PesertaID: 20, NoID: "001", MapelID: sql.NullInt64{Valid: true, Int64: 20}, SessionID: sql.NullInt64{Valid: true, Int64: lan.sid}, AttemptID: "attempt-001", AttemptToken: token, Validasi: fmt.Sprintf("1_001_%d", lan.sid), ScoreRaw: "10", MaxScoreRaw: "10", DetailXML: xml, SubmittedAt: time.Now().UTC()})
 	must(err)
-	batch, err := svc.ClaimBatch(ctx, 1)
+
+	want := 1
+	if withTransfer {
+		want = 2
+		_, err = svc.RecordFinalSubmission(ctx, submission.IntakeRequest{TenantID: 1, PesertaID: 21, NoID: "002", MapelID: sql.NullInt64{Valid: true, Int64: 20}, SessionID: sql.NullInt64{Valid: true, Int64: lan.sid}, AttemptID: "attempt-002", AttemptToken: "test-attempt-control", Validasi: fmt.Sprintf("1_002_%d", lan.sid), ScoreRaw: "10", MaxScoreRaw: "10", DetailXML: xml, SubmittedAt: time.Now().UTC()})
+		must(err)
+	}
+	batch, err := svc.ClaimBatch(ctx, want)
 	must(err)
-	if len(batch) != 1 {
+	if len(batch) != want {
 		t.Fatal("answer not queued")
 	}
 	must(svc.ProcessClaimedBatch(ctx, batch))
@@ -195,5 +298,19 @@ func TestHandoffRoundTripGradedAnswerHTTP(t *testing.T) {
 	  AND h.exam_session_id=10 AND h.skor=10 AND d.answer_state='answered' AND d.response_json='{"choices":["4"]}' AND h.detail_xml=? AND i.status='graded'`, xml).Scan(&count))
 	if count != 1 {
 		t.Fatalf("expected one remapped, graded answer, got %d", count)
+	}
+	if withTransfer {
+		must(src.db.QueryRow("SELECT count(*) FROM hasil_tes WHERE exam_session_id=10 AND skor=10").Scan(&count))
+		if count != 2 {
+			t.Fatalf("want two intact scores after repeat import, got %d", count)
+		}
+		must(src.db.QueryRow("SELECT count(*) FROM submission_review_audit WHERE session_id=10 AND peserta_id=10 AND action='handoff_device_transfer' AND reason=?", reason).Scan(&count))
+		if count != 1 {
+			t.Fatalf("want one audit event attached to the transferred participant, got %d", count)
+		}
+		must(lan.db.QueryRow("SELECT count(*) FROM submission_review_audit WHERE session_id=? AND peserta_id=20 AND action='device_transfer' AND reason=?", lan.sid, reason).Scan(&count))
+		if count != 1 {
+			t.Fatalf("original audit evidence changed: got %d events", count)
+		}
 	}
 }

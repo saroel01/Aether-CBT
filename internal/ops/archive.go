@@ -23,6 +23,23 @@ const (
 	archiveSoalDirPrefix = "soal/"
 )
 
+type archiveBudget struct {
+	entries int
+	bytes   int64
+}
+
+func (b *archiveBudget) add(size int64) error {
+	if b.entries >= maxArchiveFiles {
+		return fmt.Errorf("cadangan melebihi batas %d entri (termasuk basis data dan manifest)", maxArchiveFiles)
+	}
+	if size < 0 || size > maxArchiveTotalBytes-b.bytes {
+		return errors.New("cadangan melebihi batas 2 GiB sebelum kompresi")
+	}
+	b.entries++
+	b.bytes += size
+	return nil
+}
+
 // ArchiveManifest records metadata embedded inside every .tar.gz backup archive.
 type ArchiveManifest struct {
 	FormatVersion int    `json:"formatVersion"`
@@ -106,13 +123,21 @@ func BackupArchive(dbPath, soalDir, outputTarGz, appVersion string) (*ArchiveBac
 		return nil, wrapErr
 	}
 
-	if err := writeFileToTar(tw, stagedDB, archiveDBEntryName); err != nil {
+	var budget archiveBudget
+	if err := writeFileToTar(tw, stagedDB, archiveDBEntryName, &budget); err != nil {
 		return closeFail(fmt.Errorf("write database to archive: %w", err))
 	}
 
 	soalFileCount := 0
 	if strings.TrimSpace(soalDir) != "" {
-		if info, statErr := os.Stat(soalDir); statErr == nil && info.IsDir() {
+		info, statErr := os.Lstat(soalDir)
+		if statErr == nil && !info.IsDir() {
+			return closeFail(errors.New("folder paket soal bukan direktori biasa"))
+		}
+		if statErr != nil && !os.IsNotExist(statErr) {
+			return closeFail(fmt.Errorf("periksa folder paket soal: %w", statErr))
+		}
+		if statErr == nil {
 			walkErr := filepath.WalkDir(soalDir, func(p string, d fs.DirEntry, wErr error) error {
 				if wErr != nil {
 					return wErr
@@ -120,15 +145,15 @@ func BackupArchive(dbPath, soalDir, outputTarGz, appVersion string) (*ArchiveBac
 				if d.IsDir() {
 					return nil
 				}
-				if d.Type()&os.ModeSymlink != 0 {
-					return nil
+				if !d.Type().IsRegular() {
+					return fmt.Errorf("berkas paket soal bukan berkas biasa: %s", p)
 				}
 				rel, err := filepath.Rel(soalDir, p)
 				if err != nil {
 					return err
 				}
 				tarName := archiveSoalDirPrefix + filepath.ToSlash(rel)
-				if err := writeFileToTar(tw, p, tarName); err != nil {
+				if err := writeFileToTar(tw, p, tarName, &budget); err != nil {
 					return err
 				}
 				soalFileCount++
@@ -152,6 +177,9 @@ func BackupArchive(dbPath, soalDir, outputTarGz, appVersion string) (*ArchiveBac
 	if err != nil {
 		return closeFail(fmt.Errorf("encode manifest: %w", err))
 	}
+	if err := budget.add(int64(len(manifestBytes))); err != nil {
+		return closeFail(err)
+	}
 	if err := writeBytesToTar(tw, archiveManifestName, manifestBytes); err != nil {
 		return closeFail(fmt.Errorf("write manifest: %w", err))
 	}
@@ -168,6 +196,16 @@ func BackupArchive(dbPath, soalDir, outputTarGz, appVersion string) (*ArchiveBac
 	if err := outFile.Close(); err != nil {
 		_ = os.Remove(tmpArchive)
 		return nil, fmt.Errorf("close archive: %w", err)
+	}
+	// Use the same archive reader as recovery before publishing.
+	// The database snapshot itself has already passed VerifySQLiteFile.
+	count, err := extractArchiveSafely(tmpArchive, "")
+	if err != nil || count != soalFileCount {
+		_ = os.Remove(tmpArchive)
+		if err == nil {
+			err = errors.New("jumlah berkas soal tidak cocok")
+		}
+		return nil, fmt.Errorf("cadangan tidak dapat diverifikasi: %w", err)
 	}
 	if err := os.Rename(tmpArchive, outputTarGz); err != nil {
 		_ = os.Remove(tmpArchive)
@@ -191,6 +229,10 @@ func BackupArchive(dbPath, soalDir, outputTarGz, appVersion string) (*ArchiveBac
 // RestoreArchive safely restores either a .tar.gz full backup archive or a standalone .db file.
 // Callers must stop any running Aether CBT server before calling RestoreArchive.
 func RestoreArchive(archivePath, targetDBPath, targetSoalDir string) (*ArchiveRestoreResult, error) {
+	return restoreArchive(archivePath, targetDBPath, targetSoalDir, VerifySQLiteFile)
+}
+
+func restoreArchive(archivePath, targetDBPath, targetSoalDir string, verifyInstalled func(string) error) (*ArchiveRestoreResult, error) {
 	if strings.TrimSpace(archivePath) == "" {
 		return nil, errors.New("backup archive path is required")
 	}
@@ -200,7 +242,7 @@ func RestoreArchive(archivePath, targetDBPath, targetSoalDir string) (*ArchiveRe
 
 	// Backward compatibility: allow restoring a direct .db snapshot.
 	if strings.HasSuffix(strings.ToLower(archivePath), ".db") {
-		dbRes, err := RestoreDatabase(archivePath, targetDBPath)
+		dbRes, err := restoreDatabase(archivePath, targetDBPath, verifyInstalled)
 		if err != nil {
 			return nil, err
 		}
@@ -225,16 +267,44 @@ func RestoreArchive(archivePath, targetDBPath, targetSoalDir string) (*ArchiveRe
 	}
 
 	stagedDB := filepath.Join(stageDir, archiveDBEntryName)
-	if info, err := os.Stat(stagedDB); err != nil || info.Size() == 0 || !info.Mode().IsRegular() {
+	info, err := os.Stat(stagedDB)
+	if err != nil || info.Size() == 0 || !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("archive does not contain %s", archiveDBEntryName)
 	}
 	if err := VerifySQLiteFile(stagedDB); err != nil {
 		return nil, fmt.Errorf("database inside archive is corrupt: %w", err)
 	}
 
+	// Complete Desktop archives explicitly describe their package set, even
+	// when it is empty. Unknown legacy archives without a manifest must not
+	// erase a local package directory just because no package was supplied.
+	manifestPath := filepath.Join(stageDir, archiveManifestName)
+	hasManifest := false
+	if manifestInfo, err := os.Stat(manifestPath); err == nil {
+		if !manifestInfo.Mode().IsRegular() || manifestInfo.Size() > 8<<10 {
+			return nil, errors.New("manifest cadangan tidak valid")
+		}
+		data, err := os.ReadFile(manifestPath)
+		if err != nil {
+			return nil, fmt.Errorf("baca manifest cadangan: %w", err)
+		}
+		var manifest ArchiveManifest
+		if json.Unmarshal(data, &manifest) != nil || manifest.FormatVersion != 1 ||
+			manifest.SoalFileCount != soalCount || manifest.DatabaseBytes != info.Size() {
+			return nil, errors.New("manifest tidak cocok dengan isi cadangan")
+		}
+		hasManifest = true
+	} else if !os.IsNotExist(err) {
+		return nil, fmt.Errorf("periksa manifest cadangan: %w", err)
+	}
+
 	// The existing exam files must remain recoverable until the DB is replaced.
 	var finish func(bool) error
-	if strings.TrimSpace(targetSoalDir) != "" && soalCount > 0 {
+	if strings.TrimSpace(targetSoalDir) != "" && (soalCount > 0 || hasManifest) {
+		stagedSoal := filepath.Join(stageDir, "soal")
+		if err := os.MkdirAll(stagedSoal, 0700); err != nil {
+			return nil, err
+		}
 		dst, err := filepath.Abs(targetSoalDir)
 		if err != nil {
 			return nil, err
@@ -248,15 +318,15 @@ func RestoreArchive(archivePath, targetDBPath, targetSoalDir string) (*ArchiveRe
 				return nil, errors.New("folder soal tidak boleh berisi basis data tujuan atau arsip pemulihan")
 			}
 		}
-		finish, err = stageSoal(filepath.Join(stageDir, "soal"), dst)
+		finish, err = stageSoal(stagedSoal, dst)
 		if err != nil {
 			return nil, fmt.Errorf("prepare soal directory: %w", err)
 		}
 	}
-	dbRes, err := RestoreDatabase(stagedDB, targetDBPath)
+	dbRes, err := restoreDatabase(stagedDB, targetDBPath, verifyInstalled)
 	if finish != nil {
-		// Non-nil result denotes a committed replacement even if post-check fails.
-		if finalErr := finish(dbRes != nil); finalErr != nil {
+		// Keep the pre-restore packages until the installed database passes.
+		if finalErr := finish(err == nil); finalErr != nil {
 			return nil, errors.Join(err, finalErr)
 		}
 	}
@@ -287,9 +357,8 @@ func extractArchiveSafely(archivePath, stageDir string) (int, error) {
 	defer gr.Close()
 
 	tr := tar.NewReader(gr)
-	fileCount := 0
 	soalCount := 0
-	var totalBytes int64
+	var budget archiveBudget
 
 	for {
 		hdr, err := tr.Next()
@@ -300,9 +369,8 @@ func extractArchiveSafely(archivePath, stageDir string) (int, error) {
 			return 0, fmt.Errorf("read tar entry: %w", err)
 		}
 
-		fileCount++
-		if fileCount > maxArchiveFiles {
-			return 0, fmt.Errorf("archive exceeds maximum allowed file count (%d)", maxArchiveFiles)
+		if err := budget.add(hdr.Size); err != nil {
+			return 0, err
 		}
 
 		cleanName, err := sanitizeTarEntryPath(hdr.Name)
@@ -310,8 +378,14 @@ func extractArchiveSafely(archivePath, stageDir string) (int, error) {
 			return 0, err
 		}
 
+		if cleanName == instanceManifestName {
+			return 0, errors.New("ini arsip instans; gunakan restore-instance")
+		}
 		switch hdr.Typeflag {
 		case tar.TypeDir:
+			if stageDir == "" {
+				continue
+			}
 			destDir := filepath.Join(stageDir, filepath.FromSlash(cleanName))
 			if err := ensureWithinBase(stageDir, destDir); err != nil {
 				return 0, err
@@ -320,8 +394,14 @@ func extractArchiveSafely(archivePath, stageDir string) (int, error) {
 				return 0, fmt.Errorf("create staged dir: %w", err)
 			}
 		case tar.TypeReg:
-			if hdr.Size < 0 || totalBytes+hdr.Size > maxArchiveTotalBytes {
-				return 0, errors.New("archive exceeds maximum allowed uncompressed size")
+			if strings.HasPrefix(cleanName, archiveSoalDirPrefix) {
+				soalCount++
+			}
+			if stageDir == "" {
+				if _, err := io.Copy(io.Discard, tr); err != nil {
+					return 0, fmt.Errorf("verify %q: %w", cleanName, err)
+				}
+				continue
 			}
 			destPath := filepath.Join(stageDir, filepath.FromSlash(cleanName))
 			if err := ensureWithinBase(stageDir, destPath); err != nil {
@@ -330,19 +410,22 @@ func extractArchiveSafely(archivePath, stageDir string) (int, error) {
 			if err := os.MkdirAll(filepath.Dir(destPath), 0o755); err != nil {
 				return 0, fmt.Errorf("create parent dir: %w", err)
 			}
-			written, err := writeLimitedFile(destPath, tr, maxArchiveTotalBytes-totalBytes)
-			if err != nil {
+			if _, err := writeLimitedFile(destPath, tr, hdr.Size); err != nil {
 				return 0, fmt.Errorf("extract %q: %w", cleanName, err)
-			}
-			totalBytes += written
-			if strings.HasPrefix(cleanName, archiveSoalDirPrefix) {
-				soalCount++
 			}
 		default:
 			return 0, fmt.Errorf("unsupported tar entry type for %q", hdr.Name)
 		}
 	}
 
+	// tar stops at two zero blocks; drain bounded padding to force
+	// gzip to validate its checksum and reject truncated archives.
+	const maxTail = 1 << 20
+	if n, err := io.Copy(io.Discard, io.LimitReader(gr, maxTail)); err != nil {
+		return 0, fmt.Errorf("verify gzip checksum: %w", err)
+	} else if n == maxTail {
+		return 0, errors.New("padding akhir arsip melebihi batas")
+	}
 	return soalCount, nil
 }
 
@@ -460,9 +543,12 @@ func copyDirRecursive(src, dst string) error {
 	})
 }
 
-func writeFileToTar(tw *tar.Writer, srcPath, archiveName string) error {
+func writeFileToTar(tw *tar.Writer, srcPath, archiveName string, budget *archiveBudget) error {
 	info, err := os.Stat(srcPath)
 	if err != nil {
+		return err
+	}
+	if err := budget.add(info.Size()); err != nil {
 		return err
 	}
 	hdr := &tar.Header{

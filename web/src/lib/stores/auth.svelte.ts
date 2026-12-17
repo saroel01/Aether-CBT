@@ -1,15 +1,22 @@
 import type { AuthUser } from '#lib/types/api.js';
 import { isValidRole } from '#lib/utils/portal.js';
+import { createDeviceIdentity } from '#lib/exam/deviceIdentity.js';
 
 const SESSION_KEY = 'aether_session_v2';
 const STAFF_KEY = 'aether_staff_room';
 const ATTEMPT_KEY = 'aether_exam_attempt_v2';
-const DEVICE_ID_KEY = 'aether_device_id_v1';
+const examDevice = createDeviceIdentity(
+	() => typeof window === 'undefined' ? null : window.localStorage,
+	() => typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+		? `dev_${crypto.randomUUID()}`
+		: `dev_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 12)}`
+);
 
 export interface StoredSession {
 	token: string;
 	user: AuthUser;
 	examToken?: string;
+	examSessionId?: number;
 }
 
 export interface StoredAttempt {
@@ -75,6 +82,7 @@ class AuthState {
 	role = $derived(this.session?.user.role ?? null);
 	tenantId = $derived(this.session?.user.tenant_id ?? 1);
 	examToken = $derived(this.session?.examToken ?? '');
+	examSessionId = $derived(this.session?.examSessionId ?? null);
 	isAuthenticated = $derived(Boolean(this.session?.token && this.session?.user));
 
 	private roomFallback = 0;
@@ -96,8 +104,11 @@ class AuthState {
 		} catch { /* The current tab still works without session storage. */ }
 	}
 
-	setSession(token: string, user: AuthUser, examToken?: string): void {
-		const next: StoredSession = examToken ? { token, user, examToken } : { token, user };
+	setSession(token: string, user: AuthUser, examToken?: string, examSessionId?: number): void {
+		const next: StoredSession = examToken ? { token, user, examToken, examSessionId } : { token, user };
+		if (user.role !== 'student' || this.user?.id !== user.id || this.user?.tenant_id !== user.tenant_id) {
+			this.clearAttempt();
+		}
 		this.setStaffing(0);
 		this.session = next;
 		if (typeof window !== 'undefined') {
@@ -110,25 +121,11 @@ class AuthState {
 	}
 
 	getDeviceId(): string {
-		if (typeof window === 'undefined') return '';
-		try {
-			const existing = localStorage.getItem(DEVICE_ID_KEY);
-			if (existing && existing.trim().length >= 8) {
-				return existing.trim();
-			}
-		} catch {
-			// Fall through to ephemeral ID if storage is blocked.
-		}
-		const generated =
-			typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-				? `dev_${crypto.randomUUID()}`
-				: `dev_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 12)}`;
-		try {
-			localStorage.setItem(DEVICE_ID_KEY, generated);
-		} catch {
-			// Ignore storage errors.
-		}
-		return generated;
+		return typeof window === 'undefined' ? '' : examDevice.get();
+	}
+
+	isExamStorageReady(): boolean {
+		return typeof window !== 'undefined' && examDevice.readyForStart();
 	}
 
 	setAttempt(attempt: StoredAttempt): void {

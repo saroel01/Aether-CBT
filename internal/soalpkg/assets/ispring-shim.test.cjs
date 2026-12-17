@@ -139,3 +139,25 @@ test('the complete final report is captured even while the first request is awai
 	deliver(new Response('<html>Unconfirmed</html>'));
 	await submitted;
 });
+
+test('untrusted iSpring markup does not publish a question count', () => {
+	const messages = [];
+	const window = {
+		location: { origin: 'http://example.test' },
+		__AETHER__: { webhook: '/api/ispring/webhook' },
+		postMessage: (message) => messages.push(message)
+	};
+	const document = {
+		querySelectorAll(selector) {
+			// One multi-select question with two checked controls, one matching question
+			// with no checkboxes or text inputs. Neither is a stable question count.
+			if (selector.includes(':checked')) return [{}, {}];
+			if (selector.includes('[class*="question"]')) return [{}];
+			return [];
+		}
+	};
+	vm.runInNewContext(shimSource, {
+		window, document, navigator: {}, setInterval: (tick) => tick()
+	});
+	assert.equal(messages.some((message) => message.type === 'aether_progress'), false);
+});

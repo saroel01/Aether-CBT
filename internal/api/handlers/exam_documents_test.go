@@ -133,6 +133,43 @@ func TestExamDocuments(t *testing.T) {
 	if receipt["id"] != post("/sign", a, 200)["id"] {
 		t.Fatal("duplicate delivery")
 	}
+	readCorrection := func(version int) (students []documentStudent, added, removed int) {
+		t.Helper()
+		body := get(fmt.Sprintf("%s&base_version=%d", rosterPath, version), 200)
+		var out struct {
+			Data struct {
+				Students    []documentStudent `json:"students"`
+				NeedsReview int               `json:"needs_review"`
+				Removed     int               `json:"removed"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(body, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out.Data.Students, out.Data.NeedsReview, out.Data.Removed
+	}
+	students, added, removed := readCorrection(1)
+	marked := map[int]bool{}
+	for _, s := range students {
+		if s.Present != nil {
+			marked[s.ID] = *s.Present
+		}
+	}
+	if len(marked) != 2 || !marked[1] || marked[4] || added != 0 || removed != 0 {
+		t.Fatalf("previous decisions were not carried forward: %+v", marked)
+	}
+	exec("UPDATE peserta SET nama_peserta='Nama berubah' WHERE id=4")
+	students, added, removed = readCorrection(1)
+	for _, s := range students {
+		if s.ID == 4 && s.Present != nil {
+			t.Fatal("changed identity must be reviewed")
+		}
+	}
+	if added != 1 || removed != 0 {
+		t.Fatalf("changed roster counts: %d, %d", added, removed)
+	}
+	exec("UPDATE peserta SET nama_peserta='Dewi Sari' WHERE id=4")
+	get(rosterPath+"&base_version=0", 409)
 	path := fmt.Sprintf("/pdf/%.0f", receipt["id"])
 	pdf := get(path, 200)
 	if !bytes.HasPrefix(pdf, []byte("%PDF-")) {
@@ -160,6 +197,7 @@ func TestExamDocuments(t *testing.T) {
 	r["base_version"] = 1
 	sign(r)
 	a["base_version"] = 1
+	a["attendance"] = []fiber.Map{{"id": 1, "present": false}, {"id": 4, "present": false}}
 	sign(a)
 	post("/sign", a, 200)
 	post("/sign", r, 409)

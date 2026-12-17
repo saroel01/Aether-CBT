@@ -87,6 +87,7 @@ type IntakeResult struct {
 
 // IntakeRecord represents one row from submission_intake.
 type IntakeRecord struct {
+	CurrentAttempt   bool
 	ID               int64
 	ReceiptID        string
 	TenantID         int
@@ -942,11 +943,41 @@ func (s *IntakeService) GetByReceipt(ctx context.Context, tenantID int, receiptI
 // GetStatusByAttemptToken reads only the public receipt fields needed when
 // polling. Raw XML and reviewer metadata stay out of the polling path.
 func (s *IntakeService) GetStatusByAttemptToken(ctx context.Context, tenantID, pesertaID int, attemptToken string) (*IntakeRecord, error) {
+	return s.GetStatusForStudent(ctx, tenantID, pesertaID, attemptToken, 0, "")
+}
+
+// GetStatusForStudent verifies a receipt against the authenticated student and
+// either the original attempt or its session. Only receipt metadata is returned.
+func (s *IntakeService) GetStatusForStudent(ctx context.Context, tenantID, pesertaID int, attemptToken string, sessionID int, receiptID string) (*IntakeRecord, error) {
+	if attemptToken == "" && sessionID <= 0 {
+		return nil, ErrIntakeNotFound
+	}
+	where := "tenant_id = ? AND peserta_id = ?"
+	args := []any{tenantID, pesertaID}
+	if attemptToken != "" {
+		where += " AND attempt_token = ?"
+		args = append(args, attemptToken)
+	}
+	if sessionID > 0 {
+		where += " AND session_id = ?"
+		args = append(args, sessionID)
+	}
+	if receiptID != "" {
+		where += " AND receipt_id = ?"
+		args = append(args, receiptID)
+	}
+
 	var rec IntakeRecord
 	err := s.db.QueryRowContext(ctx, `
-		SELECT receipt_id, payload_sha256, status, quarantine_reason, submitted_at
-		FROM submission_intake
-		WHERE tenant_id = ? AND peserta_id = ? AND attempt_token = ?
+		SELECT receipt_id, payload_sha256, status, quarantine_reason, submitted_at,
+		       EXISTS (SELECT 1 FROM cek_login active
+		               WHERE active.tenant_id = candidate.tenant_id
+		                 AND active.peserta_id = candidate.peserta_id
+		                 AND active.session_id = candidate.session_id
+		                 AND ((candidate.attempt_id <> '' AND active.attempt_id = candidate.attempt_id)
+		                      OR active.attempt_token = candidate.attempt_token))
+		FROM submission_intake candidate
+		WHERE `+where+`
 		ORDER BY CASE
 			WHEN status IN ('graded', 'approved') THEN 1
 			WHEN status IN ('accepted', 'grading') THEN 2
@@ -954,8 +985,8 @@ func (s *IntakeService) GetStatusByAttemptToken(ctx context.Context, tenantID, p
 			ELSE 4
 		END, id DESC
 		LIMIT 1
-	`, tenantID, pesertaID, attemptToken).Scan(
-		&rec.ReceiptID, &rec.PayloadSHA256, &rec.Status, &rec.QuarantineReason, &rec.SubmittedAt,
+	`, args...).Scan(
+		&rec.ReceiptID, &rec.PayloadSHA256, &rec.Status, &rec.QuarantineReason, &rec.SubmittedAt, &rec.CurrentAttempt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrIntakeNotFound

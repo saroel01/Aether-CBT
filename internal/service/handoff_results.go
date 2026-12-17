@@ -32,9 +32,10 @@ type WaveResults struct {
 }
 
 type WaveResult struct {
-	Number     string
-	State      string
-	Submission *WaveSubmission
+	Number          string
+	State           string
+	Submission      *WaveSubmission
+	DeviceTransfers []WaveDeviceTransfer `json:"device_transfers,omitempty"`
 }
 
 // The exact XML preserves structured answers. The detail digest commits to all
@@ -55,7 +56,10 @@ type WaveEssay struct {
 	State      string `json:"state"`
 }
 
-const waveResultsEssayVersion = 2
+const (
+	waveResultsEssayVersion          = 2
+	waveResultsDeviceTransferVersion = 3
+)
 
 const maxWaveEssayRevisions = 10000
 
@@ -129,8 +133,9 @@ func resultContext(ctx context.Context, tx *sql.Tx, h Handoff, ids SnapshotLocal
             JOIN exam_handoff x ON x.id=p.handoff_id
             WHERE p.handoff_id=?4 AND x.tenant_id=?1 AND x.session_id=?2)
         THEN 'dokumen bertanda tangan belum dapat dipindahkan bersama hasil'
-    WHEN EXISTS (SELECT 1 FROM submission_review_audit WHERE tenant_id=?1 AND session_id=?2)
-        THEN 'gelombang dengan riwayat peninjauan atau perubahan perangkat belum didukung'
+    WHEN EXISTS (SELECT 1 FROM submission_review_audit WHERE tenant_id=?1 AND session_id=?2
+        AND (entity_type<>'cek_login' OR action<>'device_transfer' OR peserta_id NOT IN (SELECT p.id FROM peserta p WHERE p.tenant_id=?1 AND p.no_id IN roster)))
+        THEN 'gelombang dengan riwayat peninjauan belum didukung'
     WHEN EXISTS (SELECT 1 FROM submission_queue WHERE tenant_id=?1 AND status<>'completed' AND no_id IN roster)
       OR EXISTS (SELECT 1 FROM failed_submissions WHERE tenant_id=?1 AND no_id IN roster)
       OR EXISTS (SELECT 1 FROM submission_failure WHERE tenant_id=?1 AND validasi=(?1 || '_' || no_id || '_' || ?2))
@@ -255,27 +260,41 @@ func ReadWaveResults(ctx context.Context, tx *sql.Tx, h Handoff, ids SnapshotLoc
 	if err != nil {
 		return nil, err
 	}
-	var n, intakes int
+	var n, intakes, transfers, transferredHistories int
 	var closed, unresolved bool
 	err = tx.QueryRowContext(ctx, `SELECT status='selesai',
     (SELECT count(*) FROM hasil_tes WHERE tenant_id=?1 AND exam_session_id=?2),
     (SELECT count(*) FROM submission_intake WHERE tenant_id=?1 AND session_id=?2),
+    (SELECT count(*) FROM submission_review_audit WHERE tenant_id=?1 AND session_id=?2 AND action='device_transfer'),
+    (SELECT count(*) FROM cek_login_history WHERE tenant_id=?1 AND session_id=?2 AND attempt_status='transferred'),
     EXISTS(SELECT 1 FROM cek_login_history a WHERE a.tenant_id=?1 AND a.session_id=?2 AND
-    (a.attempt_status<>'submitted' OR NOT EXISTS(SELECT 1 FROM submission_intake i
+    a.attempt_status<>'transferred' AND (a.attempt_status<>'submitted' OR NOT EXISTS(SELECT 1 FROM submission_intake i
     WHERE i.tenant_id=a.tenant_id AND i.session_id=a.session_id AND i.peserta_id=a.peserta_id AND i.attempt_token=a.attempt_token AND i.status='graded')))
-    FROM exam_session WHERE tenant_id=?1 AND id=?2`, h.TenantID, h.SessionID).Scan(&closed, &n, &intakes, &unresolved)
+    FROM exam_session WHERE tenant_id=?1 AND id=?2`, h.TenantID, h.SessionID).Scan(&closed, &n, &intakes, &transfers, &transferredHistories, &unresolved)
 	if err != nil {
 		return nil, err
 	}
-	if !closed || unresolved || n != intakes || n > len(wave.Students) {
+	if !closed || unresolved || n != intakes || transfers != transferredHistories || n > len(wave.Students) {
 		return nil, unsupportedEvidence
 	}
 	r := &WaveResults{Version: waveResultsVersion(key), TransferID: h.ID, SnapshotDigest: h.SnapshotDigest, KeyHash: wave.KeyHash}
 	// Account for JSON escaping of XML one row at a time, leaving room for wave headers.
 	remaining := handoff.MaxPlaintext - (1 << 20)
+	essay := r.Version == waveResultsEssayVersion
 	for _, p := range wave.Students {
 		row := WaveResult{Number: p.Number, State: "no_attempt"}
 		student := ids.Students[p.Number]
+		if transfers > 0 {
+			events, err := readWaveDeviceTransfers(ctx, tx, h, student)
+			if err != nil {
+				return nil, err
+			}
+			row.DeviceTransfers = events
+			transfers -= len(events)
+			if len(events) > 0 {
+				r.Version = waveResultsDeviceTransferVersion
+			}
+		}
 		var s WaveSubmission
 		var resultID int64
 		err = tx.QueryRowContext(ctx, `SELECT h.id,h.receipt_id,h.payload_sha256,h.detail_xml,h.skor,h.skor_maks,h.score_source,i.submitted_at,i.graded_at
@@ -291,7 +310,7 @@ func ReadWaveResults(ctx context.Context, tx *sql.Tx, h Handoff, ids SnapshotLoc
 			h.TenantID, h.SessionID, student, ids.Subject, ids.Package, ids.Classes[p.Class], ids.Rooms[p.Room], wave.KeyHash, p.Number).Scan(&resultID, &s.ReceiptID, &s.PayloadSHA256, &s.DetailXML, &s.Score, &s.MaxScore, &s.ScoreSource, &s.SubmittedAt, &s.GradedAt)
 		if err == nil {
 			var grades EssayGradeEvidence
-			if r.Version == waveResultsEssayVersion {
+			if essay {
 				grades, err = ReadEssayGradeEvidence(ctx, tx, h.TenantID, resultID)
 				if err != nil {
 					return nil, err
@@ -325,6 +344,8 @@ func ReadWaveResults(ctx context.Context, tx *sql.Tx, h Handoff, ids SnapshotLoc
 			n--
 		} else if !errors.Is(err, sql.ErrNoRows) {
 			return nil, err
+		} else if len(row.DeviceTransfers) > 0 {
+			return nil, unsupportedEvidence
 		}
 		encoded, err := json.Marshal(row)
 		if err != nil {
@@ -336,7 +357,7 @@ func ReadWaveResults(ctx context.Context, tx *sql.Tx, h Handoff, ids SnapshotLoc
 		}
 		r.Entries = append(r.Entries, row)
 	}
-	if n != 0 {
+	if n != 0 || transfers != 0 {
 		return nil, unsupportedEvidence
 	}
 	return r, nil
@@ -352,13 +373,22 @@ func AcceptWaveResults(ctx context.Context, tx *sql.Tx, h Handoff, ids SnapshotL
 	if err != nil {
 		return err
 	}
-	if r.KeyHash != wave.KeyHash || r.Version != waveResultsVersion(key) || len(r.Entries) != len(wave.Students) {
+	baseVersion := waveResultsVersion(key)
+	wantVersion := baseVersion
+	for _, entry := range r.Entries {
+		if len(entry.DeviceTransfers) > 0 {
+			wantVersion = waveResultsDeviceTransferVersion
+			break
+		}
+	}
+	if r.KeyHash != wave.KeyHash || r.Version != wantVersion || len(r.Entries) != len(wave.Students) {
 		return ErrHandoffConflict
 	}
 	var occupied bool
 	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM hasil_tes WHERE tenant_id=?1 AND exam_session_id=?2)
         OR EXISTS(SELECT 1 FROM submission_intake WHERE tenant_id=?1 AND session_id=?2)
-        OR EXISTS(SELECT 1 FROM cek_login_history WHERE tenant_id=?1 AND session_id=?2)`, h.TenantID, h.SessionID).Scan(&occupied)
+        OR EXISTS(SELECT 1 FROM cek_login_history WHERE tenant_id=?1 AND session_id=?2)
+        OR EXISTS(SELECT 1 FROM submission_review_audit WHERE tenant_id=?1 AND session_id=?2)`, h.TenantID, h.SessionID).Scan(&occupied)
 	if err != nil {
 		return err
 	}
@@ -367,10 +397,10 @@ func AcceptWaveResults(ctx context.Context, tx *sql.Tx, h Handoff, ids SnapshotL
 	}
 	for i, p := range wave.Students {
 		entry := r.Entries[i]
-		if p.Number != entry.Number {
+		if p.Number != entry.Number || !validateWaveDeviceTransfers(entry.DeviceTransfers) {
 			return ErrHandoffConflict
 		}
-		if entry.State == "no_attempt" && entry.Submission == nil {
+		if entry.State == "no_attempt" && entry.Submission == nil && len(entry.DeviceTransfers) == 0 {
 			_, err = tx.ExecContext(ctx, `INSERT INTO submission_review_audit(tenant_id,entity_type,entity_id,peserta_id,session_id,actor_role,action,metadata_json)
                 VALUES(?,'handoff_roster',?,?,?,'system','handoff_no_attempt',json_object('peer_id',?))`, h.TenantID, h.ID, ids.Students[p.Number], h.SessionID, h.PeerID)
 			if err != nil {
@@ -383,7 +413,7 @@ func AcceptWaveResults(ctx context.Context, tx *sql.Tx, h Handoff, ids SnapshotL
 		}
 		s := entry.Submission
 		if len(s.Corrections) > maxWaveEssayRevisions || (len(s.Corrections) > 0) != (s.FinalScore != nil) ||
-			(len(s.Corrections) > 0 && (r.Version != waveResultsEssayVersion || !(*s.FinalScore >= 0 && *s.FinalScore <= s.MaxScore))) {
+			(len(s.Corrections) > 0 && (baseVersion != waveResultsEssayVersion || !(*s.FinalScore >= 0 && *s.FinalScore <= s.MaxScore))) {
 			return ErrHandoffConflict
 		}
 		details, essays, digest, err := s.verify(key)
@@ -431,6 +461,9 @@ func AcceptWaveResults(ctx context.Context, tx *sql.Tx, h Handoff, ids SnapshotL
 			if final != *s.FinalScore {
 				return ErrHandoffConflict
 			}
+		}
+		if err := insertWaveDeviceTransfers(ctx, tx, h, student, s.ReceiptID, entry.DeviceTransfers); err != nil {
+			return err
 		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO submission_review_audit(tenant_id,entity_type,entity_id,peserta_id,session_id,actor_role,action,metadata_json)
           VALUES(?,'handoff_result',?,?,?,'system','handoff_import',json_object('transfer_id',?,'peer_id',?,'payload_sha256',?))`, h.TenantID, s.ReceiptID, student, h.SessionID, h.ID, h.PeerID, s.PayloadSHA256)

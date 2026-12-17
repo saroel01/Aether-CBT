@@ -3,6 +3,9 @@ package ops
 import (
 	"archive/tar"
 	"compress/gzip"
+	"database/sql"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -151,5 +154,147 @@ func TestRestoreArchive_KeepsPreviousSoalWhenSnapshotFails(t *testing.T) {
 	}
 	if data, err := os.ReadFile(item); err != nil || string(data) != "current" {
 		t.Fatalf("old soal not restored: %q, %v", data, err)
+	}
+}
+
+func TestArchiveBackupAndRestoreUseSameEntryLimit(t *testing.T) {
+	tmp := t.TempDir()
+	dbPath := filepath.Join(tmp, "cbt_aether.db")
+	soal := filepath.Join(tmp, "soal")
+	if err := db.Connect(dbPath, db.DefaultPoolConfig()); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(soal, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < maxArchiveFiles-2; i++ {
+		if err := os.WriteFile(filepath.Join(soal, fmt.Sprintf("asset-%05d", i)), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	atLimit := filepath.Join(tmp, "at-limit.tar.gz")
+	if _, err := BackupArchive(dbPath, soal, atLimit, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RestoreArchive(atLimit, filepath.Join(tmp, "restored.db"), filepath.Join(tmp, "restored-soal")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(soal, "one-more"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	overLimit := filepath.Join(tmp, "over-limit.tar.gz")
+	if _, err := BackupArchive(dbPath, soal, overLimit, "test"); err == nil {
+		t.Fatal("backup reported success for an archive recovery cannot accept")
+	}
+	if _, err := os.Stat(overLimit); !os.IsNotExist(err) {
+		t.Fatalf("invalid backup was published: %v", err)
+	}
+}
+
+func TestRestoreArchiveRollsBackBothAfterInstallVerificationFailure(t *testing.T) {
+	tmp := t.TempDir()
+	dbPath := filepath.Join(tmp, "cbt_aether.db")
+	soal := filepath.Join(tmp, "soal")
+	path := filepath.Join(soal, "index.html")
+	if err := os.Mkdir(soal, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("archived"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	writeDB := func(value string) {
+		t.Helper()
+		if err := db.Connect(dbPath, db.DefaultPoolConfig()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.DB.Exec(`CREATE TABLE IF NOT EXISTS fixture (value TEXT NOT NULL); DELETE FROM fixture; INSERT INTO fixture VALUES(?)`, value); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	readDB := func(p string) string {
+		t.Helper()
+		conn, err := sql.Open("sqlite", db.DSN(p))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		var value string
+		if err := conn.QueryRow("SELECT value FROM fixture").Scan(&value); err != nil {
+			t.Fatal(err)
+		}
+		return value
+	}
+	writeDB("archived")
+	archive := filepath.Join(tmp, "backup.tar.gz")
+	if _, err := BackupArchive(dbPath, soal, archive, "test"); err != nil {
+		t.Fatal(err)
+	}
+	writeDB("previous")
+	if err := os.WriteFile(path, []byte("previous"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	failedVerification := errors.New("forced install verification failure")
+	if _, err := restoreArchive(archive, dbPath, soal, func(p string) error {
+		if value := readDB(p); value != "archived" {
+			t.Fatalf("must verify installed archive, got %q", value)
+		}
+		return failedVerification
+	}); !errors.Is(err, failedVerification) {
+		t.Fatalf("expected verification error, got %v", err)
+	}
+	if got := readDB(dbPath); got != "previous" {
+		t.Errorf("expected pre-restore SQLite file, got %q", got)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil || string(b) != "previous" {
+		t.Errorf("expected pre-restore package, got %q (%v)", b, err)
+	}
+}
+
+func TestRestoreCompleteArchiveClearsPriorPackageDirectoryEvenWhenEmpty(t *testing.T) {
+	tmp := t.TempDir()
+	dbPath := filepath.Join(tmp, "cbt_aether.db")
+	soal := filepath.Join(tmp, "soal")
+	if err := db.Connect(dbPath, db.DefaultPoolConfig()); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	archive := filepath.Join(tmp, "empty-packages.tar.gz")
+	if _, err := BackupArchive(dbPath, soal, archive, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(soal, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(soal, "added-after-backup"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RestoreArchive(archive, dbPath, soal); err != nil {
+		t.Fatal(err)
+	}
+	files, err := os.ReadDir(soal)
+	if err != nil || len(files) != 0 {
+		t.Fatalf("complete archive should restore the empty package directory, got %v (%v)", files, err)
+	}
+}
+
+func TestArchiveBudgetRejectsOneByteOverLimit(t *testing.T) {
+	var budget archiveBudget
+	if err := budget.add(maxArchiveTotalBytes - 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := budget.add(1); err != nil {
+		t.Fatal(err)
+	}
+	if err := budget.add(1); err == nil {
+		t.Fatal("one byte past the shared budget must be rejected")
 	}
 }

@@ -14,14 +14,14 @@ Aplikasi **Aether CBT Proctor** mencadangkan database SQLite terverifikasi beser
 SQLite sendiri konsisten walaupun layanan aktif, tetapi untuk menjamin kecocokan dengan paket soal, hentikan perubahan paket sebelum cadangan.
 
 1. Buka tab **Pemeliharaan**.
-2. Pada bagian **Backup dan restore arsip (.tar.gz)**, klik **Buat backup lengkap (.tar.gz)**.
+2. Pada bagian **Cadangkan atau pulihkan data**, klik **Buat cadangan (.tar.gz)**.
 3. Pilih folder tujuan (misalnya flashdisk arsip atau drive cadangan) lalu simpan.
 4. Tunggu hingga muncul konfirmasi berhasil beserta ukuran arsip dan jumlah file paket soal yang dicadangkan.
 
 ### Cara Restore
-1. Buka tab **Pemeliharaan** → klik **Pulihkan dari arsip backup**.
-2. Konfirmasi dialog, lalu pilih berkas cadangan `.tar.gz` (atau `.db` hasil `aether-cbt backup`).
-3. Jika server sedang hidup, Panel menghentikannya sementara. Panel menyimpan salinan pengaman, memulihkan dan memverifikasi data, lalu menyalakan kembali server jika sebelumnya memang hidup. Pemulihan dari berkas `.db` hanya mengganti SQLite; paket dan antrean bukan bagian dari cadangan ini.
+1. Buka tab **Pemeliharaan** → klik **Pulihkan data**.
+2. Klik **Pilih file & pulihkan**, lalu pilih berkas cadangan `.tar.gz` (atau `.db` hasil `aether-cbt backup`).
+3. Jika server sedang hidup, Panel menghentikannya sementara. Panel menyimpan salinan pengaman, memulihkan dan memverifikasi data, lalu menyalakan kembali server jika sebelumnya memang hidup dan pemulihan berhasil. Jika pemulihan gagal, server tetap berhenti. Periksa cadangan dan data lama sebelum menyalakannya kembali. Pemulihan dari berkas `.db` hanya mengganti SQLite; paket dan antrean bukan bagian dari cadangan ini.
 
 ---
 
@@ -63,7 +63,7 @@ Dengan lokasi DB bawaan, hasil tersimpan di `data/backups/cbt_aether_<timestamp>
 
 | Data | Lokasi Default | Cara Backup |
 | :--- | :--- | :--- |
-| **Database utama** | `data/cbt_aether.db` | **Buat backup lengkap (.tar.gz)** di Panel Desktop atau `aether-cbt backup` |
+| **Database utama** | `data/cbt_aether.db` | **Buat cadangan (.tar.gz)** di Panel Desktop atau `aether-cbt backup` |
 | **Paket soal iSpring** | `data/soal/` | Termasuk di arsip Desktop dan `backup-instance`; untuk snapshot manual salin bersama DB dan antrean saat penulis berhenti |
 | **Antrean pengiriman** | `data/queue/` | Wajib untuk cadangan instans utuh; jangan salin folder ini saat worker sedang memindahkan file (lihat [runbooks/queue-and-litestream.md](./runbooks/queue-and-litestream.md)) |
 | **Konfigurasi rahasia** | `.env` atau `aether-desktop.json` | Simpan di penyimpanan aman panitia (memuat `JWT_SECRET`) |
