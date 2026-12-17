@@ -220,6 +220,7 @@ export interface ExamResultRow {
 	status: string;
 	score_source?: ScoreSource | null;
 	has_essays: boolean;
+	pending_essay_count?: number;
 	waktu_selesai?: string | null;
 }
 
@@ -321,6 +322,18 @@ export interface InfractionData {
 	locked: boolean;
 }
 
+export type EssayGradingState = 'pending' | 'blank' | 'graded' | 'legacy';
+
+export interface EssayGradeEvent {
+	version: number;
+	points: number;
+	reason: string;
+	actor_name: string;
+	actor_role: string;
+	actor_instance?: string;
+	at: string;
+}
+
 export interface EssayAnswer {
 	detail_id: number;
 	hasil_tes_id: number;
@@ -330,6 +343,11 @@ export interface EssayAnswer {
 	max_points: number;
 	user_answer: string;
 	correct_answer: string;
+	grading_state?: EssayGradingState;
+	grade_version?: number;
+	can_grade?: boolean;
+	automatic_points?: number;
+	last_grade?: EssayGradeEvent;
 	peserta_id: number;
 	no_id: string;
 	nama_peserta: string;
@@ -340,6 +358,9 @@ export interface EssayAnswer {
 export interface GradeEssayResponse {
 	hasil_tes_id: number;
 	new_total_skor: number;
+	pending_essay_count?: number;
+	grade_version?: number;
+	grading_state?: EssayGradingState;
 	status: 'correct' | 'partial' | 'incorrect';
 }
 

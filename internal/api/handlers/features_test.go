@@ -18,7 +18,11 @@ import (
 
 	"github.com/saroel01/aether-cbt/internal/db"
 	"github.com/saroel01/aether-cbt/internal/submission"
+	"github.com/saroel01/aether-cbt/internal/testutil"
 )
+
+const featureFixtureID = "fixture-feature-subject"
+const featureFixtureLabel = "FIXTURE-FEATURE-ENTITY"
 
 // SetupFeaturesTestDB initializes a mock SQLite in-memory database with our new premium fields
 func SetupFeaturesTestDB(t *testing.T) {
@@ -122,10 +126,10 @@ func SetupFeaturesTestDB(t *testing.T) {
 	}
 
 	// Seed basic test data
-	_, _ = db.DB.Exec("INSERT INTO tenants (id, slug, name) VALUES (1, 'schoolA', 'Sekolah RPL')")
-	_, _ = db.DB.Exec("INSERT INTO kelas (id, nama_kelas) VALUES (2, 'XI-RPL-1')")
-	_, _ = db.DB.Exec("INSERT INTO mapel (id, tenant_id, nama_mapel, kode_mapel, durasi_menit) VALUES (7, 1, 'Pemrograman Web', 'PW-11', 45)")
-	_, _ = db.DB.Exec("INSERT INTO peserta (id, tenant_id, no_id, password, nama_peserta, kelas_id, ruang_id) VALUES (15, 1, '5050', 'secure', 'Siswa Cerdas', 2, 1)")
+	_, _ = db.DB.Exec("INSERT INTO tenants (id, slug, name) VALUES (1, 'schoolA', 'FIXTURE-FEATURE-INSTITUTION')")
+	_, _ = db.DB.Exec("INSERT INTO kelas (id, nama_kelas) VALUES (2, 'FIXTURE-FEATURE-CLASS')")
+	_, _ = db.DB.Exec("INSERT INTO mapel (id, tenant_id, nama_mapel, kode_mapel, durasi_menit) VALUES (7, 1, 'FIXTURE-FEATURE-MODULE', 'FIXTURE-MODULE-CODE', 45)")
+	_, _ = db.DB.Exec("INSERT INTO peserta (id, tenant_id, no_id, password, nama_peserta, kelas_id, ruang_id) VALUES (15, 1, ?, ?, ?, 2, 1)", featureFixtureID, "unused-test-value", featureFixtureLabel)
 
 	// Create active exam session
 	_, _ = db.DB.Exec("INSERT INTO cek_login (tenant_id, peserta_id, mapel_id, attempt_token, login_time, last_activity, tab_switch_count, answered_count, total_questions) VALUES (1, 15, 7, 'feature-attempt-token', datetime('now', '-10 minutes'), datetime('now'), 2, 8, 10)")
@@ -139,13 +143,25 @@ func TeardownFeaturesTestDB() {
 
 // 1. Test Web-Based Essay Grading
 func TestEssayGrading(t *testing.T) {
-	SetupFeaturesTestDB(t)
-	defer TeardownFeaturesTestDB()
+	d, closeDB := testutil.NewMigratedDB(t)
+	defer closeDB()
+	previous := db.DB
+	db.DB = d
+	defer func() { db.DB = previous }()
+	testutil.SeedTenant(t, d, 1, "schoolA", "FIXTURE-FEATURE-INSTITUTION")
+	testutil.SeedKelas(t, d, 2, 1, "FIXTURE-FEATURE-CLASS")
+	testutil.SeedRuang(t, d, 1, 1, "FIXTURE-FEATURE-ROOM", "ruang-a")
+	testutil.SeedMapel(t, d, 7, 1, "FIXTURE-FEATURE-MODULE", "FIXTURE-MODULE-CODE")
+	testutil.SeedPeserta(t, d, 15, 1, 2, 1, featureFixtureID, featureFixtureLabel)
+	if _, err := d.Exec(`INSERT INTO users(id,tenant_id,username,password_hash,role,full_name)
+ VALUES (20,1,'fixture-staff-account','unused-test-value','admin','FIXTURE-STAFF-ROLE')`); err != nil {
+		t.Fatal(err)
+	}
 
 	// Seed pre-existing exam result
 	_, _ = db.DB.Exec(`
 		INSERT INTO hasil_tes (id, tenant_id, peserta_id, mapel_id, skor, skor_maks, status, validasi)
-		VALUES (100, 1, 15, 7, 50.0, 100.0, 'submitted', '1_5050_7')
+		VALUES (100, 1, 15, 7, 50.0, 100.0, 'submitted', 'fixture-feature-result')
 	`)
 	// Seed 1 multiple choice (correct = 50 pts) and 1 essay question (ungraded = 0 pts, max = 50 pts)
 	_, _ = db.DB.Exec(`
@@ -154,13 +170,14 @@ func TestEssayGrading(t *testing.T) {
 	`)
 	_, _ = db.DB.Exec(`
 		INSERT INTO hasil_tes_detail (id, hasil_tes_id, question_id, question_text, question_type, status, awarded_points, max_points, user_answer, correct_answer)
-		VALUES (1002, 100, 'q_essay', 'Jelaskan MVC', 'essayQuestion', 'answered', 0.0, 50.0, 'Model View Controller', 'Perlu Penilaian Manual')
+		VALUES (1002, 100, 'q_essay', 'FIXTURE-ESSAY-PROMPT', 'essayQuestion', 'answered', 0.0, 50.0, 'FIXTURE-ESSAY-VALUE', 'Perlu Penilaian Manual')
 	`)
 
 	app := fiber.New()
 	app.Use(func(c *fiber.Ctx) error {
 		c.Locals("tenant_id", 1)
 		c.Locals("role", "admin")
+		c.Locals("user_id", 20)
 		return c.Next()
 	})
 
@@ -187,7 +204,7 @@ func TestEssayGrading(t *testing.T) {
 
 	// POST grade
 	app.Post("/grade", GradeEssayAnswer)
-	reqBody := `{"detail_id": 1002, "awarded_points": 45.0}`
+	reqBody := `{"detail_id": 1002, "awarded_points": 45.0,"version":0}`
 	reqPost := httptest.NewRequest("POST", "/grade", bytes.NewBufferString(reqBody))
 	reqPost.Header.Set("Content-Type", "application/json")
 
@@ -319,7 +336,7 @@ func TestISpringGracePeriod(t *testing.T) {
 	app.Post("/webhook", ISpringWebhook)
 
 	form := url.Values{}
-	form.Add("sid", "5050")
+	form.Add("sid", featureFixtureID)
 	form.Add("sp", "80")
 	form.Add("tp", "100")
 	form.Add("dr", "<quizReport></quizReport>")
@@ -381,7 +398,7 @@ func TestItemAnalysis(t *testing.T) {
 	// Seed results data
 	_, _ = db.DB.Exec(`
 		INSERT INTO hasil_tes (id, tenant_id, peserta_id, mapel_id, skor, skor_maks, status, validasi)
-		VALUES (200, 1, 15, 7, 10.0, 20.0, 'submitted', '1_5050_7_item')
+		VALUES (200, 1, 15, 7, 10.0, 20.0, 'submitted', 'fixture-feature-result_item')
 	`)
 
 	// Q1: Sangat Mudah (100% correct - 3 correct out of 3)

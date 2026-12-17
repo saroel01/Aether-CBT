@@ -9,7 +9,7 @@ import (
 // Score source values stored in hasil_tes.score_source (audit C1, D5).
 const (
 	ScoreSourceServer = "server" // every question graded from the package answer key
-	ScoreSourceMixed  = "mixed"  // some questions fell back to client-reported points
+	ScoreSourceMixed  = "mixed"  // manual review or client-reported points
 	ScoreSourceClient = "client" // no usable key: the client-reported points were used
 	// ScoreSourceUnmatched: a key exists but no dr question matched it by id or text, so the
 	// score is 0 and the package most likely does not belong to this report (review b).
@@ -26,8 +26,9 @@ type GradeResult struct {
 
 // Grade scores a parsed report against the package answer key (audit C1, D2-D5). The client's
 // awardedPoints/sp are ignored for every question the key can grade; answers are matched by
-// normalised text because iSpring shuffles options. A key question the server cannot grade
-// keeps the client's awardedPoints clamped to [0, max] and marks the result "mixed"; a dr
+// normalised text because iSpring shuffles options. Essays require an exact ID and
+// earn zero until manual correction. Other questions the server cannot grade
+// keep the client's awardedPoints clamped to [0, max] and mark the result "mixed"; a dr
 // question absent from the key earns 0. MaxScore comes from the key (D4), randomSelection
 // pools count at most RandomCount questions, and Score is clamped to MaxScore. A nil key
 // returns the client-derived score with Source "client".
@@ -41,10 +42,12 @@ func Grade(key *AnswerKey, r *Report) GradeResult {
 	}
 
 	byID := make(map[string]*KeyQuestion, len(key.Questions))
+	essayOnly := key.Status == AnswerKeyPartial && len(key.Questions) > 0
 	textCount := make(map[string]int, len(key.Questions))
 	for i := range key.Questions {
 		kq := &key.Questions[i]
 		byID[kq.ID] = kq
+		essayOnly = essayOnly && isEssay(kq.Type)
 		textCount[NormalizeText(kq.Text)]++
 	}
 	byText := make(map[string]*KeyQuestion, len(key.Questions))
@@ -57,10 +60,12 @@ func Grade(key *AnswerKey, r *Report) GradeResult {
 
 	// randomSelection pools draw only RandomCount questions; key.MaxScore counts only that
 	// many, so a forged dr answering the whole pool must not score more (review finding).
+	drawCount := len(key.Questions)
 	poolOf := make(map[string]int)
 	poolCap := make(map[int]int)
 	for gi, g := range key.Groups {
 		if g.Selection == "randomSelection" && g.RandomCount > 0 && g.RandomCount < len(g.QuestionIDs) {
+			drawCount -= len(g.QuestionIDs) - g.RandomCount
 			poolCap[gi] = g.RandomCount
 			for _, id := range g.QuestionIDs {
 				poolOf[id] = gi
@@ -72,7 +77,7 @@ func Grade(key *AnswerKey, r *Report) GradeResult {
 	res := GradeResult{MaxScore: key.MaxScore}
 	seenID := make(map[string]bool, len(r.Questions))
 	usedKey := make(map[string]bool, len(r.Questions))
-	serverGraded, fallback, matched := 0, 0, 0
+	serverGraded, fallback, manual, matched := 0, 0, 0, 0
 	for _, q := range r.Questions {
 		// A duplicated question id in dr must not be counted twice.
 		if q.ID != "" {
@@ -82,8 +87,15 @@ func Grade(key *AnswerKey, r *Report) GradeResult {
 			seenID[q.ID] = true
 		}
 		kq := byID[q.ID]
-		if kq == nil {
+		if kq == nil && q.Type != "essayQuestion" {
 			kq = byText[NormalizeText(q.Text)]
+		}
+		if kq != nil {
+			// A text match or a different type cannot establish an essay's identity.
+			manualKey := isEssay(kq.Type)
+			if manualKey != (q.Type == "essayQuestion") || (manualKey && (q.ID == "" || q.ID != kq.ID)) {
+				kq = nil
+			}
 		}
 		if kq != nil {
 			if usedKey[kq.ID] {
@@ -105,7 +117,14 @@ func Grade(key *AnswerKey, r *Report) GradeResult {
 			// in the details and the result is labelled mixed/client.
 			q.AwardedPoints = 0
 			q.MaxPoints = math.Max(q.MaxPoints, 0)
+			if q.Type == "essayQuestion" {
+				q.MaxPoints = 0 // never let an unknown item enter scored manual correction
+			}
 			fallback++
+		} else if isEssay(kq.Type) {
+			q.AwardedPoints = 0
+			q.MaxPoints = math.Max(kq.Points, 0)
+			manual++
 		} else if kq.Gradable {
 			awarded := gradeQuestion(kq, q)
 			q.AwardedPoints = awarded
@@ -126,11 +145,18 @@ func Grade(key *AnswerKey, r *Report) GradeResult {
 		res.Questions = append(res.Questions, q)
 	}
 
+	if essayOnly && (manual != drawCount || manual != len(r.Questions)) {
+		// No automatic items provide a cross-check. Every expected slot must
+		// appear exactly once, including explicitly unanswered questions.
+		return GradeResult{Source: ScoreSourceUnmatched}
+	}
 	res.MaxScore = round2(res.MaxScore)
 	res.Score = round2(math.Min(res.Score, res.MaxScore))
 	switch {
 	case matched == 0 && len(r.Questions) > 0:
 		res.Source = ScoreSourceUnmatched
+	case manual > 0 && fallback == 0:
+		res.Source = ScoreSourceMixed
 	case fallback == 0:
 		res.Source = ScoreSourceServer
 	case serverGraded > 0:

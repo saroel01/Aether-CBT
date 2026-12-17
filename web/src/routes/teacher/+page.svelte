@@ -2,6 +2,7 @@
  import { onMount } from 'svelte';
  import { page } from '$app/state';
  import TeachingWorkspace from '#lib/components/teaching/TeachingWorkspace.svelte';
+ import EssayGrading from '#lib/components/admin/EssayGrading.svelte';
  import ItemAnalysis from '#lib/components/admin/ItemAnalysis.svelte';
  import { goto } from '$app/navigation';
  import { apiRequest } from '#lib/api/client.js';
@@ -24,6 +25,12 @@
   {id: 'analisis', label: 'Analisis', icon: 'bar-chart', href: '/teacher?tab=analisis'}
  ] as const;
  const tab = $derived(tabs.find(t => t.id === page.url.searchParams.get('tab')) ?? tabs[0]!);
+ const essayView = $derived(tab.id === 'analisis' && page.url.searchParams.get('view') === 'koreksi');
+ const essayLink = $derived.by(() => {
+  const url = new URL(page.url.href);
+  url.searchParams.set('view', 'koreksi');
+  return url.pathname + url.search;
+ });
  const allowed = $derived(authState.isAuthenticated && authState.role === 'teacher');
 
  let rows = $state<Duty[]>([]);
@@ -102,7 +109,7 @@
  });
 </script>
 
-<svelte:head><title>{tab.id === 'mengawas' ? 'Jadwal saya' : tab.label} | Aether CBT</title></svelte:head>
+<svelte:head><title>{essayView ? 'Koreksi esai' : tab.id === 'mengawas' ? 'Jadwal saya' : tab.label} | Aether CBT</title></svelte:head>
 
 {#if allowed}
  <header class="bg-[var(--bg-surface)]">
@@ -130,8 +137,17 @@
  <main class="shell py-group [overflow-wrap:anywhere] sm:py-section">
   {#if tab.id === 'mengajar'}
    <TeachingWorkspace />
+  {:else if essayView}
+   <EssayGrading teacher />
   {:else if tab.id === 'analisis'}
-   <ItemAnalysis teacher />
+   <div class="grid grid-cols-1 gap-field">
+    <div class="flex justify-end">
+     <a href={essayLink} class="ui-transition t-sm inline-flex min-h-10 items-center gap-related rounded-lg border border-[var(--border-control)] bg-[var(--bg-surface)] px-field font-medium hover:bg-[var(--bg-subtle)]">
+      <Icon name="edit" size={16} />Koreksi esai
+     </a>
+    </div>
+    <ItemAnalysis teacher />
+   </div>
   {:else}
    <div class="grid grid-cols-1 gap-group">
     <div class="flex flex-wrap items-center justify-between gap-compact">

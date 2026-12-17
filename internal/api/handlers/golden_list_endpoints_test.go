@@ -9,6 +9,10 @@ package handlers
 // Recorded from the unfixed code. Task 6.29 re-runs these against F'.
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"reflect"
 	"testing"
 )
 
@@ -76,7 +80,36 @@ func TestGoldenGetEssayAnswers(t *testing.T) {
 	app, _ := newGoldenApp(t, "admin")
 	app.Get("/api/essay-answers", GetEssayAnswers)
 
-	assertGolden(t, "get_essay_answers.json", getOK(t, app, "/api/essay-answers"))
+	// The student fixture must stay at its immutable historical baseline.
+	// Check new fields and compare legacy data in memory; never regenerate the
+	// artifact or emit roster payloads when these assertions fail.
+	type response struct {
+		Success bool                         `json:"success"`
+		Message string                       `json:"message"`
+		Data    []map[string]json.RawMessage `json:"data"`
+	}
+	var expected, actual response
+	path := filepath.Join(goldenDir, "get_essay_answers.json")
+	prior, err := os.ReadFile(path)
+	if err != nil || json.Unmarshal(prior, &expected) != nil {
+		t.Fatal("invalid existing essay fixture")
+	}
+	if err := json.Unmarshal(getOK(t, app, "/api/essay-answers"), &actual); err != nil {
+		t.Fatal("invalid essay list JSON")
+	}
+	for i, row := range actual.Data {
+		if string(row["grading_state"]) != `"legacy"` || string(row["grade_version"]) != "0" ||
+			string(row["can_grade"]) != "true" || len(row["automatic_points"]) == 0 ||
+			string(row["automatic_points"]) != string(row["awarded_points"]) {
+			t.Fatalf("legacy grade metadata mismatch at row %d", i)
+		}
+		for _, key := range []string{"grading_state", "grade_version", "can_grade", "automatic_points"} {
+			delete(row, key)
+		}
+	}
+	if !reflect.DeepEqual(actual, expected) {
+		t.Fatal("essay list changed existing fields or row ordering")
+	}
 }
 
 // TestGoldenGetItemAnalysis records item_analysis.go GetItemAnalysis, including the derived

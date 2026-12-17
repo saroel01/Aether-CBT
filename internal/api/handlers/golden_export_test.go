@@ -12,9 +12,13 @@ package handlers
 import (
 	"bytes"
 	"compress/zlib"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -34,7 +38,10 @@ func TestGoldenExportResultsCSV(t *testing.T) {
 	app, _ := newGoldenApp(t, "admin")
 	app.Get("/api/export/results", ExportResultsCSV)
 
-	assertGolden(t, "export_results.csv", getOK(t, app, "/api/export/results"))
+	expected := readLegacyEssayExport(t, "export_results.csv")
+	if actual := getGoldenExport(t, app, "/api/export/results"); !bytes.Equal(actual, expected) {
+		t.Fatal("result CSV header, values or ordering differ from the expected contract")
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -46,7 +53,15 @@ func TestGoldenExportEssayResultsCSV(t *testing.T) {
 	app, _ := newGoldenApp(t, "admin")
 	app.Get("/api/export/essay/:format", ExportEssayResults)
 
-	assertGolden(t, "export_essay_results.csv", getOK(t, app, "/api/export/essay/csv"))
+	baseline := readLegacyEssayExport(t, "export_essay_results.csv")
+	oldHeader, body, ok := strings.Cut(string(baseline), "\n")
+	if !ok || !strings.Contains(oldHeader, ",SKOR SEMENTARA,") {
+		t.Fatal("invalid existing CSV header")
+	}
+	expected := strings.Replace(oldHeader, ",SKOR SEMENTARA,", ",PENILAIAN,", 1) + "\n" + body
+	if actual := getGoldenExport(t, app, "/api/export/essay/csv"); string(actual) != expected {
+		t.Fatal("essay CSV header, values or ordering differ from the expected contract")
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -76,8 +91,17 @@ func TestGoldenExportEssayResultsXLSX(t *testing.T) {
 	app, _ := newGoldenApp(t, "admin")
 	app.Get("/api/export/essay/:format", ExportEssayResults)
 
-	raw := getOK(t, app, "/api/export/essay/xlsx")
-	assertGoldenJSON(t, "export_essay_results_xlsx_structure.json", extractXLSX(t, raw))
+	raw := getGoldenExport(t, app, "/api/export/essay/xlsx")
+	var expected goldenXLSXWorkbook
+	if json.Unmarshal(readLegacyEssayExport(t, "export_essay_results_xlsx_structure.json"), &expected) != nil ||
+		len(expected.Sheets) != 1 || len(expected.Sheets[0].Rows) == 0 || len(expected.Sheets[0].Rows[0]) != 9 ||
+		expected.Sheets[0].Rows[0][7] != "SKOR SEMENTARA" {
+		t.Fatal("invalid existing XLSX structure")
+	}
+	expected.Sheets[0].Rows[0][7] = "PENILAIAN"
+	if !reflect.DeepEqual(extractXLSX(t, raw), expected) {
+		t.Fatal("essay XLSX structure, header or values differ from the expected contract")
+	}
 }
 
 func extractXLSX(t *testing.T, raw []byte) goldenXLSXWorkbook {
@@ -138,11 +162,28 @@ func TestGoldenExportEssayResultsPDF(t *testing.T) {
 	app, _ := newGoldenApp(t, "admin")
 	app.Get("/api/export/essay/:format", ExportEssayResults)
 
-	raw := getOK(t, app, "/api/export/essay/pdf")
+	raw := getGoldenExport(t, app, "/api/export/essay/pdf")
 	if !bytes.HasPrefix(raw, []byte("%PDF-")) {
-		t.Fatalf("response is not a PDF (prefix %q)", truncateForLog(raw[:min(16, len(raw))]))
+		t.Fatal("response is not a PDF")
 	}
-	assertGoldenJSON(t, "export_essay_results_pdf_structure.json", extractPDF(t, raw))
+	var expected goldenPDFDocument
+	if json.Unmarshal(readLegacyEssayExport(t, "export_essay_results_pdf_structure.json"), &expected) != nil {
+		t.Fatal("invalid existing PDF structure")
+	}
+	for _, page := range expected.Pages {
+		for i, line := range page.TextRuns {
+			if prior, ok := strings.CutPrefix(line, "  Skor Sementara Kuis:  "); ok {
+				score, maximum, ok := strings.Cut(prior, " / ")
+				if !ok {
+					t.Fatal("invalid existing PDF score line")
+				}
+				page.TextRuns[i] = "  Penilaian: " + score + "   |   Maksimum: " + maximum
+			}
+		}
+	}
+	if !reflect.DeepEqual(extractPDF(t, raw), expected) {
+		t.Fatal("essay PDF text or structure differs from the expected contract")
+	}
 }
 
 // pdfContentStreamRe matches the object dictionary gofpdf writes immediately before each page's
@@ -281,8 +322,7 @@ func TestGoldenExportResponseHeaders(t *testing.T) {
 // is a total order on the seeded data (one hasil_tes row per student). For ExportEssayResults it
 // is NOT: a student with several essay detail rows produces several output rows that all share
 // the same (nama_kelas, no_id) key, so their relative order is decided by the query plan, not by
-// SQL. The seed contains exactly such a student (peserta 102 -> details 5004 and 5005), which is
-// why this is called out rather than assumed away.
+// SQL. The seed contains multiple responses with the same sort key.
 func TestGoldenExportOrderingIsNotFullyPinnedBySQL(t *testing.T) {
 	_, database := newGoldenApp(t, "admin")
 
@@ -303,4 +343,35 @@ func TestGoldenExportOrderingIsNotFullyPinnedBySQL(t *testing.T) {
 		t.Fatal("seed no longer contains a student with multiple essay rows; the ExportEssayResults ordering hazard is no longer covered")
 	}
 	t.Logf("ExportEssayResults: %d student(s) produce rows that tie on (nama_kelas, no_id) — their relative order is NOT pinned by SQL; task 6.29 must not treat that ordering as a preserved contract", ties)
+}
+
+// Retain reference rows without writing new golden student data. These checks
+// never call the -update path and do not log raw response contents.
+func readLegacyEssayExport(t *testing.T, name string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(goldenDir, name))
+	if err != nil {
+		t.Fatalf("cannot read existing %s fixture", name)
+	}
+	return b
+}
+
+// Keep response bodies local to assertions: never print exported rows on failure.
+func getGoldenExport(t *testing.T, app interface {
+	Test(*http.Request, ...int) (*http.Response, error)
+}, path string) []byte {
+	t.Helper()
+	response, err := app.Test(httptest.NewRequest(http.MethodGet, path, nil), -1)
+	if err != nil {
+		t.Fatal("export request could not run")
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("export failed with status %d", response.StatusCode)
+	}
+	body, err := io.ReadAll(response.Body)
+	if err != nil {
+		t.Fatal("could not read export")
+	}
+	return body
 }

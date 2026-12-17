@@ -83,6 +83,11 @@ func ReadWaveSnapshot(ctx context.Context, tx *sql.Tx, tenantID, sessionID int64
 	if err != nil {
 		return s, ids, err
 	}
+	// An absent/unverifiable key uses the legacy fallback path. Do not
+	// mistake a client-provided score for portable evidence.
+	if s.PackageAssurance == ispring.AnswerKeyNone {
+		return s, ids, fmt.Errorf("%w: paket tidak memiliki kunci atau dasar penilaian yang dapat diperiksa", ErrHandoffConflict)
+	}
 	if !validHandoffDigest(s.PackageChecksum) || (s.PackageAssurance != "full" && s.PackageAssurance != "partial") ||
 		answerKey == "" || s.Start >= s.End ||
 		(status != "draft" && status != "terjadwal" && status != "aktif" && status != "selesai") {
@@ -96,9 +101,15 @@ func ReadWaveSnapshot(ctx context.Context, tx *sql.Tx, tenantID, sessionID int64
 		key.Version != ispring.AnswerKeyVersion || key.Status != s.PackageAssurance || len(key.Questions) == 0 {
 		return s, ids, fmt.Errorf("%w: paket tidak memiliki kunci soal yang dapat diverifikasi", ErrHandoffConflict)
 	}
+	// A scored essay must have a portable item ID and a known maximum so
+	// the destination can preserve the original answer and correction cap.
+	itemIDs := make(map[string]int, len(key.Questions))
 	for _, q := range key.Questions {
-		if strings.EqualFold(q.Type, "Essay") || strings.EqualFold(q.Type, "essayQuestion") {
-			return s, ids, fmt.Errorf("%w: ujian dengan esai belum dapat dipindahkan", ErrHandoffConflict)
+		itemIDs[q.ID]++
+	}
+	for _, q := range key.Questions {
+		if essayType(q.Type) && (q.ID == "" || itemIDs[q.ID] != 1 || q.Points <= 0 || q.Gradable) {
+			return s, ids, fmt.Errorf("%w: identitas atau batas nilai esai tidak dapat dipastikan", ErrHandoffConflict)
 		}
 	}
 	keyHash := sha256.Sum256([]byte(answerKey))

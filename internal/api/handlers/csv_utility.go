@@ -38,22 +38,14 @@ type CSVImportRowError struct {
 	Reason string `json:"reason"`
 }
 
-// DownloadStudentsCSVTemplate returns a ready-to-use CSV template populated with sample
-// class and room names from the tenant (or sensible defaults when empty).
+// DownloadStudentsCSVTemplate returns only the required column headers. Schools
+// fill their own records; the template never supplies identities or credentials.
 func DownloadStudentsCSVTemplate(c *fiber.Ctx) error {
-	tenantID := c.Locals("tenant_id").(int)
-	sampleKelas := "XII IPA 1"
-	sampleRuang := "Ruang A"
-	_ = db.DB.QueryRow(`SELECT nama_kelas FROM kelas WHERE tenant_id = ? AND deleted_at IS NULL ORDER BY id ASC LIMIT 1`, tenantID).Scan(&sampleKelas)
-	_ = db.DB.QueryRow(`SELECT nama_ruang FROM ruang WHERE tenant_id = ? AND deleted_at IS NULL ORDER BY id ASC LIMIT 1`, tenantID).Scan(&sampleRuang)
-
 	var buf bytes.Buffer
 	// Write UTF-8 BOM so Microsoft Excel on Windows opens Indonesian text cleanly.
 	buf.Write([]byte{0xEF, 0xBB, 0xBF})
 	w := csv.NewWriter(&buf)
 	_ = w.Write([]string{"no_id", "nama_peserta", "kelas", "ruang", "jenis_kelamin", "password"})
-	_ = w.Write([]string{"2026001", "Ahmad Fauzi", sampleKelas, sampleRuang, "L", "ujian2026"})
-	_ = w.Write([]string{"2026002", "Siti Nurhaliza", sampleKelas, sampleRuang, "P", "ujian2026"})
 	w.Flush()
 
 	c.Set("Content-Type", "text/csv; charset=utf-8")
@@ -443,24 +435,25 @@ func exportFilename(base, ext string, truncated bool) string {
 
 // ExamResultRow represents one submitted exam result row for the unified admin results table.
 type ExamResultRow struct {
-	ID            int     `json:"id"`
-	PesertaID     int     `json:"peserta_id"`
-	NoID          string  `json:"no_id"`
-	NamaPeserta   string  `json:"nama_peserta"`
-	KelasID       int     `json:"kelas_id"`
-	NamaKelas     string  `json:"nama_kelas"`
-	RuangID       int     `json:"ruang_id"`
-	NamaRuang     string  `json:"nama_ruang"`
-	ExamSessionID *int    `json:"exam_session_id,omitempty"`
-	SessionNama   string  `json:"session_nama"`
-	ExamNama      string  `json:"exam_nama"`
-	NamaMapel     string  `json:"nama_mapel"`
-	Skor          float64 `json:"skor"`
-	SkorMaks      float64 `json:"skor_maks"`
-	Status        string  `json:"status"`
-	ScoreSource   string  `json:"score_source"`
-	HasEssays     bool    `json:"has_essays"`
-	WaktuSelesai  string  `json:"waktu_selesai"`
+	ID                int     `json:"id"`
+	PesertaID         int     `json:"peserta_id"`
+	NoID              string  `json:"no_id"`
+	NamaPeserta       string  `json:"nama_peserta"`
+	KelasID           int     `json:"kelas_id"`
+	NamaKelas         string  `json:"nama_kelas"`
+	RuangID           int     `json:"ruang_id"`
+	NamaRuang         string  `json:"nama_ruang"`
+	ExamSessionID     *int    `json:"exam_session_id,omitempty"`
+	SessionNama       string  `json:"session_nama"`
+	ExamNama          string  `json:"exam_nama"`
+	NamaMapel         string  `json:"nama_mapel"`
+	Skor              float64 `json:"skor"`
+	SkorMaks          float64 `json:"skor_maks"`
+	Status            string  `json:"status"`
+	ScoreSource       string  `json:"score_source"`
+	HasEssays         bool    `json:"has_essays"`
+	PendingEssayCount int     `json:"pending_essay_count"`
+	WaktuSelesai      string  `json:"waktu_selesai"`
 }
 
 func resultsFilterClauses(c *fiber.Ctx) (string, []any) {
@@ -538,6 +531,7 @@ func ListExamResults(c *fiber.Ctx) error {
 		           SELECT 1 FROM hasil_tes_detail htd
 		           WHERE htd.hasil_tes_id = ht.id AND htd.question_type = 'essayQuestion'
 		       ) AS has_essays,
+       (SELECT count(*) FROM essay_grade_current v WHERE v.result_id=ht.id AND v.grading_state='pending') AS pending_essay_count,
 		       COALESCE(ht.waktu_selesai, ht.created_at, '')
 		FROM hasil_tes ht
 		JOIN peserta p ON ht.peserta_id = p.id AND p.tenant_id = ht.tenant_id
@@ -573,7 +567,7 @@ func ListExamResults(c *fiber.Ctx) error {
 			&r.SessionNama, &r.ExamNama, &r.NamaMapel,
 			&r.Skor, &r.SkorMaks,
 			&r.Status, &r.ScoreSource,
-			&hasEssaysInt,
+			&hasEssaysInt, &r.PendingEssayCount,
 			&r.WaktuSelesai,
 		); err != nil {
 			return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to read exam result")
@@ -608,7 +602,8 @@ func ExportResultsByFormat(c *fiber.Ctx) error {
 	rows, err := db.DB.QueryContext(c.Context(), `
 		SELECT p.no_id, p.nama_peserta, COALESCE(k.nama_kelas, '—'), COALESCE(r.nama_ruang, '—'),
 		       COALESCE(es.nama, '—'), COALESCE(m.nama_mapel, '—'),
-		       ht.skor, ht.skor_maks, COALESCE(ht.status, ''), COALESCE(ht.waktu_selesai, ht.created_at, ''), COALESCE(ht.score_source, 'client')
+		       ht.skor, ht.skor_maks, COALESCE(ht.status, ''), COALESCE(ht.waktu_selesai, ht.created_at, ''), COALESCE(ht.score_source, 'client'),
+       EXISTS(SELECT 1 FROM essay_grade_current v WHERE v.result_id=ht.id AND v.grading_state='pending')
 		FROM hasil_tes ht
 		JOIN peserta p ON ht.peserta_id = p.id AND p.tenant_id = ht.tenant_id
 		LEFT JOIN kelas k ON p.kelas_id = k.id
@@ -627,6 +622,7 @@ func ExportResultsByFormat(c *fiber.Ctx) error {
 	type exportRow struct {
 		noID, nama, kelas, ruang, session, mapel, status, createdAt, scoreSource string
 		skor, skorMaks                                                           sql.NullFloat64
+		pendingEssay                                                             bool
 	}
 	records := make([]exportRow, 0)
 	truncated := false
@@ -639,10 +635,16 @@ func ExportResultsByFormat(c *fiber.Ctx) error {
 		if err := rows.Scan(
 			&rec.noID, &rec.nama, &rec.kelas, &rec.ruang,
 			&rec.session, &rec.mapel,
-			&rec.skor, &rec.skorMaks, &rec.status, &rec.createdAt, &rec.scoreSource,
+			&rec.skor, &rec.skorMaks, &rec.status, &rec.createdAt, &rec.scoreSource, &rec.pendingEssay,
 		); err != nil {
 			log.Printf("[export-results] scan error: %v", err)
 			return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Ekspor dibatalkan karena ada hasil yang tidak dapat dibaca.")
+		}
+		// A numeric recap cell is often copied into an official gradebook.
+		// Do not present the provisional total as a final score.
+		if rec.pendingEssay {
+			rec.status = "Perlu dikoreksi"
+			rec.skor = sql.NullFloat64{}
 		}
 		records = append(records, rec)
 	}
@@ -883,7 +885,8 @@ func ExportResultsCSV(c *fiber.Ctx) error {
 
 	rows, err := db.DB.QueryContext(c.Context(), `
 		SELECT p.no_id, p.nama_peserta, COALESCE(k.nama_kelas, '—'), COALESCE(m.nama_mapel, '—'),
-		       ht.skor, ht.skor_maks, ht.status, ht.created_at, COALESCE(ht.score_source, 'client')
+		       ht.skor, ht.skor_maks, ht.status, ht.created_at, COALESCE(ht.score_source, 'client'),
+       EXISTS(SELECT 1 FROM essay_grade_current v WHERE v.result_id=ht.id AND v.grading_state='pending')
 		FROM hasil_tes ht
 		JOIN peserta p ON ht.peserta_id = p.id AND p.tenant_id = ht.tenant_id
 		LEFT JOIN kelas k ON p.kelas_id = k.id
@@ -913,15 +916,18 @@ func ExportResultsCSV(c *fiber.Ctx) error {
 		}
 		var noID, namaPeserta, namaKelas, namaMapel, status, createdAt, scoreSource string
 		var skor, skorMaks sql.NullFloat64
+		var pendingEssay bool
 
-		err = rows.Scan(&noID, &namaPeserta, &namaKelas, &namaMapel, &skor, &skorMaks, &status, &createdAt, &scoreSource)
+		err = rows.Scan(&noID, &namaPeserta, &namaKelas, &namaMapel, &skor, &skorMaks, &status, &createdAt, &scoreSource, &pendingEssay)
 		if err != nil {
 			log.Printf("[export-csv] scan error: %v", err)
 			return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Ekspor dibatalkan karena ada hasil yang tidak dapat dibaca.")
 		}
 
 		skorStr := "—"
-		if skor.Valid {
+		if pendingEssay {
+			status = "Perlu dikoreksi"
+		} else if skor.Valid {
 			skorStr = strconv.FormatFloat(skor.Float64, 'f', 2, 64)
 		}
 		skorMaksStr := "—"
@@ -976,8 +982,9 @@ func ExportEssayResults(c *fiber.Ctx) error {
 
 	rows, err := db.DB.QueryContext(c.Context(), `
 		SELECT p.no_id, p.nama_peserta, COALESCE(k.nama_kelas, '—'), COALESCE(m.nama_mapel, '—'),
-		       hd.question_id, COALESCE(hd.question_text, ''), COALESCE(hd.user_answer, ''), COALESCE(hd.awarded_points, 0), COALESCE(hd.max_points, 0)
+		       hd.question_id, COALESCE(hd.question_text, ''), COALESCE(hd.user_answer, ''), COALESCE(hd.awarded_points, 0), COALESCE(hd.max_points, 0),v.grading_state
 		FROM hasil_tes_detail hd
+ JOIN essay_grade_current v ON v.detail_id=hd.id
 		JOIN hasil_tes ht ON hd.hasil_tes_id = ht.id
 		JOIN peserta p ON ht.peserta_id = p.id AND p.tenant_id = ht.tenant_id
 		LEFT JOIN kelas k ON p.kelas_id = k.id
@@ -1016,12 +1023,13 @@ func ExportEssayResults(c *fiber.Ctx) error {
 	case "csv":
 		var buf bytes.Buffer
 		writer := csv.NewWriter(&buf)
-		writer.Write([]string{"NIS", "NAMA SISWA", "KELAS", "MATA PELAJARAN", "ID SOAL", "PERTANYAAN ESAI", "JAWABAN SISWA", "SKOR SEMENTARA", "SKOR MAKSIMAL"})
+		writer.Write([]string{"NIS", "NAMA SISWA", "KELAS", "MATA PELAJARAN", "ID SOAL", "PERTANYAAN ESAI", "JAWABAN SISWA", "PENILAIAN", "SKOR MAKSIMAL"})
 
 		for next() {
 			var noID, name, className, mapelName, qID, qText, userAns string
 			var score, maxScore float64
-			if err := rows.Scan(&noID, &name, &className, &mapelName, &qID, &qText, &userAns, &score, &maxScore); err != nil {
+			var gradeState string
+			if err := rows.Scan(&noID, &name, &className, &mapelName, &qID, &qText, &userAns, &score, &maxScore, &gradeState); err != nil {
 				log.Printf("[export-essay-csv] scan error: %v", err)
 				return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Ekspor dibatalkan karena ada hasil yang tidak dapat dibaca.")
 			}
@@ -1034,7 +1042,7 @@ func ExportEssayResults(c *fiber.Ctx) error {
 				SanitizeFormulaField(qID),
 				SanitizeFormulaField(qText),
 				SanitizeFormulaField(userAns),
-				strconv.FormatFloat(score, 'f', 2, 64),
+				essayExportPointsText(gradeState, score, 2),
 				strconv.FormatFloat(maxScore, 'f', 2, 64),
 			})
 		}
@@ -1057,7 +1065,7 @@ func ExportEssayResults(c *fiber.Ctx) error {
 		f.SetSheetName("Sheet1", sheetName)
 
 		// Set column headers
-		headers := []string{"NIS", "NAMA SISWA", "KELAS", "MATA PELAJARAN", "ID SOAL", "PERTANYAAN ESAI", "JAWABAN ESAI SISWA", "SKOR SEMENTARA", "SKOR MAKSIMAL"}
+		headers := []string{"NIS", "NAMA SISWA", "KELAS", "MATA PELAJARAN", "ID SOAL", "PERTANYAAN ESAI", "JAWABAN ESAI SISWA", "PENILAIAN", "SKOR MAKSIMAL"}
 		for colIdx, val := range headers {
 			cell, _ := excelize.CoordinatesToCellName(colIdx+1, 1)
 			f.SetCellValue(sheetName, cell, val)
@@ -1075,7 +1083,8 @@ func ExportEssayResults(c *fiber.Ctx) error {
 		for next() {
 			var noID, name, className, mapelName, qID, qText, userAns string
 			var score, maxScore float64
-			if err := rows.Scan(&noID, &name, &className, &mapelName, &qID, &qText, &userAns, &score, &maxScore); err != nil {
+			var gradeState string
+			if err := rows.Scan(&noID, &name, &className, &mapelName, &qID, &qText, &userAns, &score, &maxScore, &gradeState); err != nil {
 				log.Printf("[export-essay-xlsx] scan error: %v", err)
 				return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Ekspor dibatalkan karena ada hasil yang tidak dapat dibaca.")
 			}
@@ -1087,7 +1096,7 @@ func ExportEssayResults(c *fiber.Ctx) error {
 			f.SetCellValue(sheetName, fmt.Sprintf("E%d", rowIdx), SanitizeFormulaField(qID))
 			f.SetCellValue(sheetName, fmt.Sprintf("F%d", rowIdx), SanitizeFormulaField(qText))
 			f.SetCellValue(sheetName, fmt.Sprintf("G%d", rowIdx), SanitizeFormulaField(userAns))
-			f.SetCellValue(sheetName, fmt.Sprintf("H%d", rowIdx), score)
+			f.SetCellValue(sheetName, fmt.Sprintf("H%d", rowIdx), essayExportPoints(gradeState, score))
 			f.SetCellValue(sheetName, fmt.Sprintf("I%d", rowIdx), maxScore)
 
 			rowIdx++
@@ -1193,7 +1202,8 @@ func ExportEssayResults(c *fiber.Ctx) error {
 		for next() {
 			var noID, name, className, mapelName, qID, qText, userAns string
 			var score, maxScore float64
-			if err := rows.Scan(&noID, &name, &className, &mapelName, &qID, &qText, &userAns, &score, &maxScore); err != nil {
+			var gradeState string
+			if err := rows.Scan(&noID, &name, &className, &mapelName, &qID, &qText, &userAns, &score, &maxScore, &gradeState); err != nil {
 				log.Printf("[export-essay-pdf] scan error: %v", err)
 				return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Ekspor dibatalkan karena ada hasil yang tidak dapat dibaca.")
 			}
@@ -1228,7 +1238,11 @@ func ExportEssayResults(c *fiber.Ctx) error {
 			pdf.SetFont("Arial", "I", 9.5)
 			pdf.SetTextColor(20, 22, 25)
 			if userAns == "" {
-				userAns = "[Siswa tidak mengisi jawaban esai]"
+				if gradeState == "blank" {
+					userAns = "[Jawaban kosong]"
+				} else {
+					userAns = "[Teks jawaban tidak tersedia]"
+				}
 			}
 			pdf.MultiCell(180, 5.5, pdfText("  "+userAns), "LR", "L", false)
 
@@ -1236,7 +1250,7 @@ func ExportEssayResults(c *fiber.Ctx) error {
 			pdf.SetFont("Arial", "B", 8.5)
 			pdf.SetTextColor(60, 60, 60)
 			pdf.SetFillColor(244, 246, 248)
-			pdf.CellFormat(110, 8, pdfText(fmt.Sprintf("  Skor Sementara Kuis:  %.1f / %.1f", score, maxScore)), "1", 0, "L", true, 0, "")
+			pdf.CellFormat(110, 8, pdfText(fmt.Sprintf("  Penilaian: %v   |   Maksimum: %.1f", essayExportPointsText(gradeState, score, 1), maxScore)), "1", 0, "L", true, 0, "")
 			pdf.CellFormat(70, 8, pdfText("Nilai Akhir Guru:  ________  (Paraf: ____)  "), "1", 1, "R", true, 0, "")
 
 			// Spacing between cards
@@ -1274,4 +1288,22 @@ func ExportEssayResults(c *fiber.Ctx) error {
 	default:
 		return utils.ErrorResponse(c, fiber.StatusBadRequest, "Invalid export format. Supported formats: csv, xlsx, pdf")
 	}
+}
+
+func essayExportPoints(state string, score float64) any {
+	switch state {
+	case "pending":
+		return "Perlu dikoreksi"
+	case "blank":
+		return "Jawaban kosong"
+	default:
+		return score
+	}
+}
+
+func essayExportPointsText(state string, score float64, precision int) string {
+	if label, ok := essayExportPoints(state, score).(string); ok {
+		return label
+	}
+	return strconv.FormatFloat(score, 'f', precision, 64)
 }

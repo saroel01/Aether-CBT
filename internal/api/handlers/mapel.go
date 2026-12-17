@@ -17,7 +17,7 @@ func GetMapel(c *fiber.Ctx) error {
 	rows, err := db.DB.Query(`
 		SELECT m.id,
 		       m.nama_mapel,
-		       m.kode_mapel,
+		       COALESCE(m.kode_mapel,''),
 		       m.created_at,
 		       (
 		           SELECT COUNT(*)

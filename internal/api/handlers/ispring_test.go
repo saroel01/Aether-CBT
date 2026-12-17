@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/xuri/excelize/v2"
 	_ "modernc.org/sqlite"
 	"pgregory.net/rapid"
 
@@ -21,20 +23,23 @@ import (
 	"github.com/saroel01/aether-cbt/internal/utils"
 )
 
+const webhookFixtureID = "fixture-webhook-subject"
+const webhookFixtureLabel = "FIXTURE-WEBHOOK-ENTITY"
+
 const defaultTestMockXML = `<?xml version="1.0" encoding="UTF-8"?>
 <quizReport version="1">
 	<questions>
 		<multipleChoiceQuestion id="q1" evaluationEnabled="true" maxPoints="10" awardedPoints="10" status="correct">
-			<direction><text>Siapakah nama penemu gravitasi?</text></direction>
+			<direction><text>FIXTURE-CHOICE-PROMPT</text></direction>
 			<answers correctAnswerIndex="1" userAnswerIndex="1">
-				<answer><text>Albert Einstein</text></answer>
-				<answer><text>Isaac Newton</text></answer>
-				<answer><text>Galileo Galilei</text></answer>
+				<answer><text>FIXTURE-OPTION-A</text></answer>
+				<answer><text>FIXTURE-OPTION-B</text></answer>
+				<answer><text>FIXTURE-OPTION-C</text></answer>
 			</answers>
 		</multipleChoiceQuestion>
 		<essayQuestion id="q2" evaluationEnabled="false" maxPoints="20" awardedPoints="0" status="answered">
-			<direction><text>Jelaskan teori relativitas secara singkat.</text></direction>
-			<userAnswer>Teori relativitas adalah teori fisika yang dikembangkan oleh Einstein...</userAnswer>
+			<direction><text>FIXTURE-ESSAY-PROMPT</text></direction>
+			<userAnswer>FIXTURE-ESSAY-WEBHOOK-VALUE</userAnswer>
 		</essayQuestion>
 	</questions>
 </quizReport>`
@@ -127,13 +132,13 @@ func setupTestDB(t *testing.T) func() {
 		}
 	}
 
-	// Seed basic test data. The peserta password is a bcrypt hash of "siswa123" so
+	// Seed basic test data. The peserta password is a bcrypt hash of "fixture-only-authentication-input" so
 	// any login-based test in this package authenticates (Task 6 removed plaintext fallback).
-	hashedSeedPW, _ := utils.HashPassword("siswa123")
-	_, _ = db.DB.Exec("INSERT INTO tenants (id, slug, name) VALUES (1, 'default', 'Sekolah Contoh')")
-	_, _ = db.DB.Exec("INSERT INTO kelas (id, nama_kelas) VALUES (10, 'XII-RPL')")
-	_, _ = db.DB.Exec("INSERT INTO mapel (id, tenant_id, nama_mapel, durasi_menit) VALUES (5, 1, 'Matematika', 90)")
-	_, _ = db.DB.Exec("INSERT INTO peserta (id, tenant_id, no_id, password, nama_peserta, kelas_id, ruang_id) VALUES (42, 1, '2026001', ?, 'Syahrul Hamdi', 10, 1)", hashedSeedPW)
+	hashedSeedPW, _ := utils.HashPassword("fixture-only-authentication-input")
+	_, _ = db.DB.Exec("INSERT INTO tenants (id, slug, name) VALUES (1, 'default', 'FIXTURE-WEBHOOK-INSTITUTION')")
+	_, _ = db.DB.Exec("INSERT INTO kelas (id, nama_kelas) VALUES (10, 'FIXTURE-WEBHOOK-CLASS')")
+	_, _ = db.DB.Exec("INSERT INTO mapel (id, tenant_id, nama_mapel, durasi_menit) VALUES (5, 1, 'FIXTURE-WEBHOOK-MODULE', 90)")
+	_, _ = db.DB.Exec("INSERT INTO peserta (id, tenant_id, no_id, password, nama_peserta, kelas_id, ruang_id) VALUES (42, 1, ?, ?, ?, 10, 1)", webhookFixtureID, hashedSeedPW, webhookFixtureLabel)
 	_, _ = db.DB.Exec("INSERT INTO cek_login (tenant_id, peserta_id, mapel_id, session_id, attempt_token) VALUES (1, 42, 5, 7, 'attempt-secret')") // Active Exam Session
 
 	return func() {
@@ -204,22 +209,22 @@ func TestISpringWebhookSuccess(t *testing.T) {
 	<quizReport version="1">
 		<questions>
 			<multipleChoiceQuestion id="q1" evaluationEnabled="true" maxPoints="10" awardedPoints="10" status="correct">
-				<direction><text>Siapakah nama penemu gravitasi?</text></direction>
+				<direction><text>FIXTURE-CHOICE-PROMPT</text></direction>
 				<answers correctAnswerIndex="1" userAnswerIndex="1">
-					<answer><text>Albert Einstein</text></answer>
-					<answer><text>Isaac Newton</text></answer>
-					<answer><text>Galileo Galilei</text></answer>
+					<answer><text>FIXTURE-OPTION-A</text></answer>
+					<answer><text>FIXTURE-OPTION-B</text></answer>
+					<answer><text>FIXTURE-OPTION-C</text></answer>
 				</answers>
 			</multipleChoiceQuestion>
 			<essayQuestion id="q2" evaluationEnabled="false" maxPoints="20" awardedPoints="0" status="answered">
-				<direction><text>Jelaskan teori relativitas secara singkat.</text></direction>
-				<userAnswer>Teori relativitas adalah teori fisika yang dikembangkan oleh Einstein...</userAnswer>
+				<direction><text>FIXTURE-ESSAY-PROMPT</text></direction>
+				<userAnswer>FIXTURE-ESSAY-WEBHOOK-VALUE</userAnswer>
 			</essayQuestion>
 		</questions>
 	</quizReport>`
 
 	form := url.Values{}
-	form.Add("sid", "2026001")
+	form.Add("sid", webhookFixtureID)
 	form.Add("sp", "10")
 	form.Add("tp", "30")
 	form.Add("dr", mockXML)
@@ -291,8 +296,8 @@ func TestISpringWebhookSuccess(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to query details for q1: %v", err)
 	}
-	if qText1 != "Siapakah nama penemu gravitasi?" || qType1 != "multipleChoiceQuestion" ||
-		userAns1 != "Isaac Newton" || correctAns1 != "Isaac Newton" || status1 != "correct" ||
+	if qText1 != "FIXTURE-CHOICE-PROMPT" || qType1 != "multipleChoiceQuestion" ||
+		userAns1 != "FIXTURE-OPTION-B" || correctAns1 != "FIXTURE-OPTION-B" || status1 != "correct" ||
 		awPoints1 != 10 || maxPoints1 != 10 {
 		t.Errorf("q1 details mismatch! userAns1=%s, correctAns1=%s, qText1=%s", userAns1, correctAns1, qText1)
 	}
@@ -305,8 +310,8 @@ func TestISpringWebhookSuccess(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to query details for q2: %v", err)
 	}
-	if qText2 != "Jelaskan teori relativitas secara singkat." || qType2 != "essayQuestion" ||
-		!strings.Contains(userAns2, "Teori relativitas") || correctAns2 != "Perlu Penilaian Manual" || status2 != "answered" ||
+	if qText2 != "FIXTURE-ESSAY-PROMPT" || qType2 != "essayQuestion" ||
+		!strings.Contains(userAns2, "FIXTURE-ESSAY-WEBHOOK-VALUE") || correctAns2 != "Perlu Penilaian Manual" || status2 != "answered" ||
 		awPoints2 != 0 || maxPoints2 != 20 {
 		t.Errorf("q2 essay details mismatch! userAns2=%s, correctAns2=%s, qText2=%s", userAns2, correctAns2, qText2)
 	}
@@ -329,7 +334,7 @@ func TestISpringWebhookForbidden(t *testing.T) {
 	_, _ = db.DB.Exec("DELETE FROM cek_login")
 
 	form := url.Values{}
-	form.Add("sid", "2026001")
+	form.Add("sid", webhookFixtureID)
 	form.Add("sp", "10")
 	form.Add("tp", "30")
 
@@ -362,7 +367,7 @@ func TestISpringWebhookRejectsMissingAttemptToken(t *testing.T) {
 	defer cleanup()
 
 	form := url.Values{}
-	form.Add("sid", "2026001")
+	form.Add("sid", webhookFixtureID)
 	form.Add("sp", "10")
 	form.Add("tp", "30")
 	// No attempt_token field — should be rejected
@@ -444,17 +449,19 @@ func TestPropertyISpringWebhookHappyPathEnqueuesMatchingJob(t *testing.T) {
 
 // TestExportEssayResults verifies exporting to CSV, XLSX, and PDF
 func TestExportEssayResults(t *testing.T) {
-	SetupTestDB(t)
-	defer TeardownTestDB()
+	d := seedScopeFixture(t)
+	if _, err := d.Exec(`DELETE FROM hasil_tes WHERE id IN (1,2)`); err != nil {
+		t.Fatal(err)
+	}
 
 	// Insert mock essay answers
 	_, _ = db.DB.Exec(`
 		INSERT INTO hasil_tes (id, tenant_id, peserta_id, mapel_id, skor, skor_maks, status, validasi)
-		VALUES (100, 1, 42, 5, 0, 20, 'submitted', '1_2026001_5')
+		VALUES (100, 1, 1, 1, 0, 20, 'submitted', 'fixture-essay-export-key')
 	`)
 	_, _ = db.DB.Exec(`
-		INSERT INTO hasil_tes_detail (hasil_tes_id, question_id, question_text, question_type, status, awarded_points, max_points, user_answer, correct_answer)
-		VALUES (100, 'q2', 'Jelaskan teori relativitas', 'essayQuestion', 'answered', 0, 20, 'Einstein relativitas', 'Perlu Penilaian Manual')
+		INSERT INTO hasil_tes_detail (hasil_tes_id, question_id, question_text, question_type, status, awarded_points, max_points,user_answer,correct_answer,answer_state)
+		VALUES (100, 'q2', 'FIXTURE-ESSAY-EXPORT-PROMPT', 'essayQuestion', 'answered', 0, 20, 'FIXTURE-ESSAY-EXPORT-VALUE', 'Perlu Penilaian Manual','answered')
 	`)
 
 	app := fiber.New()
@@ -475,8 +482,8 @@ func TestExportEssayResults(t *testing.T) {
 		t.Errorf("Expected Content-Type text/csv, got %s", respCSV.Header.Get("Content-Type"))
 	}
 	bodyCSV, _ := io.ReadAll(respCSV.Body)
-	if !strings.Contains(string(bodyCSV), "Einstein relativitas") {
-		t.Errorf("CSV output does not contain mock student answer!")
+	if !strings.Contains(string(bodyCSV), "FIXTURE-ESSAY-EXPORT-VALUE,Perlu dikoreksi,20") {
+		t.Fatalf("pending answer mislabeled: %s", bodyCSV)
 	}
 
 	// 2. Test XLSX format (Excelize)
@@ -489,8 +496,13 @@ func TestExportEssayResults(t *testing.T) {
 		t.Errorf("Expected spreadsheet Content-Type, got %s", respXLSX.Header.Get("Content-Type"))
 	}
 	bodyXLSX, _ := io.ReadAll(respXLSX.Body)
-	if len(bodyXLSX) == 0 {
-		t.Errorf("XLSX output body is empty!")
+	w, err := excelize.OpenReader(bytes.NewReader(bodyXLSX))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	if value, err := w.GetCellValue("Rekap Esai Siswa", "H2"); err != nil || value != "Perlu dikoreksi" {
+		t.Fatalf("XLSX pending score: %q %v", value, err)
 	}
 
 	// 3. Test PDF format (Gofpdf)
@@ -507,6 +519,9 @@ func TestExportEssayResults(t *testing.T) {
 		t.Errorf("PDF output body is empty or too short!")
 	}
 
+	if !testPDFContains(bodyPDF, "Penilaian: Perlu dikoreksi") {
+		t.Fatal("PDF doesn't identify pending essay")
+	}
 	// Verify PDF Header signature (%PDF-1.3)
 	if len(bodyPDF) >= 4 {
 		sig := string(bodyPDF[:4])
@@ -525,13 +540,13 @@ func TestWebhookResolvesTenantFromToken(t *testing.T) {
 	app, fsQueue, cleanup := setupISpringTestApp(t)
 	defer cleanup()
 
-	// Seed a SECOND tenant with a peserta whose no_id collides with tenant 1's "2026001".
+	// Seed a SECOND tenant with a peserta whose no_id collides with the first tenant fixture ID.
 	// (The unique index is (tenant_id, no_id), so the same no_id is allowed across tenants.)
 	// The session uses a distinct attempt_token that belongs to tenant 2.
-	if _, err := db.DB.Exec(`INSERT INTO tenants (id, slug, name) VALUES (2, 't2', 'Tenant Two')`); err != nil {
+	if _, err := db.DB.Exec(`INSERT INTO tenants (id, slug, name) VALUES (2, 't2', 'FIXTURE-SECOND-INSTITUTION')`); err != nil {
 		t.Fatalf("seed tenant 2: %v", err)
 	}
-	if _, err := db.DB.Exec(`INSERT INTO peserta (id, tenant_id, no_id, password, nama_peserta, kelas_id, ruang_id) VALUES (90, 2, '2026001', 'pw', 'Other Tenant Siswa', 10, 1)`); err != nil {
+	if _, err := db.DB.Exec(`INSERT INTO peserta (id, tenant_id, no_id, password, nama_peserta, kelas_id, ruang_id) VALUES (90, 2, ?, ?, ?, 10, 1)`, webhookFixtureID, "unused-test-value", "FIXTURE-OTHER-TENANT-ENTITY"); err != nil {
 		t.Fatalf("seed peserta tenant 2: %v", err)
 	}
 	if _, err := db.DB.Exec(`INSERT INTO cek_login (tenant_id, peserta_id, mapel_id, session_id, attempt_token) VALUES (2, 90, 5, 7, 'token-belongs-to-tenant-2')`); err != nil {
@@ -542,7 +557,7 @@ func TestWebhookResolvesTenantFromToken(t *testing.T) {
 	// c.Locals("tenant_id") = 1 (tenant 1). The webhook MUST resolve tenant 2 from the
 	// token, not trust the header-derived 1.
 	form := url.Values{}
-	form.Add("sid", "2026001")
+	form.Add("sid", webhookFixtureID)
 	form.Add("sp", "10")
 	form.Add("tp", "30")
 	form.Add("dr", defaultTestMockXML)
@@ -588,7 +603,7 @@ func TestWebhookRejectsLockedSession(t *testing.T) {
 	}
 
 	form := url.Values{}
-	form.Add("sid", "2026001")
+	form.Add("sid", webhookFixtureID)
 	form.Add("sp", "10")
 	form.Add("tp", "30")
 	form.Add("dr", defaultTestMockXML)
@@ -627,7 +642,7 @@ func TestWebhookWithoutTenantContextInLocals(t *testing.T) {
 	noTenantApp.Post("/api/ispring/webhook", ISpringWebhook)
 
 	form := url.Values{}
-	form.Add("sid", "2026001")
+	form.Add("sid", webhookFixtureID)
 	form.Add("sp", "10")
 	form.Add("tp", "30")
 	form.Add("dr", defaultTestMockXML)
@@ -663,7 +678,7 @@ func TestISpringWebhookRejectsMissingDR(t *testing.T) {
 
 	for _, emptyDR := range []string{"", "   "} {
 		form := url.Values{}
-		form.Add("sid", "2026001")
+		form.Add("sid", webhookFixtureID)
 		form.Add("sp", "10")
 		form.Add("tp", "30")
 		form.Add("dr", emptyDR)
@@ -704,7 +719,7 @@ func TestISpringWebhookRejectsInvalidNumericScores(t *testing.T) {
 
 	for _, tc := range cases {
 		form := url.Values{}
-		form.Add("sid", "2026001")
+		form.Add("sid", webhookFixtureID)
 		form.Add("sp", tc.sp)
 		form.Add("tp", tc.tp)
 		form.Add("dr", defaultTestMockXML)
@@ -731,14 +746,14 @@ func TestISpringWebhookIdempotentIfAlreadySubmitted(t *testing.T) {
 	// Seed existing submitted hasil_tes
 	_, err := db.DB.Exec(`
 		INSERT INTO hasil_tes (tenant_id, peserta_id, mapel_id, exam_session_id, skor, skor_maks, detail_xml, status, validasi)
-		VALUES (1, 42, 5, 7, 10.0, 30.0, ?, 'submitted', '1_2026001_7')
-	`, defaultTestMockXML)
+		VALUES (1, 42, 5, 7, 10.0, 30.0, ?, 'submitted', ?)
+	`, defaultTestMockXML, "1_"+webhookFixtureID+"_7")
 	if err != nil {
 		t.Fatalf("seed hasil_tes: %v", err)
 	}
 
 	form := url.Values{}
-	form.Add("sid", "2026001")
+	form.Add("sid", webhookFixtureID)
 	form.Add("sp", "10")
 	form.Add("tp", "30")
 	form.Add("dr", defaultTestMockXML)

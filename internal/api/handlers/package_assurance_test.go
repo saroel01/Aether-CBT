@@ -21,6 +21,9 @@ import (
 	"github.com/saroel01/aether-cbt/internal/submission"
 )
 
+const assuranceFixtureID = "fixture-assurance-subject"
+const assuranceFixtureEntity = 101
+
 func setupPackageAssuranceEnv(t *testing.T) (*fiber.App, *submission.IntakeService, func()) {
 	t.Helper()
 	dbPath := filepath.Join(t.TempDir(), "package_assurance.db")
@@ -56,11 +59,10 @@ func setupPackageAssuranceEnv(t *testing.T) (*fiber.App, *submission.IntakeServi
 	})
 
 	stmts := []string{
-		`INSERT OR IGNORE INTO tenants (id, slug, name) VALUES (1, 'default', 'Sekolah Uji')`,
-		`INSERT OR IGNORE INTO kelas (id, tenant_id, nama_kelas) VALUES (1, 1, 'XII IPA 1')`,
-		`INSERT OR IGNORE INTO ruang (id, tenant_id, nama_ruang, username, password_hash) VALUES (1, 1, 'Ruang 1', 'ruang1', 'h')`,
-		`INSERT OR IGNORE INTO mapel (id, tenant_id, nama_mapel, kode_mapel, durasi_menit) VALUES (1, 1, 'Matematika', 'MTK', 60)`,
-		`INSERT OR IGNORE INTO peserta (id, tenant_id, no_id, password, nama_peserta, kelas_id, ruang_id) VALUES (101, 1, '2026101', 'h', 'Ani', 1, 1)`,
+		`INSERT OR IGNORE INTO tenants (id, slug, name) VALUES (1, 'default', 'FIXTURE-ASSURANCE-INSTITUTION')`,
+		`INSERT OR IGNORE INTO kelas (id, tenant_id, nama_kelas) VALUES (1, 1, 'FIXTURE-ASSURANCE-CLASS')`,
+		`INSERT OR IGNORE INTO ruang (id, tenant_id, nama_ruang, username, password_hash) VALUES (1, 1, 'FIXTURE-ASSURANCE-ROOM', 'fixture-assurance-room-login', 'h')`,
+		`INSERT OR IGNORE INTO mapel (id, tenant_id, nama_mapel, kode_mapel, durasi_menit) VALUES (1, 1, 'FIXTURE-ASSURANCE-MODULE', 'FIXTURE-MODULE-CODE', 60)`,
 	}
 	for _, s := range stmts {
 		if _, err := db.DB.Exec(s); err != nil {
@@ -69,6 +71,11 @@ func setupPackageAssuranceEnv(t *testing.T) (*fiber.App, *submission.IntakeServi
 		}
 	}
 
+	if _, err := db.DB.Exec(`INSERT OR IGNORE INTO peserta(id,tenant_id,no_id,password,nama_peserta,kelas_id,ruang_id)
+ VALUES(?,1,?,?,?,1,1)`, assuranceFixtureEntity, assuranceFixtureID, "unused-test-value", "FIXTURE-ASSURANCE-ENTITY"); err != nil {
+		_ = db.Close()
+		t.Fatalf("cannot seed the assurance fixture: %v", err)
+	}
 	cleanup := func() {
 		SetSubmissionIntake(nil, nil)
 		_ = db.Close()
@@ -97,7 +104,7 @@ func TestPackageAssurance_FullPartialNoneUnmatchedEssayAndPolicyEnforcement(t *t
 		MaxScoreKnown: true,
 		Questions: []ispring.KeyQuestion{
 			{ID: "q1", Type: ispring.KeyTypeMultipleChoice, Text: "2 + 2 = ?", Points: 10, Correct: []string{"4"}, Choices: []string{"4", "5"}, Gradable: true},
-			{ID: "q2", Type: "Essay", Text: "Jelaskan fotosintesis.", Points: 20, Gradable: false},
+			{ID: "q2", Type: "Essay", Text: "FIXTURE-ESSAY-PROMPT", Points: 20, Gradable: false},
 		},
 	})
 
@@ -179,8 +186,8 @@ func TestPackageAssurance_FullPartialNoneUnmatchedEssayAndPolicyEnforcement(t *t
 	submitAndGrade := func(sessionID int, validasi, xml string, sp, tp string) (string, float64, int) {
 		res, err := intakeSvc.RecordFinalSubmission(context.Background(), submission.IntakeRequest{
 			TenantID:     1,
-			PesertaID:    101,
-			NoID:         "2026101",
+			PesertaID:    assuranceFixtureEntity,
+			NoID:         assuranceFixtureID,
 			SessionID:    sql.NullInt64{Int64: int64(sessionID), Valid: true},
 			MapelID:      sql.NullInt64{Int64: 1, Valid: true},
 			AttemptToken: "tok-" + validasi,
@@ -213,24 +220,31 @@ func TestPackageAssurance_FullPartialNoneUnmatchedEssayAndPolicyEnforcement(t *t
 	}
 
 	mcqOnlyXML := `<?xml version="1.0"?><quizReport version="1"><questions><multipleChoiceQuestion id="q1" evaluationEnabled="true" maxPoints="10" awardedPoints="0" status="incorrect"><direction><text>2 + 2 = ?</text></direction><answers correctAnswerIndex="0" userAnswerIndex="0"><answer><text>4</text></answer><answer><text>5</text></answer></answers></multipleChoiceQuestion></questions></quizReport>`
-	mixedEssayXML := `<?xml version="1.0"?><quizReport version="1"><questions><multipleChoiceQuestion id="q1" evaluationEnabled="true" maxPoints="10" awardedPoints="10" status="correct"><direction><text>2 + 2 = ?</text></direction><answers correctAnswerIndex="0" userAnswerIndex="0"><answer><text>4</text></answer><answer><text>5</text></answer></answers></multipleChoiceQuestion><essayQuestion id="q2" evaluationEnabled="false" maxPoints="20" awardedPoints="0" status="answered"><direction><text>Jelaskan fotosintesis.</text></direction><userAnswer>Proses energi cahaya</userAnswer></essayQuestion></questions></quizReport>`
+	mixedEssayXML := `<?xml version="1.0"?><quizReport version="1"><questions><multipleChoiceQuestion id="q1" evaluationEnabled="true" maxPoints="10" awardedPoints="10" status="correct"><direction><text>2 + 2 = ?</text></direction><answers correctAnswerIndex="0" userAnswerIndex="0"><answer><text>4</text></answer><answer><text>5</text></answer></answers></multipleChoiceQuestion><essayQuestion id="q2" evaluationEnabled="false" maxPoints="20" awardedPoints="0" status="answered"><direction><text>FIXTURE-ESSAY-PROMPT</text></direction><userAnswer>FIXTURE-ESSAY-VALUE</userAnswer></essayQuestion></questions></quizReport>`
 	unmatchedXML := `<?xml version="1.0"?><quizReport version="1"><questions><multipleChoiceQuestion id="q999" evaluationEnabled="true" maxPoints="10" awardedPoints="10" status="correct"><direction><text>Soal asing tidak ada di kunci</text></direction><answers correctAnswerIndex="0" userAnswerIndex="0"><answer><text>Ya</text></answer></answers></multipleChoiceQuestion></questions></quizReport>`
 
 	// 3. Full server-graded (even when client lied sp=0): score_source="server", score=10.
-	srcFull, scFull, _ := submitAndGrade(sessFull, "1_2026101_full", mcqOnlyXML, "0", "10")
+	srcFull, scFull, _ := submitAndGrade(sessFull, "1_fixture-assurance-subject_full", mcqOnlyXML, "0", "10")
 	if srcFull != ispring.ScoreSourceServer || scFull != 10 {
 		t.Fatalf("full package got source=%s score=%.2f, want server/10", srcFull, scFull)
 	}
 
 	// 4. Partial + Essay: score_source="mixed" (distinct from server) AND teacher essay grading still works!
-	srcMix, scMix, essayDetailID := submitAndGrade(sessPartial, "1_2026101_partial", mixedEssayXML, "10", "30")
+	srcMix, scMix, essayDetailID := submitAndGrade(sessPartial, "1_fixture-assurance-subject_partial", mixedEssayXML, "10", "30")
 	if srcMix != ispring.ScoreSourceMixed || scMix != 10 || essayDetailID == 0 {
 		t.Fatalf("partial+essay got source=%s score=%.2f essayDetailID=%d, want mixed/10/>0", srcMix, scMix, essayDetailID)
+	}
+	if _, err := db.DB.Exec(`INSERT INTO users(id,tenant_id,username,password_hash,role,full_name)
+ VALUES (1,1,'essay-admin','unused','admin','FIXTURE-STAFF-ROLE')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.DB.Exec(`UPDATE exam_session SET status='selesai' WHERE id=?`, sessPartial); err != nil {
+		t.Fatal(err)
 	}
 	gradeEssayReq := httptest.NewRequest(
 		http.MethodPost,
 		"/api/admin/results/essays/grade",
-		bytes.NewBufferString(`{"detail_id":`+jsonInt(essayDetailID)+`,"awarded_points":18}`),
+		bytes.NewBufferString(`{"detail_id":`+jsonInt(essayDetailID)+`,"awarded_points":18,"version":0}`),
 	)
 	gradeEssayReq.Header.Set("Content-Type", "application/json")
 	gradeEssayResp, err := app.Test(gradeEssayReq, -1)
@@ -239,19 +253,19 @@ func TestPackageAssurance_FullPartialNoneUnmatchedEssayAndPolicyEnforcement(t *t
 		t.Fatalf("teacher essay grading failed: status=%d body=%s err=%v", gradeEssayResp.StatusCode, string(b), err)
 	}
 	var updatedTotal float64
-	_ = db.DB.QueryRow(`SELECT skor FROM hasil_tes WHERE tenant_id=1 AND validasi='1_2026101_partial'`).Scan(&updatedTotal)
+	_ = db.DB.QueryRow(`SELECT skor FROM hasil_tes WHERE tenant_id=1 AND validasi='1_fixture-assurance-subject_partial'`).Scan(&updatedTotal)
 	if updatedTotal != 28 {
 		t.Fatalf("after teacher essay grade expected skor=28, got %.2f", updatedTotal)
 	}
 
 	// 5. No key package: score_source="client" (never equated with server).
-	srcClient, scClient, _ := submitAndGrade(sessNone, "1_2026101_none", mixedEssayXML, "10", "30")
+	srcClient, scClient, _ := submitAndGrade(sessNone, "1_fixture-assurance-subject_none", mixedEssayXML, "10", "30")
 	if srcClient != ispring.ScoreSourceClient || scClient != 10 {
 		t.Fatalf("none key package got source=%s score=%.2f, want client/10", srcClient, scClient)
 	}
 
 	// 6. Unmatched questions against full key: score_source="unmatched", score=0.
-	srcUnm, scUnm, _ := submitAndGrade(sessFull, "1_2026101_unmatched", unmatchedXML, "10", "10")
+	srcUnm, scUnm, _ := submitAndGrade(sessFull, "1_fixture-assurance-subject_unmatched", unmatchedXML, "10", "10")
 	if srcUnm != ispring.ScoreSourceUnmatched || scUnm != 0 {
 		t.Fatalf("unmatched report got source=%s score=%.2f, want unmatched/0", srcUnm, scUnm)
 	}

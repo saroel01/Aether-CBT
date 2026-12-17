@@ -5,22 +5,25 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"regexp"
 	"sort"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Answer-key status values stored in soal_package.answer_key_status (audit C1, D1).
 const (
 	AnswerKeyFull    = "full"    // every scored question can be graded by the server
-	AnswerKeyPartial = "partial" // some scored questions fall back to the client-reported score
+	AnswerKeyPartial = "partial" // manual review or client fallback needed
 	AnswerKeyNone    = "none"    // no usable key (legacy package or extraction failed)
 )
 
 // AnswerKeyVersion is the schema version of the serialized AnswerKey JSON.
 const AnswerKeyVersion = 1
 
-// Key question types the server can grade (audit C1). Names match the `tp` field of the
+// Key question types the server can recognize (audit C1). Names match the `tp` field of the
 // iSpring player data.
 const (
 	KeyTypeMultipleChoice   = "MultipleChoice"
@@ -28,6 +31,7 @@ const (
 	KeyTypeMultipleResponse = "MultipleResponse"
 	KeyTypeMatching         = "Matching"
 	KeyTypeSequence         = "Sequence"
+	KeyTypeEssay            = "Essay" // no automatic credit; the teacher grades it
 )
 
 // ErrNoAnswerKeyData is returned when index.html has no `var data = "<base64>"` blob.
@@ -123,6 +127,8 @@ func ExtractAnswerKey(indexHTML []byte) (*AnswerKey, error) {
 	}
 
 	switch {
+	case gradable == 0 && scoredEssayPackage(root, groups, key):
+		key.Status = AnswerKeyPartial
 	case gradable == 0:
 		key.Status = AnswerKeyNone
 	case gradable == len(key.Questions):
@@ -131,6 +137,59 @@ func ExtractAnswerKey(indexHTML []byte) (*AnswerKey, error) {
 		key.Status = AnswerKeyPartial
 	}
 	return key, nil
+}
+
+// scoredEssayPackage distinguishes an explicit, portable manual assessment
+// from a normal Essay survey. In particular, the existence of an evaluation
+// block is not enough: a disabled evaluation carries no authoritative weight.
+// Only accept draws whose maximum is independent of the selected questions.
+func scoredEssayPackage(root map[string]any, groups []any, key *AnswerKey) bool {
+	quiz := jObj(jObj(jObj(root, "d"), "s"), "q")
+	if jStr(jObj(quiz, "sp"), "st") != "selectGroups" || !key.MaxScoreKnown ||
+		key.MaxScore <= 0 || math.IsInf(key.MaxScore*100, 0) {
+		return false
+	}
+	seen := make(map[string]bool, len(key.Questions))
+	for i, raw := range groups {
+		g := key.Groups[i]
+		gm, _ := raw.(map[string]any)
+		slides := jArr(gm, "S")
+		if len(slides) == 0 || len(slides) != len(g.QuestionIDs) {
+			return false // never silently omit an unscored or unknown item
+		}
+		switch g.Selection {
+		case "allQuestions":
+		case "randomSelection":
+			if g.RandomCount < 1 || g.RandomCount > len(slides) || float64(g.RandomCount) != jNum(jObj(gm, "s"), "rs") {
+				return false
+			}
+		default:
+			return false
+		}
+		var first float64
+		for j, item := range slides {
+			slide, _ := item.(map[string]any)
+			settings := jObj(slide, "s")
+			id := g.QuestionIDs[j]
+			points := jNum(jObj(settings, "e"), "pt")
+			if jStr(slide, "tp") != KeyTypeEssay || !jBool(slide, "v") || !jBool(settings, "ee") ||
+				id == "" || id != jStr(slide, "i") || seen[id] || utf8.RuneCountInString(id) > 500 ||
+				strings.IndexFunc(id, unicode.IsControl) >= 0 || points <= 0 || round2(points) != points {
+				return false
+			}
+			seen[id] = true
+			if j == 0 {
+				first = points
+			} else if g.Selection == "randomSelection" && g.RandomCount < len(slides) && first != points {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func isEssay(t string) bool {
+	return strings.EqualFold(t, KeyTypeEssay) || strings.EqualFold(t, "essayQuestion")
 }
 
 // groupMaxScore implements D4: a randomSelection group drawing rs < len(S) questions is
@@ -230,9 +289,11 @@ func SummarizeKey(key *AnswerKey) KeySummary {
 			summary.ServerGradableCount++
 			continue
 		}
-		summary.ClientFallbackCount++
-		if strings.EqualFold(q.Type, "Essay") || strings.EqualFold(q.Type, "essayQuestion") {
+		if isEssay(q.Type) {
 			summary.EssayCount++
+		}
+		if !isEssay(q.Type) || key.Status == AnswerKeyNone {
+			summary.ClientFallbackCount++
 		}
 		if q.Type != "" && !nonGradableSeen[q.Type] {
 			nonGradableSeen[q.Type] = true

@@ -1,50 +1,90 @@
 package handlers
 
 import (
+	"bytes"
 	"database/sql"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"math"
+	"strconv"
+	"strings"
+	"time"
 
 	"github.com/gofiber/fiber/v2"
 
 	"github.com/saroel01/aether-cbt/internal/db"
+	"github.com/saroel01/aether-cbt/internal/service"
 	"github.com/saroel01/aether-cbt/internal/utils"
 )
 
 type EssayAnswerResponse struct {
-	DetailID      int     `json:"detail_id"`
-	HasilTesID    int     `json:"hasil_tes_id"`
-	QuestionID    string  `json:"question_id"`
-	QuestionText  string  `json:"question_text"`
-	AwardedPoints float64 `json:"awarded_points"`
-	MaxPoints     float64 `json:"max_points"`
-	UserAnswer    string  `json:"user_answer"`
-	CorrectAnswer string  `json:"correct_answer"`
-	PesertaID     int     `json:"peserta_id"`
-	NoID          string  `json:"no_id"`
-	NamaPeserta   string  `json:"nama_peserta"`
-	NamaKelas     string  `json:"nama_kelas"`
-	NamaMapel     string  `json:"nama_mapel"`
+	DetailID        int                      `json:"detail_id"`
+	HasilTesID      int                      `json:"hasil_tes_id"`
+	QuestionID      string                   `json:"question_id"`
+	QuestionText    string                   `json:"question_text"`
+	AwardedPoints   float64                  `json:"awarded_points"`
+	MaxPoints       float64                  `json:"max_points"`
+	UserAnswer      string                   `json:"user_answer"`
+	CorrectAnswer   string                   `json:"correct_answer"`
+	PesertaID       int                      `json:"peserta_id"`
+	NoID            string                   `json:"no_id"`
+	NamaPeserta     string                   `json:"nama_peserta"`
+	NamaKelas       string                   `json:"nama_kelas"`
+	NamaMapel       string                   `json:"nama_mapel"`
+	GradingState    string                   `json:"grading_state"`
+	GradeVersion    int64                    `json:"grade_version"`
+	AutomaticPoints float64                  `json:"automatic_points"`
+	CanGrade        bool                     `json:"can_grade"`
+	LastGrade       *service.EssayGradeEvent `json:"last_grade,omitempty"`
 }
 
 // GetEssayAnswers returns all essay questions answered by students, with dynamic class & subject filters
 func GetEssayAnswers(c *fiber.Ctx) error {
-	tenantID := c.Locals("tenant_id").(int)
-
-	selection, args, err := resultSelection(c, tenantID, maxEssayListRows)
+	tenant, actor, role := teachingActor(c)
+	c.Set("Cache-Control", "private, no-store")
+	scope, scopeArgs, err := essayScope(c)
 	if err != nil {
-		return utils.ErrorResponse(c, fiber.StatusForbidden, "Unauthorized access")
+		return utils.ErrorResponse(c, 403, "Akses koreksi esai tidak tersedia.")
 	}
+	filter, filterArgs := resultsFilterClauses(c)
+	if role == "teacher" {
+		filter = strings.ReplaceAll(filter, "p.kelas_id", "ht.analysis_class_id")
+	}
+	selection := scope + filter
+	args := append([]any{tenant}, scopeArgs...)
+	args = append(args, filterArgs...)
+	if state := c.Query("grading_state"); state != "" {
+		switch state {
+		case "pending", "blank", "graded", "legacy":
+		default:
+			return utils.ErrorResponse(c, 400, "Filter koreksi esai tidak valid.")
+		}
+		selection += " AND v.grading_state=?"
+		args = append(args, state)
+	}
+	// Scope for supervisors is unchanged; they can read but not grade or inspect reviewer identities.
+	canGrade := "0"
+	if actor > 0 && (role == "teacher" || role == "admin" || role == "superadmin") {
+		canGrade = essayGradingAuthority
+	}
+	args = append(args, maxEssayListRows+1)
 
 	query := `
 		SELECT htd.id, htd.hasil_tes_id, htd.question_id, COALESCE(htd.question_text, ''), COALESCE(htd.awarded_points, 0), COALESCE(htd.max_points, 0), COALESCE(htd.user_answer, ''), COALESCE(htd.correct_answer, ''),
-		       p.id AS peserta_id, p.no_id, p.nama_peserta, COALESCE(k.nama_kelas, '—') AS nama_kelas, COALESCE(m.nama_mapel, '—') AS nama_mapel
+		       p.id AS peserta_id, p.no_id, p.nama_peserta, COALESCE(k.nama_kelas, '—') AS nama_kelas, COALESCE(m.nama_mapel, '—') AS nama_mapel,
+          v.grading_state,v.grade_version,v.automatic_points, (` + canGrade + `),
+          COALESCE(v.points,0),COALESCE(v.reason,''),COALESCE(v.actor_role,''),COALESCE(v.actor_ref,''),
+          COALESCE(v.actor_name,''),COALESCE(v.actor_instance,''),COALESCE(v.at,'')
 		FROM hasil_tes_detail htd
 		JOIN hasil_tes ht ON htd.hasil_tes_id = ht.id
 		JOIN peserta p ON ht.peserta_id = p.id AND p.tenant_id = ht.tenant_id
-		LEFT JOIN kelas k ON p.kelas_id = k.id
-		LEFT JOIN mapel m ON ht.mapel_id = m.id
-		WHERE ht.tenant_id = ? AND htd.question_type = 'essayQuestion'
+    JOIN essay_grade_current v ON v.detail_id=htd.id
+    LEFT JOIN exam_session es ON es.id=ht.exam_session_id AND es.tenant_id=ht.tenant_id
+    LEFT JOIN kelas k ON k.id=COALESCE(ht.analysis_class_id,p.kelas_id) AND k.tenant_id=ht.tenant_id
+    LEFT JOIN mapel m ON m.id=ht.mapel_id AND m.tenant_id=ht.tenant_id
+    WHERE ht.tenant_id = ? AND ht.status='submitted'
 	` + selection + " ORDER BY p.nama_peserta ASC, htd.id ASC LIMIT ?"
 	rows, err := db.DB.QueryContext(c.Context(), query, args...)
 	if err != nil {
@@ -52,7 +92,7 @@ func GetEssayAnswers(c *fiber.Ctx) error {
 	}
 	defer rows.Close()
 
-	var list []EssayAnswerResponse
+	list := []EssayAnswerResponse{}
 	truncated := false
 	for rows.Next() {
 		if len(list) >= maxEssayListRows {
@@ -60,11 +100,18 @@ func GetEssayAnswers(c *fiber.Ctx) error {
 			break
 		}
 		var r EssayAnswerResponse
+		var e service.EssayGradeEvent
 		if err := rows.Scan(
 			&r.DetailID, &r.HasilTesID, &r.QuestionID, &r.QuestionText, &r.AwardedPoints, &r.MaxPoints, &r.UserAnswer, &r.CorrectAnswer,
 			&r.PesertaID, &r.NoID, &r.NamaPeserta, &r.NamaKelas, &r.NamaMapel,
+			&r.GradingState, &r.GradeVersion, &r.AutomaticPoints, &r.CanGrade,
+			&e.Points, &e.Reason, &e.ActorRole, &e.ActorRef, &e.ActorName, &e.ActorInstance, &e.At,
 		); err != nil {
 			return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to read essay answer")
+		}
+		if role != "supervisor" && r.GradeVersion > 0 {
+			e.QuestionID, e.Version = r.QuestionID, r.GradeVersion
+			r.LastGrade = &e
 		}
 		list = append(list, r)
 	}
@@ -80,102 +127,117 @@ func GetEssayAnswers(c *fiber.Ctx) error {
 }
 
 type GradeEssayRequest struct {
-	DetailID      int     `json:"detail_id"`
-	AwardedPoints float64 `json:"awarded_points"`
+	DetailID      int64    `json:"detail_id"`
+	AwardedPoints *float64 `json:"awarded_points"`
+	Version       *int64   `json:"version"`
+	Reason        string   `json:"reason"`
 }
 
-// GradeEssayAnswer updates an essay grade and recalculates the final parent score automatically
+// Derive teacher access from the same historical class/year/subject grant as
+// item analysis, not from live class, invigilation or owning the question bank.
+func essayScope(c *fiber.Ctx) (string, []any, error) {
+	if c.Locals("role") != "teacher" {
+		return resultScope(c)
+	}
+	q, args, err := responseScope(c)
+	return strings.ReplaceAll(q, "h.", "ht."), args, err
+}
+
+// During a handoff, grading authority follows the closed wave. An offline
+// destination may correct before sealing; the source may do so only on return.
+// A no-wave legacy result is still correctable by its existing tenant admins.
+const essayGradingAuthority = `ht.status='submitted' AND
+ (ht.exam_session_id IS NULL OR (COALESCE(es.status,'')='selesai' AND es.deleted_at IS NULL)) AND NOT EXISTS(
+ SELECT 1 FROM exam_handoff eh WHERE eh.tenant_id=ht.tenant_id AND eh.session_id=ht.exam_session_id
+ AND NOT ((eh.direction='source' AND eh.state IN ('returned','abandoned'))
+       OR (eh.direction='destination' AND eh.state='active')))`
+
 func GradeEssayAnswer(c *fiber.Ctx) error {
-	tenantID := c.Locals("tenant_id").(int)
-
+	tenant, actor, role := teachingActor(c)
+	if actor <= 0 || tenant <= 0 || (role != "admin" && role != "superadmin" && role != "teacher") {
+		return utils.ErrorResponse(c, 403, "Akses koreksi esai tidak tersedia.")
+	}
 	var req GradeEssayRequest
-	if err := c.BodyParser(&req); err != nil {
-		return utils.ErrorResponse(c, fiber.StatusBadRequest, "Invalid request body")
+	dec := json.NewDecoder(bytes.NewReader(c.Body()))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&req) != nil || dec.Decode(new(any)) != io.EOF || req.DetailID <= 0 || req.Version == nil ||
+		*req.Version < 0 || *req.Version >= math.MaxInt64 || req.AwardedPoints == nil || math.IsNaN(*req.AwardedPoints) || math.IsInf(*req.AwardedPoints, 0) || *req.AwardedPoints < 0 {
+		return utils.ErrorResponse(c, 400, "Isi nilai dan versi koreksi yang berlaku.")
 	}
-
-	if req.DetailID <= 0 {
-		return utils.ErrorResponse(c, fiber.StatusBadRequest, "Detail ID is required")
-	}
-
-	if math.IsNaN(req.AwardedPoints) || math.IsInf(req.AwardedPoints, 0) || req.AwardedPoints < 0 {
-		return utils.ErrorResponse(c, fiber.StatusBadRequest, "Awarded points cannot be negative")
-	}
-
-	// Verify the maximum and update both records in one write transaction.
-	tx, err := db.DB.BeginTx(c.Context(), nil)
+	scope, scopeArgs, err := essayScope(c)
 	if err != nil {
-		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to start database transaction")
+		return utils.ErrorResponse(c, 403, "Akses koreksi esai tidak tersedia.")
+	}
+	ctx := c.UserContext()
+	identity, err := service.EssayGradingIdentity(ctx, db.DB, int64(tenant))
+	if err != nil {
+		return essayUpdateError(c, err)
+	}
+	tx, err := db.DB.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
+	if err != nil {
+		return essayUpdateError(c, err)
 	}
 	defer tx.Rollback()
-
-	// Fetch max points and parent hasil_tes_id
-	var maxPoints float64
-	var hasilTesID int
-	err = tx.QueryRow(`
-		SELECT htd.max_points, htd.hasil_tes_id 
-		FROM hasil_tes_detail htd
-		JOIN hasil_tes ht ON htd.hasil_tes_id = ht.id
-		WHERE htd.id = ? AND ht.tenant_id = ? AND htd.question_type = 'essayQuestion'
-	`, req.DetailID, tenantID).Scan(&maxPoints, &hasilTesID)
-
+	var question string
+	var result int64
+	var canGrade bool
+	args := append([]any{tenant, req.DetailID}, scopeArgs...)
+	err = tx.QueryRowContext(ctx, `SELECT d.question_id,ht.id,(`+essayGradingAuthority+`)
+ FROM hasil_tes_detail d JOIN hasil_tes ht ON ht.id=d.hasil_tes_id
+ JOIN peserta p ON p.id=ht.peserta_id AND p.tenant_id=ht.tenant_id
+ LEFT JOIN exam_session es ON es.id=ht.exam_session_id AND es.tenant_id=ht.tenant_id
+ WHERE ht.tenant_id=? AND ht.status='submitted' AND d.id=? AND d.question_type='essayQuestion'`+scope, args...).Scan(&question, &result, &canGrade)
 	if err != nil {
-		if err == sql.ErrNoRows {
-			return utils.ErrorResponse(c, fiber.StatusNotFound, "Essay answer record not found")
-		}
-		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to verify essay answer")
+		return essayUpdateError(c, err)
 	}
-
-	if req.AwardedPoints > maxPoints {
-		return utils.ErrorResponse(c, fiber.StatusBadRequest, fmt.Sprintf("Awarded points cannot exceed maximum points (%.2f)", maxPoints))
+	if !canGrade {
+		return utils.ErrorResponse(c, 409, "Ujian belum selesai atau koreksi harus dilakukan di server pemegang hasil.")
 	}
-
-	// Determine pedagogical status
-	status := "partial"
-	if req.AwardedPoints == maxPoints {
-		status = "correct"
-	} else if req.AwardedPoints == 0 {
-		status = "incorrect"
+	var name string
+	if role == "teacher" {
+		err = tx.QueryRowContext(ctx, `SELECT name FROM teacher_account WHERE id=? AND tenant_id=? AND active=1 AND deleted_at IS NULL`, actor, tenant).Scan(&name)
+	} else {
+		err = tx.QueryRowContext(ctx, `SELECT COALESCE(NULLIF(trim(full_name),''),username) FROM users
+   WHERE id=? AND tenant_id=? AND role=? AND is_active=1 AND deleted_at IS NULL`, actor, tenant, role).Scan(&name)
 	}
-
-	// Update the detail record
-	_, err = tx.Exec(`
-		UPDATE hasil_tes_detail 
-		SET awarded_points = ?, status = ?
-		WHERE id = ?
-	`, req.AwardedPoints, status, req.DetailID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return utils.ErrorResponse(c, 403, "Akun pengoreksi sudah tidak aktif.")
+	}
 	if err != nil {
-		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to update essay grade")
+		return essayUpdateError(c, err)
 	}
-
-	// Recalculate total score
-	var totalScore float64
-	err = tx.QueryRow(`
-		SELECT COALESCE(SUM(awarded_points), 0) 
-		FROM hasil_tes_detail 
-		WHERE hasil_tes_id = ?
-	`, hasilTesID).Scan(&totalScore)
+	event := service.EssayGradeEvent{QuestionID: question, Version: *req.Version + 1, Points: *req.AwardedPoints,
+		Reason: strings.TrimSpace(req.Reason), ActorRole: role, ActorRef: role + ":" + strconv.Itoa(actor), ActorName: strings.TrimSpace(name),
+		ActorInstance: identity, At: time.Now().UTC().Format(time.RFC3339Nano)}
+	score, err := service.AppendEssayGrade(ctx, tx, int64(tenant), result, req.DetailID, event)
 	if err != nil {
-		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to recalculate total exam score")
+		return essayUpdateError(c, err)
 	}
-
-	// Update parent exam result
-	_, err = tx.Exec(`
-		UPDATE hasil_tes 
-		SET skor = ?, updated_at = CURRENT_TIMESTAMP
-		WHERE id = ? AND tenant_id = ?
-	`, totalScore, hasilTesID, tenantID)
+	var pending int
+	var max float64
+	err = tx.QueryRowContext(ctx, `SELECT d.max_points,(SELECT count(*) FROM essay_grade_current v WHERE v.result_id=d.hasil_tes_id AND v.grading_state='pending')
+ FROM hasil_tes_detail d WHERE d.id=?`, req.DetailID).Scan(&max, &pending)
 	if err != nil {
-		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to update final exam result")
+		return essayUpdateError(c, err)
 	}
-
-	// Commit transaction
 	if err := tx.Commit(); err != nil {
-		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to commit database transaction")
+		return essayUpdateError(c, err)
 	}
+	return utils.SuccessResponse(c, fiber.Map{"hasil_tes_id": result, "new_total_skor": score, "status": service.EssayGradeStatus(event.Points, max),
+		"grading_state": "graded", "grade_version": event.Version, "pending_essay_count": pending, "last_grade": event}, "Koreksi esai disimpan.")
+}
 
-	return utils.SuccessResponse(c, fiber.Map{
-		"hasil_tes_id":   hasilTesID,
-		"new_total_skor": totalScore,
-		"status":         status,
-	}, "Essay answer graded and total score recalculated successfully")
+func essayUpdateError(c *fiber.Ctx, err error) error {
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return utils.ErrorResponse(c, 404, "Jawaban esai tidak ditemukan.")
+	case errors.Is(err, service.ErrEssayGradeReason):
+		return utils.ErrorResponse(c, 400, "Isi alasan perubahan nilai.")
+	case errors.Is(err, service.ErrEssayGradeInvalid):
+		return utils.ErrorResponse(c, 400, "Nilai melebihi batas atau data koreksi tidak valid.")
+	case errors.Is(err, service.ErrEssayGradeConflict) || strings.Contains(err.Error(), "SQLITE_BUSY"):
+		return utils.ErrorResponse(c, 409, "Nilai berubah. Muat ulang sebelum menyimpan kembali.")
+	default:
+		return utils.ErrorResponse(c, 500, "Koreksi esai belum tersimpan. Coba lagi.")
+	}
 }

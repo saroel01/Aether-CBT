@@ -21,6 +21,8 @@ func RegisterTeachingRoutes(r fiber.Router, adminOnly fiber.Handler) {
 	r.Post("/admin/teaching/assignments", adminOnly, createTeachingAssignment)
 	r.Delete("/admin/teaching/assignments/:id", adminOnly, revokeTeachingAssignment)
 	r.Get("/teacher/teaching/assignments", teacherOnly, listTeachingAssignments)
+	r.Get("/teacher/teaching/essays", teacherOnly, GetEssayAnswers)
+	r.Post("/teacher/teaching/essays/grade", teacherOnly, GradeEssayAnswer)
 	for _, scope := range []struct {
 		prefix string
 		role   fiber.Handler

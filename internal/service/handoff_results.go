@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -23,6 +24,9 @@ import (
 // frozen roster row, including students without a recorded attempt. No local
 // account IDs, device identifiers, login credentials or authentication tokens.
 type WaveResults struct {
+	// Missing is the historical wire format. Keep its JSON unchanged so
+	// previously sealed handoffs remain idempotent across upgrades.
+	Version                             int `json:"version,omitempty"`
 	TransferID, SnapshotDigest, KeyHash string
 	Entries                             []WaveResult
 }
@@ -39,6 +43,45 @@ type WaveSubmission struct {
 	ReceiptID, PayloadSHA256, DetailXML, DetailsDigest, ScoreSource string
 	SubmittedAt, GradedAt                                           time.Time
 	Score, MaxScore                                                 float64
+	Essays                                                          []WaveEssay       `json:"essays,omitempty"`
+	Corrections                                                     []EssayGradeEvent `json:"corrections,omitempty"`
+	FinalScore                                                      *float64          `json:"final_score,omitempty"`
+}
+
+// WaveEssay records the original correction state; a blank is not an
+// awarded zero, and pending uses the untouched automatic/manual baseline.
+type WaveEssay struct {
+	QuestionID string `json:"question_id"`
+	State      string `json:"state"`
+}
+
+const waveResultsEssayVersion = 2
+
+const maxWaveEssayRevisions = 10000
+
+func waveResultAuthor(ctx context.Context, tx *sql.Tx, tenantID int64) (string, error) {
+	var secret []byte
+	if err := tx.QueryRowContext(ctx, "SELECT secret FROM exam_handoff_identity WHERE tenant_id=?", tenantID).Scan(&secret); err != nil {
+		return "", err
+	}
+	key, err := handoff.PublicKey(secret)
+	if err != nil {
+		return "", err
+	}
+	return handoff.Fingerprint(key)
+}
+
+func essayType(label string) bool {
+	return strings.EqualFold(label, "essay") || strings.EqualFold(label, "essayQuestion")
+}
+
+func waveResultsVersion(key *ispring.AnswerKey) int {
+	for _, q := range key.Questions {
+		if essayType(q.Type) {
+			return waveResultsEssayVersion
+		}
+	}
+	return 0
 }
 
 var receiptPattern = regexp.MustCompile(`^rcpt_[0-9a-f]{32}$`)
@@ -82,6 +125,7 @@ func resultContext(ctx context.Context, tx *sql.Tx, h Handoff, ids SnapshotLocal
     WHEN EXISTS (SELECT 1 FROM cek_login WHERE tenant_id=?1 AND session_id=?2)
         THEN 'masih ada peserta yang sedang ujian'
     WHEN EXISTS (SELECT 1 FROM signed_exam_documents WHERE tenant_id=?1 AND session_id=?2)
+
         THEN 'dokumen bertanda tangan belum dapat dipindahkan bersama hasil'
     WHEN EXISTS (SELECT 1 FROM submission_review_audit WHERE tenant_id=?1 AND session_id=?2)
         THEN 'gelombang dengan riwayat peninjauan atau perubahan perangkat belum didukung'
@@ -105,41 +149,71 @@ func resultContext(ctx context.Context, tx *sql.Tx, h Handoff, ids SnapshotLocal
 
 // Verification never corrects a score. If the package, grading rules or any
 // answer no longer reproduce the original evidence, reject the entire wave.
-func (s *WaveSubmission) verify(key *ispring.AnswerKey) ([]submission.DetailRow, string, error) {
+func (s *WaveSubmission) verify(key *ispring.AnswerKey) ([]submission.DetailRow, []WaveEssay, string, error) {
 	if s == nil || !receiptPattern.MatchString(s.ReceiptID) || len(s.DetailXML) > 2<<20 ||
 		!utf8.ValidString(s.DetailXML) || submission.PayloadHash(s.DetailXML) != s.PayloadSHA256 ||
 		s.SubmittedAt.IsZero() || s.GradedAt.IsZero() {
-		return nil, "", ErrHandoffConflict
+		return nil, nil, "", ErrHandoffConflict
 	}
 	report, err := ispring.ParseDetailedResults(s.DetailXML)
 	if err != nil || len(report.Questions) == 0 || len(report.Questions) > len(key.Questions) {
-		return nil, "", ErrHandoffConflict
+		return nil, nil, "", ErrHandoffConflict
 	}
 	grade := ispring.Grade(key, report)
 	if grade.Source != s.ScoreSource || (grade.Source != ispring.ScoreSourceServer && grade.Source != ispring.ScoreSourceMixed) ||
 		grade.Score != s.Score || grade.MaxScore != s.MaxScore || s.MaxScore <= 0 ||
 		len(grade.Questions) != len(report.Questions) {
-		return nil, "", ErrHandoffConflict
+		return nil, nil, "", ErrHandoffConflict
 	}
 	items := make([]submission.DetailRow, len(grade.Questions))
+	var essays []WaveEssay
+	essayKeys := make(map[string]ispring.KeyQuestion)
+	for _, q := range key.Questions {
+		if essayType(q.Type) {
+			if _, exists := essayKeys[q.ID]; q.ID == "" || exists {
+				return nil, nil, "", ErrHandoffConflict
+			}
+			essayKeys[q.ID] = q
+		}
+	}
 	for i, q := range grade.Questions {
-		if strings.EqualFold(q.Type, "essay") || strings.EqualFold(q.Type, "essayQuestion") {
-			return nil, "", unsupportedEvidence
+		k, isEssay := essayKeys[q.ID]
+		if isEssay != essayType(q.Type) {
+			return nil, nil, "", ErrHandoffConflict
+		}
+		if isEssay {
+			if k.Gradable || k.Points <= 0 || k.Points != q.MaxPoints {
+				return nil, nil, "", fmt.Errorf("%w: batas nilai esai tidak sesuai paket", ErrHandoffConflict)
+			}
+			status := strings.ToLower(strings.TrimSpace(q.Status))
+			// Match the grading queue states without guessing from points.
+			// An essay already marked by iSpring as correct is ambiguous.
+			isBlankStatus := slices.Contains([]string{"unanswered", "notanswered", "notattempted", "skipped"}, status)
+			switch {
+			case q.AnswerState == ispring.AnswerStateAnswered && strings.TrimSpace(q.UserAnswer) != "" &&
+				(status == "answered" || status == "pending" || status == "ungraded") && q.AwardedPoints == 0:
+				essays = append(essays, WaveEssay{q.ID, "pending"})
+			case q.AnswerState == ispring.AnswerStateEmpty && strings.TrimSpace(q.UserAnswer) == "" &&
+				isBlankStatus && q.AwardedPoints == 0:
+				essays = append(essays, WaveEssay{q.ID, "blank"})
+			default:
+				return nil, nil, "", fmt.Errorf("%w: status jawaban esai tidak dapat dipastikan", ErrHandoffConflict)
+			}
 		}
 		items[i], err = submission.CanonicalDetail(q)
 		if err != nil {
-			return nil, "", err
+			return nil, nil, "", err
 		}
 	}
 	raw, err := json.Marshal(items)
 	if err != nil {
-		return nil, "", err
+		return nil, nil, "", err
 	}
 	digest := sha256.Sum256(raw)
-	return items, hex.EncodeToString(digest[:]), nil
+	return items, essays, hex.EncodeToString(digest[:]), nil
 }
 
-func matchDetails(ctx context.Context, tx *sql.Tx, id int64, items []submission.DetailRow) error {
+func matchDetails(ctx context.Context, tx *sql.Tx, id int64, items []submission.DetailRow, originals map[string]EssayGradeBaseline) error {
 	rows, err := tx.QueryContext(ctx, `SELECT question_id,question_text,question_type,status,awarded_points,max_points,user_answer,correct_answer,answer_state,response_json,attempts_used FROM hasil_tes_detail WHERE hasil_tes_id=? ORDER BY id`, id)
 	if err != nil {
 		return err
@@ -151,6 +225,12 @@ func matchDetails(ctx context.Context, tx *sql.Tx, id int64, items []submission.
 		var attempts sql.NullInt64
 		if err = rows.Scan(&row.ID, &row.Text, &row.Type, &row.Status, &row.Points, &row.Max, &row.Answer, &row.Correct, &row.State, &row.Response, &attempts); err != nil {
 			return err
+		}
+		if orig, ok := originals[row.ID]; ok {
+			if !essayType(row.Type) || orig.MaxPoints != row.Max {
+				return ErrHandoffConflict
+			}
+			row.Points, row.Status = orig.Points, orig.Status
 		}
 		if n >= len(items) || attempts.Valid || row != items[n] {
 			return ErrHandoffConflict
@@ -188,7 +268,7 @@ func ReadWaveResults(ctx context.Context, tx *sql.Tx, h Handoff, ids SnapshotLoc
 	if !closed || unresolved || n != intakes || n > len(wave.Students) {
 		return nil, unsupportedEvidence
 	}
-	r := &WaveResults{TransferID: h.ID, SnapshotDigest: h.SnapshotDigest, KeyHash: wave.KeyHash}
+	r := &WaveResults{Version: waveResultsVersion(key), TransferID: h.ID, SnapshotDigest: h.SnapshotDigest, KeyHash: wave.KeyHash}
 	// Account for JSON escaping of XML one row at a time, leaving room for wave headers.
 	remaining := handoff.MaxPlaintext - (1 << 20)
 	for _, p := range wave.Students {
@@ -208,14 +288,37 @@ func ReadWaveResults(ctx context.Context, tx *sql.Tx, h Handoff, ids SnapshotLoc
         AND length(CAST(h.detail_xml AS BLOB))<=2097152 AND (i.attempt_token='' OR instr(h.detail_xml,i.attempt_token)=0)`,
 			h.TenantID, h.SessionID, student, ids.Subject, ids.Package, ids.Classes[p.Class], wave.KeyHash, p.Number).Scan(&resultID, &s.ReceiptID, &s.PayloadSHA256, &s.DetailXML, &s.Score, &s.MaxScore, &s.ScoreSource, &s.SubmittedAt, &s.GradedAt)
 		if err == nil {
-			details, digest, err := s.verify(key)
+			var grades EssayGradeEvidence
+			if r.Version == waveResultsEssayVersion {
+				grades, err = ReadEssayGradeEvidence(ctx, tx, h.TenantID, resultID)
+				if err != nil {
+					return nil, err
+				}
+			}
+			if grades.AutomaticScore != nil {
+				final := s.Score
+				s.FinalScore, s.Score, s.Corrections = &final, *grades.AutomaticScore, grades.Corrections
+				if !(final >= 0 && final <= s.MaxScore) || len(grades.Corrections) == 0 || len(grades.Corrections) > maxWaveEssayRevisions {
+					return nil, ErrHandoffConflict
+				}
+				instance, err := waveResultAuthor(ctx, tx, h.TenantID)
+				if err != nil {
+					return nil, err
+				}
+				for _, ev := range s.Corrections {
+					if ev.ActorInstance != instance {
+						return nil, ErrHandoffConflict
+					}
+				}
+			}
+			details, essays, digest, err := s.verify(key)
 			if err != nil {
 				return nil, err
 			}
-			if err = matchDetails(ctx, tx, resultID, details); err != nil {
+			if err = matchDetails(ctx, tx, resultID, details, grades.Baselines); err != nil {
 				return nil, err
 			}
-			s.DetailsDigest = digest
+			s.DetailsDigest, s.Essays = digest, essays
 			row.State, row.Submission = "submitted", &s
 			n--
 		} else if !errors.Is(err, sql.ErrNoRows) {
@@ -247,7 +350,7 @@ func AcceptWaveResults(ctx context.Context, tx *sql.Tx, h Handoff, ids SnapshotL
 	if err != nil {
 		return err
 	}
-	if r.KeyHash != wave.KeyHash || len(r.Entries) != len(wave.Students) {
+	if r.KeyHash != wave.KeyHash || r.Version != waveResultsVersion(key) || len(r.Entries) != len(wave.Students) {
 		return ErrHandoffConflict
 	}
 	var occupied bool
@@ -277,8 +380,12 @@ func AcceptWaveResults(ctx context.Context, tx *sql.Tx, h Handoff, ids SnapshotL
 			return ErrHandoffConflict
 		}
 		s := entry.Submission
-		details, digest, err := s.verify(key)
-		if err != nil || digest != s.DetailsDigest {
+		if len(s.Corrections) > maxWaveEssayRevisions || (len(s.Corrections) > 0) != (s.FinalScore != nil) ||
+			(len(s.Corrections) > 0 && (r.Version != waveResultsEssayVersion || !(*s.FinalScore >= 0 && *s.FinalScore <= s.MaxScore))) {
+			return ErrHandoffConflict
+		}
+		details, essays, digest, err := s.verify(key)
+		if err != nil || digest != s.DetailsDigest || !slices.Equal(essays, s.Essays) {
 			return ErrHandoffConflict
 		}
 		student := ids.Students[p.Number]
@@ -309,6 +416,18 @@ func AcceptWaveResults(ctx context.Context, tx *sql.Tx, h Handoff, ids SnapshotL
 		for _, item := range details {
 			if err = item.Insert(ctx, tx, id); err != nil {
 				return err
+			}
+		}
+		if len(s.Corrections) > 0 {
+			if err := ApplyImportedEssayGrades(ctx, tx, h.TenantID, id, s.Corrections, h.PeerID); err != nil {
+				return fmt.Errorf("%w: riwayat penilaian esai tidak cocok", ErrHandoffConflict)
+			}
+			var final float64
+			if err := tx.QueryRowContext(ctx, "SELECT skor FROM hasil_tes WHERE id=? AND tenant_id=?", id, h.TenantID).Scan(&final); err != nil {
+				return err
+			}
+			if final != *s.FinalScore {
+				return ErrHandoffConflict
 			}
 		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO submission_review_audit(tenant_id,entity_type,entity_id,peserta_id,session_id,actor_role,action,metadata_json)

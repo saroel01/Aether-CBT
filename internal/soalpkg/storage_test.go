@@ -3,11 +3,15 @@ package soalpkg
 import (
 	"archive/zip"
 	"bytes"
+	"encoding/base64"
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/saroel01/aether-cbt/internal/ispring"
 )
 
 // buildZip builds an in-memory ZIP from a map of entry name -> content. Directories are
@@ -254,5 +258,34 @@ func TestExtractionBudgetCountsTotalAndExactBoundary(t *testing.T) {
 	}
 	if err := extractZip(zr, t.TempDir(), "", 7); err != ErrTooLarge {
 		t.Fatalf("expected cumulative write limit, got %v", err)
+	}
+}
+
+// Synthetic example: school exports must explicitly enable scoring; an
+// ordinary ungraded Essay survey with a leftover points block stays "none".
+func TestStoreScoredEssayOnly(t *testing.T) {
+	const data = `{"d":{"s":{"q":{"sp":{"st":"selectGroups"}}},"sl":{"g":[{"s":{"st":"allQuestions"},"S":[
+	{"i":"e1","tp":"Essay","v":true,"s":{"ee":true,"e":{"t":"byQuestion","pt":5}},"D":{"d":["Jelaskan"]}}]}]}}}`
+	for _, enabled := range []bool{true, false} {
+		payload := data
+		if !enabled {
+			payload = strings.Replace(data, `"ee":true`, `"ee":false`, 1)
+		}
+		html := versionedIndexHTML + `<script>var data = "` + base64.StdEncoding.EncodeToString([]byte(payload)) + `";</script>`
+		z := buildZip(t, map[string]string{"index.html": html, "data/player.js": "/* test */"})
+		pkg, err := Store(bytes.NewReader(z), t.TempDir(), defaultOpts("default"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !enabled {
+			if pkg.AnswerKeyStatus != ispring.AnswerKeyNone || pkg.AnswerKeyJSON != "" {
+				t.Fatal("ungraded survey stored as a verified package")
+			}
+			continue
+		}
+		var key ispring.AnswerKey
+		if pkg.AnswerKeyStatus != ispring.AnswerKeyPartial || json.Unmarshal([]byte(pkg.AnswerKeyJSON), &key) != nil || key.Status != ispring.AnswerKeyPartial || len(key.Questions) != 1 || key.Questions[0].ID != "e1" || key.MaxScore != 5 {
+			t.Fatalf("missing manual key: %+v", pkg)
+		}
 	}
 }

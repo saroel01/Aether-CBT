@@ -2,6 +2,8 @@
 	import LoadIssue from '#lib/components/admin/LoadIssue.svelte';
 	import PageWindow from '#lib/components/admin/PageWindow.svelte';
 	import { onMount } from 'svelte';
+	import { page } from '$app/state';
+	import { isPendingEssayCount } from '#lib/utils/essay-grading.js';
 	import { apiDownloadBlob, apiRequest } from '#lib/api/client.js';
 	import { authState } from '#lib/stores/auth.svelte.js';
 	import { toastState } from '#lib/stores/toast.svelte.js';
@@ -187,6 +189,8 @@
 	}
 
 	onMount(() => {
+		const fromWave = Number(page.url.searchParams.get('session_id'));
+		if (Number.isSafeInteger(fromWave) && fromWave > 0) filterSessionId = fromWave;
 		void loadInitial();
 	});
 </script>
@@ -316,6 +320,7 @@
 							</thead>
 							<tbody class="divide-y divide-[var(--border-default)]">
 								{#each visible as row (row.id)}
+									{@const pending = isPendingEssayCount(row.pending_essay_count)}
 									<tr class="ui-transition hover:bg-[var(--bg-subtle)]/45">
 										<td data-label="Nama peserta" class="t-dense py-compact text-[var(--text-primary)]">{row.nama_peserta}<span class="tabular block font-normal text-[var(--text-muted)]">{row.no_id}</span></td>
 										<td data-label="Kelas &amp; ruang" class="t-dense py-compact text-[var(--text-secondary)]">
@@ -330,6 +335,7 @@
 											{/if}
 										</td>
 										<td data-label="Skor" class="t-dense tabular py-compact text-right font-semibold text-[var(--text-primary)]">
+											{#if pending}<span class="t-sm block font-normal text-[var(--text-muted)]">Sementara</span>{/if}
 											{row.skor.toFixed(1)}{#if row.skor_maks > 0} <span class="font-normal text-[var(--text-muted)]">/ {row.skor_maks.toFixed(1)}</span>{/if}
 										</td>
 										<td data-label="Sumber nilai" class="py-compact">
@@ -338,8 +344,8 @@
 											</StatusBadge>
 										</td>
 										<td data-label="Status" class="py-compact">
-											<StatusBadge tone={statusTone(row.status)}>
-												{statusLabel(row.status)}
+											<StatusBadge tone={pending ? 'warning' : statusTone(row.status)}>
+												{pending ? 'Perlu dikoreksi' : statusLabel(row.status)}
 											</StatusBadge>
 										</td>
 										<td data-label="Waktu kirim" class="t-dense tabular py-compact text-[var(--text-muted)]">
@@ -348,7 +354,7 @@
 										<td data-label="Esai" class="py-compact text-right">
 											{#if row.has_essays}
 												<a
-													href={`/admin/results/essays?no_id=${encodeURIComponent(row.no_id)}&hasil_tes_id=${row.id}`}
+													href={`/admin/results/essays?no_id=${encodeURIComponent(row.no_id)}&hasil_tes_id=${row.id}${pending ? '&status=pending' : ''}`}
 													aria-label={`Koreksi esai ${row.nama_peserta}, ${row.exam_nama || row.nama_mapel}`}
 													class="t-sm inline-flex min-h-10 items-center font-medium text-[var(--accent)] underline-offset-4 hover:underline"
 												>

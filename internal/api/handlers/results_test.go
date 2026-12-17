@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -98,11 +99,23 @@ func TestListExamResultsAndExportFormats(t *testing.T) {
 func TestResultSelectionSurvivesEssayDownloads(t *testing.T) {
 	database := seedScopeFixture(t)
 	database.SetMaxOpenConns(1)
+	readFixtureID := func(row int) string {
+		t.Helper()
+		var id string
+		if err := database.QueryRow("SELECT no_id FROM peserta WHERE id=?", row).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	first, other := readFixtureID(1), readFixtureID(2)
+	queryFirst, queryOther := url.QueryEscape(first), url.QueryEscape(other)
+	short, _, _ := strings.Cut(first, "-")
+	const marker = "FIXTURE-SECOND-WAVE-VALUE"
 	if _, err := database.Exec(`
 		INSERT INTO hasil_tes (id, tenant_id, peserta_id, mapel_id, exam_session_id, skor, skor_maks, status, validasi)
 		VALUES (3,1,1,1,2,7,10,'submitted','vc');
 		INSERT INTO hasil_tes_detail (hasil_tes_id, question_id, question_type, user_answer, awarded_points, max_points)
-		VALUES (3,'q2','essayQuestion','Gelombang kedua',7,10)`); err != nil {
+		VALUES (3,'q2','essayQuestion',?,7,10)`, marker); err != nil {
 		t.Fatal(err)
 	}
 	admin := scopeApp("admin", 1)
@@ -110,27 +123,27 @@ func TestResultSelectionSurvivesEssayDownloads(t *testing.T) {
 	admin.Get("/export/:format", ExportResultsByFormat)
 	sup := scopeApp("supervisor", 1)
 	for _, path := range []string{"/results", "/export/csv", "/export-csv", "/essays", "/export-essay/csv"} {
-		for _, sel := range []string{"no_id=NIS-A", "hasil_tes_id=3"} {
+		for _, sel := range []string{"no_id=" + queryFirst, "hasil_tes_id=3"} {
 			got := string(getOK(t, admin, path+"?"+sel))
-			if !strings.Contains(got, "NIS-A") || strings.Contains(got, "NIS-B") {
-				t.Errorf("%s?%s: wrong participant: %s", path, sel, got)
+			if !strings.Contains(got, first) || strings.Contains(got, other) {
+				t.Errorf("%s: wrong participant in selected result", path)
 			}
 		}
-		for _, sel := range []string{"no_id=NIS", "hasil_tes_id=bad", "hasil_tes_id=3&no_id=NIS-B", "hasil_tes_id=3&session_id=1"} {
+		for _, sel := range []string{"no_id=" + url.QueryEscape(short), "hasil_tes_id=bad", "hasil_tes_id=3&no_id=" + queryOther, "hasil_tes_id=3&session_id=1"} {
 			got := string(getOK(t, admin, path+"?"+sel))
-			if strings.Contains(got, "NIS-A") || strings.Contains(got, "NIS-B") {
-				t.Errorf("%s?%s: expected empty selection: %s", path, sel, got)
+			if strings.Contains(got, first) || strings.Contains(got, other) {
+				t.Errorf("%s: expected empty selection", path)
 			}
 		}
 	}
 	for _, path := range []string{"/export-csv", "/essays", "/export-essay/csv"} {
-		got := string(getOK(t, sup, path+"?no_id=NIS-B&hasil_tes_id=2"))
-		if strings.Contains(got, "NIS-") {
-			t.Errorf("%s: expected empty room selection: %s", path, got)
+		got := string(getOK(t, sup, path+"?no_id="+queryOther+"&hasil_tes_id=2"))
+		if strings.Contains(got, first) || strings.Contains(got, other) {
+			t.Errorf("%s: expected empty room selection", path)
 		}
 	}
 	for _, format := range []string{"csv", "pdf", "xlsx"} {
-		raw := getOK(t, admin, "/export-essay/"+format+"?no_id=NIS-A&hasil_tes_id=3")
+		raw := getOK(t, admin, "/export-essay/"+format+"?no_id="+queryFirst+"&hasil_tes_id=3")
 		var err error
 		switch format {
 		case "xlsx":
@@ -138,8 +151,8 @@ func TestResultSelectionSurvivesEssayDownloads(t *testing.T) {
 		case "pdf":
 			raw, err = json.Marshal(extractPDF(t, raw))
 		}
-		if err != nil || !bytes.Contains(raw, []byte("Gelombang kedua")) || bytes.Contains(raw, []byte("jawab ")) {
-			t.Errorf("unexpected %s selection: %s err=%v", format, raw, err)
+		if err != nil || !bytes.Contains(raw, []byte(marker)) || bytes.Contains(raw, []byte("jawab ")) {
+			t.Errorf("unexpected %s selection (decode error: %v)", format, err)
 		}
 	}
 }
@@ -149,8 +162,10 @@ func TestEssayGradesAreScopedAndAtomic(t *testing.T) {
 	app := scopeApp("admin", 1)
 	app.Post("/grade", GradeEssayAnswer)
 	if _, err := database.Exec(`
-		INSERT INTO hasil_tes_detail (id, hasil_tes_id, question_id, question_type, awarded_points, max_points)
-		VALUES (91,1,'q2','multipleChoiceQuestion',0,10);
+INSERT INTO users(id,tenant_id,username,password_hash,role,full_name)
+ VALUES (1,1,'essay-admin','unused','admin','FIXTURE-STAFF-ROLE');
+ INSERT INTO hasil_tes_detail (id, hasil_tes_id, question_id, question_type, awarded_points, max_points)
+ VALUES (91,1,'q2','multipleChoiceQuestion',0,10);
 		CREATE TRIGGER pause_score_updates BEFORE UPDATE OF skor ON hasil_tes
 		BEGIN SELECT RAISE(ABORT, 'score update paused'); END`); err != nil {
 		t.Fatal(err)
@@ -159,8 +174,8 @@ func TestEssayGradesAreScopedAndAtomic(t *testing.T) {
 		body string
 		want int
 	}{
-		{`{"detail_id":91,"awarded_points":5}`, http.StatusNotFound},
-		{`{"detail_id":1,"awarded_points":5}`, http.StatusInternalServerError},
+		{`{"detail_id":91,"awarded_points":5,"version":0}`, http.StatusNotFound},
+		{`{"detail_id":1,"awarded_points":5,"version":0}`, http.StatusInternalServerError},
 	} {
 		resp := doJSON(t, app, "POST", "/grade", strings.NewReader(tc.body))
 		resp.Body.Close()
