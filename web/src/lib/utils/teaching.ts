@@ -69,3 +69,11 @@ export function detachedTeachingPackages(groups: Group[], packages: TeacherPacka
 	const attached = new Set(groups.flatMap(g => g.packages.map(p => p.id)));
 	return packages.filter(p => !attached.has(p.id));
 }
+
+export async function reconcileTeachingUpload<T>(retry: boolean, check: () => Promise<T | null>, send: () => Promise<T>, sameFile = true): Promise<T> {
+	if (retry) {
+		const previous = await check();
+		if (previous && sameFile) return previous;
+	}
+	return send();
+}

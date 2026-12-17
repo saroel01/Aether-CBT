@@ -1,7 +1,7 @@
 package ispring
 
 import (
-	"os"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -205,15 +205,32 @@ func TestParseDetailedResultsUsesISpringDefaultEvaluationWhenAttributeIsMissing(
 	}
 }
 
-func TestParseDetailedResultsHandlesRealProductionFixture(t *testing.T) {
-	data, err := os.ReadFile("../../tests/fixtures/ispring/kimia-xii-uas-2025-real-20260525.xml")
-	if err != nil {
-		t.Fatalf("failed to read real fixture: %v", err)
+func TestParseDetailedResultsHandlesSyntheticV2Report(t *testing.T) {
+	// 14 of 64 correct rounds to 21.9%. Generate the report in memory so
+	// regression tests never require school content or a captured submission.
+	const total = 64
+	var xml strings.Builder
+	xml.WriteString(`<quizReport xmlns="http://www.ispringsolutions.com/ispring/quizbuilder/quizresults" version="2">
+		<quizSettings><passingPercent>25</passingPercent></quizSettings>
+		<summary passed="false" percent="21.9" />
+		<questions>`)
+	for i := 1; i <= total; i++ {
+		status, points := "incorrect", 0
+		if i <= 14 {
+			status, points = "correct", 1
+		}
+		fmt.Fprintf(&xml, `<multipleChoiceQuestion id="demo-%d" evaluationEnabled="true" maxPoints="1" awardedPoints="%d" status="%s">
+			<direction><text>Contoh %d</text></direction>
+			<answers correctAnswerIndex="1" userAnswerIndex="%d">
+				<answer><text>A</text></answer><answer><text>B</text></answer>
+			</answers>
+		</multipleChoiceQuestion>`, i, points, status, i, points)
 	}
+	xml.WriteString(`</questions><groups /></quizReport>`)
 
-	report, err := ParseDetailedResults(string(data))
+	report, err := ParseDetailedResults(xml.String())
 	if err != nil {
-		t.Fatalf("ParseDetailedResults on real fixture returned error: %v", err)
+		t.Fatalf("ParseDetailedResults returned error: %v", err)
 	}
 
 	if report.Version != "2" {
@@ -225,8 +242,17 @@ func TestParseDetailedResultsHandlesRealProductionFixture(t *testing.T) {
 	if report.Summary.Passed || report.Summary.Percent != 21.9 {
 		t.Fatalf("summary mismatch: %+v", report.Summary)
 	}
-	if len(report.Questions) < 40 {
-		t.Fatalf("expected >=40 questions from real quiz, got %d", len(report.Questions))
+	if len(report.Questions) != total {
+		t.Fatalf("expected %d questions, got %d", total, len(report.Questions))
+	}
+	for i, q := range report.Questions {
+		want := "A"
+		if i < 14 {
+			want = "B"
+		}
+		if q.ID != fmt.Sprintf("demo-%d", i+1) || q.Type != "multipleChoiceQuestion" || q.UserAnswer != want || q.CorrectAnswer != "B" {
+			t.Fatalf("question %d: got id=%q type=%q user=%q key=%q", i+1, q.ID, q.Type, q.UserAnswer, q.CorrectAnswer)
+		}
 	}
 	if report.PassingPercent == nil || *report.PassingPercent != 25 {
 		t.Fatalf("expected passingPercent 25 from quizSettings, got %v", report.PassingPercent)

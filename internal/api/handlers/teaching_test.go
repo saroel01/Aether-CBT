@@ -279,6 +279,17 @@ func TestTeachingPackagesAndAnalysisScopes(t *testing.T) {
 	if _, body := getRaw(t, otherTeacher, analysis+"?class_id=2"); !strings.Contains(body, "Basa") {
 		t.Fatal(body)
 	}
+	const filtersPath = "/teacher/teaching/analysis-filters"
+	if r, body := getRaw(t, otherTeacher, filtersPath); r.StatusCode != 200 ||
+		!strings.Contains(body, fmt.Sprintf(`"id":%d,"name":"Kimia"`, p.ID)) ||
+		!strings.Contains(body, `"name":"XI-2"`) || strings.Contains(body, `"name":"X"`) ||
+		strings.Contains(body, `"items"`) {
+		t.Fatalf("assigned teacher should see matching filters only: %d %s", r.StatusCode, body)
+	}
+	if r, body := getRaw(t, teacher, filtersPath); r.StatusCode != 200 || strings.Contains(body, `"name":"Kimia"`) {
+		t.Fatalf("revoked teacher should lose the filters: %d %s", r.StatusCode, body)
+	}
+
 	if err := d.QueryRow(`SELECT actor_id,teacher_id FROM teaching_event WHERE action='blueprint' AND package_id=? ORDER BY version DESC LIMIT 1`, p.ID).Scan(&actor, &owner); err != nil || actor != 99 || owner != 1 {
 		t.Fatalf("admin annotation audit: %d %d %v", actor, owner, err)
 	}

@@ -1,5 +1,6 @@
 import { goto } from '$app/navigation';
 import { authState } from '#lib/stores/auth.svelte.js';
+import { teacherLoginFor } from '#lib/utils/portal.js';
 import type { ApiResponse } from '#lib/types/api.js';
 import { ApiError, translateServerError } from '#lib/utils/errors.js';
 
@@ -69,7 +70,7 @@ function redirectOnUnauthorized(): void {
 	if (typeof window === 'undefined') return;
 	const p = window.location.pathname;
 	if (teacher || p.startsWith('/teacher') || p.startsWith('/supervisor')) {
-		void goto('/teacher/login', { replaceState: true });
+		void goto(teacherLoginFor(p + window.location.search), { replaceState: true });
 	} else if (p.startsWith('/student') && p !== '/student/login') {
 		void goto('/student/login', { replaceState: true });
 	} else if (p.startsWith('/admin') && p !== '/admin') {
@@ -186,24 +187,50 @@ export function saveBlob(blob: Blob, filename: string): void {
 export function apiUploadWithProgress<T>(
 	path: string,
 	formData: FormData,
-	onProgress?: (percent: number) => void
+	onProgress?: (percent: number) => void,
+	options: { signal?: AbortSignal; idleMs?: number } = {}
 ): Promise<ApiResponse<T>> {
 	return new Promise((resolve, reject) => {
 		const xhr = new XMLHttpRequest();
 		xhr.open('POST', apiUrl(path), true);
 
 		const headers = buildHeaders(true);
-		for (const [k, v] of Object.entries(headers)) {
-			xhr.setRequestHeader(k, v);
+		for (const [k, v] of Object.entries(headers)) xhr.setRequestHeader(k, v);
+
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		let finished = false;
+		let loaded = 0;
+		function finish(fn: () => void) {
+			if (finished) return;
+			finished = true;
+			clearTimeout(timer);
+			options.signal?.removeEventListener('abort', cancel);
+			fn();
+		}
+		function cancel() {
+			finish(() => reject(new ApiError('Unggahan dibatalkan.', 0)));
+			xhr.abort();
+		}
+		function armDeadline() {
+			if (!options.idleMs) return;
+			clearTimeout(timer);
+			timer = setTimeout(() => {
+				finish(() => reject(new ApiError('Tidak ada kemajuan unggah atau jawaban server.', 408)));
+				xhr.abort();
+			}, options.idleMs);
 		}
 
 		xhr.upload.onprogress = (ev) => {
-			if (ev.lengthComputable && onProgress) {
+			if (ev.loaded > loaded) {
+				loaded = ev.loaded;
+				armDeadline();
+			}
+			if (ev.lengthComputable && onProgress && !finished) {
 				onProgress(Math.round((ev.loaded / ev.total) * 100));
 			}
 		};
 
-		xhr.onload = () => {
+		xhr.onload = () => finish(() => {
 			if (xhr.status === 401) {
 				redirectOnUnauthorized();
 				reject(new ApiError('Sesi berakhir. Silakan masuk kembali.', 401));
@@ -224,10 +251,14 @@ export function apiUploadWithProgress<T>(
 				return;
 			}
 			reject(new ApiError(extractErrorMessage(parsed, xhr.status), xhr.status));
-		};
+		});
 
-		xhr.onerror = () => reject(new ApiError('Koneksi terputus saat mengunggah berkas.', 0));
-		xhr.ontimeout = () => reject(new ApiError('Waktu unggah habis.', 408));
+		xhr.onerror = () => finish(() => reject(new ApiError('Koneksi terputus saat mengunggah berkas.', 0)));
+		xhr.onabort = () => finish(() => reject(new ApiError('Unggahan dibatalkan.', 0)));
+		xhr.ontimeout = () => finish(() => reject(new ApiError('Waktu unggah habis.', 408)));
+		if (options.signal?.aborted) { cancel(); return; }
+		options.signal?.addEventListener('abort', cancel, { once: true });
+		armDeadline();
 		xhr.send(formData);
 	});
 }

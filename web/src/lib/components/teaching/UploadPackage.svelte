@@ -1,12 +1,12 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { beforeNavigate } from '$app/navigation';
-	import { apiUploadWithProgress } from '#lib/api/client.js';
+	import { authState } from '#lib/stores/auth.svelte.js';
+	import { apiRequest, apiUploadWithProgress } from '#lib/api/client.js';
 	import Button from '#lib/components/ui/Button.svelte';
 	import Input from '#lib/components/ui/Input.svelte';
 	import Modal from '#lib/components/ui/Modal.svelte';
 	import { ApiError, getErrorMessage } from '#lib/utils/errors.js';
-	import { termLabel, type Group, type TeacherPackage } from '#lib/utils/teaching.js';
+	import { reconcileTeachingUpload, termLabel, type Group, type TeacherPackage } from '#lib/utils/teaching.js';
 
 	const { admin, group, packageBase, oncancel, onsaved }: {
 		admin: boolean;
@@ -23,6 +23,24 @@
 	let busy = $state(false);
 	let percent = $state(0);
 	let issue = $state('');
+	let checking = $state(false);
+	let controller: AbortController | undefined;
+	let mounted = false;
+	type UploadResult = Pick<TeacherPackage, 'id' | 'nama'>;
+	interface Pending { key: string; signature: string }
+	let pending: Pending | undefined;
+	let pendingFile: File | undefined;
+	const storageKey = $derived('aether-teaching-upload:' + JSON.stringify([authState.user?.tenant_id, authState.role, authState.user?.id, group.key]));
+
+	function remember(p: Pending | undefined) {
+		pending = p;
+		if (!p) pendingFile = undefined;
+		try {
+			if (p) sessionStorage.setItem(storageKey, JSON.stringify(p));
+			else sessionStorage.removeItem(storageKey);
+		} catch { /* no storage; keep the pending attempt for this dialog */ }
+	}
+
 	const invalid = $derived(zip && (!/\.zip$/i.test(zip.name) || !zip.size) ? 'Pilih berkas ZIP iSpring yang tidak kosong.'
 		: excel && (!/\.xlsx$/i.test(excel.name) || !excel.size || excel.size > 5 * 1024 * 1024)
 			? 'Kisi-kisi harus berupa berkas Excel (.xlsx) berukuran maksimal 5 MB.' : '');
@@ -34,29 +52,67 @@
 		busy = true;
 		issue = '';
 		percent = 0;
+		const signature = JSON.stringify([zip.name, zip.size, zip.lastModified, name.trim(), [...ids].sort((a,b) => a-b)]);
+		const attempt = pending?.signature === signature ? pending : undefined;
+		const key = attempt?.key ?? Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+		if (!attempt) pendingFile = zip;
+		const sameFile = pendingFile === zip;
+		remember({ key, signature });
+		const abort = new AbortController();
+		controller = abort;
 		const body = new FormData();
 		body.set('assignment_ids', JSON.stringify(ids));
 		body.set('file', zip);
+		body.set('attempt', key);
 		if (name.trim()) body.set('nama', name.trim());
 		try {
-			const {data} = await apiUploadWithProgress<TeacherPackage>(packageBase, body, p => percent = p);
-			if (!data?.id) throw new Error('Periksa daftar paket sebelum mengunggah ulang.');
+			const data = await reconcileTeachingUpload(Boolean(attempt), async () => {
+				checking = true;
+				try {
+					const { data } = await apiRequest<{ stored: false } | ({ stored: true } & UploadResult)>(packageBase + '/_attempt/' + key);
+					if (data?.stored === false) return null;
+					if (data?.stored !== true || !data.id || !data.nama) throw new Error('Status unggahan tidak dapat dipastikan.');
+					return data;
+				} finally { checking = false; }
+			}, async () => {
+				if (abort.signal.aborted) throw new ApiError('Unggahan dibatalkan.', 0);
+				const { data } = await apiUploadWithProgress<UploadResult>(packageBase, body, p => percent = p, {
+					signal: abort.signal, idleMs: 60_000,
+				});
+				return data;
+			}, sameFile);
+			if (!data?.id) throw new Error('Status unggahan tidak dapat dipastikan.');
+			if (!mounted) return;
+			remember(undefined);
 			onsaved({ id: data.id, nama: data.nama || name.trim() || zip.name }, excel);
 		} catch (e) {
-			if (e instanceof ApiError && (e.status === 413 || e.message.includes('configured size limit'))) {
-				issue = 'Ukuran paket melebihi batas unggahan sekolah.';
-			} else if (e instanceof ApiError && e.message.includes('not a valid ZIP')) {
-				issue = 'Berkas ZIP tidak dapat dibaca. Ekspor ulang dari iSpring.';
-			} else if (e instanceof ApiError && e.message.includes('must contain index.html')) {
-				issue = 'Berkas index.html harus berada langsung di dalam ZIP, bukan di dalam folder.';
-			} else if (e instanceof ApiError && e.message.toLowerCase().includes('package')) {
-				issue = 'Paket belum dapat diunggah. Periksa kembali berkas ZIP hasil ekspor iSpring.';
-			} else issue = getErrorMessage(e);
-		} finally { busy = false; }
+			if (!mounted) return;
+			if (abort.signal.aborted || !(e instanceof ApiError) || e.status === 0 || e.status === 408 || e.status >= 500) {
+				issue = 'Belum bisa dipastikan apakah paket tersimpan. Gunakan berkas dan isian yang sama untuk memeriksa sebelum mengunggah ulang.';
+			} else {
+				if ((!attempt && [400,403,413,422].includes(e.status)) || (!sameFile && e.status === 409)) remember(undefined);
+				if (e.status === 413 || e.message.includes('configured size limit')) {
+					issue = 'Ukuran paket melebihi batas unggahan sekolah.';
+				} else if (e.message.includes('not a valid ZIP')) {
+					issue = 'Berkas ZIP tidak dapat dibaca. Ekspor ulang dari iSpring.';
+				} else if (e.message.includes('must contain index.html')) {
+					issue = 'Berkas index.html harus berada langsung di dalam ZIP, bukan di dalam folder.';
+				} else if (e.message.toLowerCase().includes('package')) {
+					issue = 'Paket belum dapat diunggah. Periksa kembali berkas ZIP hasil ekspor iSpring.';
+				} else issue = getErrorMessage(e);
+			}
+		} finally { busy = false; controller = undefined; }
 	}
 
-	beforeNavigate(({ cancel }) => { if (busy) cancel(); });
-	onMount(() => { if (group.classes.length === 1) selected = [group.classes[0]!.id]; });
+	onMount(() => {
+		mounted = true;
+		if (group.classes.length === 1) selected = [group.classes[0]!.id];
+		try {
+			const old = JSON.parse(sessionStorage.getItem(storageKey) ?? 'null');
+			if (old && /^[a-f0-9]{32}$/.test(old.key) && typeof old.signature === 'string') pending = old;
+		} catch { /* UI works without persistent browser storage */ }
+		return () => { mounted = false; controller?.abort(); };
+	});
 </script>
 
 <Modal open title="Unggah paket soal" onclose={oncancel} closeOnBackdrop={!busy}>
@@ -92,10 +148,14 @@
 			<p class="t-sm text-[var(--status-danger)]" role="alert">{invalid || issue}</p>
 		{/if}
 		{#if busy}
-			<div role="status" class="t-sm">{percent < 100 ? 'Mengunggah… ' + percent + '%' : 'Membaca paket soal…'}</div>
+			<div role="status" class="t-sm">{checking ? 'Memeriksa status unggahan…' : percent < 100 ? 'Mengunggah… ' + percent + '%' : 'Membaca paket soal…'}</div>
 		{/if}
 		<div class="submit flex flex-wrap justify-end gap-related">
-			<Button variant="secondary" disabled={busy} onclick={oncancel}>Batal</Button>
+			{#if busy && !checking}
+				<Button variant="secondary" onclick={() => controller?.abort()}>Batalkan unggahan</Button>
+			{:else}
+				<Button variant="secondary" disabled={busy} onclick={oncancel}>Batal</Button>
+			{/if}
 			<Button type="submit" disabled={!ids.length || !zip || !!invalid} loading={busy}>{excel ? 'Unggah dan periksa' : 'Unggah soal'}</Button>
 		</div>
 	</form>

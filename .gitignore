@@ -61,6 +61,9 @@ vendor/
 # air (live-reload) build output
 tmp/
 
+# Never commit captured quiz reports or raw player state.
+/tests/fixtures/ispring/
+
 # Coverage & Test output
 *.out
 *.prof

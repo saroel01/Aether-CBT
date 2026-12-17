@@ -98,6 +98,27 @@ menambahkan `attempt_token`/`tenant_id`/`sid` otomatis. Tanpa setting ini, playe
 mengirim POST dan shim tidak ada yang diintercept. Lihat `tests/load/SHIM_VERIFICATION.md`
 untuk checklist verifikasi manual end-to-end.
 
+## Pengujian dengan data sintetis
+
+Jalankan dari direktori utama proyek:
+
+```sh
+go test -count=1 ./internal/ispring
+```
+
+`TestParseDetailedResultsHandlesSyntheticV2Report` membuat laporan versi 2
+langsung di memori: 64 soal pilihan ganda, 14 jawaban benar (21,9%) dan
+ambang kelulusan 25%. Tes memeriksa urutan dan identitas soal, pilihan,
+kunci, dan ringkasan dari XML. Contoh untuk jenis soal lain tersedia di
+`internal/ispring/parser_test.go`.
+
+Untuk menguji versi QuizMaker yang dipakai sekolah, buat kuis contoh dengan
+soal rekaan dan akun uji di lingkungan lokal terpisah. Ikuti
+[pemeriksaan alur pengiriman](../tests/load/SHIM_VERIFICATION.md).
+Jangan sertakan paket ujian sekolah, hasil peserta, XML mentah, atau data
+sesi dalam commit, log publik, maupun lampiran laporan masalah. Jika ada
+perbedaan format, tambahkan contoh sintetis minimal di tes parser.
+
 ## Batasan Saat Ini
 
-Aether CBT belum melakukan validasi XSD penuh seperti sample PHP iSpring. Parser memakai kontrak struktur XML yang diuji otomatis, dan XML invalid ditolak dengan HTTP `400`. Untuk deployment sekolah, fixture acceptance test dari output iSpring QuizMaker asli yang dipakai sekolah tetap wajib disiapkan sebelum hari ujian.
+Aether CBT belum melakukan validasi XSD penuh seperti sample PHP iSpring. Parser memakai kontrak struktur XML yang diuji otomatis, dan XML invalid ditolak dengan HTTP `400`. Uji kuis contoh dengan versi QuizMaker sekolah sebelum hari ujian. Tes parser saja tidak membuktikan bahwa pengiriman dari pemutar kuis berfungsi.

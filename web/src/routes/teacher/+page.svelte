@@ -11,6 +11,7 @@
  import { authState } from '#lib/stores/auth.svelte.js';
  import { toastState } from '#lib/stores/toast.svelte.js';
  import { dutyDate, dutyTitle, dutyTime, isOver, type Duty, type PersonalDuty, type Timetable } from '#lib/types/staffing.js';
+ import { teacherLoginFor } from '#lib/utils/portal.js';
  import { getErrorMessage } from '#lib/utils/errors.js';
  import Button from '#lib/components/ui/Button.svelte';
  import BrandMark from '#lib/components/ui/BrandMark.svelte';
@@ -103,7 +104,7 @@
   finally { passwordBusy = false; }
  }
  onMount(() => {
-  if (!allowed) void goto('/teacher/login', {replaceState: true});
+  if (!allowed) void goto(teacherLoginFor(page.url.pathname + page.url.search), {replaceState: true});
  });
  $effect(() => {
   if (!allowed || tab.id !== 'mengawas') return;

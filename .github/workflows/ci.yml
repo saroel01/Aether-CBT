@@ -42,6 +42,20 @@ jobs:
         timeout-minutes: 3
         run: go run ./tests/load -scenario=lan-readiness -concurrency=4
 
+      - uses: actions/setup-python@v5
+        if: matrix.os == 'ubuntu-latest'
+        with:
+          python-version: '3.12'
+      - name: Browser smoke (admin, assigned teacher, participant)
+        if: matrix.os == 'ubuntu-latest'
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          python3 -m pip install playwright==1.62.0
+          chrome="$(command -v google-chrome)"
+          test -x "$chrome"
+          AETHER_TEST_CHROME="$chrome" go test -timeout 90s -count=1 -run '^TestBrowserSmoke$' ./tests/load
+
   web:
     runs-on: ubuntu-latest
     defaults:

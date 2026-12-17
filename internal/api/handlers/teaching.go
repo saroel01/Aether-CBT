@@ -29,6 +29,7 @@ func RegisterTeachingRoutes(r fiber.Router, adminOnly fiber.Handler) {
 	}{{"/teacher", teacherOnly}, {"/admin", adminOnly}} {
 		path := scope.prefix + "/teaching/packages"
 		r.Get(path, scope.role, listTeachingPackages)
+		r.Get(path+"/_attempt/:attempt", scope.role, getTeachingUploadAttempt)
 		r.Post(path, scope.role, func(c *fiber.Ctx) error { c.Locals("teaching_upload", true); return UploadSoalPackage(c) })
 		path += "/:id/blueprint"
 		r.Get(path, scope.role, teachingBlueprintAccess, loadBlueprint, getBlueprint)
@@ -36,6 +37,7 @@ func RegisterTeachingRoutes(r fiber.Router, adminOnly fiber.Handler) {
 		r.Get(path+"/template", scope.role, teachingBlueprintAccess, loadBlueprint, templateBlueprint)
 		r.Post(path+"/preview", scope.role, teachingBlueprintAccess, loadBlueprint, previewBlueprint)
 	}
+	r.Get("/teacher/teaching/analysis-filters", teacherOnly, getTeacherAnalysisFilters)
 	r.Get("/teacher/teaching/item-analysis", teacherOnly, func(c *fiber.Ctx) error {
 		tenant, _, _ := teachingActor(c)
 		return getResponseAnalysis(c, tenant)

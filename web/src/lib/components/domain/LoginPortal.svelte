@@ -2,12 +2,12 @@
 	import { onMount } from 'svelte';
 	import { goto, replaceState } from '$app/navigation';
 	import { page } from '$app/state';
-	import { portalPaths, type LoginPortalRole } from '#lib/utils/portal.js';
+	import { portalPaths, teacherReturn, teacherResumeWithFilters, type LoginPortalRole, type TeacherAnalysisFilters } from '#lib/utils/portal.js';
 	import { apiRequest } from '#lib/api/client.js';
 	import { authState } from '#lib/stores/auth.svelte.js';
 	import { toastState } from '#lib/stores/toast.svelte.js';
 	import type { StaffLoginData, StudentLoginData } from '#lib/types/api.js';
-	import { getErrorMessage } from '#lib/utils/errors.js';
+	import { ApiError, getErrorMessage } from '#lib/utils/errors.js';
 	import AetherStageCanvas from './AetherStageCanvas.svelte';
 	import BrandMark from '#lib/components/ui/BrandMark.svelte';
 	import Button from '#lib/components/ui/Button.svelte';
@@ -121,7 +121,31 @@
 			const { id, tenant_id, username: name, full_name, role: userRole } = data.user;
 			authState.setSession(data.token, { id, tenant_id, username: name, full_name, role: userRole });
 			if (role === 'admin') toastState.success(`Selamat datang, ${full_name || name}.`);
-			await goto(role === 'teacher' ? '/teacher' : '/admin');
+			if (role !== 'teacher') {
+				await goto('/admin');
+				return;
+			}
+			const requested = teacherReturn(page.url.searchParams.get('kembali'));
+			let destination = requested?.href ?? '/teacher';
+			if (requested?.href.startsWith('/teacher?tab=analisis&')) {
+				try {
+					const { data } = await apiRequest<TeacherAnalysisFilters>('/teacher/teaching/analysis-filters', { raw401: true });
+					let ownsUntestedPackage = false;
+					if (requested.packageId && !data.packages.some(p => p.id === requested.packageId)) {
+						try {
+							await apiRequest('/teacher/teaching/packages/' + requested.packageId + '/blueprint', { raw401: true });
+							ownsUntestedPackage = true;
+						} catch (err) {
+							// A 422 confirms an in-scope package whose question list is unreadable.
+							ownsUntestedPackage = err instanceof ApiError && err.status === 422;
+						}
+					}
+					destination = teacherResumeWithFilters(requested.href, data, ownsUntestedPackage);
+				} catch {
+					destination = '/teacher?tab=mengajar';
+				}
+			}
+			await goto(destination, { replaceState: true });
 		} catch (err: unknown) {
 			errorMsg = getErrorMessage(err, 'Nama pengguna atau kata sandi salah.', 'staff_login');
 		} finally {

@@ -93,7 +93,7 @@ aether-cbt/
 │   └── webui/                 # Embed static build web (`-tags embedweb`)
 ├── web/                       # Aplikasi SvelteKit 3 + Svelte 5 (Portal Peserta, Guru, Admin)
 ├── scripts/                   # Builder rilis (`release.go`, `build-desktop.go`), capture XML iSpring, reset uji beban
-├── tests/                     # Fixture iSpring & harness load test
+├── tests/                     # Pengujian beban
 └── docs/                      # Dokumentasi teknis, operasional, runbook, dan arsip (`docs/archive/`)
 ```
 
@@ -159,7 +159,7 @@ npm run dev                    # Backend :3000 + Frontend :5173
 - **[docs/Technical_Architecture.md](docs/Technical_Architecture.md)** — Arsitektur backend, 77 rute API, keamanan, dan Wails v2.
 - **[docs/Database_Schema.md](docs/Database_Schema.md)** — Skema lengkap SQLite 3 dan seluruh migrasi `001`–`055`.
 - **[docs/UI_Component_Library.md](docs/UI_Component_Library.md)** — Inventaris token desain dan komponen Svelte 5 (Web & Desktop).
-- **[docs/ISPRING_RESULT_INTEGRATION.md](docs/ISPRING_RESULT_INTEGRATION.md)** & **[docs/how-to-get-real-ispring-xml.md](docs/how-to-get-real-ispring-xml.md)** — Kontrak webhook XML iSpring dan pengambilan fixture asli.
+- **[docs/ISPRING_RESULT_INTEGRATION.md](docs/ISPRING_RESULT_INTEGRATION.md)** — Kontrak webhook XML iSpring dan pengujian dengan data sintetis.
 - **[docs/PRD.md](docs/PRD.md)** — Product Requirements Document.
 
 ## Lisensi

@@ -8,9 +8,10 @@ import (
 )
 
 type readinessOptions struct {
-	concurrency int
-	serverBin   string
-	reportOut   string
+	concurrency  int
+	serverBin    string
+	reportOut    string
+	browserSmoke func(workDir, baseURL string) error
 }
 
 func parseReadinessFlags(fs *flag.FlagSet, args []string) (readinessOptions, error) {

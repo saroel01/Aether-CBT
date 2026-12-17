@@ -118,6 +118,8 @@ func pickFreePort() (int, error) {
 	return ln.Addr().(*net.TCPAddr).Port, nil
 }
 
+const validXML = `<?xml version="1.0" encoding="UTF-8"?><quizReport version="1"><questions><multipleChoiceQuestion id="q1" evaluationEnabled="true" maxPoints="10" awardedPoints="10" status="correct"><direction><text>Ibu kota Indonesia?</text></direction><answers correctAnswerIndex="0" userAnswerIndex="0"><answer><text>Jakarta</text></answer><answer><text>Bandung</text></answer></answers></multipleChoiceQuestion></questions></quizReport>`
+
 func buildMockISpringHTMLWithKey() (string, string) {
 	playerData := map[string]any{
 		"d": map[string]any{
@@ -176,6 +178,18 @@ func runLanReadinessScenario(cfg readinessOptions) error {
 	serverBin, err = filepath.Abs(serverBin)
 	if err != nil {
 		return err
+	}
+	if cfg.browserSmoke != nil {
+		buildDir, err := filepath.Abs("web/build")
+		if err != nil {
+			return err
+		}
+		if err = os.Mkdir(filepath.Join(workDir, "web"), 0755); err != nil {
+			return err
+		}
+		if err = os.Symlink(buildDir, filepath.Join(workDir, "web", "build")); err != nil {
+			return err
+		}
 	}
 	port, err := pickFreePort()
 	if err != nil {
@@ -318,9 +332,13 @@ func runLanReadinessScenario(cfg readinessOptions) error {
 	_, _ = tx.Exec(`INSERT OR IGNORE INTO mapel (id, tenant_id, nama_mapel, kode_mapel, durasi_menit) VALUES (1, 1, 'Informatika', 'INF', 90)`)
 	_, _ = tx.Exec(`INSERT OR REPLACE INTO soal_package (id, tenant_id, nama, package_uuid, entry_path, total_size, answer_key, answer_key_status, client_key_exposure) VALUES (1, 1, 'Paket LT', 'pkg-load-1', 'index.html', 65536, ?, 'full', 'embedded_in_package')`, keyJSON)
 	_, _ = tx.Exec(`INSERT OR REPLACE INTO exam (id, tenant_id, mapel_id, soal_package_id, nama, durasi_menit) VALUES (1, 1, 1, 1, 'Ujian LAN Readiness', 90)`)
-	_, _ = tx.Exec(`INSERT OR REPLACE INTO exam_session (id, tenant_id, exam_id, nama, waktu_mulai, waktu_selesai, token, status, key_exposure_policy) VALUES (1, 1, 1, 'Gelombang LT', ?, ?, 'LAN350', 'aktif', 'allow_legacy_embedded')`,
+	status := "aktif"
+	if cfg.browserSmoke != nil {
+		status = "terjadwal"
+	}
+	_, _ = tx.Exec(`INSERT OR REPLACE INTO exam_session (id, tenant_id, exam_id, nama, waktu_mulai, waktu_selesai, token, status, key_exposure_policy) VALUES (1, 1, 1, 'Gelombang LT', ?, ?, 'LAN357', ?, 'allow_legacy_embedded')`,
 		now.Add(-10*time.Minute).Format("2006-01-02 15:04:05"),
-		now.Add(90*time.Minute).Format("2006-01-02 15:04:05"),
+		now.Add(90*time.Minute).Format("2006-01-02 15:04:05"), status,
 	)
 	_, _ = tx.Exec(`INSERT OR IGNORE INTO exam_session_kelas (session_id, kelas_id) VALUES (1, 1)`)
 	_, _ = tx.Exec(`UPDATE settings SET is_exam_active = 1 WHERE tenant_id = 1`)
@@ -379,6 +397,9 @@ func runLanReadinessScenario(cfg readinessOptions) error {
 	}
 	seedDB.Close()
 
+	if cfg.browserSmoke != nil {
+		return cfg.browserSmoke(workDir, baseURL)
+	}
 	httpClient := &http.Client{
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		Timeout:       15 * time.Second,
@@ -422,7 +443,7 @@ func runLanReadinessScenario(cfg readinessOptions) error {
 
 			loginSem <- struct{}{}
 			t0 := time.Now()
-			jwtTok, ok := doStudentLogin(httpClient, baseURL, st.NoID, "siswa123", "LAN350")
+			jwtTok, ok := doStudentLogin(httpClient, baseURL, st.NoID, "siswa123", "LAN357")
 			metrics.add("student_login", time.Since(t0), ok)
 			<-loginSem
 			if !ok {
@@ -431,7 +452,7 @@ func runLanReadinessScenario(cfg readinessOptions) error {
 			st.JWTToken = jwtTok
 
 			t1 := time.Now()
-			attTok, contentTok, okStart := doStudentStart(httpClient, baseURL, st.JWTToken, st.PesertaID, 1, "LAN350", st.DeviceID)
+			attTok, contentTok, okStart := doStudentStart(httpClient, baseURL, st.JWTToken, st.PesertaID, 1, "LAN357", st.DeviceID)
 			metrics.add("student_start", time.Since(t1), okStart)
 			if !okStart {
 				return
@@ -485,7 +506,7 @@ func runLanReadinessScenario(cfg readinessOptions) error {
 
 			if idx < reconnectCutoff {
 				t1 := time.Now()
-				resumedTok, _, okRes := doStudentStart(httpClient, baseURL, st.JWTToken, st.PesertaID, 1, "LAN350", st.DeviceID)
+				resumedTok, _, okRes := doStudentStart(httpClient, baseURL, st.JWTToken, st.PesertaID, 1, "LAN357", st.DeviceID)
 				metrics.add("reconnect_resume", time.Since(t1), okRes && resumedTok == st.AttemptToken)
 			}
 		}(i)
@@ -493,7 +514,7 @@ func runLanReadinessScenario(cfg readinessOptions) error {
 	pollWG.Wait()
 
 	fmt.Printf("  [Phase 3] %d concurrent final submissions + duplicate/conflict checks + SIGKILL restart mid-drain...\n", concurrency)
-	validXML := `<?xml version="1.0" encoding="UTF-8"?><quizReport version="1"><questions><multipleChoiceQuestion id="q1" evaluationEnabled="true" maxPoints="10" awardedPoints="10" status="correct"><direction><text>Ibu kota Indonesia?</text></direction><answers correctAnswerIndex="0" userAnswerIndex="0"><answer><text>Jakarta</text></answer><answer><text>Bandung</text></answer></answers></multipleChoiceQuestion></questions></quizReport>`
+
 	conflictXML := `<?xml version="1.0" encoding="UTF-8"?><quizReport version="1"><questions><multipleChoiceQuestion id="q1" evaluationEnabled="true" maxPoints="10" awardedPoints="0" status="incorrect"><direction><text>Ibu kota Indonesia?</text></direction><answers correctAnswerIndex="0" userAnswerIndex="1"><answer><text>Jakarta</text></answer><answer><text>Bandung</text></answer></answers></multipleChoiceQuestion></questions></quizReport>`
 
 	var ackedCount int64

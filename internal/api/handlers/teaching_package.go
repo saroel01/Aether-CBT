@@ -69,7 +69,7 @@ func teachingUploadGrants(ctx context.Context, q interface {
 	return out, nil
 }
 
-func persistTeachingPackage(c *fiber.Ctx, in repository.SoalPackageInput, ids []int) (*teachingPackage, error) {
+func persistTeachingPackage(c *fiber.Ctx, in repository.SoalPackageInput, ids []int, attempt string) (*teachingPackage, error) {
 	tenant, actor, role := teachingActor(c)
 	ctx := c.UserContext()
 	tx, err := db.DB.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
@@ -81,6 +81,20 @@ func persistTeachingPackage(c *fiber.Ctx, in repository.SoalPackageInput, ids []
 	if err != nil {
 		return nil, err
 	}
+	var fingerprint string
+	if attempt != "" {
+		fingerprint = teachingUploadFingerprint(ids, in.Nama, *in.Checksum)
+		previous, savedFingerprint, err := readTeachingUploadAttempt(ctx, tx, tenant, actor, role, attempt)
+		if err == nil {
+			if savedFingerprint != fingerprint {
+				return nil, errTeachingUploadChanged
+			}
+			return &teachingPackage{SoalPackage: &models.SoalPackage{ID: previous.ID, Nama: previous.Nama}}, errTeachingReplay
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+	}
 	pkg, err := repository.CreateSoalPackageTx(tx, tenant, in)
 	if err != nil {
 		return nil, err
@@ -91,6 +105,12 @@ func persistTeachingPackage(c *fiber.Ctx, in repository.SoalPackageInput, ids []
 	}
 	for _, g := range grants {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO teaching_package_class(package_id,class_id,assignment_id) VALUES(?,?,?)`, pkg.ID, g.ClassID, g.ID); err != nil {
+			return nil, err
+		}
+	}
+	if attempt != "" {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO teaching_upload_attempt(tenant_id,actor_role,actor_id,attempt,fingerprint,package_id) VALUES (?,?,?,?,?,?)`,
+			tenant, role, actor, attempt, fingerprint, pkg.ID); err != nil {
 			return nil, err
 		}
 	}
@@ -233,4 +253,30 @@ func responseScope(c *fiber.Ctx) (string, []any, error) {
         AND a.class_id=pc.class_id AND a.subject_id=tp.subject_id AND a.academic_year=tp.academic_year
         AND a.semester=tp.semester AND a.revoked_at IS NULL)
  )`, []any{actor}, nil
+}
+
+// This scoped, lightweight lookup restores an analysis destination without
+// reading complete reports or requiring ownership of the original package.
+func getTeacherAnalysisFilters(c *fiber.Ctx) error {
+	tenant, _, _ := teachingActor(c)
+	scope, args, err := responseScope(c)
+	if err != nil {
+		return utils.ErrorResponse(c, 403, "Tugas mengajar tidak tersedia.")
+	}
+	c.Set("Cache-Control", "private, no-store")
+	ctx := c.UserContext()
+	tx, err := db.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return teachingError(c)
+	}
+	defer tx.Rollback()
+	var result responseAnalysis
+	if err := result.filters(ctx, tx, ` WHERE h.status='submitted' AND h.tenant_id=?`+scope,
+		append([]any{tenant}, args...)); err != nil {
+		return teachingError(c)
+	}
+	if err := tx.Commit(); err != nil {
+		return teachingError(c)
+	}
+	return utils.SuccessResponse(c, fiber.Map{"packages": result.Packages, "sessions": result.Sessions, "classes": result.Classes}, "Pilihan analisis")
 }

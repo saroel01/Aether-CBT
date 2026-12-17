@@ -56,7 +56,12 @@ func UploadSoalPackage(c *fiber.Ctx) error {
 	}
 
 	var ids []int
+	var attempt string
 	if delegated {
+		attempt = c.FormValue("attempt")
+		if attempt != "" && !validTeachingUploadAttempt(attempt) {
+			return utils.ErrorResponse(c, 400, "Unggahan tidak valid.")
+		}
 		raw := c.FormValue("assignment_ids")
 		if len(raw) > 4096 || json.Unmarshal([]byte(raw), &ids) != nil || len(ids) == 0 || len(ids) > 128 {
 			return utils.ErrorResponse(c, 400, "Pilih satu atau beberapa kelas untuk paket ini.")
@@ -122,13 +127,20 @@ func UploadSoalPackage(c *fiber.Ctx) error {
 		if role == "teacher" {
 			in.UploadedBy = nil
 		}
-		pkg, err = persistTeachingPackage(c, in, ids)
+		pkg, err = persistTeachingPackage(c, in, ids, attempt)
 	} else {
 		pkg, err = repository.NewSoalPackageRepository(db.DB).Create(tenantID, in)
 	}
 	if err != nil {
 		// Best-effort cleanup of orphaned files if metadata insert fails (Property 3).
 		_ = soalpkg.RemovePackage(soalStorageDir, slug, res.PackageUUID)
+		if errors.Is(err, errTeachingReplay) {
+			p := pkg.(*teachingPackage)
+			return utils.SuccessResponse(c, teachingUploadResult{ID: p.ID, Nama: p.Nama}, "Paket sudah tersimpan.")
+		}
+		if errors.Is(err, errTeachingUploadChanged) {
+			return utils.ErrorResponse(c, 409, "Unggahan ini sudah digunakan untuk paket berbeda.")
+		}
 		if errors.Is(err, errTeachingGrant) {
 			return utils.ErrorResponse(c, 403, "Penugasan mengajar sudah berubah. Pilih kembali kelas.")
 		}
