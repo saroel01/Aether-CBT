@@ -52,7 +52,8 @@ func TestAnswerEvidenceSeparatesBlankWrongAndUnknownWithoutRegrading(t *testing.
 		{"multiple response selected wrong", `<multipleResponseQuestion status="incorrect"><answers><answer correct="true">A</answer><answer selected="true">B</answer></answers></multipleResponseQuestion>`, "answered"},
 		{"matching left blank", `<matchingQuestion status="incorrect"><premises><premise>A</premise></premises><responses><response>B</response></responses><matches><match premiseIndex="0" responseIndex="0"/></matches></matchingQuestion>`, "empty"},
 		{"matching supplied", `<matchingQuestion status="incorrect"><premises><premise>A</premise></premises><responses><response>B</response></responses><userAnswer><match premiseIndex="0" responseIndex="0"/></userAnswer></matchingQuestion>`, "answered"},
-		{"sequence untouched despite default order and usedAttempts", `<sequenceQuestion status="incorrect" usedAttempts="1"><answers><answer originalIndex="1">B</answer><answer originalIndex="0">A</answer></answers></sequenceQuestion>`, "empty"},
+		{"sequence without explicit order despite original indices and usedAttempts", `<sequenceQuestion status="incorrect" usedAttempts="1"><answers><answer originalIndex="1">B</answer><answer originalIndex="0">A</answer></answers></sequenceQuestion>`, "unknown"},
+		{"sequence explicitly skipped", `<sequenceQuestion status="skipped"><answers><answer originalIndex="1">B</answer><answer originalIndex="0">A</answer></answers></sequenceQuestion>`, "empty"},
 		{"sequence explicitly ordered", `<sequenceQuestion status="incorrect"><answers><answer originalIndex="1" userDefinedPosition="0">B</answer><answer originalIndex="0" userDefinedPosition="1">A</answer></answers></sequenceQuestion>`, "answered"},
 		{"sequence with neither positions nor original indices", `<sequenceQuestion status="incorrect"><answers><answer>A</answer><answer>B</answer></answers></sequenceQuestion>`, "unknown"},
 		{"ambiguous sequence contradictory to final status", `<sequenceQuestion status="correct" awardedPoints="10" maxPoints="10"><answers><answer originalIndex="0">A</answer><answer originalIndex="1">B</answer></answers></sequenceQuestion>`, "unknown"},
@@ -73,7 +74,7 @@ func TestAnswerEvidenceSeparatesBlankWrongAndUnknownWithoutRegrading(t *testing.
 			if q.AnswerState != tc.want {
 				t.Errorf("answer state = %q, want %q", q.AnswerState, tc.want)
 			}
-			if tc.name == "sequence untouched despite default order and usedAttempts" {
+			if tc.name == "sequence without explicit order despite original indices and usedAttempts" {
 				if q.Status != "incorrect" || !reflect.DeepEqual(q.UserOrder, []string{"B", "A"}) || q.UsedAttempts != 1 {
 					t.Errorf("legacy grading evidence must not change: %+v", q)
 				}

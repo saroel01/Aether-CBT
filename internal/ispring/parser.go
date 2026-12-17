@@ -369,18 +369,14 @@ func resolveAnswerState(raw rawQuestionXML, q Question) string {
 		answered = len(matchPairList(raw.UserAnswerNode.Matches, raw.Objects, raw.Destinations, matchModeObjectDestination)) > 0
 		empty = len(raw.Objects) > 0 && len(raw.Destinations) > 0 && len(raw.UserAnswerNode.Matches) == 0
 	case "sequenceQuestion", "rankingQuestion":
+		// Reports can carry only original indices even after a normal finish.
+		// Without explicit positions, the order alone cannot prove interaction.
+		// Leave the grader's legacy fallback intact.
 		n := len(raw.Answers.List)
-		empty = n > 0
 		for _, a := range raw.Answers.List {
 			pos, hasPos := parseInt(a.UserDefinedPosition)
 			if hasPos && pos >= 0 && pos <= n {
 				answered = true
-			}
-			original, hasOriginal := parseInt(a.OriginalIndex)
-			// A report with only original indices carries the initial arrangement,
-			// not a user-defined sequence. Leave the grader's legacy fallback intact.
-			if !hasOriginal || original < 0 || original >= n || strings.TrimSpace(a.UserDefinedPosition) != "" {
-				empty = false
 			}
 		}
 	case "wordBankQuestion", "whichWordQuestion":
