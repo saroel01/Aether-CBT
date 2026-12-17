@@ -139,16 +139,18 @@ func zipped(t *testing.T, parts map[string]string) []byte {
 	return buf.Bytes()
 }
 
-func TestTeacherWord(t *testing.T) {
-	xml := `<w:document xmlns:w="urn:test"><w:body><w:tbl><w:tr><w:tc><w:p><w:r><w:t>No.</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Nomor </w:t></w:r><w:r><w:t>Butir Soal</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Indikator Pencapaian</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:t>99</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>2 s.d. 4</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Memilih</w:t></w:r></w:p><w:p><w:r><w:t>unsur</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:body></w:document>`
-	rows, err := Parse("a.docx", zipped(t, map[string]string{"word/document.xml": xml}))
-	if err != nil || len(rows) != 1 || rows[0].Indicator != "Memilih unsur" || !reflect.DeepEqual(rows[0].Positions, []int{2, 3, 4}) {
-		t.Fatal(rows, err)
-	}
-}
-
 func TestRejectInvalidFiles(t *testing.T) {
-	for file, data := range map[string][]byte{"file.doc": []byte("abc"), "a.docx": plain(t, []string{"Materi", "TP"}), "b.docx": zipped(t, map[string]string{"word/vbaProject.bin": "xyz", "word/document.xml": "<doc/>"}), "c.xlsx": []byte("xyz"), "d.docx": zipped(t, map[string]string{"word/document.xml": strings.Repeat("a", 26<<20)})} {
+	if _, err := Parse("unsupported.docx", bytes.Repeat([]byte{'a'}, 6<<20)); err != errFormat {
+		t.Fatalf("accepted non-Excel extension: %v", err)
+	}
+
+	for file, data := range map[string][]byte{
+		"a.csv":  []byte("No. soal,Materi"),
+		"b.docx": plain(t, []string{"Materi", "TP"}),
+		"c.xlsx": []byte("xyz"),
+		"d.xlsx": zipped(t, map[string]string{"xl/workbook.xml": strings.Repeat("a", 26<<20)}),
+		"e.xlsx": zipped(t, map[string]string{"xl/vbaProject.bin": "xyz", "xl/workbook.xml": "<doc/>"}),
+	} {
 		if _, err := Parse(file, data); err == nil {
 			t.Fatal(file)
 		}
@@ -179,11 +181,6 @@ func TestMergedTeacherLabels(t *testing.T) {
 	rows, err := Parse("m.xlsx", save(t, f))
 	if err != nil || len(rows) != 3 || rows[1].Material != "Kinetika" || rows[1].TP != "" || rows[2].Material != "" {
 		t.Fatalf("merge: %+v %v", rows, err)
-	}
-	doc := `<document><tbl><tr><tc><t>No. soal</t></tc><tc><t>Materi</t></tc><tc><t>TP</t></tc></tr><tr><tc><t>1</t></tc><tc><vMerge val="restart"/><t>Kinetika</t></tc><tc><t>Laju reaksi</t></tc></tr><tr><tc><t>2</t></tc><tc><vMerge/></tc><tc/></tr><tr><tc><t>3</t></tc><tc/><tc><t>Ion</t></tc></tr></tbl></document>`
-	rows, err = Parse("m.docx", zipped(t, map[string]string{"word/document.xml": doc}))
-	if err != nil || len(rows) != 3 || rows[1].Material != "Kinetika" || rows[1].TP != "" || rows[2].Material != "" {
-		t.Fatalf("word merge: %+v %v", rows, err)
 	}
 }
 

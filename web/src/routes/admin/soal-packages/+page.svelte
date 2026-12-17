@@ -1,4 +1,5 @@
 <script lang="ts">
+	import BlueprintDialog from '#lib/components/admin/BlueprintDialog.svelte';
 	import LoadIssue from '#lib/components/admin/LoadIssue.svelte';
 	import PageWindow from '#lib/components/admin/PageWindow.svelte';
 	import { onMount } from 'svelte';
@@ -26,6 +27,7 @@
 	let justUploadedId = $state(0);
 	let justUploadedName = $state('');
 
+	let target = $state<SoalPackage | null>(null);
 	let toDelete = $state<SoalPackage | null>(null);
 	let deleting = $state(false);
 
@@ -243,9 +245,12 @@
 										</td>
 										<td data-label="Diunggah" class="t-dense tabular px-4 py-2.5 text-[var(--text-muted)]">{formatDateTime(pkg.created_at)}</td>
 										<td class="px-5 py-2.5 text-right">
-											<Button variant="ghost" size="sm" onclick={() => (toDelete = pkg)}>
-												<span class="text-[var(--status-danger)]">Hapus</span>
-											</Button>
+											<div class="flex flex-wrap justify-end gap-2">
+												<Button variant="secondary" size="sm" onclick={() => (target = pkg)}>Kisi-kisi</Button>
+												<Button variant="ghost" size="sm" onclick={() => (toDelete = pkg)}>
+													<span class="text-[var(--status-danger)]">Hapus</span>
+												</Button>
+											</div>
 										</td>
 									</tr>
 								{/each}
@@ -267,3 +272,7 @@
 	onconfirm={confirmDelete}
 	oncancel={() => (toDelete = null)}
 />
+
+{#if target}
+	<BlueprintDialog packageId={target.id} name={target.nama} onclose={() => (target = null)} />
+{/if}

@@ -244,3 +244,14 @@ func TestBlueprintBulkConflictKeepsOriginalScores(t *testing.T) {
 		t.Fatal(n, err)
 	}
 }
+
+func TestBlueprintRejectsNonExcelBeforeParsing(t *testing.T) {
+	app := seedPlan(t)
+	for _, ext := range []string{".docx", ".xls", ".xlsm", ".zip"} {
+		resp := newMultipartUpload(t, app, planURL+"/preview", "kisi-kisi"+ext, []byte("not a workbook"))
+		b, _ := io.ReadAll(resp.Body)
+		if resp.StatusCode != 415 || !bytes.Contains(b, []byte(".xlsx")) {
+			t.Fatalf("invalid format %s: %d %s", ext, resp.StatusCode, b)
+		}
+	}
+}

@@ -52,112 +52,37 @@ func attr(e xml.StartElement, name string) string {
 	return ""
 }
 
-// richText handles split runs in both Word cells and Excel shared/inline strings.
-func richText(dec *xml.Decoder, root xml.StartElement, merge *string) (string, int, error) {
+// richText concatenates the value of shared and inline string runs.
+func richText(dec *xml.Decoder, root xml.StartElement) (string, error) {
 	var s strings.Builder
-	span := 1
 	for {
 		tok, err := dec.Token()
 		if err != nil {
-			return "", 0, errFormat
+			return "", errFormat
 		}
 		switch e := tok.(type) {
 		case xml.StartElement:
 			switch e.Name.Local {
 			case "t":
-				var text string
-				if dec.DecodeElement(&text, &e) != nil {
-					return "", 0, errFormat
+				var value string
+				if dec.DecodeElement(&value, &e) != nil {
+					return "", errFormat
 				}
-				s.WriteString(text)
-			case "p", "tab", "br":
-				if s.Len() > 0 {
-					s.WriteString(" ")
+				s.WriteString(value)
+				if s.Len() > 4096 {
+					return "", errSize
 				}
-			case "vMerge":
-				if merge != nil {
-					*merge = attr(e, "val")
-					if *merge == "" {
-						*merge = "continue"
-					}
-				}
-			case "gridSpan":
-				span, err = strconv.Atoi(attr(e, "val"))
-				if err != nil || span <= 0 || span > maxColumns {
-					return "", 0, errFormat
-				}
-			case "tbl", "fldSimple", "instrText":
-				return "", 0, errFormat
-			case "del", "rPh":
+			case "rPh":
 				if dec.Skip() != nil {
-					return "", 0, errFormat
+					return "", errFormat
 				}
-			}
-			if s.Len() > 4096 {
-				return "", 0, errSize
 			}
 		case xml.EndElement:
 			if e.Name == root.Name {
-				return s.String(), span, nil
+				return s.String(), nil
 			}
 		}
 	}
-}
-
-func (d *document) word(f *zip.File) error {
-	var t table
-	var previous [maxColumns]string
-	n := 0
-	return scan(f, func(dec *xml.Decoder, e xml.StartElement) error {
-		switch e.Name.Local {
-		case "tbl":
-			t = table{}
-			previous = [maxColumns]string{}
-		case "tr":
-			n++
-			var cells []string
-			var merged [maxColumns]string
-			for {
-				tok, err := dec.Token()
-				if err != nil {
-					return errFormat
-				}
-				switch sub := tok.(type) {
-				case xml.StartElement:
-					if sub.Name.Local == "tc" {
-						var merge string
-						text, span, err := richText(dec, sub, &merge)
-						if err != nil {
-							return err
-						}
-						if len(cells)+span > maxColumns {
-							return errSize
-						}
-						col := len(cells)
-						if merge != "" && t.teachingColumn(col) {
-							if merge == "continue" {
-								if text != "" {
-									return errHeaders
-								}
-								text = previous[col]
-							}
-							merged[col] = text
-						}
-						cells = append(cells, text)
-						for i := 1; i < span; i++ {
-							cells = append(cells, "")
-						}
-					}
-				case xml.EndElement:
-					if sub.Name == e.Name {
-						previous = merged
-						return d.add(&t, n, cells)
-					}
-				}
-			}
-		}
-		return nil
-	})
 }
 
 func (d *document) excel(parts map[string]*zip.File) error {
@@ -188,7 +113,7 @@ func (d *document) excel(parts map[string]*zip.File) error {
 			if len(ss) >= 100000 {
 				return errSize
 			}
-			v, _, err := richText(dec, e, nil)
+			v, err := richText(dec, e)
 			ss = append(ss, v)
 			return err
 		}); err != nil {
@@ -295,7 +220,7 @@ func excelValue(dec *xml.Decoder, e xml.StartElement, ss []string) (string, erro
 			case "f":
 				return "", errFormula
 			case "is":
-				value, _, err = richText(dec, sub, nil)
+				value, err = richText(dec, sub)
 				if err != nil {
 					return "", err
 				}

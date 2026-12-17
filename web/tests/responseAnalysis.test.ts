@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-	breakdown, classify, groupLabel, rowsFor, typeLabel, legacyAnalysis,
+	breakdown, classify, coverageFor, evidenceFor, groupLabel, rowsFor, typeLabel, legacyAnalysis,
 	type ResponseItem
 } from '../src/lib/utils/responseAnalysis.ts';
 
@@ -72,5 +72,31 @@ describe('Analisis jawaban', () => {
 		assert.equal(typeLabel('sequenceQuestion'), 'Mengurutkan');
 		assert.equal(typeLabel('toString'), 'Jenis lain');
 		assert.equal(rowsFor([{...sample, question_type: 'unknown1'}, {...sample, question_type: 'unknown2'}], 'type').length, 2);
+	});
+});
+
+describe('Materi dan tujuan pembelajaran', () => {
+	const weak = { ...sample, bank_position: 1, material: 'Ion', tp: 'Mengelompokkan', total_attempts: 10,
+		incorrect_count: 7, empty_count: 0, partial_count: 0, unknown_count: 0, success_rate: 30 };
+	const second = { ...weak, question_id: 'q2', bank_position: 2 };
+	it('keeps package boundaries and the unmapped subset; counts mapped vs actually shown', () => {
+		const items = [weak, { ...second, material: ' Ion ' }, { ...weak, soal_package_id: 8 },
+			{ ...neverDrawn, bank_position: 3, material: 'Ion' }, { ...sample, question_id: 'q4' }];
+		assert.deepEqual(rowsFor(items, 'material').map(r => r.items.length), [3, 1, 1]);
+		assert.deepEqual(coverageFor(items, 'material'), { linked: 4, shown: 3 });
+		assert.deepEqual(coverageFor(items, 'tp'), { linked: 3, shown: 3 });
+		assert.equal(rowsFor(items, 'tp').reduce((n, r) => n + r.stats.total_attempts, 0), breakdown(items).total_attempts);
+	});
+	it('reserves review hints for enough clear, independent, consistent evidence', () => {
+		assert.equal(evidenceFor([weak], 'item')?.label, 'Periksa soal');
+		assert.equal(evidenceFor([weak, second], 'material')?.label, 'Bahas ulang materi');
+		assert.equal(evidenceFor([weak, second], 'tp')?.label, 'Bahas ulang tujuan pembelajaran');
+		assert.equal(evidenceFor([weak, weak], 'material')?.label, 'Periksa soal');
+		assert.equal(evidenceFor([weak, second, { ...weak, question_id: 'q3', incorrect_count: 0 }], 'material')?.label, 'Periksa soal');
+		assert.equal(evidenceFor([sample, neverDrawn], 'material')?.label, 'Bukti belum cukup');
+		assert.equal(evidenceFor([{ ...weak, unknown_count: 1 }], 'item')?.label, 'Bukti belum cukup');
+		assert.equal(evidenceFor([{ ...weak, total_attempts: 9 }], 'item')?.label, 'Bukti belum cukup');
+		assert.equal(evidenceFor([{ ...weak, incorrect_count: 0, empty_count: 7 }], 'item'), null);
+		assert.equal(evidenceFor([{ ...weak, incorrect_count: 0, partial_count: 7 }], 'item'), null);
 	});
 });

@@ -12,7 +12,7 @@ import (
 )
 
 var errSize = errors.New("Kisi-kisi terlalu besar. Gunakan satu tabel berisi paling banyak 2.000 soal.")
-var errFormat = errors.New("Berkas tidak dapat dibaca. Gunakan tabel .xlsx atau .docx tanpa makro.")
+var errFormat = errors.New("Berkas tidak dapat dibaca. Gunakan tabel Excel (.xlsx) tanpa makro.")
 var errHeaders = errors.New("Kolom kisi-kisi tidak jelas. Gunakan satu baris judul dengan nama kolom yang berbeda.")
 
 const maxColumns = 64
@@ -20,8 +20,7 @@ const maxColumns = 64
 // Parse extracts data only. In particular it does not evaluate formulas, fetch
 // linked documents, or treat an ordinal column ("No.") as a question number.
 func Parse(filename string, data []byte) ([]Row, error) {
-	ext := strings.ToLower(filepath.Ext(filename))
-	if ext != ".xlsx" && ext != ".docx" {
+	if !strings.EqualFold(filepath.Ext(filename), ".xlsx") {
 		return nil, errFormat
 	}
 	if len(data) > 5<<20 {
@@ -48,12 +47,7 @@ func Parse(filename string, data []byte) ([]Row, error) {
 		parts[key] = f
 	}
 	var doc document
-	if ext == ".xlsx" {
-		err = doc.excel(parts)
-	} else {
-		err = doc.word(parts["word/document.xml"])
-	}
-	if err != nil {
+	if err := doc.excel(parts); err != nil {
 		return nil, err
 	}
 	if !doc.found {

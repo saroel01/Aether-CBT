@@ -1,6 +1,7 @@
 import type { ItemDifficultyAnalysis } from '#lib/types/api.js';
 
-export type View = 'item' | 'type' | 'group';
+export type Topic = 'material' | 'tp';
+export type View = 'item' | 'type' | 'group' | Topic;
 export interface Breakdown {
 	correct_count: number;
 	partial_count: number;
@@ -12,6 +13,9 @@ export interface Breakdown {
 }
 
 export interface ResponseItem extends Omit<ItemDifficultyAnalysis, 'difficulty_classification' | 'success_rate'>, Breakdown {
+	material?: string;
+	tp?: string;
+	indicator?: string;
 	group_name: string;
 	group_index: number;
 	bank_position?: number;
@@ -22,7 +26,17 @@ export interface ResponseItem extends Omit<ItemDifficultyAnalysis, 'difficulty_c
 }
 
 interface FilterOption { id: number; name: string }
+export interface TPCoverage {
+	soal_package_id: number;
+	tp: string;
+	mapped_questions: number;
+	observed_questions: number;
+	presentations: number;
+	bank_complete: boolean;
+}
+
 export interface Analysis {
+	tp_coverage?: TPCoverage[];
 	packages: FilterOption[];
 	sessions: FilterOption[];
 	classes: FilterOption[];
@@ -113,7 +127,9 @@ export function rowsFor(items: ResponseItem[], view: View, sessions?: ReadonlyMa
 
 	const buckets = new Map<string, ResponseItem[]>();
 	for (const q of items) {
-		const key = view === 'type' ? q.question_type : q.soal_package_id && q.group_index
+		const key = view === 'material' || view === 'tp'
+			? JSON.stringify([q.soal_package_id, q[view]?.trim() || null])
+			: view === 'type' ? q.question_type : q.soal_package_id && q.group_index
 			? `pkg:${q.soal_package_id}:${q.group_index}`
 			: `legacy:${q.soal_package_id}:${q.mapel_id}:${q.session_id ?? 0}:${q.group_index}`;
 		const bucket = buckets.get(key);
@@ -123,8 +139,10 @@ export function rowsFor(items: ResponseItem[], view: View, sessions?: ReadonlyMa
 	return Array.from(buckets.values(), bucket => {
 		const first = bucket[0]!;
 		return {
-			label: view === 'type' ? typeLabel(first.question_type) : groupLabel(first),
-			subtitle: view === 'type' ? '' : packageLabel(first, sessions),
+			label: view === 'material' || view === 'tp'
+				? first[view]?.trim() || (view === 'material' ? 'Tanpa materi' : 'Tanpa tujuan pembelajaran')
+				: view === 'type' ? typeLabel(first.question_type) : groupLabel(first),
+			subtitle: view === 'type' ? '' : packageLabel(first, view === 'group' ? sessions : undefined),
 			stats: breakdown(bucket),
 			items: bucket
 		};
@@ -144,4 +162,39 @@ export function legacyAnalysis(list: ItemDifficultyAnalysis[]): Analysis {
 		};
 	});
 	return { packages: Array.from(packages, ([id, name]) => ({ id, name })), sessions: [], classes: [], items };
+}
+
+export function coverageFor(items: ResponseItem[], field: Topic) {
+	const mapped = items.filter(q => q[field]?.trim());
+	return { linked: mapped.length, shown: mapped.filter(q => q.total_attempts > 0).length };
+}
+
+// These are prompts for review, not estimates of mastery. Partial answers,
+// blanks and unresolved records are not treated as explicit mistakes.
+export function evidenceFor(items: ResponseItem[], view: 'item' | Topic) {
+	const shown = items.filter(q => q.total_attempts > 0);
+	const eligible = shown.filter(q => q.total_attempts >= 10 && !q.unknown_count);
+	const flagged = eligible.filter(q => q.incorrect_count * 2 > q.total_attempts);
+	if (!eligible.length) {
+		return {
+			label: 'Bukti belum cukup',
+			reason: shown.some(q => q.unknown_count)
+				? 'Ada hasil yang belum pasti atau soal tampil kurang dari 10 kali.'
+				: 'Belum ada soal yang tampil 10 kali.'
+		};
+	}
+	if (!flagged.length) return null;
+	if (view !== 'item' && new Set(flagged.map(q => q.question_id)).size >= 2 &&
+		flagged.length === shown.length && shown.every(q => q[view]?.trim() && q.soal_package_id === shown[0]!.soal_package_id)) {
+		return {
+			label: view === 'material' ? 'Bahas ulang materi' : 'Bahas ulang tujuan pembelajaran',
+			reason: `Lebih dari separuh jawaban salah pada ${flagged.length} dari ${shown.length} soal yang tampil, masing-masing minimal 10 kali.`
+		};
+	}
+	const q = flagged[0]!;
+	return {
+		label: 'Periksa soal',
+		reason: view === 'item' ? `${q.incorrect_count} salah dari ${q.total_attempts} kali tampil.`
+			: `${flagged.length} dari ${shown.length} soal yang tampil mencatat lebih dari 50% salah dan tampil minimal 10 kali.`
+	};
 }

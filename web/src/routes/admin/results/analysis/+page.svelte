@@ -1,6 +1,9 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
 	import { apiRequest } from '#lib/api/client.js';
+	import BlueprintDialog from '#lib/components/admin/BlueprintDialog.svelte';
+	import Modal from '#lib/components/ui/Modal.svelte';
+	import { hasTags } from '#lib/utils/blueprint.js';
 	import LoadIssue from '#lib/components/admin/LoadIssue.svelte';
 	import PageWindow from '#lib/components/admin/PageWindow.svelte';
 	import Button from '#lib/components/ui/Button.svelte';
@@ -11,16 +14,18 @@
 	import type { ItemDifficultyAnalysis } from '#lib/types/api.js';
 	import { ApiError, getErrorMessage } from '#lib/utils/errors.js';
 	import {
-		breakdown, classify, groupLabel, legacyAnalysis, outcomes, packageLabel, rowsFor,
+		breakdown, classify, coverageFor, evidenceFor, groupLabel, legacyAnalysis, outcomes, packageLabel, rowsFor,
 		type Analysis, type AnalysisRow, type View
 	} from '#lib/utils/responseAnalysis.js';
 
 	const views = {
 		item: { label: 'Per soal', title: 'Pertanyaan', unit: 'butir soal', search: 'Cari soal, jenis, atau grup' },
 		type: { label: 'Jenis soal', title: 'Jenis soal', unit: 'jenis soal', search: 'Cari jenis soal' },
-		group: { label: 'Grup iSpring', title: 'Grup iSpring', unit: 'grup', search: 'Cari grup atau paket' }
+		group: { label: 'Grup iSpring', title: 'Grup iSpring', unit: 'grup', search: 'Cari grup atau paket' },
+		material: { label: 'Materi', title: 'Materi', unit: 'kelompok', search: 'Cari materi atau paket' },
+		tp: { label: 'Tujuan pembelajaran', title: 'Tujuan pembelajaran', unit: 'kelompok', search: 'Cari tujuan atau paket' }
 	};
-	const modes: View[] = ['item', 'type', 'group'];
+	const modes: View[] = ['item', 'type', 'group', 'material', 'tp'];
 	const number = new Intl.NumberFormat('id-ID');
 	const rate = new Intl.NumberFormat('id-ID', { maximumFractionDigits: 1 });
 	let loading = $state(true);
@@ -34,12 +39,33 @@
 	let drill = $state.raw<AnalysisRow | null>(null);
 	let viewBar = $state<HTMLDivElement>();
 	let request = 0;
+	let choosingPackage = $state(false);
+	let target = $state<Analysis['packages'][number]>();
+	const selectedPackage = $derived(data.packages.find(p => p.id === packageId) ??
+		(!packageId && data.packages.length === 1 ? data.packages[0] : undefined));
+	const mapped = $derived(data.items.some(q => hasTags(q) && q.soal_package_id === selectedPackage?.id));
+
+	function openBlueprint() {
+		if (selectedPackage) target = selectedPackage;
+		else choosingPackage = true;
+	}
+
+	function closeBlueprint(changed: boolean) {
+		if (changed) {
+			packageId = target!.id;
+			void loadAnalysis();
+		}
+		target = undefined;
+	}
 
 	const hasFilters = $derived(Boolean(packageId || sessionId || classId));
 	const selectedItems = $derived(legacy && packageId
 		? data.items.filter(q => q.soal_package_id === packageId) : data.items);
 	const current = $derived(drill ? 'item' : view);
 	const active = $derived(views[current]);
+	const coverage = $derived(current === 'material' || current === 'tp' ? coverageFor(selectedItems, current) : null);
+	const tpCoverage = $derived(new Map((data.tp_coverage ?? []).map(c =>
+		[JSON.stringify([c.soal_package_id, c.tp.trim()]), c])));
 	const items = $derived(drill?.items ?? selectedItems);
 	const sessions = $derived(new Map(data.sessions.map(s => [s.id, s.name])));
 	const rows = $derived(rowsFor(items, current, sessions));
@@ -72,8 +98,9 @@
 				legacy = false;
 				data = {
 					packages: report.packages ?? [], sessions: report.sessions ?? [],
-					classes: report.classes ?? [], items: report.items ?? []
+					classes: report.classes ?? [], items: report.items ?? [], tp_coverage: report.tp_coverage
 				};
+				if ((view === 'material' || view === 'tp') && !coverageFor(data.items, view).linked) view = 'item';
 			}
 		} catch (err: unknown) {
 			if (ticket !== request) return;
@@ -114,7 +141,7 @@
 	function searchRow(row: AnalysisRow) {
 		const first = row.items[0]!;
 		return [row.label, row.subtitle, current === 'item'
-			? [first.question_id, groupLabel(first), packageLabel(first, sessions)].join(' ') : ''].join(' ');
+			? [first.question_id, groupLabel(first), packageLabel(first, sessions), first.material, first.tp, first.indicator].join(' ') : ''].join(' ');
 	}
 
 	onMount(() => { void loadAnalysis(); });
@@ -127,9 +154,16 @@
 <div class="analysis">
 	<header class="flex flex-wrap items-center justify-between gap-related">
 		<h1 class="t-section">Analisis butir soal</h1>
-		{#if hasFilters}
-			<Button variant="secondary" size="sm" onclick={resetFilters}>Hapus filter</Button>
-		{/if}
+		<div class="flex flex-wrap gap-related">
+			{#if hasFilters}
+				<Button variant="ghost" size="sm" onclick={resetFilters}>Hapus filter</Button>
+			{/if}
+			{#if !legacy && data.packages.length}
+				<Button variant="secondary" size="sm" disabled={loading} onclick={openBlueprint}>
+					<Icon name="book" size={16} /> {mapped || !selectedPackage ? 'Kelola kisi-kisi' : 'Hubungkan kisi-kisi'}
+				</Button>
+			{/if}
+		</div>
 	</header>
 
 	{#if !loading || data.packages.length || data.sessions.length || data.classes.length}
@@ -183,7 +217,7 @@
 					</button>
 				{:else}
 					{#each modes as mode}
-						{#if !legacy || mode !== 'group'}
+						{#if mode === 'item' || mode === 'type' || (!legacy && (mode === 'group' || selectedItems.some(q => q[mode]?.trim())))}
 							<button type="button" aria-pressed={mode === view} onclick={() => (view = mode)}>
 								{views[mode].label}
 							</button>
@@ -191,6 +225,12 @@
 					{/each}
 				{/if}
 			</div>
+			{#if coverage}
+				<div class="coverage t-sm tabular">
+					<strong>{coverage.linked} dari {selectedItems.length} soal memiliki {active.title.toLowerCase()}</strong>
+					<span>{coverage.shown} di antaranya tampil</span>
+				</div>
+			{/if}
 			{#key current + ':' + packageId}
 				<PageWindow items={rows} unit={active.unit} placeholder={active.search} searchText={searchRow} size={10}>
 					{#snippet children(visible)}
@@ -209,6 +249,9 @@
 								{#each visible as row (row)}
 									{@const first = row.items[0]!}
 									{@const s = row.stats}
+									{@const tp = current === 'tp' && first.tp ? tpCoverage.get(JSON.stringify([first.soal_package_id, first.tp.trim()])) : null}
+									{@const advice = !legacy && (current === 'item' || ((current === 'material' || current === 'tp') && first[current]))
+										? evidenceFor(row.items, current) : null}
 									<tr>
 										<td>
 											{#if current === 'item'}
@@ -216,6 +259,9 @@
 												<p class="meta">
 													{row.subtitle}{first.group_index > 0 ? ' · ' + groupLabel(first) : ''}{!packageId || first.session_id ? ' · ' + packageLabel(first, sessions) : ''}
 												</p>
+												{#if first.material}<p class="meta">Materi: {first.material}</p>{/if}
+												{#if first.tp}<p class="meta">Tujuan: {first.tp}</p>{/if}
+												{#if first.indicator}<p class="meta">Indikator: {first.indicator}</p>{/if}
 												{#if first.not_drawn_count != null && first.not_drawn_count > 0}
 													<p class="meta">Tidak mendapat soal: {number.format(first.not_drawn_count)}</p>
 												{/if}
@@ -233,7 +279,19 @@
 												<button class="drill" type="button" onclick={() => void switchDrill(row)}>
 													{row.label}<Icon name="arrow-right" size={15} />
 												</button>
-												<p class="meta">{row.subtitle ? row.subtitle + ' · ' : ''}{number.format(row.items.length)} soal</p>
+												<p class="meta">
+													{row.subtitle ? row.subtitle + ' · ' : ''}
+													{#if tp}
+														{tp.mapped_questions} soal terhubung · {tp.observed_questions} tampil · {tp.bank_complete ? 'Cakupan lengkap' : 'Cakupan sebagian'}
+													{:else if coverage}
+														{row.items.filter(q => q.total_attempts > 0).length} dari {row.items.length} soal tampil
+													{:else}
+														{number.format(row.items.length)} soal
+													{/if}
+												</p>
+											{/if}
+											{#if advice}
+												<p class="advice"><strong>{advice.label === 'Bukti belum cukup' ? '' : 'Saran: '}{advice.label}.</strong> {advice.reason}</p>
 											{/if}
 										</td>
 										<td class="present"><span>Tampil</span>{number.format(s.total_attempts)}</td>
@@ -243,7 +301,7 @@
 										<td class="rate">
 											{#if s.success_rate !== null}
 												<strong>{rate.format(s.success_rate)}%<span>{' '}benar</span></strong>
-												{#if current === 'item' && !s.unknown_count}
+												{#if current === 'item' && !s.unknown_count && s.total_attempts >= 10}
 													<p class="meta">{classify(s.success_rate)}</p>
 												{/if}
 											{:else}
@@ -260,6 +318,23 @@
 		</section>
 	{/if}
 </div>
+
+{#if choosingPackage}
+	<Modal open title="Pilih paket untuk kisi-kisi" onclose={() => (choosingPackage = false)}>
+		<PageWindow items={data.packages} unit="paket" placeholder="Cari paket" searchText={p => p.name} size={8}>
+			{#snippet children(visible)}
+				{#each visible as pkg}
+					<button type="button" class="flex w-full items-center justify-between gap-3 border-b border-[var(--border-default)] p-3 text-left break-all hover:bg-[var(--bg-subtle)]"
+						onclick={() => { target = pkg; choosingPackage = false; }}>
+						{pkg.name}<Icon name="arrow-right" size={16} />
+					</button>
+				{/each}
+			{/snippet}
+		</PageWindow>
+	</Modal>
+{:else if target}
+	<BlueprintDialog packageId={target.id} name={target.name} onclose={closeBlueprint} />
+{/if}
 
 <style>
 	.analysis {
@@ -280,7 +355,10 @@
 	dt { display: flex; align-items: center; gap: var(--spacing-related); color: var(--text-secondary); }
 	dt span { width: .5rem; height: .5rem; flex: none; border-radius: 2px; }
 	dd { white-space: nowrap; font: 700 1.25rem/1.45 var(--font-display); padding-inline-start: var(--spacing-field); }
-	.views { display: flex; gap: var(--spacing-group); padding-inline: var(--spacing-field); border-bottom: 1px solid var(--border-default); scroll-margin-top: 5rem; }
+	.coverage { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--spacing-related); padding: var(--spacing-compact) var(--spacing-field); background: var(--bg-subtle); color: var(--text-secondary); }
+	.advice { margin-top: var(--spacing-related); font-weight: 400; color: var(--text-secondary); }
+	.advice strong { font-weight: 600; }
+	.views { display: flex; flex-wrap: wrap; row-gap: 0; column-gap: var(--spacing-group); padding-inline: var(--spacing-field); border-bottom: 1px solid var(--border-default); scroll-margin-top: 5rem; }
 	.views button, .drill {
 		display: inline-flex; align-items: center; gap: var(--spacing-related);
 		font-size: var(--text-sm); font-weight: 600; text-align: left;
@@ -322,11 +400,11 @@
 		dl { grid-template-columns: 1fr 1fr; gap: var(--spacing-related) var(--spacing-field); }
 		dl div { display: flex; align-items: center; justify-content: space-between; gap: var(--spacing-label); }
 		dd { font: 650 var(--text-sm)/1.45 var(--font-sans); padding-inline-start: 0; }
-		.views { gap: var(--spacing-field); }
+		.views { column-gap: var(--spacing-field); }
 		.views button { min-height: 2.75rem; }
 	}
 	@container (max-width: 21rem) {
-		.views { gap: var(--spacing-compact); padding-inline: var(--spacing-compact); }
+		.views { column-gap: var(--spacing-compact); padding-inline: var(--spacing-compact); }
 		.views button { font-size: var(--text-dense); }
 	}
 </style>

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path/filepath"
 	"strings"
 
 	"github.com/gofiber/fiber/v2"
@@ -64,11 +65,14 @@ func previewBlueprint(c *fiber.Ctx) error {
 	const capBytes = 5 << 20
 	form, err := c.MultipartForm()
 	if err != nil || len(form.File) != 1 || len(form.File["file"]) != 1 {
-		return utils.ErrorResponse(c, 400, "Pilih satu berkas Excel atau Word.")
+		return utils.ErrorResponse(c, 400, "Pilih satu berkas Excel (.xlsx).")
 	}
 	header := form.File["file"][0]
+	if !strings.EqualFold(filepath.Ext(header.Filename), ".xlsx") {
+		return utils.ErrorResponse(c, 415, "Gunakan berkas Excel (.xlsx).")
+	}
 	if header.Size > capBytes {
-		return utils.ErrorResponse(c, 413, "Ukuran berkas maksimum 5 MB.")
+		return utils.ErrorResponse(c, 413, "Ukuran berkas Excel maksimum 5 MB.")
 	}
 	file, err := header.Open()
 	if err != nil {
