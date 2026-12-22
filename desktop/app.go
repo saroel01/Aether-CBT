@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	wailsRuntime "github.com/wailsapp/wails/v2/pkg/runtime"
@@ -66,6 +67,11 @@ type App struct {
 	stopTicker chan struct{}
 	tickerOnce sync.Once
 	tickerWG   sync.WaitGroup
+
+	awake            sysops.KeepAwake
+	awakeFailed      bool // used only by the heartbeat goroutine
+	quitConfirmed    atomic.Bool
+	autoBackupFailed atomic.Bool
 }
 
 // NewApp constructs the Wails App with persistent local settings, bounded log hub,
@@ -117,12 +123,15 @@ func (a *App) startup(ctx context.Context) {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
+				a.keepAwake()
 				if a.engine.IsRunning() {
 					wailsRuntime.EventsEmit(ctx, "server:status", a.GetServerStatus())
 				}
 			}
 		}
 	}()
+
+	go a.runAutoBackups(ctx)
 
 	a.mu.RLock()
 	autoStart := a.cfg.AutoStartServer
@@ -142,6 +151,7 @@ func (a *App) shutdown(ctx context.Context) {
 		close(a.stopTicker)
 	})
 	a.tickerWG.Wait()
+	_ = a.awake.Set(false)
 
 	if a.engine.IsRunning() {
 		stopCtx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
@@ -429,7 +439,7 @@ func (a *App) RelaunchAsAdmin() sysops.ActionResult {
 		a.logs.Add("info", "system", "Menjalankan ulang aplikasi sebagai Administrator...")
 		go func() {
 			time.Sleep(300 * time.Millisecond)
-			wailsRuntime.Quit(a.ctx)
+			a.ConfirmQuit()
 		}()
 	}
 	return res
@@ -495,13 +505,6 @@ func (a *App) GetAdminStatus() (*ops.AdminStatus, error) {
 	defer a.operations.RUnlock()
 	dbPath, _, _ := a.storagePaths()
 	return ops.CheckAdminStatus(dbPath)
-}
-
-func (a *App) GetExamReadiness() (*ops.ExamReadiness, error) {
-	a.operations.RLock()
-	defer a.operations.RUnlock()
-	dbPath, _, _ := a.storagePaths()
-	return ops.CheckExamReadiness(dbPath)
 }
 
 func (a *App) SaveAdminAccount(input ops.AdminAccountInput) (*ops.AdminAccountResult, error) {

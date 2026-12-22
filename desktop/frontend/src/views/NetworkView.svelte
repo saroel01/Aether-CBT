@@ -1,4 +1,5 @@
 <script lang="ts">
+	import type { Snippet } from 'svelte';
 	import Button from '../lib/components/Button.svelte';
 	import ConfirmDialog from '../lib/components/ConfirmDialog.svelte';
 	import Icon from '../lib/components/Icon.svelte';
@@ -21,6 +22,7 @@
 	import { copyToClipboard, formatRelativeSeconds, getErrorMessage } from '../lib/utils/format';
 
 	interface Props {
+		switcher: Snippet;
 		section: 'clients' | 'network';
 		network: NetworkOverview | null;
 		clients: ConnectedClientsSnapshot;
@@ -31,7 +33,7 @@
 		onRefreshClients: () => Promise<void>;
 	}
 
-	let { section, network, clients, clientError, serverPort, status, onRefreshNetwork, onRefreshClients }: Props = $props();
+	let { section, switcher, network, clients, clientError, serverPort, status, onRefreshNetwork, onRefreshClients }: Props = $props();
 
 	let refreshing = $state(false);
 	let testingGateway = $state('');
@@ -248,11 +250,12 @@
 {/snippet}
 
 <div class="flex flex-col gap-5">
-	<PageHead title={section === 'clients' ? 'Siswa terhubung' : 'Jaringan'}>
+	<PageHead title={section === 'clients' ? 'Siswa terhubung' : 'Bantuan teknis'}>
 		<Button variant="secondary" loading={refreshing} onclick={handleRefreshAll}>
 			<Icon name="refresh" size={16} /> Muat ulang
 		</Button>
 	</PageHead>
+	{#if section === 'network'}{@render switcher()}{/if}
 
 	{#if section === 'clients'}
 		<section class="card overflow-hidden">

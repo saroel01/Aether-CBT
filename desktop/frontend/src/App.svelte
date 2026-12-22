@@ -1,9 +1,10 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
-	import { serverLabels, examChecks } from './lib/utils/readiness';
+	import { serverLabels } from './lib/utils/readiness';
 	import ConfirmDialog from './lib/components/ConfirmDialog.svelte';
 	import BrandMark from './lib/components/BrandMark.svelte';
 	import Icon, { type IconName } from './lib/components/Icon.svelte';
+	import SegmentedControl, { type SegmentOption } from './lib/components/SegmentedControl.svelte';
 	import ThemeToggle from './lib/components/ThemeToggle.svelte';
 	import ToastContainer from './lib/components/ToastContainer.svelte';
 	import { desktopApi, isWailsRuntime } from './lib/bridge';
@@ -14,11 +15,11 @@
 		AutostartStatus,
 		ConnectedClientsSnapshot,
 		DoctorCheck,
-		ExamReadiness,
 		LogEntry,
 		NavTab,
 		NetworkOverview,
 		PublicConfig,
+		SafetyStatus,
 		ServerStatus
 	} from './lib/types';
 	import { getErrorMessage } from './lib/utils/format';
@@ -37,10 +38,9 @@
 	const navItems: ReadonlyArray<NavItem> = [
 		{ id: 'dashboard', label: 'Beranda', icon: 'home' },
 		{ id: 'clients', label: 'Siswa terhubung', icon: 'users' },
-		{ id: 'network', label: 'Jaringan', icon: 'wifi' },
 		{ id: 'maintenance', label: 'Data dan akun', icon: 'folder' },
 		{ id: 'settings', label: 'Pengaturan', icon: 'settings' },
-		{ id: 'logs', label: 'Catatan server', icon: 'terminal' }
+		{ id: 'network', label: 'Bantuan teknis', icon: 'wrench' }
 	];
 
 	let runtimeConnected = $state(isWailsRuntime());
@@ -78,12 +78,19 @@
 	let autostart = $state<AutostartStatus | null>(null);
 	let doctorChecks = $state<DoctorCheck[]>([]);
 	let adminStatus = $state<AdminStatus | null>(null);
-	let readiness = $state<ExamReadiness | null>(null);
+	let safety = $state<SafetyStatus | null>(null);
+	let closeRequested = $state(false);
+	let quitting = $state(false);
 	let clients = $state<ConnectedClientsSnapshot>({ activeSessions: [], lanDevices: [] });
 	let logs = $state<LogEntry[]>([]);
 	let unreadErrorLogs = $state(0);
 
-	const checks = $derived(examChecks(status, network, adminStatus, readiness));
+	/** Network help and the server log share one place in the menu. */
+	const helpTabs: ReadonlyArray<SegmentOption<'network' | 'logs'>> = [
+		{ value: 'network', label: 'Jaringan' },
+		{ value: 'logs', label: 'Catatan server' }
+	];
+	const menuTab = $derived(activeTab === 'logs' ? 'network' : activeTab);
 	let workspace = $state<HTMLElement>();
 	let pendingTab = $state<NavTab | null>(null);
 	let settingsDirty = $state(false);
@@ -159,12 +166,12 @@
 
 	async function refreshData() {
 		const version = ++dataVersion;
-		const [adm, ready] = await Promise.allSettled([desktopApi.getAdminStatus(), desktopApi.getExamReadiness()]);
+		const [adm, safe] = await Promise.allSettled([desktopApi.getAdminStatus(), desktopApi.getSafetyStatus()]);
 		if (version !== dataVersion) return;
 		adminStatus = adm.status === 'fulfilled' ? adm.value : null;
-		readiness = ready.status === 'fulfilled' ? ready.value : null;
+		safety = safe.status === 'fulfilled' ? safe.value : null;
 		if (adm.status === 'rejected') throw adm.reason;
-		if (ready.status === 'rejected') throw ready.reason;
+		if (safe.status === 'rejected') throw safe.reason;
 	}
 
 	async function refreshMaintenance() {
@@ -295,7 +302,12 @@
 			status = nextStatus;
 		});
 
-		// Refresh real SQLite readiness whenever proctor switches back from Portal Admin browser.
+		const offClose = desktopApi.onCloseRequested(() => {
+			void refreshStatus().catch(() => {});
+			closeRequested = true;
+		});
+
+		// Refresh when the proctor comes back from the browser.
 		const onWindowFocus = () => {
 			if (isWailsRuntime() && !initialLoading && !startupError) {
 				void refreshReadinessAndStatus().catch(reportFailure);
@@ -309,14 +321,24 @@
 			}
 		}, 5000);
 
+		const safetyTimer = setInterval(() => {
+			if (isWailsRuntime() && !initialLoading) void desktopApi.getSafetyStatus().then((next) => (safety = next)).catch(() => {});
+		}, 60_000);
+
 		return () => {
 			offLog();
 			offStatus();
+			offClose();
+			clearInterval(safetyTimer);
 			window.removeEventListener('focus', onWindowFocus);
 			clearInterval(timer);
 		};
 	});
 </script>
+
+{#snippet switcher()}
+	<div><SegmentedControl options={helpTabs} value={activeTab === 'logs' ? 'logs' : 'network'} onchange={selectTab} ariaLabel="Bagian bantuan teknis" /></div>
+{/snippet}
 
 {#if initialLoading || !runtimeConnected || startupError}
 	<div class="grid min-h-screen place-items-center p-5">
@@ -341,10 +363,10 @@
 
 			<nav aria-label="Navigasi utama" class="mt-7 flex flex-col gap-1">
 				{#each navItems as item (item.id)}
-					<button type="button" class="nav ui-transition" aria-current={activeTab === item.id ? 'page' : undefined} onclick={() => selectTab(item.id)}>
+					<button type="button" class="nav ui-transition" aria-current={menuTab === item.id ? 'page' : undefined} onclick={() => selectTab(item.id)}>
 						<Icon name={item.icon} size={18} />
 						<span class="flex-1">{item.label}</span>
-						{#if item.id === 'logs' && unreadErrorLogs > 0}
+						{#if item.id === 'network' && unreadErrorLogs > 0}
 							<span class="count tabular">{unreadErrorLogs}<span class="sr-only"> kesalahan baru</span></span>
 						{/if}
 					</button>
@@ -368,9 +390,8 @@
 						{status}
 						{network}
 						{adminStatus}
-						{readiness}
+						{safety}
 						{busyAction}
-						{checks}
 						onStart={handleStart}
 						onStop={handleStop}
 						onRestart={handleRestart}
@@ -380,6 +401,7 @@
 				{:else if activeTab === 'network' || activeTab === 'clients'}
 					<NetworkView
 						section={activeTab}
+						{switcher}
 						{network}
 						{clients}
 						{clientError}
@@ -404,10 +426,11 @@
 						{doctorChecks}
 						{status}
 						{adminStatus}
+						{safety}
 						onRefreshMaintenance={refreshMaintenance}
 					/>
 				{:else if activeTab === 'logs'}
-					<LogsView {logs} onClear={handleClearLogs} />
+					<LogsView {logs} {switcher} onClear={handleClearLogs} />
 				{/if}
 			</div>
 		</main>
@@ -424,6 +447,26 @@
 		settingsDirty = false;
 		if (pendingTab) selectTab(pendingTab);
 		pendingTab = null;
+	}}
+/>
+
+<ConfirmDialog
+	open={closeRequested}
+	title="Tutup aplikasi dan matikan server?"
+	message={status.activeStudents > 0
+		? `${status.activeStudents} siswa sedang mengerjakan ujian. Semua perangkat siswa dan pengawas akan terputus.`
+		: 'Ujian tidak dapat dibuka sampai aplikasi ini dibuka dan server dinyalakan lagi.'}
+	confirmLabel="Tutup dan matikan" danger
+	loading={quitting}
+	oncancel={() => (closeRequested = false)}
+	onconfirm={async () => {
+		quitting = true;
+		try {
+			await desktopApi.confirmQuit();
+		} catch (err) {
+			quitting = false;
+			reportFailure(err);
+		}
 	}}
 />
 

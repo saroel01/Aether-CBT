@@ -1,32 +1,28 @@
 <script lang="ts">
-	import { connectionName, examChecks, lanAdapters, serverLabels } from '../lib/utils/readiness';
+	import { connectionName, lanAdapters, serverChecks, serverLabels } from '../lib/utils/readiness';
 	import Button from '../lib/components/Button.svelte';
 	import ConfirmDialog from '../lib/components/ConfirmDialog.svelte';
 	import PageHead from '../lib/components/PageHead.svelte';
-	import StatusBadge from '../lib/components/StatusBadge.svelte';
-	import SubjectMark from '../lib/components/SubjectMark.svelte';
-	import { dutySubject } from '../lib/utils/subject';
 	import Icon from '../lib/components/Icon.svelte';
 	import Select, { type SelectOption } from '../lib/components/Select.svelte';
 	import { desktopApi } from '../lib/bridge';
 	import { toastState } from '../lib/stores/toast.svelte';
 	import type {
 		AdminStatus,
-		ExamReadiness,
 		NetworkOverview,
 		NavTab,
 		PortalRole,
+		SafetyStatus,
 		ServerStatus
 	} from '../lib/types';
-	import { copyToClipboard, formatUptime, getErrorMessage } from '../lib/utils/format';
+	import { copyToClipboard, formatBytes, formatUptime, getErrorMessage } from '../lib/utils/format';
 
 	interface Props {
 		status: ServerStatus;
 		network: NetworkOverview | null;
 		adminStatus: AdminStatus | null;
-		readiness: ExamReadiness | null;
+		safety: SafetyStatus | null;
 		busyAction: string;
-		checks: ReturnType<typeof examChecks>;
 		onStart: () => Promise<void>;
 		onStop: () => Promise<void>;
 		onRestart: () => Promise<void>;
@@ -38,9 +34,8 @@
 		status,
 		network,
 		adminStatus,
-		readiness,
+		safety,
 		busyAction,
-		checks,
 		onStart,
 		onStop,
 		onRestart,
@@ -52,12 +47,6 @@
 	let qrDataUrl = $state('');
 	let qrLoading = $state(false);
 	let copiedUrl = $state(false);
-	let copiedTokenId = $state<number | null>(null);
-	let visibleToken = $state<number | null>(null);
-	let sessionPage = $state(0);
-	const pageCount = $derived(Math.ceil((readiness?.sessions.length ?? 0) / 6));
-	const page = $derived(Math.max(0, Math.min(pageCount - 1, sessionPage)));
-	const sessions = $derived(readiness?.sessions.slice(page * 6, page * 6 + 6) ?? []);
 	const localOnly = $derived(status.host === 'localhost' || status.host.startsWith('127.'));
 	const portals: {role: PortalRole; label: string}[] = [
 		{role:'admin', label:'Halaman admin'}, {role:'teacher', label:'Halaman guru'},
@@ -65,26 +54,14 @@
 	];
 	const isRunning = $derived(status.state === 'running');
 
+	const checks = $derived(serverChecks(status, network, adminStatus));
+
 	interface Step { ok: boolean; label: string; go?: NavTab }
 	const steps = $derived<Step[]>([
 		{ ok: checks.server, label: checks.server ? 'Server menyala' : isRunning ? 'Data ujian tidak dapat dibaca' : 'Server belum menyala', ...(isRunning ? { go: 'maintenance' as const } : {}) },
 		{ ok: checks.account, label: checks.account ? 'Akun admin tersedia' : 'Belum ada akun admin', go: 'maintenance' },
-		{ ok: checks.lan, label: checks.lan ? 'Perangkat lain diizinkan masuk' : 'Izin perangkat lain belum pasti', go: localOnly ? 'settings' : 'network' },
-		{ ok: checks.data, label: checks.data ? 'Data ujian lengkap' : 'Data ujian belum lengkap' },
-		{ ok: checks.active, label: checks.active ? 'Ada jadwal yang aktif' : 'Belum ada jadwal yang aktif' }
+		{ ok: checks.lan, label: checks.lan ? 'Perangkat lain diizinkan masuk' : 'Izin perangkat lain belum pasti', go: localOnly ? 'settings' : 'network' }
 	]);
-
-	/** The database keeps UTC, sometimes as "2026-12-26 04:00:00" with no zone written. */
-	const utc = (value: string) => new Date(/^\d{4}-\d\d-\d\d \d\d:\d\d(:\d\d)?$/.test(value) ? value.replace(' ', 'T') + 'Z' : value);
-
-	function when(start: string, end: string): string {
-		const from = utc(start);
-		const to = utc(end);
-		if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) return '';
-		const day = new Intl.DateTimeFormat('id-ID', { weekday: 'long', day: 'numeric', month: 'long' }).format(from);
-		const clock = new Intl.DateTimeFormat('id-ID', { hour: '2-digit', minute: '2-digit' });
-		return `${day}, ${clock.format(from)}–${clock.format(to)}`;
-	}
 
 	let refreshingReadiness = $state(false);
 	let confirmServerAction = $state<'none' | 'stop' | 'restart'>('none');
@@ -157,19 +134,6 @@
 		}
 	}
 
-	async function handleCopyToken(sessionId: number, token: string): Promise<void> {
-		const ok = await copyToClipboard(token);
-		if (ok) {
-			copiedTokenId = sessionId;
-			toastState.success('Token ujian disalin.');
-			setTimeout(() => {
-				if (copiedTokenId === sessionId) copiedTokenId = null;
-			}, 1800);
-		} else {
-			toastState.error('Gagal menyalin token.');
-		}
-	}
-
 	async function openPortal(role: PortalRole): Promise<void> {
 		try {
 			await desktopApi.openPortal(role);
@@ -182,17 +146,15 @@
 		refreshingReadiness = true;
 		try {
 			await onRefreshAll();
-			toastState.success('Status ujian diperbarui.');
+			toastState.success('Status diperbarui.');
 		} catch (err) {
-			toastState.error(getErrorMessage(err, 'Gagal memperbarui status ujian.'));
+			toastState.error(getErrorMessage(err, 'Status belum diperbarui.'));
 		} finally {
 			refreshingReadiness = false;
 		}
 	}
 
 </script>
-
-<svelte:window onblur={() => (visibleToken = null)} />
 
 <div class="flex min-w-0 flex-col gap-5">
 	<PageHead title="Beranda">
@@ -201,6 +163,11 @@
 		</Button>
 	</PageHead>
 
+	{#if safety?.diskLow}
+		<p class="notice {safety.diskFreeBytes < 200 * 1024 * 1024 ? 'danger' : ''}" role="alert">
+			Ruang disk hampir penuh, tersisa {formatBytes(safety.diskFreeBytes)}. Hapus berkas yang tidak dipakai supaya jawaban siswa tetap tersimpan.
+		</p>
+	{/if}
 	{#if status.lastError}<p class="notice danger" role="alert">{status.lastError}</p>{/if}
 
 	<section class="hero">
@@ -251,72 +218,31 @@
 	{/if}
 
 	<div class="columns">
-		<section class="card overflow-hidden">
-			<h2 class="card-title px-5 py-4">Token ujian</h2>
-			{#each sessions as session (session.sessionId)}
-				{@const name = session.examName || session.subjectName || session.sessionName}
-				<div class="exam">
-					<SubjectMark name={dutySubject({ exam_name: session.examName, subject: session.subjectName }) || name} />
-					<div class="min-w-0 flex-1">
-						<h3>{name}</h3>
-						<p class="muted">{when(session.startTime, session.endTime)}</p>
-						{#if session.hasPackage === false || session.classCount === 0}<p class="t-sm text-[var(--status-warning)]">Jadwal belum lengkap</p>{/if}
-					</div>
-					{#if session.status === 'aktif'}<StatusBadge tone="success">Aktif</StatusBadge>{/if}
-					{#if session.token}
-						<button type="button" class="token tabular" aria-label={(visibleToken === session.sessionId ? 'Sembunyikan token ' : 'Tampilkan token ') + name}
-							onclick={() => (visibleToken = visibleToken === session.sessionId ? null : session.sessionId)}>
-							{visibleToken === session.sessionId ? session.token : 'Lihat token'}
-						</button>
-						<button type="button" class="copy ui-transition" aria-label={'Salin token ' + name} title="Salin token" onclick={() => handleCopyToken(session.sessionId, session.token)}>
-							<Icon name={copiedTokenId === session.sessionId ? 'check' : 'copy'} size={16} />
-						</button>
-					{:else}<span class="muted">Belum ada token</span>{/if}
-				</div>
-			{:else}
-				<p class="muted border-t border-[var(--border-default)] px-5 py-8 text-center">{readiness ? 'Belum ada jadwal ujian.' : 'Jadwal ujian belum dapat dibaca.'}</p>
-			{/each}
-			{#if pageCount > 1}
-				<div class="flex items-center justify-end gap-3 border-t border-[var(--border-default)] px-5 py-3">
-					<Button variant="secondary" size="sm" disabled={!page} onclick={() => (sessionPage = page - 1)}>Sebelumnya</Button>
-					<span class="muted tabular">{page + 1} dari {pageCount}</span>
-					<Button variant="secondary" size="sm" disabled={page + 1 >= pageCount} onclick={() => (sessionPage = page + 1)}>Berikutnya</Button>
-				</div>
-			{/if}
+		<section class="card p-5">
+			<div class="flex items-baseline justify-between gap-2">
+				<h2 class="card-title">Kesiapan</h2>
+				<span class="muted tabular">{steps.filter((step) => step.ok).length} dari {steps.length}</span>
+			</div>
+			<div class="bar" aria-hidden="true">{#each steps as step (step.label)}<i class:ok={step.ok}></i>{/each}</div>
+			<ul class="checks">
+				{#each steps as step (step.label)}
+					<li>
+						<span class="icon" class:ok={step.ok}><Icon name={step.ok ? 'check' : 'alert'} size={14} /></span>
+						<span class="min-w-0 flex-1" class:font-medium={!step.ok}>{step.label}</span>
+						{#if !step.ok && step.go}<button type="button" class="text-link" onclick={() => step.go && onNavigate(step.go)}>Perbaiki</button>{/if}
+					</li>
+				{/each}
+			</ul>
 		</section>
 
-		<div class="grid content-start gap-5">
-			<section class="card p-5">
-				<div class="flex items-baseline justify-between gap-2">
-					<h2 class="card-title">Kesiapan</h2>
-					<span class="muted tabular">{checks.count} dari 5</span>
-				</div>
-				<div class="bar" aria-hidden="true">{#each steps as step (step.label)}<i class:ok={step.ok}></i>{/each}</div>
-				<ul class="checks">
-					{#each steps as step (step.label)}
-						<li>
-							<span class="icon" class:ok={step.ok}><Icon name={step.ok ? 'check' : 'alert'} size={14} /></span>
-							<span class="min-w-0 flex-1" class:font-medium={!step.ok}>{step.label}</span>
-							{#if !step.ok && step.go}<button type="button" class="text-link" onclick={() => step.go && onNavigate(step.go)}>Perbaiki</button>{/if}
-						</li>
-					{/each}
-				</ul>
-				{#if readiness?.blockingReasons?.length}
-					<ul class="note-box t-sm mt-2 grid max-h-32 gap-1 overflow-y-auto text-[var(--text-secondary)]">
-						{#each readiness.blockingReasons as reason (reason)}<li>{reason}</li>{/each}
-					</ul>
-				{/if}
-			</section>
-
-			<section class="card overflow-hidden">
-				<h2 class="card-title px-5 py-4">Buka di komputer ini</h2>
-				{#each portals as portal (portal.role)}
-					<button type="button" class="portal ui-transition" disabled={!isRunning} onclick={() => openPortal(portal.role)}>
-						{portal.label}<Icon name="external-link" size={15} />
-					</button>
-				{/each}
-			</section>
-		</div>
+		<section class="card overflow-hidden">
+			<h2 class="card-title px-5 py-4">Buka di komputer ini</h2>
+			{#each portals as portal (portal.role)}
+				<button type="button" class="portal ui-transition" disabled={!isRunning} onclick={() => openPortal(portal.role)}>
+					{portal.label}<Icon name="external-link" size={15} />
+				</button>
+			{/each}
+		</section>
 	</div>
 </div>
 
@@ -344,14 +270,7 @@
 	dt :global(svg) { color: var(--accent-vivid); }
 	dd { margin-top: .25rem; font-size: 1.5rem; line-height: 1.2; font-weight: 600; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
 
-	.columns { display: grid; grid-template-columns: minmax(0, 1fr) 19rem; align-items: start; gap: 1.25rem; }
-	@media (max-width: 66rem) { .columns { grid-template-columns: minmax(0, 1fr); } }
-	.exam { display: flex; align-items: center; gap: .75rem; padding: .75rem 1.25rem; border-top: 1px solid var(--border-default); }
-	h3 { font-size: var(--text-body); line-height: 1.35; font-weight: 600; }
-	.token { min-height: 2.25rem; min-width: 5.5rem; text-align: right; font-weight: 600; color: var(--accent); }
-	.token:hover { text-decoration: underline; }
-	.copy { display: grid; place-items: center; width: 2.25rem; height: 2.25rem; border-radius: .5rem; color: var(--text-muted); }
-	.copy:hover { color: var(--text-primary); background: var(--bg-subtle); }
+	.columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 1.25rem; }
 
 	.bar { display: flex; gap: .25rem; margin: .75rem 0 .5rem; }
 	.bar i { flex: 1; height: .25rem; border-radius: 1rem; background: var(--status-warning-vivid); }

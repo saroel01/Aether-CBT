@@ -109,14 +109,6 @@ func TestApp_AdminAndDoctorAndServerLifecycle(t *testing.T) {
 		t.Fatalf("expected >=5 doctor checks, got %d", len(checks))
 	}
 
-	readiness, err := app.GetExamReadiness()
-	if err != nil {
-		t.Fatalf("GetExamReadiness: %v", err)
-	}
-	if !readiness.DatabaseExists || readiness.AdminCount != 1 {
-		t.Fatalf("unexpected readiness after admin creation: %+v", readiness)
-	}
-
 	st, err := app.StartServer()
 	if err != nil {
 		t.Fatalf("StartServer: %v", err)

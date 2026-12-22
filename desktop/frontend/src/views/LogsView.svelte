@@ -1,4 +1,5 @@
 <script lang="ts">
+	import type { Snippet } from 'svelte';
 	import { tick } from 'svelte';
 	import ConfirmDialog from '../lib/components/ConfirmDialog.svelte';
 	import Button from '../lib/components/Button.svelte';
@@ -12,11 +13,12 @@
 	import { copyToClipboard } from '../lib/utils/format';
 
 	interface Props {
+		switcher: Snippet;
 		logs: LogEntry[];
 		onClear: () => Promise<void>;
 	}
 
-	let { logs, onClear }: Props = $props();
+	let { logs, switcher, onClear }: Props = $props();
 
 	type FilterLevel = 'all' | 'info' | 'warn' | 'error' | 'http';
 	let filter = $state<FilterLevel>('all');
@@ -88,7 +90,7 @@
 </script>
 
 <div class="flex h-full flex-col gap-5">
-	<PageHead title="Catatan server">
+	<PageHead title="Bantuan teknis">
 			<Button variant="secondary" disabled={!filteredLogs.length} onclick={handleCopyLogs}>
 				<Icon name="copy" size={15} />
 				<span>Salin</span>
@@ -98,9 +100,10 @@
 				<span>Hapus semua</span>
 			</Button>
 	</PageHead>
+	{@render switcher()}
 
 	<section
-		class="flex h-[calc(100dvh-10rem)] min-h-[380px] flex-col overflow-hidden card overflow-hidden"
+		class="flex h-[calc(100dvh-13.75rem)] min-h-[380px] flex-col card overflow-hidden"
 	>
 		<!-- Toolbar -->
 		<div
