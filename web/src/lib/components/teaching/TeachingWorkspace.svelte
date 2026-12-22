@@ -18,7 +18,9 @@
 	import Modal from '#lib/components/ui/Modal.svelte';
 	import Spinner from '#lib/components/ui/Spinner.svelte';
 	import AssignTeacher from './AssignTeacher.svelte';
-	import UploadPackage from './UploadPackage.svelte';
+	import UploadPackage, { type UploadResult } from './UploadPackage.svelte';
+	import StatusBadge from '#lib/components/ui/StatusBadge.svelte';
+	import { checkStatus } from '#lib/utils/packageCheck.js';
 	import PackageInspection from './PackageInspection.svelte';
 
 	const { admin = false }: { admin?: boolean } = $props();
@@ -37,9 +39,10 @@
 	let removing = $state.raw<Assignment>();
 	let revoking = $state(false);
 	let upload = $state.raw<Group>();
-	let inspecting = $state.raw<TeacherPackage>();
+	let inspecting = $state.raw<Pick<TeacherPackage, 'id' | 'nama'>>();
 	let blueprint = $state.raw<{id:number; nama:string; file?:File}>();
 	let recent = $state(0);
+	let uploaded = false;
 	let workspace: HTMLDivElement;
 	const pageSize = 8;
 	let lastPackage = 0;
@@ -104,13 +107,21 @@
 		finally { removing = undefined; revoking = false; }
 	}
 
-	function saved(pkg: Pick<TeacherPackage, 'id' | 'nama'>, file?: File) {
+	function closeInspection() {
+		const id = uploaded ? inspecting?.id : undefined;
+		inspecting = undefined;
+		uploaded = false;
+		// The upload dialog that led here is gone, so focus goes to the new package.
+		if (id) void returnToPackage(id);
+	}
+
+	function saved(pkg: UploadResult, file?: File) {
 		upload = undefined;
 		recent = pkg.id;
 		if (file) blueprint = { ...pkg, file };
-		else toastState.success('Paket ' + pkg.nama + ' tersimpan.');
-		if (file || admin) void load();
-		else void returnToPackage(pkg.id);
+		// The result of the check also confirms that the package was stored.
+		else { inspecting = pkg; uploaded = true; }
+		void load();
 	}
 
 	function search(g: Group) {
@@ -126,6 +137,11 @@
 
 	onMount(() => { void start(); });
 </script>
+
+{#snippet status(pkg: TeacherPackage)}
+	{@const result = checkStatus(pkg)}
+	<StatusBadge tone={result.tone}>{result.label}</StatusBadge>
+{/snippet}
 
 {#snippet subjects(visible: Group[])}
 	{#each visible as group (group.key)}
@@ -154,7 +170,7 @@
 							<div class="package">
 								{#if !admin}<Icon name="file-text" size={18} class="shrink-0 text-[var(--text-muted)]" />{/if}
 								<div>
-									<p class="t-body font-medium">{pkg.nama}</p>
+									<p class="t-body font-medium">{pkg.nama} {@render status(pkg)}</p>
 									<p class="muted t-sm mt-label">{pkg.classNames} · {formatDateTime(pkg.created_at)}</p>
 								</div>
 							</div>
@@ -226,7 +242,7 @@
 						{#each visible as pkg (pkg.id)}
 							<article class="line">
 								<div>
-									<h3 class="t-body font-medium">{pkg.nama}</h3>
+									<h3 class="t-body font-medium">{pkg.nama} {@render status(pkg)}</h3>
 									<p class="t-sm muted mt-label">{pkg.teacher_name} · {pkg.subject_name} · {termLabel(pkg)}</p>
 									{#if pkg.original_class_names?.length}<p class="t-sm muted mt-label">Kelas asal: {pkg.original_class_names.join(', ')}</p>{/if}
 								</div>
@@ -267,7 +283,7 @@
 {:else if upload}
 	<UploadPackage {admin} group={upload} {packageBase} oncancel={() => upload = undefined} onsaved={saved} />
 {:else if inspecting}
-	<PackageInspection path={packageBase + '/' + inspecting.id + '/blueprint'} name={inspecting.nama} onclose={() => inspecting = undefined} />
+	<PackageInspection path={packageBase + '/' + inspecting.id} name={inspecting.nama} onchecked={() => void load()} onclose={closeInspection} />
 {:else if blueprint}
 	<BlueprintDialog {packageBase} packageId={blueprint.id} name={blueprint.nama} initialFile={blueprint.file} onclose={closeBlueprint} />
 {/if}

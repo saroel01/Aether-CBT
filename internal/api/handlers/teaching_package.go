@@ -152,7 +152,7 @@ func listTeachingPackages(c *fiber.Ctx) error {
 		classNames = "'[]'"
 	}
 	q := `SELECT tp.package_id,tp.tenant_id,p.nama,p.package_uuid,p.entry_path,p.ispring_version,p.total_size,p.checksum,p.uploaded_by,
- p.answer_key_status,COALESCE(p.client_key_exposure,'embedded_in_package'),p.grading_summary_json,p.created_at,p.updated_at,
+ p.answer_key_status,COALESCE(p.client_key_exposure,'embedded_in_package'),p.grading_summary_json,p.check_errors,p.check_warnings,p.created_at,p.updated_at,
  tp.teacher_id,t.name,tp.subject_id,m.nama_mapel,tp.academic_year,tp.semester,
  COALESCE((SELECT json_group_array(pc.assignment_id) FROM teaching_package_class pc
     WHERE pc.package_id=tp.package_id),'[]'),
@@ -184,7 +184,7 @@ func listTeachingPackages(c *fiber.Ctx) error {
 		var ids, names string
 		var summary *string
 		if err := rows.Scan(&p.ID, &p.TenantID, &p.Nama, &p.PackageUUID, &p.EntryPath, &p.IspringVersion, &p.TotalSize, &p.Checksum, &p.UploadedBy,
-			&p.AnswerKeyStatus, &p.ClientKeyExposure, &summary, &p.CreatedAt, &p.UpdatedAt, &p.TeacherID, &p.TeacherName, &p.SubjectID, &p.SubjectName,
+			&p.AnswerKeyStatus, &p.ClientKeyExposure, &summary, &p.CheckErrors, &p.CheckWarnings, &p.CreatedAt, &p.UpdatedAt, &p.TeacherID, &p.TeacherName, &p.SubjectID, &p.SubjectName,
 			&p.AcademicYear, &p.Semester, &ids, &names, &p.BlueprintLocked); err != nil {
 			return teachingError(c)
 		}

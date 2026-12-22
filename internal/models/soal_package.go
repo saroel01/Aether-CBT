@@ -36,7 +36,11 @@ type SoalPackage struct {
 	// (embedded_in_package for legacy iSpring HTML5 packages vs server_only for future native packages).
 	ClientKeyExposure string                 `json:"client_key_exposure"`
 	GradingSummary    *PackageGradingSummary `json:"grading_summary,omitempty"`
-	CreatedAt         time.Time              `json:"created_at"`
-	UpdatedAt         time.Time              `json:"updated_at"`
-	DeletedAt         *time.Time             `json:"deleted_at,omitempty"`
+	// CheckErrors and CheckWarnings count the findings of the latest package check;
+	// nil means the package predates the check and has not been inspected yet.
+	CheckErrors   *int       `json:"check_errors"`
+	CheckWarnings *int       `json:"check_warnings"`
+	CreatedAt     time.Time  `json:"created_at"`
+	UpdatedAt     time.Time  `json:"updated_at"`
+	DeletedAt     *time.Time `json:"deleted_at,omitempty"`
 }

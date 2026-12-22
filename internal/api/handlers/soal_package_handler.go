@@ -1,8 +1,10 @@
 package handlers
 
 import (
+	"archive/zip"
 	"encoding/json"
 	"errors"
+	"log"
 	"path/filepath"
 	"strings"
 
@@ -96,6 +98,23 @@ func UploadSoalPackage(c *fiber.Ctx) error {
 		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to store package")
 	}
 
+	// A package that would break an exam is discarded, never listed. The teacher fixes it
+	// in iSpring QuizMaker and uploads a new export.
+	check, err := soalpkg.CheckPackage(filepath.Join(soalStorageDir, slug, res.PackageUUID))
+	if err != nil {
+		_ = soalpkg.RemovePackage(soalStorageDir, slug, res.PackageUUID)
+		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to check package")
+	}
+	if check.ErrorCount > 0 {
+		if err := soalpkg.RemovePackage(soalStorageDir, slug, res.PackageUUID); err != nil {
+			log.Printf("[SOAL] remove rejected package %s: %v", res.PackageUUID, err)
+		}
+		return c.Status(fiber.StatusUnprocessableEntity).JSON(utils.Response{
+			Error: "Soal belum tersimpan karena ada yang perlu diperbaiki. Perbaiki di iSpring, ekspor ulang, lalu unggah lagi.",
+			Data:  check,
+		})
+	}
+
 	nama := strings.TrimSpace(c.FormValue("nama"))
 	if nama == "" {
 		ext := filepath.Ext(file.Filename)
@@ -120,6 +139,8 @@ func UploadSoalPackage(c *fiber.Ctx) error {
 		AnswerKeyStatus:    res.AnswerKeyStatus,
 		ClientKeyExposure:  res.ClientKeyExposure,
 		GradingSummaryJSON: res.GradingSummaryJSON,
+		CheckErrors:        &check.ErrorCount,
+		CheckWarnings:      &check.WarningCount,
 	}
 	var pkg any
 	if delegated {
@@ -198,7 +219,7 @@ func soalStoreErrorToHTTP(err error) (int, string, bool) {
 	switch {
 	case errors.Is(err, soalpkg.ErrTooLarge):
 		return fiber.StatusRequestEntityTooLarge, "Package exceeds the configured size limit", true
-	case errors.Is(err, soalpkg.ErrNotZip):
+	case errors.Is(err, soalpkg.ErrNotZip), errors.Is(err, zip.ErrChecksum), errors.Is(err, zip.ErrFormat):
 		return fiber.StatusBadRequest, "Uploaded file is not a valid ZIP archive", true
 	case errors.Is(err, soalpkg.ErrMissingIndex):
 		return fiber.StatusBadRequest, "Package must contain index.html at its root", true

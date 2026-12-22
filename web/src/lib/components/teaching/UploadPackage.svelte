@@ -1,3 +1,8 @@
+<script module lang="ts">
+	import type { TeacherPackage as StoredPackage } from '#lib/utils/teaching.js';
+	export type UploadResult = Pick<StoredPackage, 'id' | 'nama' | 'check_warnings'>;
+</script>
+
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { authState } from '#lib/stores/auth.svelte.js';
@@ -5,28 +10,31 @@
 	import Button from '#lib/components/ui/Button.svelte';
 	import Input from '#lib/components/ui/Input.svelte';
 	import Modal from '#lib/components/ui/Modal.svelte';
+	import { isPackageCheck, zipIssue, type PackageCheck } from '#lib/utils/packageCheck.js';
+	import CheckReport from './CheckReport.svelte';
+	import UploadSteps from './UploadSteps.svelte';
 	import { ApiError, getErrorMessage } from '#lib/utils/errors.js';
-	import { reconcileTeachingUpload, termLabel, type Group, type TeacherPackage } from '#lib/utils/teaching.js';
+	import { reconcileTeachingUpload, termLabel, type Group } from '#lib/utils/teaching.js';
 
 	const { admin, group, packageBase, oncancel, onsaved }: {
 		admin: boolean;
 		group: Group;
 		packageBase: string;
 		oncancel: () => void;
-		onsaved: (pkg: Pick<TeacherPackage, 'id' | 'nama'>, file?: File) => void;
+		onsaved: (pkg: UploadResult, file?: File) => void;
 	} = $props();
 	let selected = $state<number[]>([]);
 	let name = $state('');
 	let zip = $state<File>();
 	let excel = $state<File>();
-	let source: HTMLInputElement;
+	let source = $state<HTMLInputElement>();
 	let busy = $state(false);
 	let percent = $state(0);
 	let issue = $state('');
 	let checking = $state(false);
 	let controller: AbortController | undefined;
 	let mounted = false;
-	type UploadResult = Pick<TeacherPackage, 'id' | 'nama'>;
+	let rejected = $state.raw<{ report: PackageCheck; name: string }>();
 	interface Pending { key: string; signature: string }
 	let pending: Pending | undefined;
 	let pendingFile: File | undefined;
@@ -84,22 +92,17 @@
 			if (!data?.id) throw new Error('Status unggahan tidak dapat dipastikan.');
 			if (!mounted) return;
 			remember(undefined);
-			onsaved({ id: data.id, nama: data.nama || name.trim() || zip.name }, excel);
+			onsaved({ id: data.id, nama: data.nama || name.trim() || zip.name, check_warnings: data.check_warnings }, excel);
 		} catch (e) {
 			if (!mounted) return;
 			if (abort.signal.aborted || !(e instanceof ApiError) || e.status === 0 || e.status === 408 || e.status >= 500) {
 				issue = 'Belum bisa dipastikan apakah paket tersimpan. Gunakan berkas dan isian yang sama untuk memeriksa sebelum mengunggah ulang.';
 			} else {
 				if ((!attempt && [400,403,413,422].includes(e.status)) || (!sameFile && e.status === 409)) remember(undefined);
-				if (e.status === 413 || e.message.includes('configured size limit')) {
-					issue = 'Ukuran paket melebihi batas unggahan sekolah.';
-				} else if (e.message.includes('not a valid ZIP')) {
-					issue = 'Berkas ZIP tidak dapat dibaca. Ekspor ulang dari iSpring.';
-				} else if (e.message.includes('must contain index.html')) {
-					issue = 'Berkas index.html harus berada langsung di dalam ZIP, bukan di dalam folder.';
-				} else if (e.message.toLowerCase().includes('package')) {
-					issue = 'Paket belum dapat diunggah. Periksa kembali berkas ZIP hasil ekspor iSpring.';
-				} else issue = getErrorMessage(e);
+				if (e.status === 422 && isPackageCheck(e.data)) {
+					rejected = { report: e.data, name: name.trim() || zip.name };
+					zip = undefined;
+				} else issue = zipIssue(e.status, e.message) ?? getErrorMessage(e);
 			}
 		} finally { busy = false; controller = undefined; }
 	}
@@ -115,6 +118,15 @@
 	});
 </script>
 
+{#if rejected}
+<Modal open title="Hasil pemeriksaan" size="lg" onclose={oncancel}>
+	<CheckReport report={rejected.report} name={rejected.name} refused />
+	{#snippet footer()}
+		<Button variant="secondary" onclick={oncancel}>Tutup</Button>
+		<Button onclick={() => rejected = undefined}>Unggah hasil perbaikan</Button>
+	{/snippet}
+</Modal>
+{:else}
 <Modal open title="Unggah paket soal" onclose={oncancel} closeOnBackdrop={!busy}>
 	<form onsubmit={upload} class:teacher={!admin} class="grid min-w-0 grid-cols-1 gap-field">
 		<div class="rounded-lg bg-[var(--bg-subtle)] px-4 py-3 [overflow-wrap:anywhere]">
@@ -141,14 +153,16 @@
 				<span class="pick"><span>Pilih Excel</span><span class:truncate={admin}>{excel?.name || 'Belum dipilih'}</span></span>
 				<input class="sr-only" bind:this={source} aria-label="Kisi-kisi Excel (.xlsx, opsional)" type="file" accept=".xlsx" disabled={busy} onchange={e => { excel = e.currentTarget.files?.[0]; issue = ''; }} />
 			</label>
-			{#if excel}<button type="button" class="t-sm w-fit font-medium text-[var(--accent)]" disabled={busy} onclick={() => { excel = undefined; source.value = ''; issue = ''; }}>Lepas berkas Excel</button>{/if}
+			{#if excel}<button type="button" class="t-sm w-fit font-medium text-[var(--accent)]" disabled={busy} onclick={() => { excel = undefined; if (source) source.value = ''; issue = ''; }}>Lepas berkas Excel</button>{/if}
 			<p class="t-sm text-[var(--text-secondary)]">{excel ? 'Paket disimpan lebih dulu. Periksa kecocokan kisi-kisi sebelum menyimpannya.' : 'Template Excel tersedia setelah paket diunggah.'}</p>
 		</div>
 		{#if invalid || issue}
 			<p class="t-sm text-[var(--status-danger)]" role="alert">{invalid || issue}</p>
 		{/if}
-		{#if busy}
-			<div role="status" class="t-sm">{checking ? 'Memeriksa status unggahan…' : percent < 100 ? 'Mengunggah… ' + percent + '%' : 'Membaca paket soal…'}</div>
+		{#if busy && checking}
+			<div role="status" class="t-sm">Memeriksa status unggahan…</div>
+		{:else if busy}
+			<UploadSteps {percent} />
 		{/if}
 		<div class="submit flex flex-wrap justify-end gap-related">
 			{#if busy && !checking}
@@ -160,6 +174,7 @@
 		</div>
 	</form>
 </Modal>
+{/if}
 
 <style>
 	.choice, .file { font-size: var(--text-sm); font-weight: 500; color: var(--text-secondary); }

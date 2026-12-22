@@ -122,6 +122,8 @@ export interface SoalPackage {
 	answer_key_status?: AnswerKeyStatus;
 	client_key_exposure?: ClientKeyExposure;
 	grading_summary?: PackageGradingSummary | null;
+	check_errors?: number | null;
+	check_warnings?: number | null;
 	created_at: string;
 }
 
@@ -165,6 +167,7 @@ export interface ExamSession {
 	client_key_exposure?: ClientKeyExposure;
 	grading_summary?: PackageGradingSummary | null;
 	package_warnings?: string[];
+	package_check_errors?: number;
 	effective_status?: string;
 	enterable?: boolean;
 	exam_nama?: string;

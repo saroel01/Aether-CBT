@@ -842,6 +842,7 @@ func buildFiberApp(
 	protected.Get("/admin/soal-packages", adminOnly, handlers.ListSoalPackages)
 	handlers.RegisterBlueprintRoutes(protected, adminOnly)
 	protected.Post("/admin/soal-packages/upload", adminOnly, handlers.UploadSoalPackage)
+	protected.Post("/admin/soal-packages/:id/check", adminOnly, handlers.CheckSoalPackage)
 	protected.Delete("/admin/soal-packages/:id", adminOnly, handlers.DeleteSoalPackage)
 	protected.Get("/admin/exams", adminOnly, handlers.ListExams)
 	protected.Post("/admin/exams", adminOnly, handlers.CreateExam)

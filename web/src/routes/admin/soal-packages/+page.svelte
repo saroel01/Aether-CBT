@@ -6,7 +6,12 @@
 	import { apiRequest, apiUploadWithProgress } from '#lib/api/client.js';
 	import { toastState } from '#lib/stores/toast.svelte.js';
 	import type { AnswerKeyStatus, ClientKeyExposure, SoalPackage } from '#lib/types/api.js';
-	import { getErrorMessage } from '#lib/utils/errors.js';
+	import CheckReport from '#lib/components/teaching/CheckReport.svelte';
+	import UploadSteps from '#lib/components/teaching/UploadSteps.svelte';
+	import PackageInspection from '#lib/components/teaching/PackageInspection.svelte';
+	import Modal from '#lib/components/ui/Modal.svelte';
+	import { checkStatus, isPackageCheck, zipIssue, type PackageCheck } from '#lib/utils/packageCheck.js';
+	import { ApiError, getErrorMessage } from '#lib/utils/errors.js';
 	import { formatBytes, formatDateTime } from '#lib/utils/format.js';
 	import Button from '#lib/components/ui/Button.svelte';
 	import ConfirmDialog from '#lib/components/ui/ConfirmDialog.svelte';
@@ -24,12 +29,15 @@
 	let packages = $state<SoalPackage[]>([]);
 	let displayName = $state('');
 	let zipFile = $state<File | null>(null);
+	let zipInput = $state<HTMLInputElement>();
 	let uploading = $state(false);
 	let uploadPercent = $state(0);
 	let justUploadedId = $state(0);
 	let justUploadedName = $state('');
 
 	let target = $state<SoalPackage | null>(null);
+	let inspecting = $state.raw<SoalPackage | null>(null);
+	let rejected = $state.raw<{ report: PackageCheck; name: string } | null>(null);
 	let toDelete = $state<SoalPackage | null>(null);
 	let deleting = $state(false);
 
@@ -55,8 +63,8 @@
 		return 'warning';
 	}
 
-	async function loadPackages(): Promise<void> {
-		loading = true;
+	async function loadPackages(quiet = false): Promise<void> {
+		loading = !quiet;
 		loadError = '';
 		try {
 			const res = await apiRequest<SoalPackage[]>('/admin/soal-packages');
@@ -92,7 +100,6 @@
 			const uploaded = await apiUploadWithProgress<SoalPackage>('/admin/soal-packages/upload', fd, (p) => {
 				uploadPercent = p;
 			});
-			toastState.success('Paket soal berhasil diunggah dan diekstrak.');
 			justUploadedName = uploaded.data.nama || uploadedLabel;
 			justUploadedId = uploaded.data.id;
 			generalUpload = false;
@@ -100,8 +107,14 @@
 			zipFile = null;
 			(e.target as HTMLFormElement).reset();
 			await loadPackages();
+			inspecting = uploaded.data;
 		} catch (err: unknown) {
-			toastState.error(getErrorMessage(err, 'Gagal mengunggah paket soal.'));
+			if (err instanceof ApiError && err.status === 422 && isPackageCheck(err.data)) {
+				rejected = { report: err.data, name: uploadedLabel };
+				// Let the repaired ZIP be picked again, also under the same file name.
+				zipFile = null;
+				if (zipInput) zipInput.value = '';
+			} else toastState.error((err instanceof ApiError && zipIssue(err.status, err.message)) || getErrorMessage(err, 'Gagal mengunggah paket soal.'));
 		} finally {
 			uploading = false;
 			uploadPercent = 0;
@@ -154,15 +167,15 @@
 		class="flex flex-col gap-4 rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-5"
 	>
 		<p class="t-sm text-[var(--text-secondary)]">Paket umum tidak ditautkan ke tugas mengajar atau analisis guru.</p>
-		<div class="grid grid-cols-1 gap-4 md:grid-cols-12 md:items-end">
-			<div class="md:col-span-4">
+		<div class="grid grid-cols-1 gap-4 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)_auto] md:items-end">
+			<div class="min-w-0">
 				<Input
 					label="Nama paket (opsional)"
 					bind:value={displayName}
 					placeholder="Contoh: UAS Kimia XII 2026"
 				/>
 			</div>
-			<div class="md:col-span-6 min-w-0">
+			<div class="min-w-0">
 				<span class="t-sm mb-1.5 block font-medium text-[var(--text-secondary)]">
 					Berkas ZIP
 				</span>
@@ -178,6 +191,7 @@
 					</span>
 					<input
 						id="soal-zip"
+						bind:this={zipInput}
 						type="file"
 						accept=".zip,application/zip"
 						onchange={onFileChange}
@@ -186,7 +200,7 @@
 					/>
 				</label>
 			</div>
-			<div class="md:col-span-2">
+			<div>
 				<Button type="submit" variant="primary" fullWidth loading={uploading}>
 					<Icon name="upload" size={16} />
 					<span>Unggah paket umum</span>
@@ -195,15 +209,7 @@
 		</div>
 
 		{#if uploading}
-			<div class="flex items-center gap-3">
-				<div role="progressbar" aria-label="Unggahan paket" aria-valuenow={uploadPercent} class="h-2 flex-1 overflow-hidden rounded-full bg-[var(--bg-subtle)]">
-					<div
-						class="ui-transition h-full bg-[var(--accent)]"
-						style="width: {uploadPercent}%"
-					></div>
-				</div>
-				<span class="t-sm tabular text-[var(--text-muted)]">{uploadPercent}%</span>
-			</div>
+			<UploadSteps percent={uploadPercent} />
 		{/if}
 	</form>
 	{/if}
@@ -224,7 +230,7 @@
 		{#if loading}
 			<Spinner label="Memuat paket soal..." />
 		{:else if loadError}
-			<LoadIssue message={loadError} retry={loadPackages} />
+			<LoadIssue message={loadError} retry={() => void loadPackages()} />
 		{:else if packages.length === 0}
 			<EmptyState icon="archive" title="Belum ada paket soal" description="Pilih Paket guru atau Paket umum untuk mengunggah soal." />
 		{:else}
@@ -237,6 +243,7 @@
 							<thead>
 								<tr class="border-b border-[var(--border-default)] bg-[var(--bg-subtle)]/50 text-[var(--text-muted)]">
 									<th scope="col" class="t-sm px-5 py-2.5 font-medium">Nama paket</th>
+									<th scope="col" class="t-sm px-4 py-2.5 font-medium">Pengecekan</th>
 									<th scope="col" class="t-sm px-4 py-2.5 font-medium">Versi paket</th>
 									<th scope="col" class="t-sm px-4 py-2.5 font-medium">Ukuran</th>
 									<th scope="col" class="t-sm px-4 py-2.5 font-medium">Penilaian server</th>
@@ -247,8 +254,10 @@
 							</thead>
 							<tbody class="divide-y divide-[var(--border-default)]">
 								{#each visible as pkg (pkg.id)}
+									{@const check = checkStatus(pkg)}
 									<tr class="ui-transition hover:bg-[var(--bg-subtle)]/45">
 										<td data-label="Nama paket" class="t-dense px-5 py-2.5 font-medium text-[var(--text-primary)]">{pkg.nama}</td>
+										<td data-label="Pengecekan" class="px-4 py-2.5"><StatusBadge tone={check.tone}>{check.label}</StatusBadge></td>
 										<td data-label="Versi paket" class="t-dense tabular px-4 py-2.5 text-[var(--text-secondary)]">{pkg.ispring_version ?? '-'}</td>
 										<td data-label="Ukuran" class="t-dense tabular px-4 py-2.5 text-[var(--text-secondary)]">{formatBytes(pkg.total_size)}</td>
 										<td data-label="Penilaian server" class="px-4 py-2.5">
@@ -260,6 +269,7 @@
 										<td data-label="Diunggah" class="t-dense tabular px-4 py-2.5 text-[var(--text-muted)]">{formatDateTime(pkg.created_at)}</td>
 										<td class="px-5 py-2.5 text-right">
 											<div class="flex flex-wrap justify-end gap-2">
+												<Button variant="secondary" size="sm" onclick={() => (inspecting = pkg)}>Periksa</Button>
 												<Button variant="secondary" size="sm" onclick={() => (target = pkg)}>Kisi-kisi</Button>
 												<Button variant="ghost" size="sm" onclick={() => (toDelete = pkg)}>
 													<span class="text-[var(--status-danger)]">Hapus</span>
@@ -286,6 +296,20 @@
 	onconfirm={confirmDelete}
 	oncancel={() => (toDelete = null)}
 />
+
+{#if rejected}
+	<Modal open title="Hasil pemeriksaan" size="lg" onclose={() => (rejected = null)}>
+		<CheckReport report={rejected.report} name={rejected.name} refused />
+		{#snippet footer()}
+			<Button variant="secondary" size="sm" onclick={() => (rejected = null)}>Tutup</Button>
+		{/snippet}
+	</Modal>
+{/if}
+
+{#if inspecting}
+	<PackageInspection path={`/admin/soal-packages/${inspecting.id}`} name={inspecting.nama}
+		onchecked={() => void loadPackages(true)} onclose={() => (inspecting = null)} />
+{/if}
 
 {#if target}
 	<BlueprintDialog packageId={target.id} name={target.nama} onclose={() => (target = null)} />

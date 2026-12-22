@@ -158,4 +158,13 @@ Ikuti tiga langkah berikut sebelum mengunggah paket soal ke Aether CBT:
    - Pilih **Publish** → **My Computer** → format **HTML5**.
    - Kompres folder hasil publikasi menjadi berkas `.zip` (pastikan `index.html` berada di akar atau satu folder di dalam ZIP), lalu unggah melalui menu **Paket soal** di Portal Admin.
 
+### Pengecekan otomatis saat unggah
+
+Setiap paket yang diunggah guru atau admin langsung diperiksa, lalu **Hasil pemeriksaan** terbuka dengan daftar yang sudah diperiksa. Tombol **Salin daftar perbaikan** menyalin semua catatan untuk dibawa ke komputer yang memiliki iSpring.
+
+- **Perlu diperbaiki**: jawaban benar belum ditentukan, nilai 0, gambar atau berkas pemutar hilang, kosong, atau rusak, dan pengiriman hasil ke server belum aktif. Paket tidak disimpan. Perbaiki di iSpring QuizMaker, ekspor ulang, lalu unggah lagi.
+- **Perlu dilihat**: paket tetap tersimpan. Contohnya pilihan dengan teks yang sama, atau grup yang diatur mengambil lebih banyak soal acak daripada isinya. Mengambil sebagian soal dari sebuah grup adalah hal yang wajar dan tidak dicatat.
+
+Gunakan tombol **Periksa** atau **Periksa paket** untuk memeriksa ulang paket yang sudah tersimpan, termasuk paket lama berstatus **Belum diperiksa**. Pemeriksaan ulang tidak pernah menghapus paket. Sistem memastikan kunci sudah diisi, bukan bahwa kuncinya benar.
+
 Untuk rincian teknis format XML dan tipe soal yang didukung, lihat [docs/ISPRING_RESULT_INTEGRATION.md](docs/ISPRING_RESULT_INTEGRATION.md).

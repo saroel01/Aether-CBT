@@ -11,6 +11,7 @@ export interface Assignment extends TeachingOption, Scope { id: number }
 export interface TeacherPackage extends Scope {
 	id: number; nama: string; assignment_ids: number[];
 	blueprint_locked: boolean; created_at: string; original_class_names?: string[];
+	check_errors?: number | null; check_warnings?: number | null;
 }
 export interface Group {
 	key: string;

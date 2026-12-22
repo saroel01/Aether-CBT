@@ -493,6 +493,9 @@
 											{/if}
 											{#if (s.package_warnings?.length ?? 0) > 0}
 												<div class="mt-1.5 flex flex-wrap items-center gap-1.5">
+													{#if s.package_check_errors}
+														<StatusBadge tone="danger">Paket soal bermasalah</StatusBadge>
+													{/if}
 													{#if s.client_key_exposure && s.client_key_exposure !== 'server_only'}
 														<StatusBadge tone="warning">Kunci di paket peserta</StatusBadge>
 													{/if}

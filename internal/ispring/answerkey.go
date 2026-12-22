@@ -74,10 +74,8 @@ type KeyQuestion struct {
 
 var playerDataRe = regexp.MustCompile(`var data = "([A-Za-z0-9+/=]+)"`)
 
-// ExtractAnswerKey decodes the iSpring player data (`var data = "<base64 JSON>"`) embedded in
-// an exported index.html and builds the answer key. Question groups live at d.sl.g[], their
-// questions at g.S[] (audit C1, plan item 2).
-func ExtractAnswerKey(indexHTML []byte) (*AnswerKey, error) {
+// decodePlayerData returns the JSON object iSpring embeds as `var data = "<base64>"`.
+func decodePlayerData(indexHTML []byte) (map[string]any, error) {
 	m := playerDataRe.FindSubmatch(indexHTML)
 	if m == nil {
 		return nil, ErrNoAnswerKeyData
@@ -89,6 +87,17 @@ func ExtractAnswerKey(indexHTML []byte) (*AnswerKey, error) {
 	var root map[string]any
 	if err := json.Unmarshal(raw, &root); err != nil {
 		return nil, fmt.Errorf("ispring: parse player data: %w", err)
+	}
+	return root, nil
+}
+
+// ExtractAnswerKey decodes the iSpring player data (`var data = "<base64 JSON>"`) embedded in
+// an exported index.html and builds the answer key. Question groups live at d.sl.g[], their
+// questions at g.S[] (audit C1, plan item 2).
+func ExtractAnswerKey(indexHTML []byte) (*AnswerKey, error) {
+	root, err := decodePlayerData(indexHTML)
+	if err != nil {
+		return nil, err
 	}
 	groups := jArr(jObj(jObj(root, "d"), "sl"), "g")
 	if groups == nil {

@@ -250,7 +250,8 @@ export function apiUploadWithProgress<T>(
 				}
 				return;
 			}
-			reject(new ApiError(extractErrorMessage(parsed, xhr.status), xhr.status));
+			const errorData = parsed && typeof parsed === 'object' && 'data' in parsed ? (parsed as { data?: unknown }).data : undefined;
+			reject(new ApiError(extractErrorMessage(parsed, xhr.status), xhr.status, errorData));
 		});
 
 		xhr.onerror = () => finish(() => reject(new ApiError('Koneksi terputus saat mengunggah berkas.', 0)));

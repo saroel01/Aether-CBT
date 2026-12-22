@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -26,18 +27,19 @@ func newSchedulingService() *service.SchedulingService {
 
 type examSessionDetail struct {
 	models.ExamSession
-	ExamNama          string                        `json:"exam_nama"`
-	HasPackage        bool                          `json:"has_package"`
-	AnswerKeyStatus   string                        `json:"answer_key_status,omitempty"`
-	ClientKeyExposure string                        `json:"client_key_exposure,omitempty"`
-	GradingSummary    *models.PackageGradingSummary `json:"grading_summary,omitempty"`
-	PolicyUnspecified bool                          `json:"policy_unspecified"`
-	PackageWarnings   []string                      `json:"package_warnings,omitempty"`
-	KelasIDs          []int                         `json:"kelas_ids"`
-	RuangIDs          []int                         `json:"ruang_ids"`
-	KelasNames        []string                      `json:"kelas_names"`
-	RuangNames        []string                      `json:"ruang_names"`
-	BlockingReason    string                        `json:"blocking_reason"`
+	ExamNama           string                        `json:"exam_nama"`
+	HasPackage         bool                          `json:"has_package"`
+	AnswerKeyStatus    string                        `json:"answer_key_status,omitempty"`
+	ClientKeyExposure  string                        `json:"client_key_exposure,omitempty"`
+	PackageCheckErrors int                           `json:"package_check_errors,omitempty"`
+	GradingSummary     *models.PackageGradingSummary `json:"grading_summary,omitempty"`
+	PolicyUnspecified  bool                          `json:"policy_unspecified"`
+	PackageWarnings    []string                      `json:"package_warnings,omitempty"`
+	KelasIDs           []int                         `json:"kelas_ids"`
+	RuangIDs           []int                         `json:"ruang_ids"`
+	KelasNames         []string                      `json:"kelas_names"`
+	RuangNames         []string                      `json:"ruang_names"`
+	BlockingReason     string                        `json:"blocking_reason"`
 }
 
 func buildSessionDetails(tenantID int, sessions []models.ExamSession) []examSessionDetail {
@@ -75,6 +77,7 @@ func buildSessionDetails(tenantID int, sessions []models.ExamSession) []examSess
 		hasPackage := false
 		answerKeyStatus := ""
 		clientKeyExposure := ""
+		checkErrors := 0
 		var gradingSummary *models.PackageGradingSummary
 		var warnings []string
 
@@ -87,6 +90,10 @@ func buildSessionDetails(tenantID int, sessions []models.ExamSession) []examSess
 					gradingSummary = pkg.GradingSummary
 					if pkg.ClientKeyExposure != models.ClientKeyExposureServerOnly {
 						warnings = append(warnings, "Paket iSpring legacy menyematkan kunci jawaban di berkas yang dikirim ke perangkat peserta (status kunci lengkap bukan bukti kunci rahasia).")
+					}
+					if pkg.CheckErrors != nil && *pkg.CheckErrors > 0 {
+						checkErrors = *pkg.CheckErrors
+						warnings = append(warnings, fmt.Sprintf("Pengecekan paket menemukan %d masalah. Unggah paket pengganti sebelum ujian dimulai.", *pkg.CheckErrors))
 					}
 					switch pkg.AnswerKeyStatus {
 					case "partial":
@@ -148,19 +155,20 @@ func buildSessionDetails(tenantID int, sessions []models.ExamSession) []examSess
 		}
 
 		out = append(out, examSessionDetail{
-			ExamSession:       s,
-			ExamNama:          examNama,
-			HasPackage:        hasPackage,
-			AnswerKeyStatus:   answerKeyStatus,
-			ClientKeyExposure: clientKeyExposure,
-			GradingSummary:    gradingSummary,
-			PolicyUnspecified: policyUnspecified,
-			PackageWarnings:   warnings,
-			KelasIDs:          kelasIDs,
-			RuangIDs:          ruangIDs,
-			KelasNames:        kelasNames,
-			RuangNames:        ruangNames,
-			BlockingReason:    blocking,
+			ExamSession:        s,
+			ExamNama:           examNama,
+			HasPackage:         hasPackage,
+			AnswerKeyStatus:    answerKeyStatus,
+			ClientKeyExposure:  clientKeyExposure,
+			PackageCheckErrors: checkErrors,
+			GradingSummary:     gradingSummary,
+			PolicyUnspecified:  policyUnspecified,
+			PackageWarnings:    warnings,
+			KelasIDs:           kelasIDs,
+			RuangIDs:           ruangIDs,
+			KelasNames:         kelasNames,
+			RuangNames:         ruangNames,
+			BlockingReason:     blocking,
 		})
 	}
 	return out

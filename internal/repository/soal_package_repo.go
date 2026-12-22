@@ -26,6 +26,8 @@ type SoalPackageInput struct {
 	AnswerKeyStatus    string // full|partial|none; defaults to "none" when empty
 	ClientKeyExposure  string // embedded_in_package|server_only|unknown; defaults to embedded_in_package
 	GradingSummaryJSON string
+	CheckErrors        *int // nil when the package has not been checked
+	CheckWarnings      *int
 }
 
 // SoalPackageRepository manages metadata for uploaded iSpring packages. The package
@@ -40,7 +42,7 @@ func NewSoalPackageRepository(db *sql.DB) *SoalPackageRepository {
 	return &SoalPackageRepository{db: db}
 }
 
-const soalPackageColumns = `id, tenant_id, nama, package_uuid, entry_path, ispring_version, total_size, checksum, uploaded_by, answer_key_status, COALESCE(client_key_exposure, 'embedded_in_package'), grading_summary_json, created_at, updated_at, deleted_at`
+const soalPackageColumns = `id, tenant_id, nama, package_uuid, entry_path, ispring_version, total_size, checksum, uploaded_by, answer_key_status, COALESCE(client_key_exposure, 'embedded_in_package'), grading_summary_json, check_errors, check_warnings, created_at, updated_at, deleted_at`
 
 func scanSoalPackage(s scanner) (*models.SoalPackage, error) {
 	p := &models.SoalPackage{}
@@ -50,7 +52,7 @@ func scanSoalPackage(s scanner) (*models.SoalPackage, error) {
 	if err := s.Scan(
 		&p.ID, &p.TenantID, &p.Nama, &p.PackageUUID, &p.EntryPath,
 		&ispringVersion, &p.TotalSize, &checksum, &uploadedBy, &p.AnswerKeyStatus,
-		&p.ClientKeyExposure, &summaryRaw,
+		&p.ClientKeyExposure, &summaryRaw, &p.CheckErrors, &p.CheckWarnings,
 		&p.CreatedAt, &p.UpdatedAt, &deletedAt,
 	); err != nil {
 		return nil, err
@@ -103,9 +105,9 @@ func createSoalPackage(db interface {
 		summaryJSON = in.GradingSummaryJSON
 	}
 	res, err := db.Exec(`
-		INSERT INTO soal_package (tenant_id, nama, package_uuid, entry_path, ispring_version, total_size, checksum, uploaded_by, answer_key, answer_key_status, client_key_exposure, grading_summary_json)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, tenantID, in.Nama, in.PackageUUID, entryPath, in.IspringVersion, in.TotalSize, in.Checksum, in.UploadedBy, answerKey, keyStatus, keyExposure, summaryJSON)
+		INSERT INTO soal_package (tenant_id, nama, package_uuid, entry_path, ispring_version, total_size, checksum, uploaded_by, answer_key, answer_key_status, client_key_exposure, grading_summary_json, check_errors, check_warnings)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, tenantID, in.Nama, in.PackageUUID, entryPath, in.IspringVersion, in.TotalSize, in.Checksum, in.UploadedBy, answerKey, keyStatus, keyExposure, summaryJSON, in.CheckErrors, in.CheckWarnings)
 	if err != nil {
 		return nil, err
 	}
