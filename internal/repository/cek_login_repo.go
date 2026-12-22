@@ -217,10 +217,11 @@ func (r *CekLoginRepository) StartWithContent(
 		}
 		_, err = tx.Exec(`
 			INSERT INTO cek_login (
-				tenant_id, peserta_id, mapel_id, session_id, attempt_id, attempt_token,
+				tenant_id, peserta_id, ruang_id, mapel_id, session_id, attempt_id, attempt_token,
 				content_token, device_id, lease_epoch, attempt_status, transfer_pending, login_time, last_activity
-			) VALUES (?, ?, ?, ?, ?, ?, NULLIF(?, ''), ?, 1, 'active', 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-		`, tenantID, pesertaID, mapelID, sessionID, newAttemptID, newAttemptToken, contentToken, deviceID)
+			) VALUES (?, ?, (SELECT ruang_id FROM exam_session_peserta WHERE session_id = ? AND peserta_id = ?),
+				?, ?, ?, ?, NULLIF(?, ''), ?, 1, 'active', 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+		`, tenantID, pesertaID, sessionID, pesertaID, mapelID, sessionID, newAttemptID, newAttemptToken, contentToken, deviceID)
 		if err != nil {
 			if strings.Contains(err.Error(), "UNIQUE constraint failed: cek_login.tenant_id, cek_login.peserta_id") {
 				return nil, ErrConflict

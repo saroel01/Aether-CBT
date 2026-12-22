@@ -103,8 +103,9 @@ func ListSubmissionReviews(c *fiber.Ctx) error {
 		if sid <= 0 || room <= 0 {
 			return utils.ErrorResponse(c, 403, "Pilih ruang dari jadwal Anda.")
 		}
-		query += " AND si.session_id=?" + teacherMembership
-		args = append(args, sid, sid, room, sid)
+		query += " AND si.session_id IN " + sittingSessions + teacherMembership
+		args = append(args, sid, sid)
+		args = append(args, membershipArgs(sid, room)...)
 	}
 	query += ` ORDER BY si.created_at DESC, si.id DESC LIMIT 200`
 

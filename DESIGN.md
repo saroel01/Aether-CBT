@@ -75,6 +75,12 @@ Isian di layar sentuh selalu 16px agar ponsel tidak memperbesar halaman.
 - Tidak ada garis tebal di satu sisi kotak, gradasi di luar bidang biru malam, kaca buram, tulisan kecil di atas judul, atau emoji.
 - Pilihan tema (terang, gelap, ikuti perangkat) berada di menu akun.
 
+## Papan ujian dan susulan
+
+- `ExamBoard` menampilkan satu hari: ruang di baris, jam mulai di kolom. Di ponsel, daftar per jam. Kotak memakai warna mapel dan selalu memuat nama ujian, jam, dan pengawas.
+- Satu ruang biasa berisi satu mapel. Hanya ruang susulan yang boleh campuran, dan di sana nama mapel tampil di setiap siswa.
+- Siswa susulan tidak pernah dipilih satu per satu. Panitia memilih ujian, waktu, dan ruang; sistem menghubungkan siswanya.
+
 ## Gerak
 
 - Tombol mengecil ke 0,97 saat ditekan, 140ms, `cubic-bezier(0.23, 1, 0.32, 1)`.

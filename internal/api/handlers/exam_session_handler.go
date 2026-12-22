@@ -39,6 +39,7 @@ type examSessionDetail struct {
 	RuangIDs           []int                         `json:"ruang_ids"`
 	KelasNames         []string                      `json:"kelas_names"`
 	RuangNames         []string                      `json:"ruang_names"`
+	PesertaIDs         []int                         `json:"peserta_ids,omitempty"`
 	BlockingReason     string                        `json:"blocking_reason"`
 }
 
@@ -142,8 +143,17 @@ func buildSessionDetails(tenantID int, sessions []models.ExamSession) []examSess
 			}
 		}
 
+		var pesertaIDs []int
+		if s.SusulanID != nil {
+			if ids, err := sessRepo.MakeupStudentIDs(tenantID, s.ID); err == nil {
+				pesertaIDs = ids
+			}
+		}
+
 		blocking := ""
 		switch {
+		case s.SusulanID != nil:
+			// Its students are linked by name, not by class.
 		case !hasPackage && len(kelasIDs) == 0:
 			blocking = "Paket soal belum menempel dan belum ada kelas tertaut"
 		case !hasPackage:
@@ -168,6 +178,7 @@ func buildSessionDetails(tenantID int, sessions []models.ExamSession) []examSess
 			RuangIDs:           ruangIDs,
 			KelasNames:         kelasNames,
 			RuangNames:         ruangNames,
+			PesertaIDs:         pesertaIDs,
 			BlockingReason:     blocking,
 		})
 	}

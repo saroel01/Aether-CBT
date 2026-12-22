@@ -87,9 +87,15 @@ func CheckExamReadiness(dbPath string) (*ExamReadiness, error) {
 			COALESCE(CAST(es.waktu_mulai AS TEXT), ''),
 			COALESCE(CAST(es.waktu_selesai AS TEXT), ''),
 			CASE WHEN sp.id IS NOT NULL THEN 1 ELSE 0 END AS has_package,
+			CASE WHEN es.susulan_id IS NULL THEN
 			(SELECT COUNT(*) FROM exam_session_kelas esk
 			 JOIN kelas k ON k.id = esk.kelas_id AND k.tenant_id = es.tenant_id AND k.deleted_at IS NULL
-			 WHERE esk.session_id = es.id) AS class_count
+			 WHERE esk.session_id = es.id)
+			ELSE
+			(SELECT COUNT(DISTINCT p.kelas_id) FROM exam_session_peserta sp
+			 JOIN peserta p ON p.id = sp.peserta_id AND p.deleted_at IS NULL
+			 WHERE sp.session_id = es.id)
+			END AS class_count
 		FROM exam_session es
 		LEFT JOIN exam e ON e.id = es.exam_id AND e.tenant_id = es.tenant_id AND e.deleted_at IS NULL
 		LEFT JOIN soal_package sp ON sp.id = e.soal_package_id AND sp.tenant_id = es.tenant_id AND sp.deleted_at IS NULL
@@ -102,7 +108,8 @@ func CheckExamReadiness(dbPath string) (*ExamReadiness, error) {
 	`)
 	if err != nil {
 		// Unmigrated or partial schema: return counts collected so far cleanly.
-		if strings.Contains(strings.ToLower(err.Error()), "no such table") {
+		reason := strings.ToLower(err.Error())
+		if strings.Contains(reason, "no such table") || strings.Contains(reason, "no such column") {
 			return res, nil
 		}
 		return res, fmt.Errorf("query exam sessions: %w", err)

@@ -2,6 +2,7 @@
 	import HandoffDialog from '#lib/components/admin/HandoffDialog.svelte';
 	import { authState } from '#lib/stores/auth.svelte.js';
 	import { canShareToken, handoffStep, readDirectory, type Directory } from '#lib/utils/handoff.js';
+	import ExamBoard from '#lib/components/admin/ExamBoard.svelte';
 	import LoadIssue from '#lib/components/admin/LoadIssue.svelte';
 	import PageWindow from '#lib/components/admin/PageWindow.svelte';
 	import { onMount } from 'svelte';
@@ -107,6 +108,14 @@
 
 	let toDelete = $state<ExamSession | null>(null);
 	let deleting = $state(false);
+
+	type Layout = 'list' | 'board';
+	let layout = $state<Layout>('list');
+	let boardVersion = $state(0);
+	const layoutOptions: ReadonlyArray<SegmentOption<Layout>> = [
+		{ value: 'list', label: 'Daftar', icon: 'menu' },
+		{ value: 'board', label: 'Papan ruang', icon: 'layers' }
+	];
 
 	type View = 'open' | 'done';
 	let view = $state<View>('open');
@@ -245,7 +254,9 @@
 				loadHandoff()
 			]);
 			zone = loadedZone;
-			sessions = Array.isArray(sRes.data) ? sRes.data : [];
+			// Makeup exams have their own page; here they appear on the board only.
+			sessions = Array.isArray(sRes.data) ? sRes.data.filter((s) => !s.susulan_id) : [];
+			boardVersion++;
 			exams = Array.isArray(eRes.data) ? eRes.data : [];
 			packages = Array.isArray(pRes.data) ? pRes.data : [];
 			classes = Array.isArray(cRes.data) ? cRes.data : [];
@@ -487,6 +498,11 @@
 		<Button disabled={loading || Boolean(loadError)} onclick={openCreate}><Icon name="plus" size={16} /> Buat jadwal</Button>
 	</PageHead>
 
+	<div><SegmentedControl ariaLabel="Tampilan jadwal" options={layoutOptions} bind:value={layout} /></div>
+
+	{#if layout === 'board'}
+		<ExamBoard {sessions} version={boardVersion} onincomplete={() => { layout = 'list'; view = 'open'; }} />
+	{:else}
 	<section class="card overflow-hidden">
 		{#if loading}
 			<Spinner label="Memuat jadwal ujian…" />
@@ -557,6 +573,7 @@
 			</PageWindow>
 		{/if}
 	</section>
+	{/if}
 </div>
 
 {#if finishing}

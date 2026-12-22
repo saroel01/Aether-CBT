@@ -118,12 +118,18 @@ func (s documentScope) availableWaves(q documentDB, session int, includeFuture b
 		session = s.session
 	}
 	rows, err := q.Query(`SELECT COALESCE(i.id,0),COALESCE(i.teacher1_id,0),COALESCE(i.teacher1_name,''),COALESCE(i.teacher2_id,0),COALESCE(i.teacher2_name,''),es.id,r.id,t.name,coalesce(nullif(trim(st.exam_title),''),'Ujian Sekolah'),
- r.nama_ruang,coalesce(nullif(trim(e.nama),''),m.nama_mapel),m.nama_mapel,
+ r.nama_ruang,CASE WHEN es.susulan_id IS NULL THEN coalesce(nullif(trim(e.nama),''),m.nama_mapel) ELSE 'Ujian susulan' END,
+ CASE WHEN es.susulan_id IS NULL THEN m.nama_mapel ELSE coalesce((SELECT group_concat(x.nama_mapel,', ') FROM
+ (SELECT DISTINCT gm.nama_mapel FROM exam_session g JOIN exam ge ON ge.id=g.exam_id JOIN mapel gm ON gm.id=ge.mapel_id
+  JOIN exam_session_peserta sp ON sp.session_id=g.id AND sp.ruang_id=r.id
+  WHERE g.susulan_id=es.id AND g.deleted_at IS NULL ORDER BY gm.nama_mapel) x),m.nama_mapel) END,
  coalesce(nullif(trim(es.nama),''),'Gelombang '||es.id),es.waktu_mulai,es.waktu_selesai,es.status='selesai',
- NOT EXISTS(SELECT 1 FROM exam_session_kelas sk JOIN kelas k ON k.id=sk.kelas_id AND k.deleted_at IS NULL
+ CASE WHEN es.susulan_id IS NOT NULL THEN NOT EXISTS(SELECT 1 FROM exam_session_peserta sp JOIN exam_session g ON g.id=sp.session_id
+  WHERE g.susulan_id=es.id AND g.deleted_at IS NULL AND sp.ruang_id=r.id)
+ ELSE NOT EXISTS(SELECT 1 FROM exam_session_kelas sk JOIN kelas k ON k.id=sk.kelas_id AND k.deleted_at IS NULL
  JOIN peserta p ON p.kelas_id=k.id AND p.tenant_id=k.tenant_id AND p.deleted_at IS NULL
  WHERE sk.session_id=es.id AND k.tenant_id=t.id AND (p.ruang_id=r.id OR
- (COALESCE(p.ruang_id,0)=0 AND (SELECT COUNT(*) FROM exam_session_ruang WHERE session_id=es.id)=1))),
+ (COALESCE(p.ruang_id,0)=0 AND (SELECT COUNT(*) FROM exam_session_ruang WHERE session_id=es.id)=1))) END,
  CASE WHEN (SELECT COUNT(*) FROM exam_session_ruang WHERE session_id=es.id)<>1 THEN
  (SELECT COUNT(*) FROM exam_session_kelas sk JOIN kelas k ON k.id=sk.kelas_id AND k.deleted_at IS NULL
  JOIN peserta p ON p.kelas_id=k.id AND p.tenant_id=k.tenant_id AND p.deleted_at IS NULL
@@ -138,8 +144,8 @@ func (s documentScope) availableWaves(q documentDB, session int, includeFuture b
  WHERE t.id=? AND (?=0 OR r.id=?) AND (?=0 OR es.id=?)
  AND (?=0 OR (i.id=? AND ? IN(i.teacher1_id,i.teacher2_id)))
  AND es.status IN ('aktif','terjadwal','selesai') AND es.deleted_at IS NULL AND e.soal_package_id IS NOT NULL
- AND EXISTS(SELECT 1 FROM exam_session_kelas esk JOIN kelas k ON k.id=esk.kelas_id
-            WHERE esk.session_id=es.id AND k.tenant_id=t.id AND k.deleted_at IS NULL)
+ AND (es.susulan_id=es.id OR EXISTS(SELECT 1 FROM exam_session_kelas esk JOIN kelas k ON k.id=esk.kelas_id
+            WHERE esk.session_id=es.id AND k.tenant_id=t.id AND k.deleted_at IS NULL))
  AND (EXISTS(SELECT 1 FROM exam_session_ruang er WHERE er.session_id=es.id AND er.ruang_id=r.id)
       OR (NOT EXISTS(SELECT 1 FROM exam_session_ruang er WHERE er.session_id=es.id)
           AND EXISTS(SELECT 1 FROM exam_session_kelas esk JOIN peserta p ON p.kelas_id=esk.kelas_id
@@ -255,13 +261,21 @@ type documentStudent struct {
 
 // An unassigned participant can belong to a room by class only if that
 // class's wave explicitly names exactly one room. Never count a student twice.
+// A makeup sitting mixes subjects, so its class column also names the subject.
 func (s documentScope) roster(q documentDB, session int) ([]documentStudent, error) {
 	rows, err := q.Query(`SELECT p.id,p.no_id,p.nama_peserta,k.nama_kelas
  FROM exam_session_kelas esk JOIN kelas k ON k.id=esk.kelas_id AND k.deleted_at IS NULL
  JOIN peserta p ON p.kelas_id=k.id AND p.tenant_id=k.tenant_id AND p.deleted_at IS NULL
  WHERE esk.session_id=? AND k.tenant_id=? AND (p.ruang_id=? OR
  (COALESCE(p.ruang_id,0)=0 AND (SELECT COUNT(*) FROM exam_session_ruang WHERE session_id=?)=1))
- ORDER BY k.nama_kelas,p.no_id,p.id`, session, s.tenant, s.room, session)
+ UNION ALL
+ SELECT p.id,p.no_id,p.nama_peserta,coalesce(k.nama_kelas||' · ','')||m.nama_mapel
+ FROM exam_session g JOIN exam_session_peserta sp ON sp.session_id=g.id AND sp.ruang_id=?
+ JOIN peserta p ON p.id=sp.peserta_id AND p.tenant_id=g.tenant_id AND p.deleted_at IS NULL
+ JOIN exam e ON e.id=g.exam_id JOIN mapel m ON m.id=e.mapel_id
+ LEFT JOIN kelas k ON k.id=p.kelas_id AND k.deleted_at IS NULL
+ WHERE g.susulan_id=? AND g.tenant_id=? AND g.deleted_at IS NULL
+ ORDER BY 4,2,1`, session, s.tenant, s.room, session, s.room, session, s.tenant)
 	if err != nil {
 		return nil, err
 	}

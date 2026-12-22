@@ -26,6 +26,7 @@
  import SegmentedControl from '#lib/components/ui/SegmentedControl.svelte';
  import StatusBadge from '#lib/components/ui/StatusBadge.svelte';
  import SubjectMark from '#lib/components/ui/SubjectMark.svelte';
+import { dutySubject } from '#lib/utils/subject.js';
  import Icon from '#lib/components/ui/Icon.svelte';
  import Spinner from '#lib/components/ui/Spinner.svelte';
  import EmptyState from '#lib/components/ui/EmptyState.svelte';
@@ -209,7 +210,7 @@
          <article>
           <p class="time tabular">{dutyTime(row, zone)}</p>
           <div class="flex min-w-0 items-center gap-3">
-           <SubjectMark name={row.subject || row.exam_name} />
+           <SubjectMark name={dutySubject(row)} />
            <div class="min-w-0">
             <h3 class="t-body font-semibold">{'room_name' in row ? row.room_name : 'Piket ujian'}</h3>
             <p class="t-sm text-[var(--text-muted)]">{row.exam_name || row.subject}{partner ? `, bersama ${partner}` : ''}</p>

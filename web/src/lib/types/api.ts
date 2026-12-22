@@ -180,6 +180,10 @@ export interface ExamSession {
 	kelas_names?: string[];
 	ruang_names?: string[];
 	blocking_reason?: string;
+	/** Set for a makeup exam: the first session of the same sitting. */
+	susulan_id?: number;
+	/** Named students of a makeup exam. */
+	peserta_ids?: number[];
 	created_at?: string;
 }
 
@@ -193,6 +197,8 @@ export interface RoomSessionSummary {
 	token: string;
 	status: SessionStatus;
 	has_package: boolean;
+	/** Students in this room sit different subjects. */
+	susulan?: boolean;
 }
 
 export interface SupervisorRoomStatusData {

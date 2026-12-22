@@ -35,3 +35,10 @@ export function subjectShort(name: string): string {
 	const word = words.find((part) => !generic.test(part)) ?? words[0] ?? '';
 	return word.slice(0, 1).toUpperCase() + word.slice(1, 3).toLowerCase() || '?';
 }
+
+export const MAKEUP_NAME = 'Ujian susulan';
+
+/** What a duty is marked with. A makeup room holds several subjects, so none of them may stand for it. */
+export function dutySubject(row: { exam_name: string; subject: string }): string {
+	return row.exam_name === MAKEUP_NAME ? MAKEUP_NAME : row.subject || row.exam_name;
+}

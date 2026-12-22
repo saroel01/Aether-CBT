@@ -19,6 +19,7 @@
  import PageHead from '#lib/components/ui/PageHead.svelte';
  import SegmentedControl from '#lib/components/ui/SegmentedControl.svelte';
  import SubjectMark from '#lib/components/ui/SubjectMark.svelte';
+import { dutySubject } from '#lib/utils/subject.js';
  import Modal from '#lib/components/ui/Modal.svelte';
  import Select from '#lib/components/ui/Select.svelte';
  import EmptyState from '#lib/components/ui/EmptyState.svelte';
@@ -266,7 +267,7 @@
   <section class="panel">
    <div class="flex flex-wrap items-center justify-between gap-3 p-5">
     <div class="flex min-w-0 items-center gap-3">
-     <SubjectMark name={wave.subject || wave.exam_name} />
+     <SubjectMark name={dutySubject(wave)} />
      <div class="min-w-0">
       <h2 class="card-title">{wave.exam_name || wave.subject}</h2>
       <p class="t-sm text-[var(--text-muted)]">{dutyDate(wave, zone)}, {dutyTime(wave, zone)} {schoolZoneLabel(zone)}</p>

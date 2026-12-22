@@ -47,6 +47,85 @@ func fetchRoomStatus(tenantID, ruangID, sessionID int) ([]LiveStudentStatus, err
 	return fetchScopedRoomStatus(tenantID, ruangID, sessionID, false)
 }
 func fetchScopedRoomStatus(tenantID, ruangID, sessionID int, teacher bool) ([]LiveStudentStatus, error) {
+	if teacher && (sessionID <= 0 || ruangID <= 0) {
+		return nil, errScopeForbidden
+	}
+	sitting, err := makeupSitting(tenantID, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	if len(sitting) == 0 {
+		where := `(
+			p.ruang_id = ?
+			OR (
+				(p.ruang_id IS NULL OR p.ruang_id = 0)
+				AND EXISTS (
+					SELECT 1 FROM exam_session_ruang esr
+					JOIN exam_session_kelas esk ON esk.session_id = esr.session_id
+					WHERE esr.ruang_id = ? AND esk.kelas_id = p.kelas_id
+					  AND (? <= 0 OR esr.session_id = ?)
+				)
+			)
+		  )`
+		args := []any{ruangID, ruangID, sessionID, sessionID}
+		if teacher {
+			where += teacherMembership
+			args = append(args, membershipArgs(sessionID, ruangID)...)
+		}
+		return queryRoomStatus(tenantID, ruangID, sessionID, where, args)
+	}
+
+	// A makeup room holds several exams. Read each one and always name its subject.
+	all := []LiveStudentStatus{}
+	for _, exam := range sitting {
+		list, err := queryRoomStatus(tenantID, ruangID, exam.session, `EXISTS (
+			SELECT 1 FROM exam_session_peserta sp
+			WHERE sp.session_id = ? AND sp.peserta_id = p.id AND sp.ruang_id = ?)`, []any{exam.session, ruangID})
+		if err != nil {
+			return nil, err
+		}
+		for i := range list {
+			list[i].SessionID = &exam.session
+			list[i].MapelID = &exam.subjectID
+			list[i].NamaMapel = &exam.subject
+		}
+		all = append(all, list...)
+	}
+	return all, nil
+}
+
+type makeupExam struct {
+	session, subjectID int
+	subject            string
+}
+
+// makeupSitting lists the exams held together in a makeup sitting, or none for a regular session.
+func makeupSitting(tenantID, sessionID int) ([]makeupExam, error) {
+	if sessionID <= 0 {
+		return nil, nil
+	}
+	rows, err := db.DB.Query(`SELECT g.id, m.id, m.nama_mapel FROM exam_session s
+		JOIN exam_session g ON g.susulan_id = s.susulan_id AND g.tenant_id = s.tenant_id AND g.deleted_at IS NULL
+		JOIN exam e ON e.id = g.exam_id
+		JOIN mapel m ON m.id = e.mapel_id
+		WHERE s.id = ? AND s.tenant_id = ? AND s.deleted_at IS NULL
+		ORDER BY m.nama_mapel, g.id`, sessionID, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	list := []makeupExam{}
+	for rows.Next() {
+		var item makeupExam
+		if err := rows.Scan(&item.session, &item.subjectID, &item.subject); err != nil {
+			return nil, err
+		}
+		list = append(list, item)
+	}
+	return list, rows.Err()
+}
+
+func queryRoomStatus(tenantID, ruangID, sessionID int, where string, whereArgs []any) ([]LiveStudentStatus, error) {
 	leaseScope := ""
 	args := []any{sessionID}
 	if sessionID > 0 {
@@ -105,29 +184,11 @@ func fetchScopedRoomStatus(tenantID, ruangID, sessionID int, teacher bool) ([]Li
 		)
 		LEFT JOIN mapel m ON m.id = cl.mapel_id AND m.tenant_id = p.tenant_id` + hasilJoin + `
 		WHERE p.tenant_id = ? AND p.deleted_at IS NULL
-		  AND (
-			p.ruang_id = ?
-			OR (
-				(p.ruang_id IS NULL OR p.ruang_id = 0)
-				AND EXISTS (
-					SELECT 1 FROM exam_session_ruang esr
-					JOIN exam_session_kelas esk ON esk.session_id = esr.session_id
-					WHERE esr.ruang_id = ? AND esk.kelas_id = p.kelas_id
-					  AND (? <= 0 OR esr.session_id = ?)
-				)
-			)
-		  )
-	`
+		  AND ` + where
 	args = append(args, hasilArgs...) // history in SELECT
 	args = append(args, hasilArgs...) // results in JOIN
-	args = append(args, tenantID, ruangID, ruangID, sessionID, sessionID)
-	if teacher {
-		if sessionID <= 0 || ruangID <= 0 {
-			return nil, errScopeForbidden
-		}
-		query += teacherMembership
-		args = append(args, sessionID, ruangID, sessionID)
-	}
+	args = append(args, tenantID)
+	args = append(args, whereArgs...)
 
 	rows, err := db.DB.Query(query, args...)
 	if err != nil {
@@ -292,10 +353,10 @@ func GetSupervisorCockpit(c *fiber.Ctx) error {
 		}, "Room has no linked active exam session")
 	}
 
-	selectedSessionID := activeSessions[0].ID
+	selectedSessionID, makeup := activeSessions[0].ID, activeSessions[0].Susulan
 	for _, s := range activeSessions {
 		if s.ID == requestedSessionID {
-			selectedSessionID = s.ID
+			selectedSessionID, makeup = s.ID, s.Susulan
 			break
 		}
 	}
@@ -315,7 +376,7 @@ func GetSupervisorCockpit(c *fiber.Ctx) error {
 
 	eligibleStudents := make([]LiveStudentStatus, 0, len(allStudents))
 	for _, st := range allStudents {
-		if allowedClass[st.KelasID] {
+		if makeup || allowedClass[st.KelasID] {
 			eligibleStudents = append(eligibleStudents, st)
 		}
 	}

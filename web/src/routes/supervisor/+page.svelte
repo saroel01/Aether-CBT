@@ -11,6 +11,7 @@
 		StudentLiveState,
 		SupervisorRoomStatusData
 	} from '#lib/types/api.js';
+	import { subjectHue } from '#lib/utils/subject.js';
 	import { copyText } from '#lib/utils/clipboard.js';
 	import { supervisionRedirect } from '#lib/utils/portal.js';
 	import { getErrorMessage } from '#lib/utils/errors.js';
@@ -95,6 +96,9 @@
 		activeSessions.find((s) => s.id === selectedSessionId) ?? activeSessions[0] ?? null
 	);
 
+	// In a makeup exam the students of one room sit different subjects.
+	const makeup = $derived(activeSession?.susulan === true);
+
 	const sessionOptions = $derived<SelectOption<number>[]>(
 		activeSessions.map((s) => ({
 			value: s.id,
@@ -119,7 +123,8 @@
 		return (
 			s.nama_peserta.toLowerCase().includes(searchTerm) ||
 			s.no_id.toLowerCase().includes(searchTerm) ||
-			s.nama_kelas.toLowerCase().includes(searchTerm)
+			s.nama_kelas.toLowerCase().includes(searchTerm) ||
+			(makeup && (s.nama_mapel ?? '').toLowerCase().includes(searchTerm))
 		);
 	}
 
@@ -241,8 +246,8 @@
 	}
 
 	function targetCurrent(student: LiveStudentStatus): boolean {
-		return canAct && student.session_id === selectedSessionId &&
-			students.some((s) => s.id === student.id && s.is_logged_in && s.status !== 'submitted');
+		return canAct && (makeup || student.session_id === selectedSessionId) &&
+			students.some((s) => s.id === student.id && (s.session_id ?? selectedSessionId) === student.session_id && s.is_logged_in && s.status !== 'submitted');
 	}
 
 	async function executeConfirmAction(): Promise<void> {
@@ -494,7 +499,7 @@
 								<Avatar name={s.nama_peserta} />
 								<span class="min-w-0">
 									<span class="t-body block font-medium">{s.nama_peserta}</span>
-									<span class="t-sm block text-[var(--text-muted)]">{s.no_id}, {s.nama_kelas}</span>
+									<span class="t-sm block text-[var(--text-muted)]">{s.no_id}, {s.nama_kelas}{#if makeup && s.nama_mapel}, {s.nama_mapel}{/if}</span>
 									<span class="t-sm block font-medium text-[var(--status-warning)]">Terkunci{s.tab_switches > 0 ? `, ${s.tab_switches} kali keluar layar` : ''}</span>
 								</span>
 							{/snippet}
@@ -571,13 +576,13 @@
 						<EmptyState icon="search" title="Tidak ada siswa yang cocok" description="Ubah kata pencarian atau pilih status lain." />
 					{:else}
 						<div class="row head t-sm font-medium text-[var(--text-muted)]" aria-hidden="true">
-							<span class="who">Siswa</span><span class="class">Kelas</span><span class="state">Status</span><span class="exits">Keluar layar</span><span class="score">Skor</span>
+							<span class="who">Siswa</span><span class="class">{makeup ? 'Mapel dan kelas' : 'Kelas'}</span><span class="state">Status</span><span class="exits">Keluar layar</span><span class="score">Skor</span>
 						</div>
 						<ul class="divide-y divide-[var(--border-default)] border-t border-[var(--border-default)]">
 							{#each filteredStudents as s (s.id)}
 								{#snippet cells()}
 									<span class="who"><Avatar name={s.nama_peserta} /><span class="min-w-0"><span class="t-body block font-medium">{s.nama_peserta}</span><span class="t-sm tabular block text-[var(--text-muted)]">{s.no_id}</span></span></span>
-									<span class="class t-sm text-[var(--text-muted)]">{s.nama_kelas}</span>
+									<span class="class t-sm text-[var(--text-muted)]">{#if makeup && s.nama_mapel}<span class="subject-tint chip" style:--hue={subjectHue(s.nama_mapel)}>{s.nama_mapel}</span>{/if}<span class="inline-block">{s.nama_kelas}</span></span>
 									<span class="state"><StatusBadge tone={statusTone[s.status]}>{statusLabel(s.status)}</StatusBadge></span>
 									{#if s.tab_switches > 0}
 										<span class="exits t-sm tabular text-[var(--status-warning)]">{s.tab_switches} kali<span class="phone-only">&nbsp;keluar layar</span></span>
@@ -660,7 +665,7 @@
 	{#if selectedStudent?.is_logged_in && selectedStudent.status !== 'submitted' && canAct}
 		{@const target = selectedStudent}
 		<p class="t-body font-semibold">{target.nama_peserta}</p>
-		<p class="t-sm text-[var(--text-muted)]">{target.no_id}, {target.nama_kelas}</p>
+		<p class="t-sm text-[var(--text-muted)]">{target.no_id}, {target.nama_kelas}{#if makeup && target.nama_mapel}, {target.nama_mapel}{/if}</p>
 		<div class="mt-4 grid gap-2">
 			<Button variant="secondary" onclick={() => openAction(target, 'transfer')}>Pindah perangkat</Button>
 			<Button variant="secondary" onclick={() => openAction(target, 'reset')}>Mulai ulang ujian</Button>
@@ -817,6 +822,7 @@
 		.clickable:not(:disabled):hover { background: var(--bg-subtle); }
 	}
 	.who { grid-area: who; min-width: 0; display: flex; align-items: center; gap: .75rem; }
+	.chip { display: inline-block; margin-right: .5rem; padding: .0625rem .5rem; border-radius: .375rem; font-weight: 500; }
 	.class { grid-area: class; min-width: 0; align-self: start; padding-left: 3rem; }
 	.state { grid-area: state; justify-self: end; text-align: right; }
 	.exits { grid-area: exits; justify-self: end; }

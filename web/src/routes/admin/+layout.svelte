@@ -51,6 +51,7 @@
 			label: 'Ujian', icon: 'calendar',
 			items: [
 				{ href: '/admin/exam-sessions', label: 'Jadwal ujian' },
+				{ href: '/admin/makeup', label: 'Ujian susulan' },
 				{ href: '/admin/exams', label: 'Daftar ujian' },
 				{ href: '/admin/soal-packages', label: 'Soal' },
 				{ href: '/admin/documents', label: 'Berkas' }

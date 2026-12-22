@@ -10,6 +10,7 @@
  import Button from '#lib/components/ui/Button.svelte';
  import PageHead from '#lib/components/ui/PageHead.svelte';
  import SubjectMark from '#lib/components/ui/SubjectMark.svelte';
+import { dutySubject } from '#lib/utils/subject.js';
  import StatusBadge from '#lib/components/ui/StatusBadge.svelte';
  import Icon from '#lib/components/ui/Icon.svelte';
  import LinkButton from '#lib/components/ui/LinkButton.svelte';
@@ -153,7 +154,7 @@
     <section class="panel" id={key(g)} tabindex="-1">
      <div class="flex flex-wrap items-center justify-between gap-3 px-4 py-4 sm:px-5">
       <div class="flex min-w-0 items-center gap-3">
-       <SubjectMark name={g.subject || g.exam} />
+       <SubjectMark name={dutySubject({ exam_name: g.exam, subject: g.subject })} />
        <div class="min-w-0">
         <h2 class="card-title">{g.room}</h2>
         <p class="muted">{g.exam}, {dateTime(g.start,zone)}</p>

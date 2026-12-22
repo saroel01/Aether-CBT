@@ -38,10 +38,11 @@ func GetSubmissionFailures(c *fiber.Ctx) error {
 		}
 		query += teacherMembership + ` AND sf.attempt_token<>'' AND EXISTS(
    SELECT 1 FROM submission_intake si WHERE si.tenant_id=sf.tenant_id AND si.peserta_id=p.id
-   AND si.attempt_token=sf.attempt_token AND si.session_id=?
+   AND si.attempt_token=sf.attempt_token AND si.session_id IN ` + sittingSessions + `
    UNION ALL SELECT 1 FROM cek_login cl WHERE cl.tenant_id=sf.tenant_id AND cl.peserta_id=p.id
-   AND cl.attempt_token=sf.attempt_token AND cl.session_id=?)`
-		args = append(args, sid, room, sid, sid, sid)
+   AND cl.attempt_token=sf.attempt_token AND cl.session_id IN ` + sittingSessions + `)`
+		args = append(args, membershipArgs(sid, room)...)
+		args = append(args, sid, sid, sid, sid)
 	} else {
 		scope, scopeArgs, err := resultScope(c)
 		if err != nil {

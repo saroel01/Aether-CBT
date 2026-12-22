@@ -18,6 +18,7 @@
 	import { getErrorMessage } from '#lib/utils/errors.js';
 	import { loadSchoolTimezone } from '#lib/api/school.js';
 	import { formatDateTime, formatTime, toLocalDateTimeInput, schoolZoneLabel, type SchoolTimezone } from '#lib/utils/format.js';
+	import { foldSittings, type MakeupData } from '#lib/utils/makeup.js';
 	import LoginPortal from '#lib/components/domain/LoginPortal.svelte';
 	import SubmissionFailuresBanner from '#lib/components/domain/SubmissionFailuresBanner.svelte';
 	import Button from '#lib/components/ui/Button.svelte';
@@ -28,6 +29,7 @@
 	import SubjectMark from '#lib/components/ui/SubjectMark.svelte';
 	import StatusBadge, { type StatusTone } from '#lib/components/ui/StatusBadge.svelte';
 
+	let owing = $state(0);
 	let loading = $state(true);
 	let zone = $state<SchoolTimezone>('Asia/Jakarta');
 	let loadError = $state('');
@@ -55,7 +57,7 @@
 				(s.status === 'aktif' || s.status === 'terjadwal') &&
 				!s.blocking_reason && Date.parse(s.waktu_selesai) > now &&
 				s.has_package !== false &&
-				(s.kelas_ids?.length ?? 0) > 0
+				(Boolean(s.susulan_id) || (s.kelas_ids?.length ?? 0) > 0)
 		);
 		return eligible.sort((a, b) => {
 			return Date.parse(a.waktu_mulai) - Date.parse(b.waktu_mulai);
@@ -115,6 +117,10 @@
 	function takers(s: ExamSession): Student[] {
 		const classIds = new Set(s.kelas_ids ?? []);
 		const roomIds = new Set(s.ruang_ids ?? []);
+		if (s.susulan_id) {
+			const named = new Set(s.peserta_ids ?? []);
+			return students.filter((st) => named.has(st.id));
+		}
 		return students.filter((st) => classIds.has(st.kelas_id) && (roomIds.size === 0 || roomIds.has(st.ruang_id)));
 	}
 
@@ -150,6 +156,7 @@
 		{ href: '/admin/students', done: students.length > 0 && !withoutRoom, label: !students.length ? 'Belum ada siswa' : withoutRoom ? `${withoutRoom} siswa belum punya ruang` : `${students.length} siswa sudah punya ruang` },
 		{ href: '/admin/exams', done: exams.length > 0 && !withoutPackage, label: !exams.length ? 'Belum ada ujian' : withoutPackage ? `${withoutPackage} ujian belum punya soal` : `${exams.length} ujian sudah punya soal` },
 		{ href: '/admin/exam-sessions', done: schedule.length > 0 && !blocked, label: !sessions.length ? 'Belum ada jadwal ujian' : blocked ? `${blocked} jadwal ujian belum siap` : 'Semua jadwal ujian siap' },
+		...(owing ? [{ href: '/admin/makeup', done: false, label: `${owing} siswa perlu ujian susulan` }] : []),
 		{ href: '/admin/settings', done: settings?.is_exam_active !== false, label: settings?.is_exam_active === false ? 'Siswa belum diizinkan masuk' : 'Siswa diizinkan masuk' }
 	]);
 	const undone = $derived(checks.filter((check) => !check.done).length);
@@ -181,7 +188,7 @@
 		loadError = '';
 		const requestToken = authState.token;
 		try {
-			const [stRes, clRes, rmRes, mpRes, pkgRes, exRes, sessRes, setRes, loadedZone] = await Promise.all([
+			const [stRes, clRes, rmRes, mpRes, pkgRes, exRes, sessRes, setRes, loadedZone, makeupRes] = await Promise.all([
 				apiRequest<Student[]>('/students'),
 				apiRequest<ClassRoom[]>('/classes'),
 				apiRequest<ExamRoom[]>('/rooms'),
@@ -190,9 +197,11 @@
 				apiRequest<Exam[]>('/admin/exams'),
 				apiRequest<ExamSession[]>('/admin/exam-sessions'),
 				apiRequest<ExamSettings>('/admin/settings'),
-				loadSchoolTimezone()
+				loadSchoolTimezone(),
+				apiRequest<MakeupData>('/admin/makeup')
 			]);
 			if (authState.token !== requestToken) return;
+			owing = new Set(makeupRes.data.missing.flatMap((exam) => exam.students.map((st) => st.id))).size;
 			now = Date.now();
 			students = Array.isArray(stRes.data) ? stRes.data : [];
 			classes = Array.isArray(clRes.data) ? clRes.data : [];
@@ -200,7 +209,7 @@
 			subjects = Array.isArray(mpRes.data) ? mpRes.data : [];
 			packages = Array.isArray(pkgRes.data) ? pkgRes.data : [];
 			exams = Array.isArray(exRes.data) ? exRes.data : [];
-			sessions = Array.isArray(sessRes.data) ? sessRes.data : [];
+			sessions = Array.isArray(sessRes.data) ? foldSittings(sessRes.data) : [];
 			settings = setRes.data;
 			zone = loadedZone;
 			if (selectedSessionId === 0 && readySessions[0]) {
@@ -290,7 +299,7 @@
 											<SubjectMark name={s.mapel_nama || examName(s)} />
 											<div class="min-w-0">
 												<h3>{examName(s)}</h3>
-												<p class="meta">{s.kelas_names?.join(', ') || 'Kelas belum dipilih'}</p>
+												<p class="meta">{s.susulan_id ? `${takers(s).length} siswa` : s.kelas_names?.join(', ') || 'Kelas belum dipilih'}</p>
 											</div>
 										</div>
 										<p class="meta count tabular">{room} ruang, {takers(s).length} siswa</p>
