@@ -228,8 +228,9 @@
 			{#if activeLanUrl}
 				<div class="grid shrink-0 justify-items-center gap-2">
 					<div class="qr">
-						{#if qrDataUrl}<img src={qrDataUrl} alt="Kode QR alamat ujian" width="132" height="132" />{:else}<span class="t-sm">{qrLoading ? 'Memuat…' : 'Kode QR tidak tersedia'}</span>{/if}
+						{#if qrDataUrl}<img src={qrDataUrl} alt="Kode QR alamat ujian" width="160" height="160" />{:else}<span class="t-sm">{qrLoading ? 'Memuat…' : 'Kode QR tidak tersedia'}</span>{/if}
 					</div>
+					<p class="t-sm text-center text-[var(--night-muted)]">Pindai dengan kamera HP</p>
 				</div>
 			{/if}
 		{:else}
@@ -335,7 +336,7 @@
 	.hero button:disabled { opacity: .55; }
 	.hero button:focus-visible { outline-color: #fff; }
 	.link { text-decoration: underline; }
-	.qr { display: grid; place-items: center; width: 9.25rem; height: 9.25rem; border-radius: .625rem; text-align: center; color: #3F4A60; background: #fff; }
+	.qr { display: grid; place-items: center; width: 10rem; height: 10rem; overflow: hidden; border-radius: .875rem; text-align: center; color: #3F4A60; background: #fff; }
 
 	.stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; }
 	.stats .card { padding: 1rem 1.25rem; }

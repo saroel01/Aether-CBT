@@ -62,7 +62,7 @@ func TestApp_ConfigAndQRCode(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GenerateQRDataURL: %v", err)
 	}
-	if !strings.HasPrefix(qr, "data:image/png;base64,") {
+	if !strings.HasPrefix(qr, "data:image/svg+xml;base64,") {
 		t.Fatalf("unexpected QR data URL prefix: %q", qr[:min(32, len(qr))])
 	}
 

@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"log"
@@ -14,7 +13,6 @@ import (
 	"sync"
 	"time"
 
-	qrcode "github.com/skip2/go-qrcode"
 	wailsRuntime "github.com/wailsapp/wails/v2/pkg/runtime"
 
 	"github.com/saroel01/aether-cbt/desktop/internal/loghub"
@@ -392,11 +390,7 @@ func (a *App) GenerateQRDataURL(rawURL string) (string, error) {
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
 		return "", errors.New("URL tidak valid untuk pembuatan QR Code")
 	}
-	pngBytes, err := qrcode.Encode(trimmed, qrcode.Medium, 240)
-	if err != nil {
-		return "", fmt.Errorf("encode qr code: %w", err)
-	}
-	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(pngBytes), nil
+	return qrDataURL(trimmed)
 }
 
 func (a *App) GetConnectedClients() server.ConnectedClientsSnapshot {
