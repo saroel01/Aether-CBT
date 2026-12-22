@@ -10,6 +10,7 @@
 	import { desktopApi } from '../lib/bridge';
 	import { toastState } from '../lib/stores/toast.svelte';
 	import type {
+		SafetyStatus,
 		AdminStatus,
 		ServerStatus,
 		ArchiveBackupResult,
@@ -19,13 +20,14 @@
 	import { formatBytes, getErrorMessage } from '../lib/utils/format';
 
 	interface Props {
+		safety: SafetyStatus | null;
 		doctorChecks: DoctorCheck[];
 		adminStatus: AdminStatus | null;
 		status: ServerStatus;
 		onRefreshMaintenance: () => Promise<void>;
 	}
 
-	let { doctorChecks, adminStatus, status, onRefreshMaintenance }: Props = $props();
+	let { safety, doctorChecks, adminStatus, status, onRefreshMaintenance }: Props = $props();
 
 	let checkingDoctor = $state(false);
 
@@ -113,6 +115,10 @@
 		} finally {
 			adminBusy = false;
 		}
+	}
+
+	function backupTime(value: string): string {
+		return new Intl.DateTimeFormat('id-ID', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }).format(new Date(value));
 	}
 
 	const isGood = (check: DoctorCheck) => check.ok && check.severity !== 'warn' && check.severity !== 'error';
@@ -240,6 +246,13 @@
 						<span>Pulihkan dari cadangan</span>
 					</Button>
 				</div>
+
+				<p class="mt-4 t-sm {safety?.autoBackupFailed ? 'text-[var(--status-danger)]' : 'text-[var(--text-secondary)]'}">
+					{#if safety?.autoBackupFailed}Cadangan otomatis gagal dibuat. Periksa ruang disk, lalu buat cadangan sendiri.
+					{:else if safety?.lastAutoBackup}Cadangan otomatis terakhir {backupTime(safety.lastAutoBackup)}.
+					{:else}Cadangan otomatis dibuat setiap hari saat ujian tidak dipakai.{/if}
+				</p>
+				{#if safety?.lastAutoBackup}<p class="mt-1 t-dense break-all text-[var(--text-muted)]">{safety.autoBackupDir}</p>{/if}
 
 				{#if lastBackup}
 					<div class="mt-4 note-box">

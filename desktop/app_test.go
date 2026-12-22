@@ -62,7 +62,7 @@ func TestApp_ConfigAndQRCode(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GenerateQRDataURL: %v", err)
 	}
-	if !strings.HasPrefix(qr, "data:image/png;base64,") {
+	if !strings.HasPrefix(qr, "data:image/svg+xml;base64,") {
 		t.Fatalf("unexpected QR data URL prefix: %q", qr[:min(32, len(qr))])
 	}
 
@@ -107,14 +107,6 @@ func TestApp_AdminAndDoctorAndServerLifecycle(t *testing.T) {
 	checks := app.RunDoctor()
 	if len(checks) < 5 {
 		t.Fatalf("expected >=5 doctor checks, got %d", len(checks))
-	}
-
-	readiness, err := app.GetExamReadiness()
-	if err != nil {
-		t.Fatalf("GetExamReadiness: %v", err)
-	}
-	if !readiness.DatabaseExists || readiness.AdminCount != 1 {
-		t.Fatalf("unexpected readiness after admin creation: %+v", readiness)
 	}
 
 	st, err := app.StartServer()

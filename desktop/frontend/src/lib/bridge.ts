@@ -8,7 +8,6 @@ import type {
 	AutostartStatus,
 	ConnectedClientsSnapshot,
 	DoctorCheck,
-	ExamReadiness,
 	LogEntry,
 	NetworkOverview,
 	PortCheckResult,
@@ -16,6 +15,7 @@ import type {
 	PublicConfig,
 	RouterTestResult,
 	SaveConfigInput,
+	SafetyStatus,
 	ServerStatus,
 	StaticIPConfig
 } from './types';
@@ -43,7 +43,8 @@ interface WailsAppBindings {
 	SetAutostart(enabled: boolean): Promise<AutostartStatus>;
 	RunDoctor(): Promise<DoctorCheck[]>;
 	GetAdminStatus(): Promise<AdminStatus>;
-	GetExamReadiness(): Promise<ExamReadiness>;
+	GetSafetyStatus(): Promise<SafetyStatus>;
+	ConfirmQuit(): Promise<void>;
 	SaveAdminAccount(input: AdminAccountInput): Promise<AdminAccountResult>;
 	BackupArchiveDialog(): Promise<ArchiveBackupResult | null>;
 	RestoreArchiveDialog(): Promise<ArchiveRestoreResult | null>;
@@ -197,8 +198,16 @@ export const desktopApi = {
 		return requireApp().GetAdminStatus();
 	},
 
-	async getExamReadiness(): Promise<ExamReadiness> {
-		return requireApp().GetExamReadiness();
+	async getSafetyStatus(): Promise<SafetyStatus> {
+		return requireApp().GetSafetyStatus();
+	},
+
+	async confirmQuit(): Promise<void> {
+		return requireApp().ConfirmQuit();
+	},
+
+	onCloseRequested(callback: () => void): () => void {
+		return subscribeEvent('app:close-requested', callback);
 	},
 
 	async saveAdminAccount(input: AdminAccountInput): Promise<AdminAccountResult> {
