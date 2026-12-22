@@ -14,8 +14,10 @@
 	import LinkButton from '#lib/components/ui/LinkButton.svelte';
 	import Modal from '#lib/components/ui/Modal.svelte';
 	import Select, { type SelectOption } from '#lib/components/ui/Select.svelte';
+	import PageHead from '#lib/components/ui/PageHead.svelte';
+	import RowMenu from '#lib/components/ui/RowMenu.svelte';
+	import SubjectMark from '#lib/components/ui/SubjectMark.svelte';
 	import Spinner from '#lib/components/ui/Spinner.svelte';
-	import StatusBadge from '#lib/components/ui/StatusBadge.svelte';
 
 	let loading = $state(true);
 	let loadError = $state('');
@@ -160,7 +162,7 @@
 			const id = Number(query.get('package_id'));
 			if (!id || loadError) return;
 			if (!packages.some((pkg) => pkg.id === id)) {
-				toastState.error('Paket yang dipilih tidak tersedia.');
+				toastState.error('Soal yang dipilih tidak tersedia.');
 				return;
 			}
 			openCreate();
@@ -175,19 +177,13 @@
 </script>
 
 <svelte:head>
-	<title>Daftar Ujian | Aether CBT</title>
+	<title>Daftar ujian | Aether CBT</title>
 </svelte:head>
 
 <div class="flex flex-col gap-6">
-	<div class="flex flex-wrap items-end justify-between gap-4">
-		<div>
-			<h1 class="t-section text-[var(--text-primary)]">Daftar ujian</h1>
-		</div>
-		<Button variant="primary" size="sm" disabled={loading || Boolean(loadError)} onclick={openCreate}>
-			<Icon name="plus" size={15} />
-			<span>Buat ujian</span>
-		</Button>
-	</div>
+	<PageHead title="Daftar ujian">
+		<Button disabled={loading || Boolean(loadError)} onclick={openCreate}><Icon name="plus" size={16} /> Buat ujian</Button>
+	</PageHead>
 
 	{#if justSavedReadyExam}
 		<div class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--status-success)]/35 bg-[var(--status-success-soft)] px-4 py-3 text-[var(--status-success)]">
@@ -195,71 +191,60 @@
 				Ujian <strong>{justSavedReadyExam}</strong> siap dijadwalkan.
 			</p>
 			<LinkButton href={`/admin/exam-sessions?exam_id=${justSavedExamId}`} variant="primary" size="sm">
-				<span>Buat gelombang</span>
+				<span>Buat jadwal</span>
 				<Icon name="arrow-right" size={14} />
 			</LinkButton>
 		</div>
 	{/if}
 
-	<section class="overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)]">
+	<section class="card overflow-hidden">
 		{#if loading}
-			<Spinner label="Memuat ujian..." />
+			<Spinner label="Memuat ujian…" />
 		{:else if loadError}
 			<LoadIssue message={loadError} retry={loadAll} />
 		{:else if exams.length === 0}
-			<EmptyState icon="file-text" title="Belum ada ujian" description="Buat ujian untuk mulai menjadwalkan gelombang." />
+			<EmptyState icon="file-text" title="Belum ada ujian" />
 		{:else}
-			<PageWindow items={exams} unit="ujian"
-				placeholder="Cari ujian, mapel, atau paket"
+			<PageWindow items={exams} unit="ujian" placeholder="Cari ujian atau mapel"
 				searchText={(row) => [row.nama, mapelMap.get(row.mapel_id), row.tingkat, pkgMap.get(row.soal_package_id ?? 0)].join(' ')}>
 				{#snippet children(visible)}
-					<div class="overflow-x-auto">
 						<table aria-label="Daftar ujian" class="w-full border-collapse text-left">
-							<thead>
-								<tr class="border-b border-[var(--border-default)] bg-[var(--bg-subtle)]/50 text-[var(--text-muted)]">
-									<th scope="col" class="t-sm px-5 py-2.5 font-medium">Nama ujian</th>
-									<th scope="col" class="t-sm px-4 py-2.5 font-medium">Mata pelajaran</th>
-									<th scope="col" class="t-sm px-4 py-2.5 font-medium">Tingkat soal</th>
-									<th scope="col" class="t-sm px-4 py-2.5 font-medium">Paket soal</th>
-									<th scope="col" class="t-sm px-4 py-2.5 font-medium">Durasi</th>
-									<th scope="col" class="t-sm px-4 py-2.5 font-medium">KKM</th>
-									<th scope="col" class="t-sm px-5 py-2.5 text-right font-medium">Tindakan</th>
-								</tr>
-							</thead>
+							<thead><tr class="border-b border-[var(--border-default)]">
+								<th scope="col" class="py-2.5">Ujian</th>
+								<th scope="col" class="py-2.5">Soal</th>
+								<th scope="col" class="py-2.5">Durasi</th>
+								<th scope="col" class="py-2.5">KKM</th>
+								<th scope="col" class="w-14 py-2.5"><span class="sr-only">Tindakan</span></th>
+							</tr></thead>
 							<tbody class="divide-y divide-[var(--border-default)]">
 								{#each visible as ex (ex.id)}
-									{@const canSchedule = Boolean(ex.soal_package_id && ex.mapel_id)}
-									<tr class="ui-transition hover:bg-[var(--bg-subtle)]/45">
-										<td data-label="Nama ujian" class="px-5 py-2.5">
-											<div class="t-dense font-medium text-[var(--text-primary)]">{ex.nama}</div>
-											{#if !canSchedule}
-												<div class="mt-1">
-													<StatusBadge tone="warning">Belum bisa dijadwalkan</StatusBadge>
+									{@const subject = mapelMap.get(ex.mapel_id)}
+									<tr class="ui-transition hover:bg-[var(--bg-canvas)]">
+										<td class="py-2.5">
+											<div class="keep flex items-center gap-3">
+												<SubjectMark name={subject ?? ex.nama} />
+												<div class="min-w-0">
+													<p class="t-body font-medium">{ex.nama}</p>
+													<p class="t-sm font-normal text-[var(--text-muted)]">{subject ?? 'Mapel belum dipilih'}{ex.tingkat ? `, tingkat ${ex.tingkat}` : ''}</p>
 												</div>
-											{/if}
-										</td>
-										<td data-label="Mata pelajaran" class="t-dense px-4 py-2.5 text-[var(--text-secondary)]">{mapelMap.get(ex.mapel_id) ?? 'Belum dipilih'}</td>
-										<td data-label="Tingkat soal" class="t-dense px-4 py-2.5 text-[var(--text-secondary)]">{ex.tingkat || '-'}</td>
-										<td data-label="Paket soal" class="t-dense px-4 py-2.5 text-[var(--text-secondary)]">
-											{ex.soal_package_id ? (pkgMap.get(ex.soal_package_id) ?? '-') : 'Belum ditautkan'}
-										</td>
-										<td data-label="Durasi" class="t-dense tabular px-4 py-2.5 text-[var(--text-secondary)]">{ex.durasi_menit} mnt</td>
-										<td data-label="KKM" class="t-dense tabular px-4 py-2.5 text-[var(--text-secondary)]">
-											{ex.kkm > 0 ? ex.kkm : 'Belum diisi'}
-										</td>
-										<td class="px-5 py-2.5 text-right">
-											<div class="inline-flex items-center gap-1.5">
-												<Button variant="ghost" size="sm" onclick={() => openEdit(ex)}>Ubah</Button>
-												<Button variant="ghost" size="sm" onclick={() => (toDelete = ex)}>
-													<span class="text-[var(--status-danger)]">Nonaktifkan</span>
-												</Button>
 											</div>
+										</td>
+										<td data-label="Soal" class="t-sm py-3 {ex.soal_package_id ? 'text-[var(--text-secondary)]' : 'font-medium text-[var(--status-warning)]'}">
+											{ex.soal_package_id ? (pkgMap.get(ex.soal_package_id) ?? 'Soal tidak ditemukan') : 'Belum ada soal'}
+										</td>
+										<td data-label="Durasi" class="t-sm tabular py-3 text-[var(--text-secondary)]">{ex.durasi_menit} menit</td>
+										<td data-label="KKM" class="t-sm tabular py-3 text-[var(--text-secondary)]">{ex.kkm > 0 ? ex.kkm : 'Belum diisi'}</td>
+										<td class="row-menu py-2 text-right">
+											<RowMenu label={ex.nama} actions={[
+												{ label: 'Ubah ujian', icon: 'edit', onselect: () => openEdit(ex) },
+												...(ex.soal_package_id && ex.mapel_id ? [{ label: 'Buat jadwal', icon: 'calendar' as const, href: `/admin/exam-sessions?exam_id=${ex.id}` }] : []),
+												{ label: 'Nonaktifkan', icon: 'x', danger: true, onselect: () => (toDelete = ex) }
+											]} />
 										</td>
 									</tr>
 								{/each}
 							</tbody>
 						</table>
-					</div>
 				{/snippet}
 			</PageWindow>
 		{/if}
@@ -275,14 +260,14 @@
 			<Select label="Tingkat soal" options={tingkatOptions} bind:value={formTingkat} />
 		</div>
 		<p class="t-sm -mt-2 text-[var(--text-muted)]">
-			Kelas peserta ditentukan saat membuat gelombang.
+			Kelas dipilih saat membuat jadwal.
 		</p>
 
-		<Select label="Paket soal" options={packageOptions} bind:value={formPackageId} />
+		<Select label="Soal" options={packageOptions} bind:value={formPackageId} />
 		{#if !formPackageId}
-			<p class="t-sm text-[var(--status-warning)]">Tanpa paket soal, ujian disimpan sebagai draf dan belum bisa dijadwalkan.</p>
+			<p class="t-sm text-[var(--status-warning)]">Tanpa soal, ujian disimpan sebagai draf dan belum bisa dijadwalkan.</p>
 		{:else}
-			<p class="t-sm text-[var(--text-muted)]">Urutan soal dan pilihan jawaban mengikuti pengaturan dalam paket iSpring.</p>
+			<p class="t-sm text-[var(--text-muted)]">Urutan soal dan pilihan jawaban mengikuti pengaturan di iSpring.</p>
 		{/if}
 
 		<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">

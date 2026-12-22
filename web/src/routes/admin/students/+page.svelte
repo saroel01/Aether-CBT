@@ -6,6 +6,7 @@
 	import { toastState } from '#lib/stores/toast.svelte.js';
 	import type { ClassRoom, CSVImportResult, CSVImportRowError, ExamRoom, Student } from '#lib/types/api.js';
 	import { ApiError, getErrorMessage } from '#lib/utils/errors.js';
+	import Avatar from '#lib/components/ui/Avatar.svelte';
 	import Button from '#lib/components/ui/Button.svelte';
 	import ConfirmDialog from '#lib/components/ui/ConfirmDialog.svelte';
 	import EmptyState from '#lib/components/ui/EmptyState.svelte';
@@ -15,6 +16,9 @@
 	import Modal from '#lib/components/ui/Modal.svelte';
 	import PasswordField from '#lib/components/ui/PasswordField.svelte';
 	import Select, { type SelectOption } from '#lib/components/ui/Select.svelte';
+	import PageHead from '#lib/components/ui/PageHead.svelte';
+	import RowMenu from '#lib/components/ui/RowMenu.svelte';
+	import SegmentedControl from '#lib/components/ui/SegmentedControl.svelte';
 	import Spinner from '#lib/components/ui/Spinner.svelte';
 
 	let loading = $state(true);
@@ -56,6 +60,14 @@
 	const classMap = $derived(new Map(classes.map((c) => [c.id, c.nama_kelas])));
 	const roomMap = $derived(new Map(rooms.map((r) => [r.id, r.nama_ruang])));
 
+	let classFilter = $state(0);
+	const shown = $derived(classFilter === 0 ? students : students.filter((s) => (s.kelas_id || -1) === classFilter));
+	const filterOptions = $derived<ReadonlyArray<SelectOption<number>>>([
+		{ value: 0, label: 'Semua kelas' },
+		...classes.map((c) => ({ value: c.id, label: c.nama_kelas })),
+		{ value: -1, label: 'Belum ada kelas' }
+	]);
+
 	const genderOptions: ReadonlyArray<SelectOption<'L' | 'P'>> = [
 		{ value: 'L', label: 'Laki-laki' },
 		{ value: 'P', label: 'Perempuan' }
@@ -93,7 +105,7 @@
 			if (newKelasId === 0 && classes[0]) newKelasId = classes[0].id;
 			if (newRuangId === 0 && rooms[0]) newRuangId = rooms[0].id;
 		} catch (err: unknown) {
-			loadError = getErrorMessage(err, 'Gagal memuat data peserta.');
+			loadError = getErrorMessage(err, 'Gagal memuat data siswa.');
 		} finally {
 			loading = false;
 		}
@@ -118,14 +130,14 @@
 					jenis_kelamin: newGender
 				}
 			});
-			toastState.success(`Peserta ${newName.trim()} berhasil ditambahkan.`);
+			toastState.success(`Siswa ${newName.trim()} berhasil ditambahkan.`);
 			showAddModal = false;
 			newNoId = '';
 			newName = '';
 			newPassword = '';
 			await loadAll();
 		} catch (err: unknown) {
-			toastState.error(getErrorMessage(err, 'Gagal menambahkan peserta.'));
+			toastState.error(getErrorMessage(err, 'Gagal menambahkan siswa.'));
 		} finally {
 			createLoading = false;
 		}
@@ -145,7 +157,7 @@
 		e.preventDefault();
 		if (!editingStudent || !editNoId.trim() || !editName.trim()) return;
 		if (editPassword && editPassword.length < 6) {
-			toastState.error('Kata sandi baru peserta minimal 6 karakter.');
+			toastState.error('Kata sandi baru siswa minimal 6 karakter.');
 			return;
 		}
 		editLoading = true;
@@ -161,11 +173,11 @@
 					jenis_kelamin: editGender
 				}
 			});
-			toastState.success(`Data peserta ${editName.trim()} berhasil diperbarui.`);
+			toastState.success(`Data siswa ${editName.trim()} berhasil diperbarui.`);
 			editingStudent = null;
 			await loadAll();
 		} catch (err: unknown) {
-			toastState.error(getErrorMessage(err, 'Gagal memperbarui data peserta.'));
+			toastState.error(getErrorMessage(err, 'Gagal memperbarui data siswa.'));
 		} finally {
 			editLoading = false;
 		}
@@ -205,7 +217,7 @@
 				body: fd,
 				timeoutMs: 60_000
 			});
-			toastState.success(`Berhasil mengimpor ${res.data.imported} data peserta.`);
+			toastState.success(`Berhasil mengimpor ${res.data.imported} data siswa.`);
 			showCsvModal = false;
 			csvFile = null;
 			await loadAll();
@@ -232,11 +244,11 @@
 		restoring = true;
 		try {
 			await apiRequest(`/students/${studentToRestore.id}/restore`, { method: 'POST' });
-			toastState.success(`Peserta ${studentToRestore.nama_peserta} dipulihkan.`);
+			toastState.success(`Siswa ${studentToRestore.nama_peserta} dipulihkan.`);
 			studentToRestore = null;
 			await loadAll();
 		} catch (err: unknown) {
-			toastState.error(getErrorMessage(err, 'Peserta belum dapat dipulihkan.'));
+			toastState.error(getErrorMessage(err, 'Siswa belum dapat dipulihkan.'));
 		} finally {
 			restoring = false;
 		}
@@ -247,11 +259,11 @@
 		deleteLoading = true;
 		try {
 			await apiRequest(`/students/${studentToDelete.id}`, { method: 'DELETE' });
-			toastState.success(`Peserta ${studentToDelete.nama_peserta} telah dinonaktifkan.`);
+			toastState.success(`Siswa ${studentToDelete.nama_peserta} telah dinonaktifkan.`);
 			studentToDelete = null;
 			await loadAll();
 		} catch (err: unknown) {
-			toastState.error(getErrorMessage(err, 'Gagal menonaktifkan peserta.'));
+			toastState.error(getErrorMessage(err, 'Gagal menonaktifkan siswa.'));
 		} finally {
 			deleteLoading = false;
 		}
@@ -263,100 +275,85 @@
 </script>
 
 <svelte:head>
-	<title>Peserta Ujian | Aether CBT</title>
+	<title>Siswa | Aether CBT</title>
 </svelte:head>
 
 <div class="flex flex-col gap-6">
-	<div class="flex flex-wrap items-end justify-between gap-4">
-		<div>
-			<h1 class="t-section text-[var(--text-primary)]">Peserta ujian</h1>
-		</div>
-		<div class="flex flex-wrap items-center gap-2">
-			{#if students.length > 0 && !showInactive}
-				<LinkButton href="/admin/students/print-cards" target="_blank" variant="secondary" size="sm">
-					<Icon name="printer" size={15} />
-					<span>Cetak semua kartu</span>
-				</LinkButton>
-			{:else}
-				<Button variant="secondary" size="sm" disabled title="Tambahkan peserta terlebih dahulu">
-					<Icon name="printer" size={15} />
-					<span>Cetak semua kartu</span>
-				</Button>
-			{/if}
-			<Button variant="secondary" size="sm" onclick={() => { csvErrors = []; csvFile = null; showCsvModal = true; }}>
-				<Icon name="upload" size={15} />
-				<span>Impor CSV</span>
-			</Button>
-			<Button variant="primary" size="sm" disabled={loading || Boolean(loadError)} onclick={() => (showAddModal = true)}>
-				<Icon name="plus" size={15} />
-				<span>Tambah peserta</span>
-			</Button>
-		</div>
-	</div>
+	<PageHead title="Siswa">
+		<Button variant="secondary" onclick={() => { csvErrors = []; csvFile = null; showCsvModal = true; }}>
+			<Icon name="upload" size={16} /> Impor dari CSV
+		</Button>
+		{#if students.length > 0 && !showInactive}
+			<LinkButton href="/admin/students/print-cards" target="_blank" variant="secondary">
+				<Icon name="printer" size={16} /> Cetak kartu
+			</LinkButton>
+		{/if}
+		<Button disabled={loading || Boolean(loadError)} onclick={() => (showAddModal = true)}>
+			<Icon name="plus" size={16} /> Tambah siswa
+		</Button>
+	</PageHead>
 
-	<div role="group" aria-label="Status peserta" class="flex flex-wrap gap-2">
-		<Button size="sm" variant={!showInactive ? 'primary' : 'secondary'} aria-pressed={!showInactive}
-			disabled={loading} onclick={() => void chooseVisibility(false)}>Aktif</Button>
-		<Button size="sm" variant={showInactive ? 'primary' : 'secondary'} aria-pressed={showInactive}
-			disabled={loading} onclick={() => void chooseVisibility(true)}>Nonaktif</Button>
-	</div>
-	<section class="overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)]">
+	<section class="card overflow-hidden">
+		{#snippet state()}
+			<SegmentedControl compact ariaLabel="Status siswa" value={showInactive ? 'off' : 'on'}
+				options={[{ value: 'on', label: 'Aktif' }, { value: 'off', label: 'Nonaktif' }]}
+				onchange={(value) => void chooseVisibility(value === 'off')} />
+		{/snippet}
 		{#if loading}
-			<Spinner label="Memuat data peserta..." />
+			<Spinner label="Memuat data siswa…" />
 		{:else if loadError}
 			<LoadIssue message={loadError} retry={loadAll} />
 		{:else if students.length === 0}
-			<EmptyState
-				icon="users"
-				title={showInactive ? "Tidak ada peserta nonaktif" : "Belum ada peserta"}
-			/>
+			{#if showInactive}<div class="border-b border-[var(--border-default)] px-5 py-3.5">{@render state()}</div>{/if}
+			<EmptyState icon="users" title={showInactive ? 'Tidak ada siswa nonaktif' : 'Belum ada siswa'} />
 		{:else}
-			<PageWindow items={students} unit="peserta"
-				placeholder="Cari nomor, nama, kelas, atau ruang"
+			<PageWindow items={shown} unit="siswa" placeholder="Cari nama atau nomor"
 				searchText={(row) => [row.no_id, row.nama_peserta, classMap.get(row.kelas_id), roomMap.get(row.ruang_id)].join(' ')}>
+				{#snippet filters()}
+					<Select class="w-44" size="sm" ariaLabel="Kelas" options={filterOptions} bind:value={classFilter} />
+					{@render state()}
+				{/snippet}
 				{#snippet children(visible)}
-					<div class="overflow-x-auto">
-						<table aria-label="Daftar peserta" class="w-full border-collapse text-left">
-							<thead>
-								<tr class="border-b border-[var(--border-default)] bg-[var(--bg-subtle)]/50 text-[var(--text-muted)]">
-									<th scope="col" class="t-sm px-5 py-2.5 font-medium">No. peserta</th>
-									<th scope="col" class="t-sm px-4 py-2.5 font-medium">Nama lengkap</th>
-									<th scope="col" class="t-sm px-4 py-2.5 font-medium">Kelas</th>
-									<th scope="col" class="t-sm px-4 py-2.5 font-medium">Ruang</th>
-									<th scope="col" class="t-sm px-5 py-2.5 text-right font-medium">Tindakan</th>
-								</tr>
-							</thead>
+						<table aria-label="Daftar siswa" class="w-full border-collapse text-left">
+							<thead><tr class="border-b border-[var(--border-default)]">
+								<th scope="col" class="py-2.5">Nama</th>
+								<th scope="col" class="py-2.5">Kelas</th>
+								<th scope="col" class="py-2.5">Ruang</th>
+								<th scope="col" class="w-14 py-2.5"><span class="sr-only">Tindakan</span></th>
+							</tr></thead>
 							<tbody class="divide-y divide-[var(--border-default)]">
 								{#each visible as s (s.id)}
-									<tr class="ui-transition hover:bg-[var(--bg-subtle)]/45">
-										<td data-label="No. peserta" class="t-dense tabular px-5 py-2.5 font-medium text-[var(--text-primary)]">{s.no_id}</td>
-										<td data-label="Nama lengkap" class="t-dense px-4 py-2.5 text-[var(--text-primary)]">{s.nama_peserta}</td>
-										<td data-label="Kelas" class="t-dense px-4 py-2.5 text-[var(--text-secondary)]">{classMap.get(s.kelas_id) ?? 'Belum diatur'}</td>
-										<td data-label="Ruang" class="t-dense px-4 py-2.5 text-[var(--text-secondary)]">{roomMap.get(s.ruang_id) ?? 'Belum diatur'}</td>
-										<td class="px-5 py-2.5 text-right">
-											<div class="inline-flex items-center gap-1.5">
-												{#if showInactive}
-													<Button variant="secondary" size="sm" onclick={() => (studentToRestore = s)}>Pulihkan</Button>
-												{:else}
-													<Button variant="ghost" size="sm" onclick={() => openEdit(s)}>Ubah</Button>
-													<Button variant="ghost" size="sm" onclick={() => (studentToDelete = s)}>
-														<span class="text-[var(--status-danger)]">Nonaktifkan</span>
-													</Button>
-												{/if}
+									<tr class="ui-transition hover:bg-[var(--bg-canvas)]">
+										<td class="py-2.5">
+											<div class="keep flex items-center gap-3">
+												<Avatar name={s.nama_peserta} />
+												<div class="min-w-0">
+													<p class="t-body font-medium">{s.nama_peserta}</p>
+													<p class="t-sm tabular font-normal text-[var(--text-muted)]">{s.no_id}</p>
+												</div>
 											</div>
+										</td>
+										<td data-label="Kelas" class="t-sm py-3 text-[var(--text-secondary)]">{classMap.get(s.kelas_id) ?? 'Belum diatur'}</td>
+										<td data-label="Ruang" class="t-sm py-3 text-[var(--text-secondary)]">{roomMap.get(s.ruang_id) ?? 'Belum diatur'}</td>
+										<td class="row-menu py-2 text-right">
+											<RowMenu label={s.nama_peserta} actions={showInactive
+												? [{ label: 'Pulihkan', icon: 'refresh', onselect: () => (studentToRestore = s) }]
+												: [
+													{ label: 'Ubah data', icon: 'edit', onselect: () => openEdit(s) },
+													{ label: 'Nonaktifkan', icon: 'x', danger: true, onselect: () => (studentToDelete = s) }
+												]} />
 										</td>
 									</tr>
 								{/each}
 							</tbody>
 						</table>
-					</div>
 				{/snippet}
 			</PageWindow>
 		{/if}
 	</section>
 </div>
 
-<Modal bind:open={showAddModal} title="Tambah peserta ujian" size="md">
+<Modal bind:open={showAddModal} title="Tambah siswa" size="md">
 	<form id="create-student-form" onsubmit={handleCreate} class="flex flex-col gap-4">
 		<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
 			<Input label="Nomor peserta" bind:value={newNoId} placeholder="Contoh: 2026001" required />
@@ -366,7 +363,7 @@
 		<Input label="Nama lengkap" bind:value={newName} placeholder="Nama sesuai daftar hadir" required />
 
 		<PasswordField
-			label="Kata sandi peserta"
+			label="Kata sandi siswa"
 			bind:value={newPassword}
 			placeholder="Minimal 6 karakter"
 			minlength={6}
@@ -381,12 +378,12 @@
 	{#snippet footer()}
 		<Button variant="secondary" onclick={() => (showAddModal = false)}>Batal</Button>
 		<Button type="submit" form="create-student-form" variant="primary" loading={createLoading}>
-			Simpan peserta
+			Simpan siswa
 		</Button>
 	{/snippet}
 </Modal>
 
-<Modal open={editingStudent !== null} onclose={() => (editingStudent = null)} title="Ubah data peserta" size="md">
+<Modal open={editingStudent !== null} onclose={() => (editingStudent = null)} title="Ubah data siswa" size="md">
 	<form id="edit-student-form" onsubmit={handleEdit} class="flex flex-col gap-4">
 		<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
 			<Input label="Nomor peserta" bind:value={editNoId} required />
@@ -400,7 +397,7 @@
 			bind:value={editPassword}
 			placeholder="Minimal 6 karakter"
 			minlength={6}
-			hint="Kosongkan jika tidak ingin mengganti kata sandi peserta."
+			hint="Kosongkan jika tidak ingin mengganti kata sandi siswa."
 		/>
 
 		<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -416,7 +413,7 @@
 	{/snippet}
 </Modal>
 
-<Modal bind:open={showCsvModal} title="Impor peserta dari CSV" size="md">
+<Modal bind:open={showCsvModal} title="Impor siswa dari CSV" size="md">
 	<form id="import-csv-form" onsubmit={handleImportCsv} class="flex flex-col gap-4">
 		<div class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border-default)] bg-[var(--bg-subtle)]/50 px-4 py-3">
 			<div class="min-w-0 flex-1">
@@ -439,7 +436,7 @@
 			<span class="t-sm shrink-0 rounded-lg bg-[var(--accent)] px-3 py-1.5 font-medium text-[var(--accent-fg)]">
 				Pilih berkas CSV
 			</span>
-			<input type="file" accept=".csv,text/csv" onchange={onCsvSelect} aria-label="Berkas peserta CSV" required class="sr-only" />
+			<input type="file" accept=".csv,text/csv" onchange={onCsvSelect} aria-label="Berkas CSV siswa" required class="sr-only" />
 		</label>
 
 		{#if csvErrors.length > 0}
@@ -467,8 +464,8 @@
 
 <ConfirmDialog
 	open={studentToDelete !== null}
-	title="Nonaktifkan peserta?"
-	message={`Peserta ${studentToDelete?.nama_peserta ?? ''} (${studentToDelete?.no_id ?? ''}) akan dinonaktifkan dari daftar ujian.`}
+	title="Nonaktifkan siswa?"
+	message={`Siswa ${studentToDelete?.nama_peserta ?? ''} (${studentToDelete?.no_id ?? ''}) akan dinonaktifkan dari daftar ujian.`}
 	confirmLabel="Nonaktifkan"
 	loading={deleteLoading}
 	onconfirm={confirmDelete}
@@ -477,8 +474,8 @@
 
 <ConfirmDialog
 	open={studentToRestore !== null}
-	title="Pulihkan peserta?"
-	message={`${studentToRestore?.nama_peserta ?? ''} akan kembali ke daftar peserta aktif.`}
+	title="Pulihkan siswa?"
+	message={`${studentToRestore?.nama_peserta ?? ''} akan kembali ke daftar siswa aktif.`}
 	confirmLabel="Pulihkan"
 	variant="primary"
 	loading={restoring}

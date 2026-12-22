@@ -168,7 +168,7 @@
   <Button size="sm" variant="secondary" disabled={loading} onclick={load}>Coba lagi</Button>
  </div>
 {:else if active.length || resolved.length}
- <section aria-label="Perubahan jadwal pengawas" class="rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] [overflow-wrap:anywhere]">
+ <section aria-label="Perubahan jadwal pengawas" class="card [overflow-wrap:anywhere]">
   <div class="flex flex-wrap items-center justify-between gap-related px-field py-compact">
    <h2 tabindex="-1" bind:this={heading} class="t-body font-semibold">Perubahan jadwal pengawas{active.length ? ' (' + active.length + ')' : ''}</h2>
    {#if resolved.length}

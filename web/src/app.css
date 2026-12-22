@@ -252,6 +252,17 @@
 	letter-spacing: -0.01em;
 }
 
+/* Subject colour: one angle (--hue) per subject, equal lightness and strength so no subject shouts. */
+.subject-tint {
+	background: oklch(94.5% 0.032 var(--hue));
+	color: oklch(39% 0.095 var(--hue));
+}
+
+:root[data-theme='dark'] .subject-tint {
+	background: oklch(31% 0.052 var(--hue));
+	color: oklch(87% 0.07 var(--hue));
+}
+
 /* 16px fields on touch screens, so phones do not zoom in while typing. */
 @media (pointer: coarse) {
 	input,

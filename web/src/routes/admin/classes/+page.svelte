@@ -4,7 +4,7 @@
 	import { onMount } from 'svelte';
 	import { apiRequest } from '#lib/api/client.js';
 	import { toastState } from '#lib/stores/toast.svelte.js';
-	import type { ClassRoom, Subject } from '#lib/types/api.js';
+	import type { ClassRoom, Student, Subject } from '#lib/types/api.js';
 	import { getErrorMessage } from '#lib/utils/errors.js';
 	import Button from '#lib/components/ui/Button.svelte';
 	import ConfirmDialog from '#lib/components/ui/ConfirmDialog.svelte';
@@ -14,6 +14,9 @@
 	import LinkButton from '#lib/components/ui/LinkButton.svelte';
 	import Modal from '#lib/components/ui/Modal.svelte';
 	import Select, { type SelectOption } from '#lib/components/ui/Select.svelte';
+	import PageHead from '#lib/components/ui/PageHead.svelte';
+	import RowMenu from '#lib/components/ui/RowMenu.svelte';
+	import SubjectMark from '#lib/components/ui/SubjectMark.svelte';
 	import Spinner from '#lib/components/ui/Spinner.svelte';
 
 	const tingkatOptions: ReadonlyArray<SelectOption<string>> = [
@@ -29,6 +32,9 @@
 	let subjects = $state<Subject[]>([]);
 	let newClassName = $state('');
 	let creating = $state(false);
+	let adding = $state(false);
+	let students = $state<Student[]>([]);
+	const sizes = $derived(students.reduce((map, s) => map.set(s.kelas_id, (map.get(s.kelas_id) ?? 0) + 1), new Map<number, number>()));
 
 	let selectedClass = $state<ClassRoom | null>(null);
 	let linkedMapelIds = $state<Set<number>>(new Set());
@@ -48,11 +54,13 @@
 		loading = true;
 		loadError = '';
 		try {
-			const [clRes, mpRes] = await Promise.all([
+			const [clRes, mpRes, stRes] = await Promise.all([
 				apiRequest<ClassRoom[]>('/classes'),
-				apiRequest<Subject[]>('/mapel')
+				apiRequest<Subject[]>('/mapel'),
+				apiRequest<Student[]>('/students')
 			]);
 			classes = Array.isArray(clRes.data) ? clRes.data : [];
+			students = Array.isArray(stRes.data) ? stRes.data : [];
 			subjects = Array.isArray(mpRes.data) ? mpRes.data : [];
 		} catch (err: unknown) {
 			loadError = getErrorMessage(err, 'Gagal memuat data kelas.');
@@ -69,6 +77,7 @@
 			await apiRequest('/classes', { method: 'POST', body: { nama_kelas: newClassName.trim() } });
 			toastState.success(`Kelas ${newClassName.trim()} ditambahkan.`);
 			newClassName = '';
+			adding = false;
 			await loadData();
 		} catch (err: unknown) {
 			toastState.error(getErrorMessage(err, 'Gagal menambahkan kelas.'));
@@ -108,19 +117,6 @@
 		}
 	}
 
-	async function updateTingkat(c: ClassRoom, tingkat: string): Promise<void> {
-		try {
-			await apiRequest(`/classes/${c.id}/tingkat`, {
-				method: 'PUT',
-				body: { tingkat }
-			});
-			classes = classes.map((item) => (item.id === c.id ? { ...item, tingkat } : item));
-			toastState.success(`Tingkat kelas ${c.nama_kelas} diubah ke ${tingkat || 'Belum diatur'}.`);
-		} catch (err: unknown) {
-			toastState.error(getErrorMessage(err, 'Gagal mengubah tingkat kelas.'));
-		}
-	}
-
 	async function selectClass(c: ClassRoom): Promise<void> {
 		selectedClass = c;
 		curriculumError = '';
@@ -132,7 +128,7 @@
 			const list = Array.isArray(res.data) ? res.data : [];
 			linkedMapelIds = new Set(list.map((m) => m.id));
 		} catch (err: unknown) {
-			if (selectedClass?.id === c.id) curriculumError = getErrorMessage(err, 'Kurikulum belum dapat dimuat.');
+			if (selectedClass?.id === c.id) curriculumError = getErrorMessage(err, 'Mata pelajaran kelas belum dapat dimuat.');
 		} finally {
 			if (selectedClass?.id === c.id) loadingLinks = false;
 		}
@@ -154,7 +150,7 @@
 			else next.add(m.id);
 			linkedMapelIds = next;
 		} catch (err: unknown) {
-			toastState.error(getErrorMessage(err, 'Gagal memperbarui kurikulum kelas.'));
+			toastState.error(getErrorMessage(err, 'Mata pelajaran kelas belum tersimpan.'));
 		} finally {
 			togglingMapelId = null;
 		}
@@ -182,89 +178,70 @@
 </script>
 
 <svelte:head>
-	<title>Kelas dan Kurikulum | Aether CBT</title>
+	<title>Kelas | Aether CBT</title>
 </svelte:head>
 
 <div class="flex flex-col gap-6">
-	<div>
-		<h1 class="t-section text-[var(--text-primary)]">Kelas dan kurikulum</h1>
-	</div>
+	<PageHead title="Kelas">
+		<Button onclick={() => (adding = true)}><Icon name="plus" size={16} /> Tambah kelas</Button>
+	</PageHead>
 
-	<form
-		onsubmit={handleCreate}
-		class="flex flex-col gap-3 rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-5 sm:flex-row sm:items-end"
-	>
-		<div class="flex-1">
-			<Input label="Nama kelas baru" bind:value={newClassName} placeholder="Contoh: XII IPA 1" required />
-		</div>
-		<Button type="submit" variant="primary" loading={creating}>
-			<Icon name="plus" size={16} />
-			<span>Tambah kelas</span>
-		</Button>
-	</form>
-
-	<section class="overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)]">
+	<section class="card overflow-hidden">
 		{#if loading}
-			<Spinner label="Memuat daftar kelas..." />
+			<Spinner label="Memuat kelas…" />
 		{:else if loadError}
 			<LoadIssue message={loadError} retry={loadData} />
 		{:else if classes.length === 0}
-			<EmptyState icon="layers" title="Belum ada kelas" description="Tambahkan kelas pertama menggunakan formulir di atas." />
+			<EmptyState icon="layers" title="Belum ada kelas" />
 		{:else}
-			<PageWindow items={classes} unit="kelas"
-				placeholder="Cari kelas"
+			<PageWindow items={classes} unit="kelas" placeholder="Cari kelas"
 				searchText={(row) => [row.nama_kelas, row.tingkat].join(' ')}>
 				{#snippet children(visible)}
-					<div class="overflow-x-auto">
 						<table aria-label="Daftar kelas" class="w-full border-collapse text-left">
-							<thead>
-								<tr class="border-b border-[var(--border-default)] bg-[var(--bg-subtle)]/50 text-[var(--text-muted)]">
-									<th scope="col" class="t-sm px-5 py-2.5 font-medium">Nama kelas</th>
-									<th scope="col" class="t-sm px-4 py-2.5 font-medium">Tingkat</th>
-									<th scope="col" class="t-sm px-5 py-2.5 text-right font-medium">Tindakan</th>
-								</tr>
-							</thead>
+							<thead><tr class="border-b border-[var(--border-default)]">
+								<th scope="col" class="py-2.5">Kelas</th>
+								<th scope="col" class="py-2.5">Tingkat</th>
+								<th scope="col" class="py-2.5">Siswa</th>
+								<th scope="col" class="py-2.5">Mata pelajaran</th>
+								<th scope="col" class="w-14 py-2.5"><span class="sr-only">Tindakan</span></th>
+							</tr></thead>
 							<tbody class="divide-y divide-[var(--border-default)]">
 								{#each visible as c (c.id)}
-									{@const isSelected = selectedClass?.id === c.id}
-									<tr class="ui-transition {isSelected ? 'bg-[var(--accent-soft)]/50' : 'hover:bg-[var(--bg-subtle)]/45'}">
-										<td data-label="Nama kelas" class="px-5 py-2.5">
-											{c.nama_kelas}
-										</td>
-										<td data-label="Tingkat" class="px-4 py-2.5">
-											<Select
-												size="sm"
-												class="w-36"
-												ariaLabel={`Tingkat kelas ${c.nama_kelas}`}
-												options={tingkatOptions}
-												value={c.tingkat ?? ''}
-												onchange={(next) => void updateTingkat(c, next)}
-											/>
-										</td>
-										<td class="px-5 py-2.5 text-right">
-											<div class="inline-flex items-center gap-1">
-												<Button variant="secondary" size="sm" onclick={() => void selectClass(c)}>Kurikulum</Button>
-												<Button variant="ghost" size="sm" onclick={() => openEdit(c)}>Ubah</Button>
-												<Button variant="ghost" size="sm" onclick={() => (classToDelete = c)}>
-													<span class="text-[var(--status-danger)]">Nonaktifkan</span>
-												</Button>
-											</div>
+									<tr class="ui-transition hover:bg-[var(--bg-canvas)]">
+										<td class="t-body py-3 font-medium">{c.nama_kelas}</td>
+										<td data-label="Tingkat" class="t-sm py-3 text-[var(--text-secondary)]">{c.tingkat || 'Belum diatur'}</td>
+										<td data-label="Siswa" class="t-sm tabular py-3 text-[var(--text-secondary)]">{sizes.get(c.id) ?? 0}</td>
+										<td class="py-2" data-label="Mata pelajaran"><Button variant="secondary" size="sm" onclick={() => void selectClass(c)}>Atur mapel</Button></td>
+										<td class="row-menu py-2 text-right">
+											<RowMenu label={c.nama_kelas} actions={[
+												{ label: 'Ubah kelas', icon: 'edit', onselect: () => openEdit(c) },
+												{ label: 'Nonaktifkan', icon: 'x', danger: true, onselect: () => (classToDelete = c) }
+											]} />
 										</td>
 									</tr>
 								{/each}
 							</tbody>
 						</table>
-					</div>
 				{/snippet}
 			</PageWindow>
 		{/if}
 	</section>
 </div>
 
+<Modal bind:open={adding} title="Tambah kelas" size="sm">
+	<form id="add-class-form" onsubmit={handleCreate}>
+		<Input label="Nama kelas" bind:value={newClassName} placeholder="Contoh: XII IPA 1" required />
+	</form>
+	{#snippet footer()}
+		<Button variant="secondary" onclick={() => (adding = false)}>Batal</Button>
+		<Button type="submit" form="add-class-form" loading={creating} disabled={!newClassName.trim()}>Simpan kelas</Button>
+	{/snippet}
+</Modal>
+
 <Modal open={selectedClass !== null} onclose={() => (selectedClass = null)}
-	title={`Kurikulum ${selectedClass?.nama_kelas ?? ''}`} size="md">
+	title={`Mata pelajaran ${selectedClass?.nama_kelas ?? ''}`} size="md">
 	{#if loadingLinks}
-		<Spinner label="Memuat kurikulum..." />
+		<Spinner label="Memuat mata pelajaran…" />
 	{:else if curriculumError}
 		<LoadIssue message={curriculumError} retry={() => selectedClass && selectClass(selectedClass)} />
 	{:else if subjects.length === 0}
@@ -280,17 +257,17 @@
 		<div class="mt-4 divide-y divide-[var(--border-default)] border-t border-[var(--border-default)]">
 			{#each subjects as m (m.id)}
 				{@const linked = linkedMapelIds.has(m.id)}
-				<label class="flex cursor-pointer items-center justify-between gap-3 py-3">
-					<div>
-						<div class="t-sm font-medium text-[var(--text-primary)]">{m.nama_mapel}</div>
-						<div class="t-dense text-[var(--text-muted)]">{m.kode_mapel}</div>
-					</div>
+				<label class="flex cursor-pointer items-center justify-between gap-3 py-2.5">
+					<span class="flex min-w-0 items-center gap-3">
+						<SubjectMark name={m.nama_mapel} />
+						<span class="t-body min-w-0">{m.nama_mapel}</span>
+					</span>
 					<input
 						type="checkbox"
 						checked={linked}
 						disabled={togglingMapelId !== null}
 						onchange={(event) => { event.currentTarget.checked = linked; void toggleSubject(m); }}
-						class="h-4 w-4 accent-[var(--accent)]"
+						class="size-5 shrink-0 accent-[var(--accent)]"
 					/>
 				</label>
 			{/each}

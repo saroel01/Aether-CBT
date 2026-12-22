@@ -77,7 +77,7 @@
 		(transfer?.state === 'prepared' || transfer?.state === 'sealed' ? 'Unduh ulang' : downloads[step.action]) : '');
 	const receiveLabel = $derived(step?.importState ? imports[step.importState] : '');
 	const preflight = $derived(!wave || transfer ? '' :
-		!step ? 'Hanya gelombang draf atau terjadwal yang dapat dipindahkan.' :
+		!step ? 'Hanya jadwal draf atau terjadwal yang dapat dipindahkan.' :
 		!wave.kelas_names?.length || !wave.ruang_names?.length ? 'Tautkan kelas dan ruang terlebih dahulu.' :
 		wave.answer_key_status !== 'full' && wave.answer_key_status !== 'partial' ? 'Paket memerlukan kunci jawaban yang dapat diperiksa.' :
 		wave.blocking_reason || '');
@@ -295,12 +295,12 @@
 				const row = directory?.sessions.find(t => t.session_id === data?.session_id);
 				if (data?.status !== expected || (id && data.session_id !== id) ||
 					row?.state !== expected || row?.peer_id !== peer_id) {
-					throw new Error('Status penerimaan berbeda. Periksa gelombang sebelum melanjutkan.');
+					throw new Error('Status penerimaan berbeda. Periksa jadwal sebelum melanjutkan.');
 				}
 				if (!id) {
 					const updated = await apiRequest<ExamSession[]>('/admin/exam-sessions');
 					if (!Array.isArray(updated.data) || !updated.data.some(s => s.id === data.session_id)) {
-						throw new Error('Penerimaan tercatat. Muat ulang daftar gelombang.');
+						throw new Error('Penerimaan tercatat. Muat ulang daftar jadwal.');
 					}
 					waves = updated.data;
 					selection = data.session_id;
@@ -341,7 +341,7 @@
 				</div>
 				{#if directory.peers.length}
 					<Button size="sm" variant="secondary" onclick={() => { reset(); pairing = !pairing; }}>
-						{pairing ? 'Kembali ke gelombang' : 'Pasangkan server'}
+						{pairing ? 'Kembali ke jadwal' : 'Pasangkan server'}
 					</Button>
 				{/if}
 			</div>
@@ -378,8 +378,8 @@
 					{/if}
 				</div>
 			{:else}
-				<Select label="Gelombang" placeholder="Pilih gelombang" options={[
-					{ value: -1, label: 'Terima gelombang baru' },
+				<Select label="Jadwal" placeholder="Pilih jadwal" options={[
+					{ value: -1, label: 'Terima jadwal baru' },
 					...waves.map(s => ({ value: s.id, label: waveName(s) }))
 				]}
 					bind:value={selection} onchange={() => { reset(); peerId = ''; }} />
@@ -435,7 +435,7 @@
 						<section aria-label="Dokumen bertanda tangan" class="stack border-t border-[var(--border-default)] pt-field">
 							<h3>Dokumen bertanda tangan</h3>
 							{#if docsFlow === 'wait'}
-								<p>Tersedia setelah gelombang selesai.</p>
+								<p>Tersedia setelah ujian selesai.</p>
 							{:else if docsFlow === 'export'}
 								<div><Button size="sm" variant="secondary" onclick={() => confirm = 'docs-send'}>
 									<Icon name="download" size={16} />Unduh berkas dokumen
@@ -511,8 +511,8 @@
 		oncancel={() => confirm = null} onconfirm={submit} />
 {:else if confirm && (wave || incoming) && peer}
 	<ConfirmDialog open title={confirm === 'send' ? sendLabel : receiveLabel}
-		message={(wave ? waveName(wave) : 'Gelombang baru') + ' · ' + (confirm === 'send' ? 'Ke ' : 'Dari ') + peer.name + '. ' +
-			(confirm === 'receive' && transfer?.state === 'prepared' ? 'Setelah bukti cocok, gelombang ini dikunci di server asal. Hanya server tujuan yang boleh menjalankan ujian.' :
+		message={(wave ? waveName(wave) : 'Jadwal baru') + ' · ' + (confirm === 'send' ? 'Ke ' : 'Dari ') + peer.name + '. ' +
+			(confirm === 'receive' && transfer?.state === 'prepared' ? 'Setelah bukti cocok, jadwal ini dikunci di server asal. Hanya server tujuan yang boleh menjalankan ujian.' :
 			confirm === 'receive' ? 'Server akan memeriksa berkas sebelum mengimpor data.' :
 			transfer?.state === 'active' ? 'Hasil akan dikunci dan ujian tidak bisa dibuka kembali.' :
 			!transfer ? 'Izin ujian beralih saat Anda menerima bukti dari server tujuan. ' + examTip + ' ' + docTip :

@@ -41,7 +41,8 @@
 		| 'key'
 		| 'chevron-down'
 		| 'home'
-		| 'school';
+		| 'school'
+		| 'more';
 </script>
 
 <script lang="ts">
@@ -66,7 +67,9 @@
 	class={className}
 	aria-hidden="true"
 >
-	{#if name === 'sun'}
+	{#if name === 'more'}
+		<circle cx="5" cy="12" r="1.25" fill="currentColor" /><circle cx="12" cy="12" r="1.25" fill="currentColor" /><circle cx="19" cy="12" r="1.25" fill="currentColor" />
+	{:else if name === 'sun'}
 		<circle cx="12" cy="12" r="4" />
 		<path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
 	{:else if name === 'moon'}

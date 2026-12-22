@@ -13,6 +13,7 @@
 		Student,
 		Subject
 	} from '#lib/types/api.js';
+	import { subjectHue } from '#lib/utils/subject.js';
 	import { copyText } from '#lib/utils/clipboard.js';
 	import { getErrorMessage } from '#lib/utils/errors.js';
 	import { loadSchoolTimezone } from '#lib/api/school.js';
@@ -24,6 +25,7 @@
 	import LinkButton from '#lib/components/ui/LinkButton.svelte';
 	import Select, { type SelectOption } from '#lib/components/ui/Select.svelte';
 	import Spinner from '#lib/components/ui/Spinner.svelte';
+	import SubjectMark from '#lib/components/ui/SubjectMark.svelte';
 	import StatusBadge, { type StatusTone } from '#lib/components/ui/StatusBadge.svelte';
 
 	let loading = $state(true);
@@ -284,9 +286,12 @@
 									{@const room = roomCount(s)}
 									<li class="exam">
 										<p class="time tabular">{clock(s.waktu_mulai)}<span>{clock(s.waktu_selesai)}</span></p>
-										<div class="min-w-0">
-											<h3>{examName(s)}</h3>
-											<p class="meta">{s.kelas_names?.join(', ') || 'Kelas belum dipilih'}</p>
+										<div class="flex min-w-0 items-center gap-3">
+											<SubjectMark name={s.mapel_nama || examName(s)} />
+											<div class="min-w-0">
+												<h3>{examName(s)}</h3>
+												<p class="meta">{s.kelas_names?.join(', ') || 'Kelas belum dipilih'}</p>
+											</div>
 										</div>
 										<p class="meta count tabular">{room} ruang, {takers(s).length} siswa</p>
 										<div class="state">
@@ -316,7 +321,7 @@
 									<p class="day">{day.weekday}<strong class="tabular">{day.date}</strong></p>
 									<div class="slots">
 										{#each day.exams.slice(0, 4) as s (s.id)}
-											<p class="slot" class:late={phase(s) === 'blocked'} title={examName(s)}><span class="tabular">{clock(s.waktu_mulai)}</span>{s.mapel_nama || examName(s)}</p>
+											<p class="slot subject-tint" style:--hue={subjectHue(s.mapel_nama || examName(s))} title={examName(s)}><span class="tabular">{clock(s.waktu_mulai)}</span>{s.mapel_nama || examName(s)}</p>
 										{:else}
 											<p class="t-dense text-[var(--text-muted)]">Tidak ada ujian</p>
 										{/each}
@@ -391,13 +396,14 @@
 	.jump { display: inline-flex; align-items: center; gap: .375rem; min-height: 2.25rem; font-size: var(--text-sm); font-weight: 500; color: var(--accent); }
 	.jump:hover { text-decoration: underline; }
 
-	.exam { position: relative; display: grid; grid-template-columns: 3.5rem minmax(0, 1fr) auto; align-items: center; gap: .125rem 1rem; padding: .875rem 1.25rem; border-top: 1px solid var(--border-default); }
+	.exam { position: relative; display: grid; grid-template-columns: 3.5rem minmax(0, 1fr) auto; align-items: center; gap: .5rem 1rem; padding: .875rem 1.25rem; border-top: 1px solid var(--border-default); }
 	.exam h3 { font-size: var(--text-body); font-weight: 600; line-height: 1.35; }
 	.time { font-weight: 600; line-height: 1.35; }
 	.time span { display: block; font-size: var(--text-sm); font-weight: 400; color: var(--text-muted); }
 	.meta { font-size: var(--text-sm); color: var(--text-muted); }
+	.exam > :nth-child(2) { grid-column: 2 / -1; }
 	.count { grid-column: 2; grid-row: 2; }
-	.state { grid-column: 3; grid-row: 1; }
+	.state { grid-column: 3; grid-row: 2; }
 	.track { grid-column: 2 / -1; height: .25rem; margin-top: .5rem; border-radius: 9px; overflow: hidden; background: var(--bg-subtle); }
 	.track span { display: block; height: 100%; border-radius: inherit; background: var(--status-success-vivid); transform-origin: left; }
 
@@ -408,9 +414,8 @@
 	.day strong { margin-left: .375rem; font-weight: 600; color: var(--text-primary); }
 	.now .day, .now .day strong { color: var(--accent); }
 	.slots { display: grid; align-content: start; gap: .375rem; min-width: 0; }
-	.slot { overflow: hidden; border-radius: .4rem; padding: .3rem .5rem; font-size: var(--text-dense); font-weight: 500; line-height: 1.35; background: var(--accent-soft); color: var(--accent); }
+	.slot { overflow: hidden; border-radius: .4rem; padding: .3rem .5rem; font-size: var(--text-dense); font-weight: 500; line-height: 1.35; }
 	.slot span { margin-right: .375rem; font-weight: 400; }
-	.slot.late { background: var(--status-warning-soft); color: var(--status-warning); }
 
 	.token { min-width: 0; border-radius: .875rem; padding: 1.25rem; color: var(--night-text); background: radial-gradient(130% 120% at 0% 0%, #2B4585 0%, transparent 62%), var(--night); box-shadow: var(--shadow-card); }
 	.token strong { display: block; margin-top: .25rem; font-size: 1.875rem; line-height: 1.15; letter-spacing: .1em; }
@@ -434,8 +439,9 @@
 	@media (min-width: 48rem) {
 		.stats { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1rem; }
 		.exam { grid-template-columns: 3.5rem minmax(0, 1fr) 9rem 7rem; }
+		.exam > :nth-child(2) { grid-column: 2; }
 		.count { grid-column: 3; grid-row: 1; }
-		.state { grid-column: 4; justify-self: end; }
+		.state { grid-column: 4; grid-row: 1; justify-self: end; }
 		.week { grid-template-columns: repeat(7, minmax(0, 1fr)); }
 		.week li { display: block; min-height: 9rem; padding: .75rem .625rem; }
 		.week li + li { border-top: 0; border-left: 1px solid var(--border-default); }

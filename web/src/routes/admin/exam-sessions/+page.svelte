@@ -20,7 +20,7 @@
 	import { copyText, generateSessionToken, type ExamTokenMode } from '#lib/utils/clipboard.js';
 	import { getErrorMessage } from '#lib/utils/errors.js';
 	import { loadSchoolTimezone } from '#lib/api/school.js';
-	import { formatDateTime, localInputToRFC3339, toLocalDateTimeInput, schoolZoneLabel, type SchoolTimezone } from '#lib/utils/format.js';
+	import { formatTime, localInputToRFC3339, toLocalDateTimeInput, schoolZoneLabel, type SchoolTimezone } from '#lib/utils/format.js';
 	import Button from '#lib/components/ui/Button.svelte';
 	import ConfirmDialog from '#lib/components/ui/ConfirmDialog.svelte';
 	import EmptyState from '#lib/components/ui/EmptyState.svelte';
@@ -29,6 +29,9 @@
 	import Modal from '#lib/components/ui/Modal.svelte';
 	import SegmentedControl, { type SegmentOption } from '#lib/components/ui/SegmentedControl.svelte';
 	import Select, { type SelectOption } from '#lib/components/ui/Select.svelte';
+	import PageHead from '#lib/components/ui/PageHead.svelte';
+	import RowMenu, { type RowAction } from '#lib/components/ui/RowMenu.svelte';
+	import SubjectMark from '#lib/components/ui/SubjectMark.svelte';
 	import Spinner from '#lib/components/ui/Spinner.svelte';
 	import StatusBadge, { type StatusTone } from '#lib/components/ui/StatusBadge.svelte';
 	import TokenField from '#lib/components/ui/TokenField.svelte';
@@ -105,6 +108,47 @@
 	let toDelete = $state<ExamSession | null>(null);
 	let deleting = $state(false);
 
+	type View = 'open' | 'done';
+	let view = $state<View>('open');
+	let now = $state(Date.now());
+	const isDone = (s: ExamSession) => s.status === 'selesai' || s.status === 'dibatalkan' || Date.parse(s.waktu_selesai) <= now;
+	const openCount = $derived(sessions.filter((s) => !isDone(s)).length);
+	const viewOptions = $derived<ReadonlyArray<SegmentOption<View>>>([
+		{ value: 'open', label: `Akan datang ${openCount}` },
+		{ value: 'done', label: `Selesai ${sessions.length - openCount}` }
+	]);
+	const listed = $derived(sessions.filter((s) => isDone(s) === (view === 'done'))
+		.sort((a, b) => (Date.parse(a.waktu_mulai) - Date.parse(b.waktu_mulai)) * (view === 'done' ? -1 : 1)));
+
+	const dayFormat = $derived(new Intl.DateTimeFormat('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: zone ?? undefined }));
+	const clock = (iso: string) => formatTime(iso, zone ?? undefined).slice(0, 5);
+
+	function byDay(list: ExamSession[]): Array<{ day: string; rows: ExamSession[] }> {
+		const days: Array<{ day: string; rows: ExamSession[] }> = [];
+		for (const row of list) {
+			const day = dayFormat.format(new Date(row.waktu_mulai));
+			const last = days.at(-1);
+			if (last?.day === day) last.rows.push(row);
+			else days.push({ day, rows: [row] });
+		}
+		return days;
+	}
+
+	function endLabel(s: ExamSession): string {
+		const end = new Date(s.waktu_selesai);
+		const sameDay = dayFormat.format(end) === dayFormat.format(new Date(s.waktu_mulai));
+		return clock(s.waktu_selesai) + (sameDay ? '' : `, ${new Intl.DateTimeFormat('id-ID', { day: 'numeric', month: 'short', timeZone: zone ?? undefined }).format(end)}`);
+	}
+
+	function rowActions(s: ExamSession): RowAction[] {
+		return [
+			{ label: 'Ubah jadwal', icon: 'edit', onselect: () => openEdit(s) },
+			{ label: 'Kelas dan ruang', icon: 'users', onselect: () => openLinkModal(s) },
+			...(canShareToken(undefined, s.status) ? [{ label: 'Ganti token', icon: 'key' as const, onselect: () => (toRotate = s) }] : []),
+			{ label: 'Nonaktifkan', icon: 'x', danger: true, onselect: () => (toDelete = s) }
+		];
+	}
+
 	const examMap = $derived(new Map(exams.map((e) => [e.id, e])));
 	const packageMap = $derived(new Map(packages.map((p) => [p.id, p])));
 
@@ -141,15 +185,15 @@
 
 	const keyPolicyOptions: ReadonlyArray<SelectOption<KeyExposurePolicy>> = [
 		{ value: 'unspecified', label: 'Belum ditetapkan' },
-		{ value: 'allow_legacy_embedded', label: 'Izinkan paket dengan kunci jawaban' },
-		{ value: 'forbid_client_key', label: 'Larang kunci dikirim ke perangkat peserta' }
+		{ value: 'allow_legacy_embedded', label: 'Izinkan soal yang memuat kunci jawaban' },
+		{ value: 'forbid_client_key', label: 'Larang kunci dikirim ke perangkat siswa' }
 	];
 
 	const examOptions = $derived<ReadonlyArray<SelectOption<number>>>([
 		{ value: 0, label: 'Pilih ujian' },
 		...exams.map((ex) => ({
 			value: ex.id,
-			label: ex.soal_package_id ? ex.nama : `${ex.nama} (belum ada paket soal)`
+			label: ex.soal_package_id ? ex.nama : `${ex.nama} (belum ada soal)`
 		}))
 	]);
 
@@ -177,7 +221,7 @@
 	function displaySessionName(s: ExamSession): string {
 		const wave = (s.nama ?? '').trim();
 		const examName = (s.exam_nama ?? examMap.get(s.exam_id)?.nama ?? '').trim();
-		return wave || examName || `Gelombang #${s.id}`;
+		return wave || examName || 'Ujian terjadwal';
 	}
 
 	function toggleSet(setRef: Set<number>, id: number): Set<number> {
@@ -207,7 +251,7 @@
 			classes = Array.isArray(cRes.data) ? cRes.data : [];
 			rooms = Array.isArray(rRes.data) ? rRes.data : [];
 		} catch (err: unknown) {
-			loadError = getErrorMessage(err, 'Gagal memuat jadwal dan gelombang.');
+			loadError = getErrorMessage(err, 'Gagal memuat jadwal ujian.');
 		} finally {
 			loading = false;
 		}
@@ -264,11 +308,11 @@
 			return;
 		}
 		if (!editingId && formClassIds.size === 0) {
-			toastState.error('Pilih minimal satu kelas yang akan mengikuti gelombang ini.');
+			toastState.error('Pilih minimal satu kelas yang akan mengikuti jadwal ini.');
 			return;
 		}
 		if (targetStatus === 'aktif' && !canActivateForm) {
-			toastState.error('Gelombang hanya dapat diaktifkan jika ujian punya paket soal dan minimal satu kelas tertaut.');
+			toastState.error('Jadwal hanya dapat diaktifkan jika ujian punya soal dan minimal satu kelas.');
 			return;
 		}
 		if (isWindowOverOneDay()) {
@@ -282,7 +326,7 @@
 		pendingLongWindowSubmit = null;
 		saving = true;
 		try {
-			const fallbackName = selectedExam?.nama?.trim() || 'Gelombang 1';
+			const fallbackName = selectedExam?.nama?.trim() || 'Jadwal 1';
 			const payload = {
 				exam_id: Number(formExamId),
 				nama: formNama.trim() || fallbackName,
@@ -296,19 +340,19 @@
 			};
 			if (editingId) {
 				await apiRequest(`/admin/exam-sessions/${editingId}`, { method: 'PUT', body: payload });
-				toastState.success('Gelombang ujian berhasil diperbarui.');
+				toastState.success('Jadwal ujian berhasil diperbarui.');
 			} else {
 				await apiRequest('/admin/exam-sessions', { method: 'POST', body: payload });
 				toastState.success(
 					targetStatus === 'aktif'
-						? 'Gelombang ujian dibuat dan langsung diaktifkan.'
-						: targetStatus === 'draft' ? 'Draf gelombang tersimpan.' : 'Gelombang ujian berhasil dijadwalkan.'
+						? 'Jadwal ujian dibuat dan langsung diaktifkan.'
+						: targetStatus === 'draft' ? 'Draf jadwal tersimpan.' : 'Jadwal ujian berhasil dijadwalkan.'
 				);
 			}
 			showModal = false;
 			await loadAll();
 		} catch (err: unknown) {
-			toastState.error(getErrorMessage(err, 'Gagal menyimpan gelombang ujian.'));
+			toastState.error(getErrorMessage(err, 'Gagal menyimpan jadwal ujian.'));
 		} finally {
 			saving = false;
 		}
@@ -331,10 +375,10 @@
 				}
 			});
 			finishing = null;
-			toastState.success(`Gelombang ${displaySessionName(s)} ${target === 'aktif' ? 'kini aktif' : 'selesai'}.`);
+			toastState.success(`Jadwal ${displaySessionName(s)} ${target === 'aktif' ? 'kini aktif' : 'selesai'}.`);
 			await loadAll();
 		} catch (err: unknown) {
-			toastState.error(getErrorMessage(err, 'Gagal mengubah status gelombang.'));
+			toastState.error(getErrorMessage(err, 'Gagal mengubah status jadwal.'));
 		} finally {
 			activating = null;
 		}
@@ -374,7 +418,7 @@
 		if (!linkTarget) return;
 		selectedClassIds = keepAvailable(selectedClassIds, linkedClasses);
 		if (linkTarget.status === 'aktif' && selectedClassIds.size === 0) {
-			toastState.error('Gelombang aktif wajib memiliki minimal satu kelas tertaut.');
+			toastState.error('Jadwal aktif wajib memiliki minimal satu kelas.');
 			return;
 		}
 		linking = true;
@@ -403,17 +447,18 @@
 		deleting = true;
 		try {
 			await apiRequest(`/admin/exam-sessions/${toDelete.id}`, { method: 'DELETE' });
-			toastState.success(`Gelombang ${displaySessionName(toDelete)} dinonaktifkan.`);
+			toastState.success(`Jadwal ${displaySessionName(toDelete)} dinonaktifkan.`);
 			toDelete = null;
 			await loadAll();
 		} catch (err: unknown) {
-			toastState.error(getErrorMessage(err, 'Gagal menonaktifkan gelombang.'));
+			toastState.error(getErrorMessage(err, 'Gagal menonaktifkan jadwal.'));
 		} finally {
 			deleting = false;
 		}
 	}
 
 	onMount(() => {
+		const timer = setInterval(() => (now = Date.now()), 30000);
 		void loadAll().then(() => {
 			const id = Number(new URLSearchParams(window.location.search).get('exam_id'));
 			if (!id || loadError) return;
@@ -424,154 +469,90 @@
 			openCreate();
 			formExamId = id;
 		});
+		return () => clearInterval(timer);
 	});
 </script>
 
 <svelte:head>
-	<title>Jadwal dan Gelombang | Aether CBT</title>
+	<title>Jadwal ujian | Aether CBT</title>
 </svelte:head>
 
 <div class="flex flex-col gap-6">
-	<div class="flex flex-wrap items-end justify-between gap-4">
-		<div>
-			<h1 class="t-section text-[var(--text-primary)]">Jadwal dan gelombang</h1>
-		</div>
-		<div class="flex flex-wrap gap-related">
-			{#if handoff}
-				<Button variant="secondary" size="sm" disabled={loading || Boolean(loadError)} onclick={() => selectedWave = 0}>
-					<Icon name="monitor" size={15} />Pindah server
-				</Button>
-			{/if}
-			<Button variant="primary" size="sm" disabled={loading || Boolean(loadError)} onclick={openCreate}>
-				<Icon name="plus" size={15} />
-				<span>Buat gelombang</span>
+	<PageHead title="Jadwal ujian">
+		{#if handoff}
+			<Button variant="secondary" disabled={loading || Boolean(loadError)} onclick={() => selectedWave = 0}>
+				<Icon name="monitor" size={16} /> Pindah server
 			</Button>
-		</div>
-	</div>
+		{/if}
+		<Button disabled={loading || Boolean(loadError)} onclick={openCreate}><Icon name="plus" size={16} /> Buat jadwal</Button>
+	</PageHead>
 
-	<section class="overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)]">
+	<section class="card overflow-hidden">
 		{#if loading}
-			<Spinner label="Memuat jadwal gelombang..." />
+			<Spinner label="Memuat jadwal ujian…" />
 		{:else if loadError}
 			<LoadIssue message={loadError} retry={loadAll} />
 		{:else if sessions.length === 0}
-			<EmptyState icon="calendar" title="Belum ada gelombang ujian" description="Buat gelombang pertama untuk menjadwalkan ujian peserta." />
+			<EmptyState icon="calendar" title="Belum ada jadwal ujian" />
 		{:else}
-			<PageWindow items={sessions} unit="gelombang"
-				placeholder="Cari gelombang, kelas, atau ruang"
-				searchText={(row) => [row.nama, row.exam_nama, row.kelas_names, row.ruang_names, statusLabel(row.status)].join(' ')}>
+			<PageWindow items={listed} unit="jadwal" placeholder="Cari ujian, kelas, atau ruang"
+				searchText={(row) => [row.nama, row.exam_nama, row.mapel_nama, row.kelas_names, row.ruang_names, statusLabel(row.status)].join(' ')}>
+				{#snippet filters()}
+					<SegmentedControl compact ariaLabel="Waktu jadwal" options={viewOptions} bind:value={view} />
+				{/snippet}
 				{#snippet children(visible)}
-					<div class="overflow-x-auto">
-						<table aria-label="Daftar gelombang" class="w-full border-collapse text-left">
-							<thead>
-								<tr class="border-b border-[var(--border-default)] bg-[var(--bg-subtle)]/50 text-[var(--text-muted)]">
-									<th scope="col" class="t-sm px-5 py-2.5 font-medium">Gelombang dan peserta</th>
-									<th scope="col" class="t-sm px-4 py-2.5 font-medium">Waktu ujian</th>
-									<th scope="col" class="t-sm px-4 py-2.5 font-medium">Token ujian</th>
-									<th scope="col" class="t-sm px-4 py-2.5 font-medium">Status</th>
-									<th scope="col" class="t-sm px-5 py-2.5 text-right font-medium">Tindakan</th>
-								</tr>
-							</thead>
-							<tbody class="divide-y divide-[var(--border-default)]">
-								{#each visible as s (s.id)}
+					{#each byDay(visible) as group (group.day)}
+						<section>
+							<h2 class="day">{group.day}</h2>
+							<ul>
+								{#each group.rows as s (s.id)}
 									{@const transfer = transfers.get(s.id)}
 									{@const locked = transfer && transfer.state !== 'active'}
-									<tr class="ui-transition hover:bg-[var(--bg-subtle)]/45">
-										<td data-label="Gelombang dan peserta" class="px-5 py-3">
-											<div class="t-dense font-medium text-[var(--text-primary)]">{displaySessionName(s)}</div>
-											<div class="t-dense text-[var(--text-muted)]">
-												{s.exam_nama || examMap.get(s.exam_id)?.nama || `Ujian #${s.exam_id}`}
-												{#if (s.kelas_names?.length ?? 0) > 0}
-													· Kelas: {s.kelas_names?.join(', ')}
-												{/if}
-												{#if (s.ruang_names?.length ?? 0) > 0}
-													· Ruang: {s.ruang_names?.join(', ')}
-												{/if}
+									{@const examName = s.exam_nama || examMap.get(s.exam_id)?.nama || displaySessionName(s)}
+									<li class="row">
+										<p class="time tabular">{clock(s.waktu_mulai)}<span>{endLabel(s)}</span></p>
+										<div class="exam">
+											<SubjectMark name={s.mapel_nama || examName} />
+											<div class="min-w-0">
+												<h3>{examName}</h3>
+												<p class="meta">
+													{#if s.nama && s.nama.trim() !== examName.trim()}{s.nama}. {/if}{s.kelas_names?.join(', ') || 'Kelas belum dipilih'}{#if s.ruang_names?.length}<span class="mx-1.5" aria-hidden="true">/</span>{s.ruang_names.join(', ')}{/if}
+												</p>
+												{#if s.blocking_reason}<p class="t-sm mt-0.5 text-[var(--status-danger)]">{s.blocking_reason}</p>{/if}
+												{#if s.package_check_errors}<p class="t-sm mt-0.5 text-[var(--status-danger)]">Soal bermasalah, periksa sebelum ujian</p>{/if}
 											</div>
-											{#if s.blocking_reason}
-												<p class="t-sm mt-1 text-[var(--status-danger)]">{s.blocking_reason}</p>
-											{/if}
-											{#if (s.package_warnings?.length ?? 0) > 0}
-												<div class="mt-1.5 flex flex-wrap items-center gap-1.5">
-													{#if s.package_check_errors}
-														<StatusBadge tone="danger">Paket soal bermasalah</StatusBadge>
-													{/if}
-													{#if s.client_key_exposure && s.client_key_exposure !== 'server_only'}
-														<StatusBadge tone="warning">Kunci di paket peserta</StatusBadge>
-													{/if}
-													{#if s.answer_key_status === 'partial'}
-														<StatusBadge tone="warning">Penilaian campuran</StatusBadge>
-													{:else if s.answer_key_status === 'none'}
-														<StatusBadge tone="warning">Nilai dari perangkat peserta</StatusBadge>
-													{/if}
-													{#if s.policy_unspecified}
-														<StatusBadge tone="neutral">Kebijakan kunci belum ditetapkan</StatusBadge>
-													{/if}
-												</div>
-											{/if}
-										</td>
-										<td data-label="Waktu ujian" class="t-dense tabular px-4 py-3 text-[var(--text-secondary)]">
-											<div>{formatDateTime(s.waktu_mulai, zone ?? undefined)} {zoneLabel}</div>
-											<div class="text-[var(--text-muted)]">sampai {formatDateTime(s.waktu_selesai, zone ?? undefined)} {zoneLabel}</div>
-										</td>
-										<td data-label="Token ujian" class="px-4 py-3">
+										</div>
+										<div class="token">
 											{#if canShareToken(transfer?.state, s.status)}
-												<div class="flex items-center gap-2">
-													<button
-														type="button"
-														onclick={async () => {
-															if (await copyText(s.token)) toastState.success('Token ujian disalin.');
-														}}
-														aria-label={`Salin token ${displaySessionName(s)}`} class="t-sm min-h-10 tabular inline-flex items-center gap-1.5 font-semibold text-[var(--accent)] hover:underline"
-													>
-														<span>{s.token}</span>
-														<Icon name="copy" size={13} />
-													</button>
-													{#if !transfer}<Button variant="ghost" size="sm" onclick={() => (toRotate = s)}>Acak</Button>{/if}
-												</div>
-											{:else}
-												<span class="t-sm text-[var(--text-muted)]">{transfer?.state === 'assigned' ? 'Di server tujuan' : '—'}</span>
+												<button type="button" class="copy pressable ui-transition tabular" aria-label={`Salin token ${displaySessionName(s)}`}
+													onclick={async () => { if (await copyText(s.token)) toastState.success('Token ujian disalin.'); }}>
+													{s.token}<Icon name="copy" size={14} />
+												</button>
+											{:else if transfer?.state === 'assigned'}
+												<span class="meta">Di server tujuan</span>
 											{/if}
-										</td>
-										<td data-label="Status" class="px-4 py-3">
-											{#if !locked}
-												<StatusBadge tone={statusTone(s.status)}>{statusLabel(s.status)}</StatusBadge>
-											{/if}
+										</div>
+										<div class="state">
+											{#if !locked}<StatusBadge tone={statusTone(s.status)}>{statusLabel(s.status)}</StatusBadge>{/if}
+											{#if transfer}<p class="meta">{handoffStep(transfer, s.status)?.label}</p>{/if}
+										</div>
+										<div class="act">
 											{#if transfer}
-												<p class="t-sm text-[var(--text-secondary)]">{handoffStep(transfer, s.status)?.label}</p>
+												<Button variant="secondary" size="sm" onclick={() => selectedWave = s.id}>Serah terima</Button>
 											{/if}
-										</td>
-										<td class="px-5 py-3 text-right">
-											<div class="inline-flex flex-wrap items-center justify-end gap-1">
-												{#if transfer}
-													<Button variant="secondary" size="sm" onclick={() => selectedWave = s.id}>
-														Serah terima
-													</Button>
-												{/if}
-												{#if !locked && (s.status === 'terjadwal' || s.status === 'draft') && !s.blocking_reason}
-													<Button variant="primary" size="sm" disabled={activating !== null} loading={activating === s.id} onclick={() => void setSessionStatus(s, 'aktif')}>
-														Aktifkan
-													</Button>
-												{/if}
-												{#if !transfer}
-													<Button variant="secondary" size="sm" onclick={() => openLinkModal(s)}>Peserta</Button>
-												{/if}
-												{#if transfer?.state === 'active' && s.status === 'aktif'}
-													<Button variant="primary" size="sm" disabled={activating !== null} onclick={() => finishing = s}>Selesaikan</Button>
-												{/if}
-												{#if !transfer}
-													<Button variant="ghost" size="sm" onclick={() => openEdit(s)}>Ubah</Button>
-													<Button variant="ghost" size="sm" onclick={() => (toDelete = s)}>
-														<span class="text-[var(--status-danger)]">Nonaktifkan</span>
-													</Button>
-												{/if}
-											</div>
-										</td>
-									</tr>
+											{#if view === 'open' && !locked && (s.status === 'terjadwal' || s.status === 'draft') && !s.blocking_reason}
+												<Button variant="secondary" size="sm" disabled={activating !== null} loading={activating === s.id} onclick={() => void setSessionStatus(s, 'aktif')}>Aktifkan</Button>
+											{/if}
+											{#if transfer?.state === 'active' && s.status === 'aktif'}
+												<Button variant="secondary" size="sm" disabled={activating !== null} onclick={() => finishing = s}>Selesaikan</Button>
+											{/if}
+										</div>
+										{#if !transfer}<div class="more"><RowMenu label={displaySessionName(s)} actions={rowActions(s)} /></div>{/if}
+									</li>
 								{/each}
-							</tbody>
-						</table>
-					</div>
+							</ul>
+						</section>
+					{/each}
 				{/snippet}
 			</PageWindow>
 		{/if}
@@ -579,8 +560,8 @@
 </div>
 
 {#if finishing}
-	<ConfirmDialog open title="Selesaikan gelombang?"
-		message={displaySessionName(finishing) + ' akan ditutup. Pastikan semua peserta sudah selesai mengirim jawaban.'}
+	<ConfirmDialog open title="Selesaikan jadwal?"
+		message={displaySessionName(finishing) + ' akan ditutup. Pastikan semua siswa sudah selesai mengirim jawaban.'}
 		confirmLabel="Selesaikan" variant="primary" loading={activating !== null}
 		onconfirm={() => { if (finishing) void setSessionStatus(finishing, 'selesai'); }} oncancel={() => finishing = null} />
 {/if}
@@ -589,7 +570,7 @@
 	<HandoffDialog {sessions} zone={zone ?? undefined} initial={selectedWave} onclose={closeHandoff} />
 {/if}
 
-<Modal bind:open={showModal} title={editingId ? 'Ubah gelombang ujian' : 'Buat gelombang ujian'} size="lg">
+<Modal bind:open={showModal} title={editingId ? 'Ubah jadwal ujian' : 'Buat jadwal ujian'} size="lg">
 	<form
 		id="session-form"
 		onsubmit={(e) => {
@@ -603,27 +584,27 @@
 
 			{#if formExamId > 0 && !selectedExamHasPackage}
 				<p class="t-sm rounded-lg border border-[var(--status-warning)]/35 bg-[var(--status-warning-soft)] px-compact py-related text-[var(--status-warning)]">
-					Pilih paket soal di Daftar ujian sebelum menjadwalkan gelombang ini.
+					Pilih soal di Daftar ujian sebelum menjadwalkan jadwal ini.
 				</p>
 			{:else if selectedPackage}
 				<div class="flex flex-col gap-related rounded-lg border border-[var(--border-default)] bg-[var(--bg-subtle)] p-compact">
 					<div class="flex flex-wrap items-center gap-2">
 						<StatusBadge tone={selectedPackage.answer_key_status === 'full' ? 'success' : selectedPackage.answer_key_status === 'partial' ? 'warning' : 'neutral'}>
 							{selectedPackage.answer_key_status === 'full'
-								? 'Penilaian server penuh'
+								? 'Dinilai otomatis'
 								: selectedPackage.answer_key_status === 'partial'
-									? 'Penilaian server sebagian'
-									: 'Nilai dari perangkat peserta'}
+									? 'Sebagian dinilai otomatis'
+									: 'Nilai dari perangkat siswa'}
 						</StatusBadge>
 						<StatusBadge tone={selectedPackage.client_key_exposure === 'server_only' ? 'success' : 'warning'}>
 							{selectedPackage.client_key_exposure === 'server_only'
-								? 'Kunci khusus server'
-								: 'Kunci tidak terjamin rahasia'}
+								? 'Kunci jawaban aman'
+								: 'Kunci jawaban ikut di soal'}
 						</StatusBadge>
 					</div>
 					{#if selectedPackage.client_key_exposure !== 'server_only'}
 						<p class="t-dense text-[var(--text-secondary)]">
-							Paket ini mungkin memuat kunci jawaban di perangkat peserta, meskipun penilaian dilakukan di server.
+							Berkas soal ini mungkin membawa kunci jawaban ke perangkat siswa.
 						</p>
 					{/if}
 				</div>
@@ -635,19 +616,19 @@
 
 			{#if selectedPolicyBlocked}
 				<p class="t-sm rounded-lg border border-[var(--status-danger)]/40 bg-[var(--status-danger-soft)] px-compact py-related text-[var(--status-danger)]">
-					Gelombang tidak bisa diaktifkan. Paket ini tidak memenuhi kebijakan kerahasiaan kunci.
+					Jadwal tidak bisa diaktifkan. Berkas soal ini memuat kunci jawaban.
 				</p>
 			{:else if formKeyPolicy === 'unspecified'}
 				<p class="t-dense text-[var(--text-muted)]">
-					Gelombang tetap dapat diaktifkan dengan peringatan.
+					Jadwal tetap dapat diaktifkan dengan peringatan.
 				</p>
 			{/if}
 		</div>
 
 		<Input
-			label="Nama gelombang (opsional)"
+			label="Nama jadwal (opsional)"
 			bind:value={formNama}
-			placeholder={selectedExam ? `Kosongkan untuk memakai: ${selectedExam.nama}` : 'Contoh: Gelombang 1 Pagi'}
+			placeholder={selectedExam ? `Kosongkan untuk memakai: ${selectedExam.nama}` : 'Contoh: Sesi pagi'}
 		/>
 
 		<div class="grid grid-cols-1 gap-field sm:grid-cols-2">
@@ -659,7 +640,7 @@
 
 		<div class="grid grid-cols-1 gap-field border-t border-[var(--border-default)] pt-field sm:grid-cols-2">
 			<div>
-				<p class="t-sm font-semibold text-[var(--text-primary)]">Kelas peserta (pilih minimal satu)</p>
+				<p class="t-sm font-semibold text-[var(--text-primary)]">Kelas (pilih minimal satu)</p>
 				<div class="mt-related max-h-44 divide-y divide-[var(--border-default)] overflow-y-auto rounded-lg border border-[var(--border-default)] px-compact">
 					{#each editableClasses as c (c.id)}
 						<label class="flex min-h-10 cursor-pointer items-center justify-between gap-related py-related">
@@ -697,7 +678,7 @@
 		</div>
 
 		{#if editingId}
-			<Select label="Status gelombang" options={editStatusOptions} bind:value={formStatus} />
+			<Select label="Status jadwal" options={editStatusOptions} bind:value={formStatus} />
 		{/if}
 	</form>
 	{#snippet footer()}
@@ -726,7 +707,7 @@
 
 <Modal
 	open={linkTarget !== null}
-	title={`Tautkan peserta ke ${linkTarget ? displaySessionName(linkTarget) : ''}`}
+	title={`Kelas dan ruang ${linkTarget ? displaySessionName(linkTarget) : ''}`}
 	size="md"
 	onclose={() => (linkTarget = null)}
 >
@@ -768,14 +749,14 @@
 	</form>
 	{#snippet footer()}
 		<Button variant="secondary" onclick={() => (linkTarget = null)}>Batal</Button>
-		<Button type="submit" form="link-participants-form" variant="primary" loading={linking}>Simpan peserta</Button>
+		<Button type="submit" form="link-participants-form" variant="primary" loading={linking}>Simpan</Button>
 	{/snippet}
 </Modal>
 
 <ConfirmDialog
 	open={pendingLongWindowSubmit !== null}
 	title="Rentang waktu lebih dari satu hari?"
-	message="Waktu ujian gelombang ini melebihi 24 jam. Pastikan tanggal mulai dan selesai sudah benar sebelum menyimpan."
+	message="Waktu ujian ini melebihi 24 jam. Pastikan tanggal mulai dan selesai sudah benar sebelum menyimpan."
 	confirmLabel="Ya, tetap simpan"
 	variant="warning"
 	loading={saving}
@@ -787,13 +768,13 @@
 
 <Modal
 	open={toRotate !== null}
-	title="Acak token ujian"
+	title="Ganti token ujian"
 	size="sm"
 	onclose={() => (toRotate = null)}
 >
 	<div class="flex flex-col gap-4">
 		<p class="t-sm text-[var(--text-secondary)]">
-			Token ujian untuk <strong class="text-[var(--text-primary)]">{toRotate ? displaySessionName(toRotate) : ''}</strong> akan diganti. Peserta yang belum masuk harus menggunakan token baru.
+			Token ujian untuk <strong class="text-[var(--text-primary)]">{toRotate ? displaySessionName(toRotate) : ''}</strong> akan diganti. Siswa yang belum masuk harus menggunakan token baru.
 		</p>
 
 		<div class="flex flex-col gap-2">
@@ -824,17 +805,47 @@
 		<Button variant="secondary" onclick={() => (toRotate = null)}>Batal</Button>
 		<Button variant="primary" loading={rotating} onclick={() => void confirmRotateToken()}>
 			<Icon name="refresh" size={14} />
-			<span>Acak token sekarang</span>
+			<span>Ganti token</span>
 		</Button>
 	{/snippet}
 </Modal>
 
 <ConfirmDialog
 	open={toDelete !== null}
-	title="Nonaktifkan gelombang ujian?"
-	message={`Gelombang ${toDelete ? displaySessionName(toDelete) : ''} akan dinonaktifkan dari jadwal.`}
+	title="Nonaktifkan jadwal ujian?"
+	message={`Jadwal ${toDelete ? displaySessionName(toDelete) : ''} akan dinonaktifkan dari jadwal.`}
 	confirmLabel="Nonaktifkan"
 	loading={deleting}
 	onconfirm={confirmDelete}
 	oncancel={() => (toDelete = null)}
 />
+
+<style>
+	.day { padding: .5rem 1.25rem; font-size: var(--text-sm); font-weight: 600; background: var(--bg-canvas); border-bottom: 1px solid var(--border-default); }
+	section + section > .day { border-top: 1px solid var(--border-default); }
+	.row { position: relative; display: grid; grid-template-columns: 3.25rem minmax(0, 1fr) auto; align-items: center; gap: .375rem .75rem; padding: .875rem 1rem; }
+	.row + .row { border-top: 1px solid var(--border-default); }
+	.time { align-self: start; font-weight: 600; line-height: 1.35; }
+	.time span { display: block; font-size: var(--text-sm); font-weight: 400; color: var(--text-muted); }
+	.exam { display: flex; align-items: center; gap: .75rem; min-width: 0; grid-column: 2 / -1; padding-right: 2rem; }
+	h3 { font-size: var(--text-body); font-weight: 600; line-height: 1.35; }
+	.meta { font-size: var(--text-sm); color: var(--text-muted); overflow-wrap: anywhere; }
+	.token { grid-column: 2; }
+	.state { grid-column: 3; text-align: right; }
+	.act { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: .5rem; }
+	.act:not(:has(:global(*))) { display: none; }
+	.more { position: absolute; top: .5rem; right: .5rem; }
+	.copy { display: inline-flex; align-items: center; gap: .5rem; min-height: 2.25rem; margin-left: -.5rem; padding-inline: .5rem; border-radius: .5rem; font-weight: 600; letter-spacing: .04em; color: var(--accent); }
+	.copy:hover { background: var(--accent-soft); }
+	@media (pointer: coarse) { .copy { min-height: 2.75rem; } }
+	@media (min-width: 64rem) {
+		.row { grid-template-columns: 3.5rem minmax(0, 1fr) 7.5rem 7rem 6.5rem 2.25rem; padding: .75rem 1.25rem; }
+		.row:hover { background: var(--bg-canvas); }
+		.exam { grid-column: 2; padding-right: 0; }
+		.token { grid-column: 3; }
+		.state { grid-column: 4; text-align: left; }
+		.act { grid-column: 5; justify-content: end; }
+		.act:not(:has(:global(*))) { display: flex; }
+		.more { position: static; grid-column: 6; }
+	}
+</style>

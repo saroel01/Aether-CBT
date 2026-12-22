@@ -12,9 +12,11 @@
 		size?: number;
 		initialPage?: number;
 		server?: { info: ResultPagination; busy: boolean; move: (page: number) => void };
+		/** Extra controls beside the search field. */
+		filters?: Snippet;
 		children: Snippet<[T[]]>;
 	}
-	let { items, unit, placeholder, searchText, size = 20, initialPage = 1, server, children }: Props = $props();
+	let { items, unit, placeholder, searchText, size = 20, initialPage = 1, server, filters, children }: Props = $props();
 	let query = $state('');
 	let current = $state(untrack(() => initialPage));
 	let toolbar: HTMLDivElement;
@@ -59,13 +61,14 @@
 <div class="listing" aria-busy={server?.busy}>
 	<div class="toolbar" bind:this={toolbar} tabindex="-1">
 		{#if searchText}
-			<div class="relative max-w-full flex-auto sm:max-w-sm">
+			<div class="relative max-w-full flex-auto sm:max-w-72">
 				<Icon name="search" size={16} class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)]" />
 				<input type="search" aria-label={placeholder} {placeholder} bind:value={query} oninput={() => (current = 1)}
-					class="t-sm h-11 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] pr-3 pl-9 placeholder:text-[var(--text-muted)]" />
+					class="t-sm h-10 w-full rounded-lg border border-[var(--border-control)] bg-[var(--bg-surface)] pr-3 pl-9 pointer-coarse:h-11 placeholder:text-[var(--text-muted)]" />
 			</div>
 		{/if}
-		<p role="status" class="t-sm tabular text-[var(--text-secondary)]">
+		{@render filters?.()}
+		<p role="status" class="t-sm tabular ml-auto text-[var(--text-muted)]">
 			{#if pages > 1}{start + 1}–{start + visible.length} dari{' '}{/if}{total} {unit}
 		</p>
 		{#if pages > 1}{@render controls(false)}{/if}
@@ -91,19 +94,20 @@
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
-		justify-content: space-between;
-		gap: var(--listing-toolbar-space, .7rem);
-		padding: var(--listing-toolbar-space, .85rem) 1rem;
+		gap: .625rem .75rem;
+		padding: .875rem 1.25rem;
 		border-bottom: 1px solid var(--border-default);
 		scroll-margin-top: 4.75rem;
 	}
-	.listing :global(th) { background: var(--bg-subtle); color: var(--text-secondary); font-weight: 600; }
-	.listing :global(td), .listing :global(th) { padding-inline: var(--listing-cell-inset, .85rem); overflow-wrap: break-word; }
-	.listing :global(td .inline-flex), .listing :global(td .flex) { flex-wrap: wrap; }
-	.listing :global(td .whitespace-nowrap) { white-space: normal; }
-	.listing :global(td:first-child) { font-weight: 600; }
+	.listing :global(th) { background: var(--bg-canvas); color: var(--text-muted); font-size: var(--text-dense); font-weight: 500; }
+	.listing :global(td), .listing :global(th) { padding-inline: .75rem; overflow-wrap: break-word; }
+	.listing :global(:is(td, th):first-child) { padding-left: 1.25rem; }
+	.listing :global(:is(td, th):last-child) { padding-right: 1.25rem; }
+	.listing :global(td .inline-flex:not(.rounded-full)), .listing :global(td .flex) { flex-wrap: wrap; }
+	.listing :global(td .keep) { flex-wrap: nowrap; }
 	@container (max-width: 42rem) {
 		.toolbar > :global(div.relative) { flex-basis: 100%; max-width: none; }
+		.toolbar { padding-inline: 1rem; }
 		.listing :global(table), .listing :global(tbody) { display: block; }
 		.listing :global(thead) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 		.listing :global(tr) { display: grid; gap: var(--listing-stack-gap, .35rem); padding: 1rem; }
@@ -119,7 +123,10 @@
 		}
 		.listing :global(td[data-label] > div:first-child:not(.flex)) { display: inline; }
 		.listing :global(td[data-label] > div.flex:first-child) { display: inline-flex; }
-		.listing :global(td:last-child:not([data-label])) { margin-top: .45rem; }
+		.listing :global(tr:has(> .row-menu)) { position: relative; padding-right: 3.75rem; }
+		.listing :global(td.row-menu) { position: absolute; top: .5rem; right: .5rem; margin: 0; }
+		.listing :global(td:is(:first-child, :last-child)) { padding-inline: 0; }
+		.listing :global(td:last-child:not([data-label], .row-menu)) { margin-top: .45rem; }
 		.listing :global(td > .inline-flex) { justify-content: start; }
 		.listing :global(td :is(a,button)) { min-height: 2.6rem; }
 	}

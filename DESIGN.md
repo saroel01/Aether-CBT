@@ -48,6 +48,7 @@ Kartu putih di atas latar abu-abu sejuk, dengan satu bidang biru malam sebagai c
 - Tombol tindakan memakai biru malam, juga di dalam bagian “perlu perhatian”. Tembaga hanya untuk latar dan tulisan keadaan.
 - Merah hanya untuk tindakan yang bisa menghilangkan jawaban atau data. Jangan ulangi tombol merah di setiap baris.
 - Keadaan selalu ditulis dengan kata, tidak hanya warna.
+- Tiap mata pelajaran punya warna tetap lewat `subjectHue` dan `.subject-tint`: terang dan kepekatannya sama, hanya ronanya berbeda. Warna mapel selalu disertai nama atau singkatannya, dan tidak dipakai untuk keadaan.
 
 ## Tulisan
 
@@ -69,6 +70,7 @@ Isian di layar sentuh selalu 16px agar ponsel tidak memperbesar halaman.
 - Sudut kontrol 8px. Tombol setinggi 40px dengan tetikus, 44px di layar sentuh.
 - Jarak antar-kartu 16 sampai 20px, isi kartu 20px. Tepi kiri judul, isi, dan tombol harus segaris.
 - Orang memakai `Avatar` (inisial). Keadaan memakai `StatusBadge` (titik dan kata). Pembagian jumlah memakai batang dengan keterangan.
+- Judul dan tombol halaman memakai `PageHead`. Mapel di dalam daftar memakai `SubjectMark`. Tindakan per baris yang jarang dipakai masuk ke `RowMenu`.
 - Satu tombol utama per layar. Bidang sentuh minimal 44px di ponsel.
 - Tidak ada garis tebal di satu sisi kotak, gradasi di luar bidang biru malam, kaca buram, tulisan kecil di atas judul, atau emoji.
 - Pilihan tema (terang, gelap, ikuti perangkat) berada di menu akun.

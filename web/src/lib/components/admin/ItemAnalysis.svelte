@@ -9,6 +9,7 @@
 	import LoadIssue from '#lib/components/admin/LoadIssue.svelte';
 	import PageWindow from '#lib/components/admin/PageWindow.svelte';
 	import Button from '#lib/components/ui/Button.svelte';
+	import LinkButton from '#lib/components/ui/LinkButton.svelte';
 	import EmptyState from '#lib/components/ui/EmptyState.svelte';
 	import Icon from '#lib/components/ui/Icon.svelte';
 	import Select from '#lib/components/ui/Select.svelte';
@@ -20,7 +21,7 @@
 		type Analysis, type AnalysisRow, type View
 	} from '#lib/utils/responseAnalysis.js';
 
-	const { teacher = false }: { teacher?: boolean } = $props();
+	const { teacher = false, essays = '' }: { teacher?: boolean; essays?: string } = $props();
 	const endpoint = $derived(teacher ? '/teacher/teaching/item-analysis' : '/admin/results/item-analysis');
 
 	const views = {
@@ -95,7 +96,7 @@
 			if (ticket !== request) return;
 			const report = res.data;
 			if (!report || Array.isArray(report)) {
-				if (teacher || classId || sessionId) throw new Error('Versi server ini belum mendukung filter gelombang dan kelas.');
+				if (teacher || classId || sessionId) throw new Error('Versi server ini belum mendukung pilihan jadwal dan kelas.');
 				legacy = true;
 				data = legacyAnalysis(report ?? []);
 				view = 'item';
@@ -117,7 +118,7 @@
 					packages: filters.packages ?? [], sessions: filters.sessions ?? [],
 					classes: filters.classes ?? [], items: []
 				};
-				loadError = 'Data terlalu banyak. Pilih paket, gelombang, atau kelas untuk mempersempit hasil.';
+				loadError = 'Data terlalu banyak. Pilih soal, jadwal, atau kelas untuk mempersempit hasil.';
 			} else {
 				loadError = getErrorMessage(err, 'Gagal memuat analisis butir soal.');
 			}
@@ -182,16 +183,17 @@
 </script>
 
 <svelte:head>
-	<title>Analisis butir soal | Aether CBT</title>
+	<title>Analisis soal | Aether CBT</title>
 </svelte:head>
 
 <div class="analysis" class:teacher>
 	<header class="flex flex-wrap items-center justify-between gap-related">
-		<h1 class="t-section">Analisis butir soal</h1>
+		<h1 class="t-section">Analisis soal</h1>
 		<div class="flex flex-wrap gap-related">
 			{#if hasFilters}
 				<Button variant="ghost" size="sm" onclick={resetFilters}>Hapus filter</Button>
 			{/if}
+			{#if essays}<LinkButton href={essays} variant="secondary"><Icon name="edit" size={16} />Koreksi esai</LinkButton>{/if}
 			{#if !teacher && !legacy && data.packages.length}
 				<Button variant="secondary" size="sm" disabled={loading} onclick={openBlueprint}>
 					<Icon name="book" size={16} /> {mapped || !selectedPackage ? 'Kelola kisi-kisi' : 'Hubungkan kisi-kisi'}
@@ -202,9 +204,9 @@
 
 	{#if (!teacher && !loading) || data.packages.length || data.sessions.length || data.classes.length}
 		<div class="filters" class:legacy>
-			<Select label="Paket soal" placeholder={teacher ? 'Paket tanpa hasil' : undefined} options={options('Semua paket', data.packages)} bind:value={packageId} onchange={filterChanged} />
+			<Select label="Soal" placeholder={teacher ? 'Soal tanpa hasil' : undefined} options={options('Semua soal', data.packages)} bind:value={packageId} onchange={filterChanged} />
 			{#if !legacy}
-				<Select label="Gelombang" options={options('Semua', data.sessions)} bind:value={sessionId} onchange={filterChanged} />
+				<Select label="Jadwal ujian" options={options('Semua', data.sessions)} bind:value={sessionId} onchange={filterChanged} />
 				<Select label="Kelas" ariaLabel="Kelas saat hasil dicatat" options={options('Semua', data.classes)} bind:value={classId} onchange={filterChanged} />
 			{/if}
 		</div>
@@ -217,7 +219,7 @@
 	{:else if selectedItems.length === 0}
 		<div class="panel">
 			<EmptyState icon="bar-chart" title={teacher && packageId && !selectedPackage
-				? 'Belum ada hasil untuk paket ini' : hasFilters ? 'Tidak ada hasil untuk pilihan ini'
+				? 'Belum ada hasil untuk soal ini' : hasFilters ? 'Tidak ada hasil untuk pilihan ini'
 					: teacher ? 'Belum ada hasil ujian yang selesai' : 'Belum ada hasil ujian'} />
 		</div>
 	{:else}
@@ -379,14 +381,12 @@
 		gap: var(--spacing-group);
 		container-type: inline-size;
 		--field-label-gap: var(--spacing-label);
-		--listing-toolbar-space: var(--spacing-compact);
-		--listing-cell-inset: var(--spacing-compact);
-	}
+			}
 	.filters { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 5fr) minmax(0, 3fr); gap: var(--spacing-compact); }
 	.teacher .filters { padding: var(--spacing-field) var(--spacing-group); border: 1px solid var(--border-default); background: var(--bg-surface); border-radius: .75rem; }
 	.teacher .views { scroll-margin-top: 4rem; }
 	.filters.legacy { grid-template-columns: minmax(0, 24rem); }
-	.panel { border: 1px solid var(--border-default); border-radius: .75rem; background: var(--bg-surface); }
+	.panel { border: 1px solid var(--border-default); border-radius: .875rem; background: var(--bg-surface); box-shadow: var(--shadow-card); }
 	.summary { padding: var(--spacing-field) var(--spacing-group); }
 	.strip { display: flex; margin-block: var(--spacing-compact); height: var(--spacing-related); border-radius: .25rem; overflow: hidden; }
 	dl { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: var(--spacing-related); }

@@ -13,6 +13,7 @@
 	import { ApiError, getErrorMessage } from '#lib/utils/errors.js';
 	import ConfirmDialog from '#lib/components/ui/ConfirmDialog.svelte';
 	import Input from '#lib/components/ui/Input.svelte';
+	import Avatar from '#lib/components/ui/Avatar.svelte';
 	import Button from '#lib/components/ui/Button.svelte';
 	import EmptyState from '#lib/components/ui/EmptyState.svelte';
 	import Icon from '#lib/components/ui/Icon.svelte';
@@ -258,9 +259,9 @@
 				class="ui-transition t-sm inline-flex items-center gap-1.5 font-medium text-[var(--accent)] hover:underline"
 			>
 				<Icon name="arrow-left" size={14} />
-				<span>{teacher ? 'Kembali ke analisis' : 'Kembali ke hasil ujian'}</span>
+				<span>{teacher ? 'Analisis' : 'Rekap nilai'}</span>
 			</a>
-			<h1 class="t-section mt-1 text-[var(--text-primary)]">Koreksi jawaban esai</h1>
+			<h1 class="t-section mt-1 text-[var(--text-primary)]">Koreksi esai</h1>
 		</div>
 		{#if !teacher}
 		<div class="flex flex-wrap items-center gap-2.5">
@@ -276,14 +277,14 @@
 	{#if focused}
 		<div class="flex flex-wrap items-center justify-between gap-compact border-y border-[var(--border-default)] py-related">
 			<p class="t-sm text-[var(--text-primary)]">
-				{#if filterNoId}Peserta <span class="tabular font-semibold">{filterNoId}</span>{:else}Satu hasil ujian{/if}
+				{#if filterNoId}Nomor <span class="tabular font-semibold">{filterNoId}</span>{:else}Satu hasil ujian{/if}
 			</p>
-			<Button variant="ghost" size="sm" disabled={savingDetailId !== null} onclick={clearStudentFilter}>Tampilkan semua peserta</Button>
+			<Button variant="ghost" size="sm" disabled={savingDetailId !== null} onclick={clearStudentFilter}>Tampilkan semua siswa</Button>
 		</div>
 	{/if}
 
 	{#if !teacher && !focused}
-	<div class="grid grid-cols-1 gap-4 rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-4 sm:grid-cols-3 sm:items-end">
+	<div class="grid grid-cols-1 gap-4 card p-4 sm:grid-cols-3 sm:items-end">
 		<Select disabled={savingDetailId !== null} label="Kelas" options={classOptions} bind:value={filterKelasId} onchange={() => void fetchEssays()} />
 		<Select disabled={savingDetailId !== null} label="Mata pelajaran" options={subjectOptions} bind:value={filterMapelId} onchange={() => void fetchEssays()} />
 		<div class="flex justify-end">
@@ -313,33 +314,33 @@
 	{/if}
 
 	{#if loading && !movingPage}
-		<Spinner label="Memuat jawaban esai siswa..." />
+		<Spinner label="Memuat jawaban esai…" />
 	{:else if loadError}
 		<LoadIssue message={loadError} retry={loadFiltersAndEssays} />
 	{:else if visibleItems.length === 0}
-		<div class="rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)]">
+		<div class="card">
 			<EmptyState
 				icon="edit"
 				title={reviewFilter === 'pending' ? 'Tidak ada esai yang perlu dikoreksi' :
 					filterNoId || filterResultId || filterKelasId || filterMapelId ? 'Tidak ada jawaban yang cocok' : 'Belum ada jawaban esai'}
-				description={reviewFilter === 'pending' ? undefined : teacher ? 'Jawaban muncul setelah gelombang ujian selesai.' : undefined}
+				description={reviewFilter === 'pending' ? undefined : teacher ? 'Jawaban muncul setelah ujian selesai.' : undefined}
 			/>
 		</div>
 	{:else}
-		<div class="overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] divide-y divide-[var(--border-default)]">
+		<div class="overflow-hidden card">
 			<PageWindow items={visibleItems} unit="jawaban" size={8} server={resultPage && { info: resultPage, busy: loading || savingDetailId !== null || confirmBlankId !== null, move: (p) => void fetchEssays(undefined, p, true) }}>
 				{#snippet children(visible)}
 					{#each visible as item (item.detail_id)}
 						<article class="flex min-w-0 flex-col gap-field border-b border-[var(--border-default)] p-field [overflow-wrap:anywhere] sm:p-group">
 							<div class="flex flex-wrap items-baseline justify-between gap-2">
-								<div>
+								<div class="flex min-w-0 items-center gap-3"><Avatar name={item.nama_peserta} /><div class="min-w-0">
 									<h2 class="t-body font-semibold text-[var(--text-primary)]">
 										{item.nama_peserta} <span class="tabular font-normal text-[var(--text-muted)]">({item.no_id})</span>
 									</h2>
 									<p class="t-sm text-[var(--text-muted)]">
-										{[item.nama_kelas, item.nama_mapel, item.exam_nama, item.session_nama].filter(Boolean).join(' · ')}
+										{[item.nama_kelas, item.nama_mapel, item.exam_nama, item.session_nama].filter(Boolean).join(', ')}
 									</p>
-								</div>
+								</div></div>
 								<div class="t-sm tabular text-[var(--text-secondary)]">
 									{#if item.grading_state}
 										<p class={item.grading_state === 'pending' ? 'font-semibold text-[var(--status-warning)]' : 'font-medium'}>{essayGradeLabel(item.grading_state)}</p>

@@ -12,8 +12,12 @@
 	import { formatDateTime } from '#lib/utils/format.js';
 	import SubmissionFailuresBanner from '#lib/components/domain/SubmissionFailuresBanner.svelte';
 	import Button from '#lib/components/ui/Button.svelte';
+	import Avatar from '#lib/components/ui/Avatar.svelte';
+	import PageHead from '#lib/components/ui/PageHead.svelte';
+	import SubjectMark from '#lib/components/ui/SubjectMark.svelte';
 	import EmptyState from '#lib/components/ui/EmptyState.svelte';
 	import Icon from '#lib/components/ui/Icon.svelte';
+	import Modal from '#lib/components/ui/Modal.svelte';
 	import Input from '#lib/components/ui/Input.svelte';
 	import SegmentedControl, { type SegmentOption } from '#lib/components/ui/SegmentedControl.svelte';
 	import Select, { type SelectOption } from '#lib/components/ui/Select.svelte';
@@ -39,6 +43,7 @@
 	let movingPage = $state(false);
 	const canExport = $derived(!loading && !loadError && results.length > 0 && appliedQuery === buildQueryParams());
 
+	let downloadOpen = $state(false);
 	let scoreFormat = $state<ExportFormat>('xlsx');
 	let essayFormat = $state<ExportFormat>('xlsx');
 	let exportingScores = $state(false);
@@ -51,10 +56,10 @@
 	];
 
 	const sessionOptions = $derived<ReadonlyArray<SelectOption<number>>>([
-		{ value: 0, label: 'Semua gelombang' },
+		{ value: 0, label: 'Semua ujian' },
 		...sessions.map((s) => ({
 			value: s.id,
-			label: s.exam_nama ? `${s.nama} — ${s.exam_nama}` : s.nama
+			label: s.exam_nama && s.nama && s.exam_nama !== s.nama ? `${s.exam_nama}, ${s.nama}` : s.exam_nama || s.nama
 		}))
 	]);
 
@@ -191,16 +196,10 @@
 	}
 
 	function scoreSourceLabel(source?: string | null): string {
-		if (source === 'server') return 'Server';
-		if (source === 'mixed') return 'Campuran (perlu tinjau)';
-		if (source === 'unmatched') return 'Kunci tidak cocok';
-		return source === 'client' ? 'Perangkat peserta' : 'Tidak diketahui';
-	}
-
-	function scoreSourceTone(source?: string | null): 'success' | 'warning' | 'danger' | 'neutral' {
-		if (source === 'server') return 'success';
-		if (source === 'unmatched') return 'danger';
-		return 'warning';
+		if (source === 'server') return '';
+		if (source === 'mixed') return 'Sebagian dari perangkat siswa';
+		if (source === 'unmatched') return 'Kunci jawaban tidak cocok';
+		return source === 'client' ? 'Dari perangkat siswa' : 'Asal nilai tidak diketahui';
 	}
 
 	onMount(() => {
@@ -211,91 +210,31 @@
 </script>
 
 <svelte:head>
-	<title>Hasil Ujian | Aether CBT</title>
+	<title>Rekap nilai | Aether CBT</title>
 </svelte:head>
 
-<div class="flex flex-col gap-group">
-	<div class="flex flex-wrap items-center justify-between gap-4">
-		<div>
-			<h1 class="t-section text-[var(--text-primary)]">Hasil ujian</h1>
-		</div>
-		<div class="flex flex-wrap items-center gap-related">
-			{#if hasActiveFilters}
-				<Button variant="secondary" onclick={resetFilters} disabled={loading} size="sm">Hapus filter</Button>
-			{/if}
-			<a
-				href="/admin/results/essays"
-				class="ui-transition inline-flex h-9 items-center gap-2 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-field t-sm font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
-			>
-				<Icon name="edit" size={15} />
-				<span>Koreksi esai</span>
-			</a>
-			<a
-				href="/admin/results/analysis"
-				class="ui-transition inline-flex h-9 items-center gap-2 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-field t-sm font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
-			>
-				<Icon name="bar-chart" size={15} />
-				<span>Analisis butir soal</span>
-			</a>
-		</div>
-	</div>
+<div class="flex flex-col gap-6">
+	<PageHead title="Rekap nilai">
+		<Button onclick={() => (downloadOpen = true)} disabled={!results.length}><Icon name="download" size={16} /> Unduh</Button>
+	</PageHead>
 
 	{#if authState.role === 'admin'}
 		<SubmissionFailuresBanner alwaysShow ondecided={() => void fetchResults()} />
 	{/if}
 
-	<!-- Filter Bar -->
-	<form
-		onsubmit={(e) => {
-			e.preventDefault();
-			void fetchResults();
-		}}
-		class="grid grid-cols-1 gap-field rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-field [--field-label-gap:var(--spacing-label)] sm:px-group xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] xl:items-end xl:gap-group"
-	>
-		<div class="grid grid-cols-1 gap-compact sm:grid-cols-3">
-			<Select label="Gelombang" options={sessionOptions} bind:value={filterSessionId} onchange={() => void fetchResults()} />
-			<Select label="Kelas" options={classOptions} bind:value={filterKelasId} onchange={() => void fetchResults()} />
-			<Select label="Ruang" options={roomOptions} bind:value={filterRuangId} onchange={() => void fetchResults()} />
-		</div>
-		<div class="grid grid-cols-1 items-end gap-related min-[24rem]:grid-cols-[minmax(0,1fr)_auto]">
-			<Input label="Cari peserta" bind:value={searchQuery} placeholder="No. peserta atau nama" />
-			<Button type="submit" variant="secondary" size="sm" class="min-h-11">
-				<Icon name="search" size={14} />
-				<span>Cari</span>
-			</Button>
-		</div>
-	</form>
-
-	<details class="rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)]">
-		<summary class="cursor-pointer px-4 py-3 font-semibold text-[var(--accent)]">Unduh rekap nilai atau jawaban esai</summary>
-		{#if !loading && appliedQuery !== buildQueryParams()}
-			<p class="t-sm px-4 pb-3 text-[var(--status-warning)]">Pilih Cari untuk menerapkan pencarian sebelum mengunduh.</p>
-		{/if}
-		<div class="grid gap-4 border-t border-[var(--border-default)] p-4 md:grid-cols-2">
-			<div class="flex flex-wrap items-center gap-3">
-				<SegmentedControl options={formatOptions} bind:value={scoreFormat} ariaLabel="Format unduhan rekap nilai" compact />
-				<Button variant="primary" size="sm" disabled={!canExport} loading={exportingScores} onclick={handleExportScores}>
-					<Icon name="download" size={14} /> Rekap nilai
-				</Button>
+	<section class="card overflow-hidden">
+		<form class="filters" onsubmit={(e) => { e.preventDefault(); void fetchResults(); }}>
+			<div class="search">
+				<Input aria-label="Cari siswa" bind:value={searchQuery} placeholder="Cari nama atau nomor" />
+				<Button type="submit" variant="secondary" aria-label="Cari" class="shrink-0"><Icon name="search" size={16} /></Button>
 			</div>
-			<div class="flex flex-wrap items-center gap-3">
-				<SegmentedControl options={formatOptions} bind:value={essayFormat} ariaLabel="Format unduhan esai" compact />
-				<Button variant="secondary" size="sm" disabled={!canExport} loading={exportingEssays} onclick={handleExportEssays}>
-					<Icon name="download" size={14} /> Jawaban esai
-				</Button>
-			</div>
-		</div>
-	</details>
-
-	<!-- Results Table -->
-	<section
-		class="overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)]"
-		style:--listing-cell-inset="var(--spacing-field)"
-		style:--listing-toolbar-space="var(--spacing-compact)"
-		style:--listing-stack-gap="var(--spacing-related)"
-	>
+			<Select ariaLabel="Ujian" options={sessionOptions} bind:value={filterSessionId} onchange={() => void fetchResults()} />
+			<Select ariaLabel="Kelas" options={classOptions} bind:value={filterKelasId} onchange={() => void fetchResults()} />
+			<Select ariaLabel="Ruang" options={roomOptions} bind:value={filterRuangId} onchange={() => void fetchResults()} />
+			{#if hasActiveFilters}<Button variant="ghost" onclick={resetFilters} disabled={loading}>Hapus pilihan</Button>{/if}
+		</form>
 		{#if loading && !movingPage}
-			<Spinner label="Memuat hasil ujian peserta..." />
+			<Spinner label="Memuat nilai…" />
 		{:else if loadError}
 			<LoadIssue message={loadError} retry={loadInitial} />
 		{:else if results.length === 0}
@@ -303,90 +242,104 @@
 				<EmptyState
 					icon="search"
 					title="Tidak ada hasil yang cocok"
-					description="Ubah filter gelombang, kelas, ruang, atau kata kunci pencarian."
 				>
 					{#snippet action()}
-						<Button variant="secondary" size="sm" onclick={resetFilters}>Reset filter</Button>
+						<Button variant="secondary" size="sm" onclick={resetFilters}>Hapus pilihan</Button>
 					{/snippet}
 				</EmptyState>
 			{:else}
 				<EmptyState
 					icon="file-text"
 					title="Belum ada hasil ujian"
-					description="Nilai akan muncul otomatis segera setelah peserta menyelesaikan dan mengirimkan ujian."
 				/>
 			{/if}
 		{:else}
 			<PageWindow items={results} unit="hasil" server={resultPage && { info: resultPage, busy: loading, move: (p) => void fetchResults(p, true) }}>
 				{#snippet children(visible)}
-					<div class="overflow-x-auto">
-						<table aria-label="Daftar hasil" class="w-full border-collapse text-left">
-							<thead>
-								<tr class="border-b border-[var(--border-default)] bg-[var(--bg-subtle)]/50 text-[var(--text-muted)]">
-									<th scope="col" class="t-sm py-compact font-medium">Nama peserta</th>
-									<th scope="col" class="t-sm py-compact font-medium">Kelas &amp; ruang</th>
-									<th scope="col" class="t-sm py-compact font-medium">Ujian / gelombang</th>
-									<th scope="col" class="t-sm py-compact text-right font-medium">Skor</th>
-									<th scope="col" class="t-sm py-compact font-medium">Sumber nilai</th>
-									<th scope="col" class="t-sm py-compact font-medium">Status</th>
-									<th scope="col" class="t-sm py-compact font-medium">Waktu kirim</th>
-									<th scope="col" class="t-sm py-compact text-right font-medium">Esai</th>
-								</tr>
-							</thead>
-							<tbody class="divide-y divide-[var(--border-default)]">
-								{#each visible as row (row.id)}
-									{@const pending = isPendingEssayCount(row.pending_essay_count)}
-									<tr class="ui-transition hover:bg-[var(--bg-subtle)]/45">
-										<td data-label="Nama peserta" class="t-dense py-compact text-[var(--text-primary)]">{row.nama_peserta}<span class="tabular block font-normal text-[var(--text-muted)]">{row.no_id}</span></td>
-										<td data-label="Kelas &amp; ruang" class="t-dense py-compact text-[var(--text-secondary)]">
-											{row.nama_kelas} · {row.nama_ruang}
-										</td>
-										<td data-label="Ujian / gelombang" class="t-dense py-compact text-[var(--text-secondary)]">
-											<div class="font-medium text-[var(--text-primary)]">
-												{row.exam_nama || row.nama_mapel}
+					<table aria-label="Daftar nilai" class="w-full border-collapse text-left">
+						<thead><tr class="border-b border-[var(--border-default)]">
+							<th scope="col" class="py-2.5">Nama</th>
+							<th scope="col" class="py-2.5">Ujian</th>
+							<th scope="col" class="py-2.5">Dikumpulkan</th>
+							<th scope="col" class="py-2.5">Status</th>
+							<th scope="col" class="py-2.5 text-right">Nilai</th>
+						</tr></thead>
+						<tbody class="divide-y divide-[var(--border-default)]">
+							{#each visible as row (row.id)}
+								{@const pending = isPendingEssayCount(row.pending_essay_count)}
+								{@const source = scoreSourceLabel(row.score_source)}
+								{@const exam = row.exam_nama || row.nama_mapel}
+								<tr class="ui-transition hover:bg-[var(--bg-canvas)]">
+									<td class="py-2.5">
+										<div class="keep flex items-center gap-3">
+											<Avatar name={row.nama_peserta} />
+											<div class="min-w-0">
+												<p class="t-body font-medium">{row.nama_peserta}</p>
+												<p class="t-sm tabular font-normal text-[var(--text-muted)]">{[row.no_id, row.nama_kelas, row.nama_ruang].filter((part) => part && part !== '—' && part !== '-').join(', ')}</p>
 											</div>
-											{#if row.session_nama}
-												<div class="text-[var(--text-muted)]">{row.session_nama}</div>
-											{/if}
-										</td>
-										<td data-label="Skor" class="t-dense tabular py-compact text-right font-semibold text-[var(--text-primary)]">
-											{#if pending}<span class="t-sm block font-normal text-[var(--text-muted)]">Sementara</span>{/if}
-											{row.skor.toFixed(1)}{#if row.skor_maks > 0} <span class="font-normal text-[var(--text-muted)]">/ {row.skor_maks.toFixed(1)}</span>{/if}
-										</td>
-										<td data-label="Sumber nilai" class="py-compact">
-											<StatusBadge tone={scoreSourceTone(row.score_source)}>
-												{scoreSourceLabel(row.score_source)}
-											</StatusBadge>
-										</td>
-										<td data-label="Status" class="py-compact">
-											<StatusBadge tone={pending ? 'warning' : statusTone(row.status)}>
-												{pending ? 'Perlu dikoreksi' : statusLabel(row.status)}
-											</StatusBadge>
-										</td>
-										<td data-label="Waktu kirim" class="t-dense tabular py-compact text-[var(--text-muted)]">
-											{row.waktu_selesai ? formatDateTime(row.waktu_selesai) : '—'}
-										</td>
-										<td data-label="Esai" class="py-compact text-right">
-											{#if row.has_essays}
-												<a
-													href={`/admin/results/essays?no_id=${encodeURIComponent(row.no_id)}&hasil_tes_id=${row.id}${pending ? '&status=pending' : ''}`}
-													aria-label={`Koreksi esai ${row.nama_peserta}, ${row.exam_nama || row.nama_mapel}`}
-													class="t-sm inline-flex min-h-10 items-center font-medium text-[var(--accent)] underline-offset-4 hover:underline"
-												>
-													Koreksi esai
-												</a>
-											{:else}
-												<span class="t-dense text-[var(--text-muted)]">—</span>
-											{/if}
-										</td>
-									</tr>
-								{/each}
-							</tbody>
-						</table>
-					</div>
+										</div>
+									</td>
+									<td class="py-2.5" data-label="Ujian">
+										<div class="flex items-center gap-3">
+											<span class="hidden lg:block"><SubjectMark name={row.nama_mapel || exam} /></span>
+											<span class="min-w-0">
+												<span class="t-sm block font-medium">{exam}</span>
+												{#if row.session_nama && row.session_nama !== exam}<span class="t-sm block text-[var(--text-muted)]">{row.session_nama}</span>{/if}
+											</span>
+										</div>
+									</td>
+									<td data-label="Dikumpulkan" class="t-sm tabular py-2.5 text-[var(--text-secondary)]">{row.waktu_selesai ? formatDateTime(row.waktu_selesai) : 'Belum'}</td>
+									<td data-label="Status" class="py-2.5">
+										<StatusBadge tone={pending ? 'warning' : statusTone(row.status)}>{pending ? 'Perlu dikoreksi' : statusLabel(row.status)}</StatusBadge>
+									</td>
+									<td data-label="Nilai" class="py-2.5 text-right">
+										<strong class="tabular text-[1.0625rem] font-semibold">{row.skor.toLocaleString('id-ID', { maximumFractionDigits: 1 })}</strong>
+										{#if row.skor_maks > 0 && row.skor_maks !== 100}<span class="t-sm tabular text-[var(--text-muted)]"> dari {row.skor_maks.toLocaleString('id-ID', { maximumFractionDigits: 1 })}</span>{/if}
+										{#if pending}<span class="t-dense block text-[var(--text-muted)]">Sementara</span>{/if}
+										{#if source}<span class="t-dense block text-[var(--status-warning)]">{source}</span>{/if}
+										{#if row.has_essays}
+											<a href={`/admin/results/essays?no_id=${encodeURIComponent(row.no_id)}&hasil_tes_id=${row.id}${pending ? '&status=pending' : ''}`}
+												aria-label={`Koreksi esai ${row.nama_peserta}, ${exam}`} class="t-sm block font-medium text-[var(--accent)] hover:underline">Koreksi esai</a>
+										{/if}
+									</td>
+								</tr>
+							{/each}
+						</tbody>
+					</table>
 				{/snippet}
 			</PageWindow>
 		{/if}
 	</section>
 
 </div>
+
+<Modal bind:open={downloadOpen} title="Unduh nilai" size="sm">
+	{#if !loading && appliedQuery !== buildQueryParams()}
+		<p class="t-sm mb-4 text-[var(--status-warning)]">Tekan tombol cari dulu agar pencarian ikut diterapkan.</p>
+	{/if}
+	<div class="grid gap-5">
+		<div>
+			<h3 class="card-title">Rekap nilai</h3>
+			<div class="mt-2 flex flex-wrap items-center justify-between gap-3">
+				<SegmentedControl options={formatOptions} bind:value={scoreFormat} ariaLabel="Bentuk berkas rekap nilai" compact />
+				<Button disabled={!canExport} loading={exportingScores} onclick={handleExportScores}><Icon name="download" size={16} /> Unduh</Button>
+			</div>
+		</div>
+		<div class="border-t border-[var(--border-default)] pt-5">
+			<h3 class="card-title">Jawaban esai</h3>
+			<div class="mt-2 flex flex-wrap items-center justify-between gap-3">
+				<SegmentedControl options={formatOptions} bind:value={essayFormat} ariaLabel="Bentuk berkas jawaban esai" compact />
+				<Button variant="secondary" disabled={!canExport} loading={exportingEssays} onclick={handleExportEssays}><Icon name="download" size={16} /> Unduh</Button>
+			</div>
+		</div>
+	</div>
+</Modal>
+
+<style>
+	.filters { display: grid; gap: .625rem; padding: .875rem 1rem; border-bottom: 1px solid var(--border-default); }
+	.search { display: flex; gap: .5rem; }
+	.search > :global(:first-child) { flex: 1; min-width: 0; }
+	@media (min-width: 64rem) {
+		.filters { grid-template-columns: minmax(12rem, 1.3fr) minmax(0, 1.3fr) minmax(0, .8fr) minmax(0, .8fr) auto; align-items: center; padding-inline: 1.25rem; }
+	}
+</style>

@@ -19,8 +19,10 @@
 	import Icon from '#lib/components/ui/Icon.svelte';
 	import Input from '#lib/components/ui/Input.svelte';
 	import LinkButton from '#lib/components/ui/LinkButton.svelte';
+	import PageHead from '#lib/components/ui/PageHead.svelte';
+	import RowMenu from '#lib/components/ui/RowMenu.svelte';
 	import Spinner from '#lib/components/ui/Spinner.svelte';
-	import StatusBadge, { type StatusTone } from '#lib/components/ui/StatusBadge.svelte';
+	import StatusBadge from '#lib/components/ui/StatusBadge.svelte';
 
 	let loading = $state(true);
 	let generalUpload = $state(false);
@@ -42,25 +44,14 @@
 	let deleting = $state(false);
 
 	function keyLabel(status?: AnswerKeyStatus): string {
-		if (status === 'full') return 'Seluruhnya di server';
-		if (status === 'partial') return 'Sebagian dari perangkat peserta';
-		return status === 'none' ? 'Dari perangkat peserta' : 'Belum diketahui';
-	}
-
-	function keyTone(status?: AnswerKeyStatus): StatusTone {
-		if (status === 'full') return 'success';
-		if (status === 'partial') return 'warning';
-		return 'neutral';
+		if (status === 'full') return 'Otomatis';
+		if (status === 'partial') return 'Sebagian otomatis';
+		return status === 'none' ? 'Dari perangkat siswa' : 'Belum diketahui';
 	}
 
 	function exposureLabel(exposure?: ClientKeyExposure): string {
-		if (exposure === 'server_only') return 'Kunci khusus server';
-		return exposure === 'embedded_in_package' ? 'Tersimpan di paket peserta' : 'Belum diketahui';
-	}
-
-	function exposureTone(exposure?: ClientKeyExposure): StatusTone {
-		if (exposure === 'server_only') return 'success';
-		return 'warning';
+		if (exposure === 'server_only') return 'Hanya di sekolah';
+		return exposure === 'embedded_in_package' ? 'Ikut di berkas soal' : 'Belum diketahui';
 	}
 
 	async function loadPackages(quiet = false): Promise<void> {
@@ -70,7 +61,7 @@
 			const res = await apiRequest<SoalPackage[]>('/admin/soal-packages');
 			packages = Array.isArray(res.data) ? res.data : [];
 		} catch (err: unknown) {
-			loadError = getErrorMessage(err, 'Gagal memuat daftar paket soal.');
+			loadError = getErrorMessage(err, 'Gagal memuat daftar soal.');
 		} finally {
 			loading = false;
 		}
@@ -85,7 +76,7 @@
 		e.preventDefault();
 		if (!generalUpload || uploading) return;
 		if (!zipFile) {
-			toastState.error('Pilih berkas ZIP paket soal terlebih dahulu.');
+			toastState.error('Pilih berkas ZIP soal terlebih dahulu.');
 			return;
 		}
 		uploading = true;
@@ -114,7 +105,7 @@
 				// Let the repaired ZIP be picked again, also under the same file name.
 				zipFile = null;
 				if (zipInput) zipInput.value = '';
-			} else toastState.error((err instanceof ApiError && zipIssue(err.status, err.message)) || getErrorMessage(err, 'Gagal mengunggah paket soal.'));
+			} else toastState.error((err instanceof ApiError && zipIssue(err.status, err.message)) || getErrorMessage(err, 'Gagal mengunggah soal.'));
 		} finally {
 			uploading = false;
 			uploadPercent = 0;
@@ -126,12 +117,12 @@
 		deleting = true;
 		try {
 			await apiRequest(`/admin/soal-packages/${toDelete.id}`, { method: 'DELETE' });
-			toastState.success(`Paket ${toDelete.nama} berhasil dihapus.`);
+			toastState.success(`Soal ${toDelete.nama} berhasil dihapus.`);
 			if (toDelete.id === justUploadedId) justUploadedName = '';
 			toDelete = null;
 			await loadPackages();
 		} catch (err: unknown) {
-			toastState.error(getErrorMessage(err, 'Gagal menghapus paket soal (pastikan tidak sedang dipakai ujian).'));
+			toastState.error(getErrorMessage(err, 'Gagal menghapus soal (pastikan tidak sedang dipakai ujian).'));
 		} finally {
 			deleting = false;
 		}
@@ -143,34 +134,25 @@
 </script>
 
 <svelte:head>
-	<title>Paket Soal | Aether CBT</title>
+	<title>Soal | Aether CBT</title>
 </svelte:head>
 
 <div class="flex flex-col gap-6">
-	<div class="flex flex-wrap items-center justify-between gap-3">
-		<div>
-			<h1 class="t-section text-[var(--text-primary)]">Paket soal</h1>
-			<p class="t-sm prose-measure mt-1 text-[var(--text-muted)]">Gunakan berkas ZIP hasil ekspor HTML5 dari iSpring.</p>
-		</div>
-	</div>
-	<section class="grid gap-related" aria-label="Jenis paket yang akan diunggah">
-		<h2 class="t-body font-semibold">Unggah paket soal</h2>
-		<div class="flex flex-wrap gap-related">
-			<LinkButton href="/admin/teaching" variant="secondary"><Icon name="users" size={16} />Paket guru</LinkButton>
-			<Button variant="secondary" aria-expanded={generalUpload} disabled={uploading} onclick={() => { generalUpload = !generalUpload; if (!generalUpload) { zipFile = null; displayName = ''; } }}>Paket umum</Button>
-		</div>
-	</section>
+	<PageHead title="Soal">
+		<Button variant="secondary" aria-expanded={generalUpload} disabled={uploading} onclick={() => { generalUpload = !generalUpload; if (!generalUpload) { zipFile = null; displayName = ''; } }}>Unggah soal umum</Button>
+		<LinkButton href="/admin/teaching"><Icon name="upload" size={16} /> Unggah untuk guru</LinkButton>
+	</PageHead>
 
 	{#if generalUpload}
 	<form
 		onsubmit={handleUpload}
-		class="flex flex-col gap-4 rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-5"
+		class="flex flex-col gap-4 card p-5"
 	>
-		<p class="t-sm text-[var(--text-secondary)]">Paket umum tidak ditautkan ke tugas mengajar atau analisis guru.</p>
+		<p class="t-sm text-[var(--text-secondary)]">Soal umum tidak ditautkan ke tugas mengajar atau analisis guru.</p>
 		<div class="grid grid-cols-1 gap-4 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)_auto] md:items-end">
 			<div class="min-w-0">
 				<Input
-					label="Nama paket (opsional)"
+					label="Nama soal (opsional)"
 					bind:value={displayName}
 					placeholder="Contoh: UAS Kimia XII 2026"
 				/>
@@ -203,7 +185,7 @@
 			<div>
 				<Button type="submit" variant="primary" fullWidth loading={uploading}>
 					<Icon name="upload" size={16} />
-					<span>Unggah paket umum</span>
+					<span>Unggah soal umum</span>
 				</Button>
 			</div>
 		</div>
@@ -217,70 +199,56 @@
 	{#if justUploadedName}
 		<div class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--status-success)]/35 bg-[var(--status-success-soft)] px-4 py-3 text-[var(--status-success)]">
 			<p class="t-sm">
-				Paket <strong>{justUploadedName}</strong> tersimpan.
+				Soal <strong>{justUploadedName}</strong> tersimpan.
 			</p>
 			<LinkButton href={`/admin/exams?package_id=${justUploadedId}`} variant="primary" size="sm">
-				<span>Buat ujian dengan paket ini</span>
+				<span>Buat ujian dengan soal ini</span>
 				<Icon name="arrow-right" size={14} />
 			</LinkButton>
 		</div>
 	{/if}
 
-	<section class="overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)]">
+	<section class="card overflow-hidden">
 		{#if loading}
-			<Spinner label="Memuat paket soal..." />
+			<Spinner label="Memuat soal…" />
 		{:else if loadError}
 			<LoadIssue message={loadError} retry={() => void loadPackages()} />
 		{:else if packages.length === 0}
-			<EmptyState icon="archive" title="Belum ada paket soal" description="Pilih Paket guru atau Paket umum untuk mengunggah soal." />
+			<EmptyState icon="archive" title="Belum ada soal" />
 		{:else}
-			<PageWindow items={packages} unit="paket"
-				placeholder="Cari nama atau versi paket"
+			<PageWindow items={packages} unit="berkas soal" placeholder="Cari soal"
 				searchText={(row) => [row.nama, row.ispring_version].join(' ')}>
 				{#snippet children(visible)}
-					<div class="overflow-x-auto">
-						<table aria-label="Daftar paket" class="w-full border-collapse text-left">
-							<thead>
-								<tr class="border-b border-[var(--border-default)] bg-[var(--bg-subtle)]/50 text-[var(--text-muted)]">
-									<th scope="col" class="t-sm px-5 py-2.5 font-medium">Nama paket</th>
-									<th scope="col" class="t-sm px-4 py-2.5 font-medium">Pengecekan</th>
-									<th scope="col" class="t-sm px-4 py-2.5 font-medium">Versi paket</th>
-									<th scope="col" class="t-sm px-4 py-2.5 font-medium">Ukuran</th>
-									<th scope="col" class="t-sm px-4 py-2.5 font-medium">Penilaian server</th>
-									<th scope="col" class="t-sm px-4 py-2.5 font-medium">Kerahasiaan kunci</th>
-									<th scope="col" class="t-sm px-4 py-2.5 font-medium">Diunggah</th>
-									<th scope="col" class="t-sm px-5 py-2.5 text-right font-medium">Tindakan</th>
-								</tr>
-							</thead>
+						<table aria-label="Daftar soal" class="w-full border-collapse text-left">
+							<thead><tr class="border-b border-[var(--border-default)]">
+								<th scope="col" class="py-2.5">Soal</th>
+								<th scope="col" class="py-2.5">Pengecekan</th>
+								<th scope="col" class="py-2.5">Penilaian</th>
+								<th scope="col" class="py-2.5">Kunci jawaban</th>
+								<th scope="col" class="w-14 py-2.5"><span class="sr-only">Tindakan</span></th>
+							</tr></thead>
 							<tbody class="divide-y divide-[var(--border-default)]">
 								{#each visible as pkg (pkg.id)}
 									{@const check = checkStatus(pkg)}
-									<tr class="ui-transition hover:bg-[var(--bg-subtle)]/45">
-										<td data-label="Nama paket" class="t-dense px-5 py-2.5 font-medium text-[var(--text-primary)]">{pkg.nama}</td>
-										<td data-label="Pengecekan" class="px-4 py-2.5"><StatusBadge tone={check.tone}>{check.label}</StatusBadge></td>
-										<td data-label="Versi paket" class="t-dense tabular px-4 py-2.5 text-[var(--text-secondary)]">{pkg.ispring_version ?? '-'}</td>
-										<td data-label="Ukuran" class="t-dense tabular px-4 py-2.5 text-[var(--text-secondary)]">{formatBytes(pkg.total_size)}</td>
-										<td data-label="Penilaian server" class="px-4 py-2.5">
-											<StatusBadge tone={keyTone(pkg.answer_key_status)}>{keyLabel(pkg.answer_key_status)}</StatusBadge>
+									<tr class="ui-transition hover:bg-[var(--bg-canvas)]">
+										<td class="py-3">
+											<p class="t-body font-medium">{pkg.nama}</p>
+											<p class="t-sm tabular font-normal text-[var(--text-muted)]">{formatDateTime(pkg.created_at)}, {formatBytes(pkg.total_size)}</p>
 										</td>
-										<td data-label="Kerahasiaan kunci" class="px-4 py-2.5">
-											<StatusBadge tone={exposureTone(pkg.client_key_exposure)}>{exposureLabel(pkg.client_key_exposure)}</StatusBadge>
-										</td>
-										<td data-label="Diunggah" class="t-dense tabular px-4 py-2.5 text-[var(--text-muted)]">{formatDateTime(pkg.created_at)}</td>
-										<td class="px-5 py-2.5 text-right">
-											<div class="flex flex-wrap justify-end gap-2">
-												<Button variant="secondary" size="sm" onclick={() => (inspecting = pkg)}>Periksa</Button>
-												<Button variant="secondary" size="sm" onclick={() => (target = pkg)}>Kisi-kisi</Button>
-												<Button variant="ghost" size="sm" onclick={() => (toDelete = pkg)}>
-													<span class="text-[var(--status-danger)]">Hapus</span>
-												</Button>
-											</div>
+										<td data-label="Pengecekan" class="py-3"><StatusBadge tone={check.tone}>{check.label}</StatusBadge></td>
+										<td data-label="Penilaian" class="t-sm py-3 text-[var(--text-secondary)]">{keyLabel(pkg.answer_key_status)}</td>
+										<td data-label="Kunci jawaban" class="t-sm py-3 text-[var(--text-secondary)]">{exposureLabel(pkg.client_key_exposure)}</td>
+										<td class="row-menu py-2 text-right">
+											<RowMenu label={pkg.nama} actions={[
+												{ label: 'Periksa soal', icon: 'search', onselect: () => (inspecting = pkg) },
+												{ label: 'Kisi-kisi', icon: 'book', onselect: () => (target = pkg) },
+												{ label: 'Hapus', icon: 'x', danger: true, onselect: () => (toDelete = pkg) }
+											]} />
 										</td>
 									</tr>
 								{/each}
 							</tbody>
 						</table>
-					</div>
 				{/snippet}
 			</PageWindow>
 		{/if}
@@ -289,9 +257,9 @@
 
 <ConfirmDialog
 	open={toDelete !== null}
-	title="Hapus paket soal?"
-	message={`Paket ${toDelete?.nama ?? ''} dan seluruh berkas HTML5 di server akan dihapus permanen.`}
-	confirmLabel="Hapus paket"
+	title="Hapus soal?"
+	message={`Soal ${toDelete?.nama ?? ''} akan dihapus permanen.`}
+	confirmLabel="Hapus soal"
 	loading={deleting}
 	onconfirm={confirmDelete}
 	oncancel={() => (toDelete = null)}

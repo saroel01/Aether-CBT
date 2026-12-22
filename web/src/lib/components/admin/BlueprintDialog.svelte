@@ -207,7 +207,7 @@
 		<div class="line">
 			<div>
 				<h3 class="t-body font-semibold">{name}</h3>
-				{#if initialFile && !saved}<p role="status" class="text-[var(--status-success)]">Paket soal sudah tersimpan.</p>{/if}
+				{#if initialFile && !saved}<p role="status" class="text-[var(--status-success)]">Soal sudah tersimpan.</p>{/if}
 				{#if locked}<p class="muted">Kisi-kisi terkunci.</p>{/if}
 				{#if bank && !preview && !editing.length}
 					<p class="muted">{linked} dari {questions.length} soal terhubung</p>

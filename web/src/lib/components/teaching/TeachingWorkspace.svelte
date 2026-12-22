@@ -14,6 +14,8 @@
 	import ConfirmDialog from '#lib/components/ui/ConfirmDialog.svelte';
 	import EmptyState from '#lib/components/ui/EmptyState.svelte';
 	import Icon from '#lib/components/ui/Icon.svelte';
+	import PageHead from '#lib/components/ui/PageHead.svelte';
+	import SubjectMark from '#lib/components/ui/SubjectMark.svelte';
 	import LinkButton from '#lib/components/ui/LinkButton.svelte';
 	import Modal from '#lib/components/ui/Modal.svelte';
 	import Spinner from '#lib/components/ui/Spinner.svelte';
@@ -149,11 +151,10 @@
 		<article>
 			<div class="line subject">
 				<div class="intro">
-					{#if !admin}<div class="subject-icon"><Icon name="book" size={20} /></div>{/if}
+					<SubjectMark name={group.scope.subject_name} />
 					<div>
-						{#if admin}<p class="t-sm mb-1 font-medium text-[var(--accent)]">{group.scope.teacher_name}</p>{/if}
-						<h2 class="text-lg font-semibold">{group.scope.subject_name}</h2>
-						<p class="muted t-sm mt-label">{admin ? termLabel(group.scope) + ' · ' + classes : 'Kelas ' + classes + ' · ' + termLabel(group.scope)}</p>
+						<h2 class="card-title">{group.scope.subject_name}</h2>
+						<p class="muted t-sm">{admin ? group.scope.teacher_name + ', kelas ' : 'Kelas '}{classes}, {termLabel(group.scope)}</p>
 					</div>
 				</div>
 				<div class="actions">
@@ -164,18 +165,17 @@
 				</div>
 			</div>
 			{#if group.packages.length}
-				<ul class="mt-4">
+				<ul>
 					{#each group.packages as pkg (pkg.id)}
 						<li class="line">
 							<div class="package">
-								{#if !admin}<Icon name="file-text" size={18} class="shrink-0 text-[var(--text-muted)]" />{/if}
 								<div>
-									<p class="t-body font-medium">{pkg.nama} {@render status(pkg)}</p>
-									<p class="muted t-sm mt-label">{pkg.classNames} · {formatDateTime(pkg.created_at)}</p>
+									<p class="t-body flex flex-wrap items-center gap-x-2.5 gap-y-1 font-medium">{pkg.nama} {@render status(pkg)}</p>
+									<p class="muted t-sm mt-0.5">{pkg.classNames}, {formatDateTime(pkg.created_at)}</p>
 								</div>
 							</div>
 							<div class="actions">
-								<Button size="sm" variant="secondary" onclick={() => inspecting = pkg}>Periksa paket</Button>
+								<Button size="sm" variant="secondary" onclick={() => inspecting = pkg}>Periksa soal</Button>
 								<Button size="sm" variant={pkg.blueprint_locked && admin ? 'ghost' : 'secondary'} data-package-id={pkg.id} onclick={() => blueprint = pkg}>
 									<Icon name={admin ? 'book' : pkg.blueprint_locked ? 'lock' : 'edit'} size={16} />
 									{pkg.blueprint_locked ? 'Lihat kisi-kisi' : pkg.id === recent ? 'Tambah kisi-kisi' : admin ? 'Kisi-kisi' : 'Kelola kisi-kisi'}
@@ -193,24 +193,21 @@
 					{/each}
 				</ul>
 			{:else}
-				<p class="muted t-sm mt-4">Belum ada paket soal.</p>
+				<p class="muted t-sm none">Belum ada soal.</p>
 			{/if}
 		</article>
 	{/each}
 {/snippet}
 
 <div class="workspace" bind:this={workspace} class:teacher={!admin}>
-	<header class="line">
-		<h1 class="t-section" tabindex="-1">{admin ? 'Tugas mengajar' : 'Mata pelajaran'}</h1>
-		<div class="actions">
-			{#if admin}
-				<LinkButton variant="secondary" href="/admin/staffing?tab=guru">Akun guru</LinkButton>
-				<Button onclick={() => assigning = true} disabled={loading || !!issue}><Icon name="plus" size={16} />Tambah tugas</Button>
-			{:else}
-				<Button variant="secondary" size="sm" aria-label="Segarkan" onclick={load} disabled={loading}><Icon name="refresh" size={16} /><span class="hidden sm:inline">Segarkan</span></Button>
-			{/if}
-		</div>
-	</header>
+	<PageHead title={admin ? 'Tugas mengajar' : 'Mata pelajaran'}>
+		{#if admin}
+			<LinkButton variant="secondary" href="/admin/staffing?tab=guru">Akun guru</LinkButton>
+			<Button onclick={() => assigning = true} disabled={loading || !!issue}><Icon name="plus" size={16} />Tambah tugas</Button>
+		{:else}
+			<Button variant="secondary" aria-label="Segarkan" onclick={load} disabled={loading}><Icon name="refresh" size={16} /></Button>
+		{/if}
+	</PageHead>
 	{#if issue}
 		<LoadIssue message={issue} retry={load} />
 	{:else if loading && !groups.length}
@@ -218,25 +215,25 @@
 	{:else if !groups.length}
 		<EmptyState icon="book" title="Belum ada tugas mengajar" description={admin ? '' : 'Hubungi panitia jika mata pelajaran Anda belum tercantum.'} />
 	{:else}
-		<section class:panel={admin} aria-label="Tugas mengajar" aria-busy={loading} inert={loading}>
+		<section class:card={admin} aria-label="Tugas mengajar" aria-busy={loading} inert={loading}>
 			{#if !admin && groups.length <= 4}
 				{@render subjects(groups)}
 			{:else}
 				<PageWindow items={groups} unit="tugas mengajar" size={pageSize}
 					initialPage={returnIndex < 0 ? 1 : 1 + Math.floor(returnIndex / pageSize)}
-					placeholder={admin ? 'Cari guru, kelas, pelajaran, atau paket' : 'Cari pelajaran, kelas, atau paket'}
+					placeholder={admin ? 'Cari guru, kelas, pelajaran, atau soal' : 'Cari pelajaran, kelas, atau soal'}
 					searchText={search} children={subjects} />
 			{/if}
 		</section>
 	{/if}
 	{#if detached.length}
-		<section class="grid gap-field" aria-label="Paket perlu ditinjau" aria-busy={loading} inert={loading}>
+		<section class="grid gap-field" aria-label="Soal perlu ditinjau" aria-busy={loading} inert={loading}>
 			<div>
-				<h2 class="t-body font-semibold">Paket perlu ditinjau</h2>
-				<p class="t-sm muted mt-label">Tugas mengajar asal tidak lagi aktif. Paket tetap tersimpan.</p>
+				<h2 class="t-body font-semibold">Soal perlu ditinjau</h2>
+				<p class="t-sm muted mt-label">Tugas mengajar asal tidak lagi aktif. Soal tetap tersimpan.</p>
 			</div>
-			<div class="panel">
-				<PageWindow items={detached} unit="paket" size={pageSize} placeholder="Cari paket, guru, atau kelas asal"
+			<div class="card">
+				<PageWindow items={detached} unit="soal" size={pageSize} placeholder="Cari soal, guru, atau kelas asal"
 					searchText={pkg => [pkg.nama, pkg.teacher_name, ...(pkg.original_class_names ?? [])].join(' ')}>
 					{#snippet children(visible)}
 						{#each visible as pkg (pkg.id)}
@@ -247,7 +244,7 @@
 									{#if pkg.original_class_names?.length}<p class="t-sm muted mt-label">Kelas asal: {pkg.original_class_names.join(', ')}</p>{/if}
 								</div>
 								<div class="actions">
-									<Button size="sm" variant="secondary" onclick={() => inspecting = pkg}>Periksa paket</Button>
+									<Button size="sm" variant="secondary" onclick={() => inspecting = pkg}>Periksa soal</Button>
 									<Button size="sm" variant="secondary" onclick={() => blueprint = pkg}>{pkg.blueprint_locked ? 'Lihat kisi-kisi' : 'Kelola kisi-kisi'}</Button>
 								</div>
 							</article>
@@ -289,44 +286,27 @@
 {/if}
 
 <style>
-	.workspace { display: grid; grid-template-columns: minmax(0,1fr); gap: var(--spacing-group); overflow-wrap: anywhere;
-		--field-label-gap: var(--spacing-label); --listing-toolbar-space: var(--spacing-compact); }
-	.line, .actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spacing-related); }
-	.line { justify-content: space-between; gap: var(--spacing-compact); }
+	.workspace { display: grid; grid-template-columns: minmax(0,1fr); gap: 1.5rem; overflow-wrap: anywhere; --field-label-gap: var(--spacing-label); }
+	.line, .actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+	.line { justify-content: space-between; gap: .75rem 1rem; }
 	.line > * { min-width: 0; }
-	.muted { color: var(--text-secondary); }
-	.panel { border-radius: .875rem; border: 1px solid var(--border-default); background: var(--bg-surface); }
-	article { padding: var(--spacing-group); }
+	.intro, .package { display: flex; gap: .75rem; align-items: center; min-width: 0; }
+	.muted { color: var(--text-muted); }
+	section { container-type: inline-size; }
+	article { padding: 1.125rem 1.25rem; }
 	article + article { border-top: 1px solid var(--border-default); }
-	ul { background: var(--bg-subtle); border-radius: .625rem; }
-	li { padding: var(--spacing-compact) var(--spacing-field); }
+	ul { margin-top: .875rem; border-top: 1px solid var(--border-default); }
+	li { padding: .75rem 0 .75rem 3.125rem; }
 	li + li { border-top: 1px solid var(--border-default); }
-	@container (max-width: 34rem) {
-		article { padding: var(--spacing-field); }
-		li { padding: var(--spacing-compact); }
-	}
-	.teacher section { container-type: inline-size; }
-	.teacher article { border: 1px solid var(--border-default); background: var(--bg-surface); border-radius: .75rem; }
-	.teacher article + article { margin-top: var(--spacing-group); }
-	.teacher .intro, .teacher .package { display: flex; gap: var(--spacing-compact); align-items: center; min-width: 0; }
-	.subject-icon { display: grid; place-items: center; flex-shrink: 0; width: 2.75rem; height: 2.75rem; border-radius: .75rem; background: var(--accent-soft); color: var(--accent); }
-	.teacher .subject, .teacher li { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: var(--spacing-field); }
-	.teacher ul { background: transparent; border-radius: 0; border-top: 1px solid var(--border-default); }
-	.teacher li { padding: var(--spacing-field) 0; }
-	.teacher li:last-child { padding-bottom: 0; }
-	.teacher .muted { color: var(--text-muted); }
-	.teacher .actions :global(a) { color: var(--accent); }
-	.teacher header { display: grid; grid-template-columns: minmax(0,1fr) auto; }
-	.teacher :global(.toolbar) { padding: 0 0 var(--spacing-field); border: 0; }
-	@container (max-width: 38rem) {
-		.teacher .subject, .teacher li { grid-template-columns: minmax(0,1fr); gap: var(--spacing-compact); }
-		.teacher .subject-icon { width: 2.5rem; height: 2.5rem; }
-		.teacher .subject :global(button) { width: 100%; }
-		.teacher .package :global(svg) { display: none; }
-		.teacher .actions :global(:is(a, button)) { min-height: 2.5rem; padding-inline: var(--spacing-related); }
-		.teacher .actions { gap: var(--spacing-related); }
-	}
-	@container (max-width: 20rem) {
-		.teacher .subject-icon, .teacher li .actions :global(svg) { display: none; }
+	li:last-child { padding-bottom: 0; }
+	.none { padding: .5rem 0 0 3.125rem; }
+	.teacher article { border: 1px solid var(--border-default); background: var(--bg-surface); border-radius: .875rem; box-shadow: var(--shadow-card); }
+	.teacher article + article { margin-top: 1rem; }
+	.teacher :global(.toolbar) { padding: 0 0 1rem; border: 0; }
+	@container (max-width: 44rem) {
+		article { padding: 1rem; }
+		li, .none { padding-left: 0; }
+		.subject :global(button) { flex: 1; }
+		.subject .actions { width: 100%; }
 	}
 </style>

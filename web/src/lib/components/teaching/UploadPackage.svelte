@@ -127,7 +127,7 @@
 	{/snippet}
 </Modal>
 {:else}
-<Modal open title="Unggah paket soal" onclose={oncancel} closeOnBackdrop={!busy}>
+<Modal open title="Unggah soal" onclose={oncancel} closeOnBackdrop={!busy}>
 	<form onsubmit={upload} class:teacher={!admin} class="grid min-w-0 grid-cols-1 gap-field">
 		<div class="rounded-lg bg-[var(--bg-subtle)] px-4 py-3 [overflow-wrap:anywhere]">
 			{#if admin}<p class="t-sm mb-1">Atas nama <strong>{group.scope.teacher_name}</strong></p>{/if}

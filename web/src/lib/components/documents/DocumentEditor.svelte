@@ -210,7 +210,7 @@
   </div>
  {:else if kind==='attendance' && !students.length}
   <div class="panel space-y-4">
-   <p role="alert">{error || 'Belum ada peserta untuk ruang dan gelombang ini.'}</p>
+   <p role="alert">{error || 'Belum ada siswa di ruang ini.'}</p>
    <Button variant="secondary" onclick={roster}>Muat ulang</Button>
   </div>
  {:else}
@@ -282,7 +282,7 @@
 </div>
 
 <style>
- .panel { background:var(--bg-surface);border:1px solid var(--border-default);border-radius:1rem;padding:clamp(1rem,2.6vw,1.5rem);box-shadow:var(--shadow-surface); }
+ .panel { background:var(--bg-surface);border:1px solid var(--border-default);border-radius:.875rem;padding:clamp(1rem,2.6vw,1.5rem);box-shadow:var(--shadow-card); }
  .muted { color:var(--text-secondary);font-size:.875rem }
  .counts { display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.5rem;border-radius:.75rem;background:var(--bg-subtle);padding:1rem;font-size:.82rem;color:var(--text-secondary) }
  .counts strong { display:block;color:var(--text-primary);font-size:1.25rem;font-variant-numeric:tabular-nums; }
