@@ -107,20 +107,19 @@ func stagePackageReplacement(c *fiber.Ctx) error {
 	c.Set("Cache-Control", "private, no-store")
 	tenant, actor, role := teachingActor(c)
 	id, _ := c.ParamsInt("id")
-	check := func() (string, error) {
+	check := func() (uuid, name string, err error) {
 		tx, err := db.DB.BeginTx(c.UserContext(), &sql.TxOptions{ReadOnly: true})
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
 		defer tx.Rollback()
 		if _, err := packageForReplacement(c, tx, id); err != nil {
-			return "", err
+			return "", "", err
 		}
-		var uuid string
-		err = tx.QueryRowContext(c.UserContext(), `SELECT package_uuid FROM soal_package WHERE id=?`, id).Scan(&uuid)
-		return uuid, err
+		err = tx.QueryRowContext(c.UserContext(), `SELECT package_uuid,nama FROM soal_package WHERE id=?`, id).Scan(&uuid, &name)
+		return uuid, name, err
 	}
-	oldUUID, err := check()
+	oldUUID, oldName, err := check()
 	if err != nil {
 		return packageChangeError(c, err)
 	}
@@ -141,6 +140,9 @@ func stagePackageReplacement(c *fiber.Ctx) error {
 			_ = soalpkg.RemovePackage(soalStorageDir, slug, in.PackageUUID)
 		}
 	}()
+	if strings.TrimSpace(c.FormValue("nama")) == "" {
+		in.Nama = oldName // schedules and reports keep the name people know
+	}
 	if role != "teacher" {
 		in.UploadedBy = &actor
 	}

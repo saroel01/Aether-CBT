@@ -133,6 +133,8 @@ export interface Exam {
 	mapel_id: number;
 	soal_package_id?: number | null;
 	eligible_class_ids?: number[];
+	question_count?: number;
+	blueprint_count?: number;
 	nama: string;
 	tingkat: string;
 	durasi_menit: number;

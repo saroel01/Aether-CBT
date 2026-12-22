@@ -14,7 +14,7 @@
 	import LoadIssue from '#lib/components/admin/LoadIssue.svelte';
 	import PageWindow from '#lib/components/admin/PageWindow.svelte';
 
-	const { path, name, onclose, onchecked }: { path: string; name: string; onclose: () => void; onchecked?: () => void } = $props();
+	const { path, name, onclose, onchecked, onblueprint }: { path: string; name: string; onclose: () => void; onchecked?: () => void; onblueprint?: () => void } = $props();
 	let busy = $state(true);
 	let issue = $state('');
 	let listed = $state(false);
@@ -85,5 +85,6 @@
 	</div>
 	{#snippet footer()}
 		<Button variant="secondary" size="sm" onclick={onclose}>Tutup</Button>
+		{#if onblueprint && readiness !== 'unavailable'}<Button size="sm" disabled={busy} onclick={onblueprint}>Isi kisi-kisi</Button>{/if}
 	{/snippet}
 </Modal>

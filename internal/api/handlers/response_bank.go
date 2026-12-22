@@ -42,6 +42,7 @@ type responseItem struct {
 	Indicator    string        `json:"indicator,omitempty"`
 	Level        string        `json:"level,omitempty"`
 	Correction   string        `json:"correction,omitempty"` // key or all, when scores were corrected after the exam
+	CanCorrect   bool          `json:"can_correct,omitempty"`
 	choiceMap    map[string]int
 }
 

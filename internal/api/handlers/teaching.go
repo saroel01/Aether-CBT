@@ -40,9 +40,10 @@ func RegisterTeachingRoutes(r fiber.Router, adminOnly fiber.Handler) {
 		r.Post(path+"/:id/replace", scope.role, teachingBlueprintAccess, stagePackageReplacement)
 		r.Post(path+"/:id/replace/:replacement/confirm", scope.role, teachingBlueprintAccess, confirmPackageReplacement)
 		r.Delete(path+"/:id/replace/:replacement", scope.role, teachingBlueprintAccess, cancelPackageReplacement)
-		r.Get(path+"/:id/corrections/:question", scope.role, teachingBlueprintAccess, getItemCorrection)
-		r.Post(path+"/:id/corrections/:question/preview", scope.role, teachingBlueprintAccess, previewItemCorrection)
-		r.Post(path+"/:id/corrections/:question", scope.role, teachingBlueprintAccess, saveItemCorrection)
+		// Corrections also cover general packages, which only an admin can reach.
+		r.Get(path+"/:id/corrections/:question", scope.role, getItemCorrection)
+		r.Post(path+"/:id/corrections/:question/preview", scope.role, previewItemCorrection)
+		r.Post(path+"/:id/corrections/:question", scope.role, saveItemCorrection)
 		path += "/:id/blueprint"
 		r.Get(path, scope.role, teachingBlueprintAccess, loadBlueprint, getBlueprint)
 		r.Put(path, scope.role, teachingBlueprintAccess, saveBlueprint)

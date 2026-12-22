@@ -2,7 +2,7 @@
 	import { onMount, tick } from 'svelte';
 	import { apiDownloadBlob, apiRequest } from '#lib/api/client.js';
 	import {
-		editsFor, fields, hasTags, preparePreview, type BankQuestion, type Blueprint, type Preview, type Tags
+		editsFor, fields, hasTags, levels, preparePreview, suggestedChanges, tagLabel, type BankQuestion, type Change, type Blueprint, type Preview, type Tags
 	} from '#lib/utils/blueprint.js';
 	import { ApiError, getErrorMessage } from '#lib/utils/errors.js';
 	import { typeLabel } from '#lib/utils/responseAnalysis.js';
@@ -10,12 +10,12 @@
 	import ConfirmDialog from '#lib/components/ui/ConfirmDialog.svelte';
 	import Icon from '#lib/components/ui/Icon.svelte';
 	import Modal from '#lib/components/ui/Modal.svelte';
+	import Select from '#lib/components/ui/Select.svelte';
 	import Spinner from '#lib/components/ui/Spinner.svelte';
 	import PageWindow from './PageWindow.svelte';
 
-	const { packageId, name, onclose, packageBase = '/admin/soal-packages', initialFile }: {
+	const { packageId, name, onclose, packageBase = '/admin/soal-packages' }: {
 		packageBase?: '/admin/soal-packages' | '/teacher/teaching/packages' | '/admin/teaching/packages';
-		initialFile?: File;
 		packageId: number; name: string; onclose: (changed: boolean) => void;
 	} = $props();
 
@@ -33,13 +33,14 @@
 	let panel = $state<HTMLDivElement>();
 	let selected = $state<string[]>([]);
 	let editing = $state.raw<BankQuestion[]>([]);
-	let input = $state<Tags>({ material: '', tp: '', indicator: '' });
+	let input = $state<Record<keyof Tags, string>>({ material: '', tp: '', level: '', indicator: '' });
 	let confirming = $state(false);
 	let preview = $state<ReturnType<typeof preparePreview> | null>(null);
 	let filter = $state<Filter>('all');
 	let unlinked = $state(false);
 	const questions = $derived(bank?.questions ?? []);
-	const locked = $derived(!!bank?.blueprint_locked);
+	const locked = $derived(!!bank?.blueprint_locked || !!bank?.viewer);
+	const suggestions = $derived(locked || bank?.viewer ? [] : suggestedChanges(questions));
 	const linked = $derived(questions.filter(hasTags).length);
 	const listing = $derived(unlinked ? questions.filter(q => !hasTags(q)) : questions);
 	const visibleRows = $derived((preview ?? []).filter(r => filter === 'all' || r.status === filter));
@@ -59,7 +60,7 @@
 	function fail(err: unknown) {
 		if (err instanceof ApiError && err.status === 409) {
 			stale = true;
-			message = 'Paket atau kisi-kisi telah berubah. Muat ulang sebelum menyunting lagi.';
+			message = 'Soal atau kisi-kisi baru saja berubah. Muat ulang sebelum mengubah lagi.';
 		} else message = getErrorMessage(err);
 	}
 
@@ -76,7 +77,7 @@
 		message = '';
 		try {
 			const { data } = await apiRequest<Blueprint>(path);
-			if (!data?.questions?.length) throw new Error('Paket ini belum memiliki daftar soal yang bisa dicocokkan.');
+			if (!data?.questions?.length) throw new Error('Daftar soal ini tidak bisa dibaca.');
 			bank = data;
 			if (stale) changed = true;
 			stale = false;
@@ -123,7 +124,7 @@
 			body.set('file', file);
 			const { data } = await apiRequest<Preview>(path + '/preview', { method: 'POST', body, timeoutMs: 45000 });
 			if (data.revision !== bank.revision || data.version !== bank.version) throw new ApiError('', 409);
-			if (!data.rows?.length) throw new Error('Tidak ada materi, tujuan pembelajaran, atau indikator yang terisi.');
+			if (!data.rows?.length) throw new Error('Template ini masih kosong.');
 			preview = preparePreview(questions, data.rows);
 			filter = 'all';
 			void focusPanel();
@@ -137,22 +138,22 @@
 	function edit(list: BankQuestion[]) {
 		if (!list.length || busy || stale || locked) return;
 		const q = list.length === 1 ? list[0] : undefined;
-		input = { material: q?.material ?? '', tp: q?.tp ?? '', indicator: q?.indicator ?? '' };
+		input = { material: q?.material ?? '', tp: q?.tp ?? '', level: q?.level ?? '', indicator: q?.indicator ?? '' };
 		editing = list;
 		saved = 0;
 		message = '';
 		void focusPanel();
 	}
 
-	async function save() {
-		if (!bank || busy || stale || locked || !changes.length || (!preview && invalid)) return;
+	async function save(list: Change[] = changes) {
+		if (!bank || busy || stale || locked || !list.length || (!preview && invalid)) return;
 		confirming = false;
 		busy = 'saving';
 		message = '';
 		try {
 			const { revision, version } = bank;
-			const count = changes.length;
-			const { data } = await apiRequest<Blueprint>(path, { method: 'PUT', body: { revision, version, changes } });
+			const count = list.length;
+			const { data } = await apiRequest<Blueprint>(path, { method: 'PUT', body: { revision, version, changes: list } });
 			if (!data?.questions?.length) throw new Error('Hasil penyimpanan tidak terbaca. Muat ulang kisi-kisi.');
 			bank = data;
 			changed = true;
@@ -168,19 +169,17 @@
 	}
 
 	function search(q: BankQuestion) {
-		return [q.bank_position, q.question_text, q.group_name, q.material, q.tp, q.indicator].join(' ');
+		return [q.bank_position, q.question_text, q.group_name, q.material, q.tp, tagLabel('level', q.level), q.indicator].join(' ');
 	}
 
-	onMount(() => {
-		void load().then(() => { if (initialFile && bank) void previewFile(initialFile); });
-	});
+	onMount(() => { void load(); });
 </script>
 
 {#snippet tags(data: Tags)}
 	<dl>
 		{#each fields as field}
 			{#if data[field.key]}
-				<div><dt>{field.label}</dt><dd>{data[field.key]}</dd></div>
+				<div><dt>{field.label}</dt><dd>{tagLabel(field.key, data[field.key])}</dd></div>
 			{/if}
 		{/each}
 	</dl>
@@ -192,7 +191,7 @@
 		{@const words = [...q.question_text]}
 		<details class="mt-1">
 			<summary>
-				<span>{words.slice(0, 74).join('').trimEnd()}… {words.slice(-44).join('').trimStart()}</span>
+				<span>{words.slice(0, 74).join('').replace(/\s+\S*$/, '')} … {words.slice(-54).join('').replace(/^\S*\s+/, '')}</span>
 				<span class="expand">Lihat soal lengkap</span><span class="collapse-label">Ringkas soal</span>
 			</summary>
 			<p class="mt-1 whitespace-pre-wrap">{q.question_text}</p>
@@ -207,21 +206,20 @@
 		<div class="line">
 			<div>
 				<h3 class="t-body font-semibold">{name}</h3>
-				{#if initialFile && !saved}<p role="status" class="text-[var(--status-success)]">Soal sudah tersimpan.</p>{/if}
-				{#if locked}<p class="muted">Kisi-kisi terkunci.</p>{/if}
+				{#if locked && !bank?.viewer}<p class="muted">Kisi-kisi bisa diubah lagi setelah ujian selesai.</p>{/if}
 				{#if bank && !preview && !editing.length}
-					<p class="muted">{linked} dari {questions.length} soal terhubung</p>
+					<p class="muted">{linked} dari {questions.length} soal terisi</p>
 				{/if}
 			</div>
 			{#if bank && !preview && !editing.length}
 				<div class="actions">
 					<Button variant="secondary" size="sm" onclick={download} disabled={!!busy || stale} loading={busy === 'template'}>
-						<Icon name="download" size={16} /> Unduh template Excel
+						<Icon name="download" size={16} /> Unduh template
 					</Button>
 					{#if !locked}
 					<input type="file" class="hidden" aria-label="Berkas kisi-kisi" accept=".xlsx" bind:this={source} onchange={readFile} />
 					<Button size="sm" onclick={() => source?.click()} disabled={!!busy || stale} loading={busy === 'reading'}>
-						<Icon name="upload" size={16} /> Impor kisi-kisi
+						<Icon name="upload" size={16} /> Unggah kisi-kisi
 					</Button>
 					{/if}
 				</div>
@@ -284,19 +282,27 @@
 					</div>
 				{/if}
 				{#each fields as field}
+					{#if field.key === 'level'}
+						<Select label={field.label} bind:value={input.level} disabled={!!busy || stale}
+							options={[{ value: '', label: editing.length > 1 ? 'Tidak diubah' : 'Belum dipilih' }, ...levels]} />
+					{:else}
 					<label class="grid gap-1">
 						<span class="font-medium">{field.label}</span>
 						<textarea rows={field.key === 'material' ? 1 : 2} bind:value={input[field.key]} disabled={!!busy || stale}></textarea>
 						{#if [...input[field.key].trim()].length > field.limit}
-							<span role="alert" class="attention">Maksimal {field.limit} karakter.</span>
+							<span role="alert" class="attention">Maksimal {field.limit} huruf.</span>
 						{/if}
 					</label>
+					{/if}
 				{/each}
 			{:else}
 				<div class="line">
-					{#if !locked}<p class="muted">Excel (.xlsx), maksimal 5 MB. Gunakan nomor soal di paket, bukan urutan acak peserta.</p>{/if}
+					{#if suggestions.length}
+						<p>{suggestions.length} soal berubah saat diganti. Tinjau kisi-kisi lamanya.</p>
+						<Button size="sm" variant="secondary" disabled={!!busy || stale} onclick={() => save(suggestions)}>Pakai semua kisi-kisi lama</Button>
+					{/if}
 					{#if linked && linked < questions.length}
-						<label class="inline-flex items-center gap-2"><input type="checkbox" bind:checked={unlinked} onchange={() => (selected = [])} /> Belum terhubung</label>
+						<label class="inline-flex items-center gap-2"><input type="checkbox" bind:checked={unlinked} onchange={() => (selected = [])} /> Belum terisi</label>
 					{/if}
 				</div>
 				<div class="list">
@@ -312,7 +318,15 @@
 									{/if}
 									<div>{@render question(q)}</div>
 									<div class="proposal">
-										{#if hasTags(q)}{@render tags(q)}{:else}<p class="muted">Belum terhubung</p>{/if}
+										{#if hasTags(q)}{@render tags(q)}{:else if !q.suggestion}<p class="muted">Belum terisi</p>{/if}
+										{#if q.suggestion && suggestions.some(s => s.question_id === q.question_id)}
+											<div class="old">
+												<p class="attention mb-1 font-medium">Dari soal lama</p>
+												{@render tags(q.suggestion)}
+												<button type="button" class="mt-1 min-h-9 font-medium text-[var(--accent)] hover:underline" disabled={!!busy || stale}
+													onclick={() => save(suggestions.filter(s => s.question_id === q.question_id))}>Pakai</button>
+											</div>
+										{/if}
 									</div>
 									{#if !locked}<Button variant="secondary" size="sm" disabled={!!busy || stale} aria-label={'Ubah soal ' + q.bank_position} onclick={() => edit([q])}>Ubah</Button>{/if}
 								</div>
@@ -342,7 +356,7 @@
 			{/if}
 			<Button variant="secondary" size="sm" disabled={!!busy} onclick={back}>Batal</Button>
 			<Button size="sm" loading={busy === 'saving'} disabled={!changes.length || !!busy || (!preview && invalid)}
-				onclick={() => !preview && (removed || editing.length > 1) ? (confirming = true) : save()}>
+				onclick={() => { if (!preview && (removed || editing.length > 1)) confirming = true; else void save(); }}>
 				Simpan{preview || editing.length > 1 ? ' ' + changes.length + ' soal' : ''}
 			</Button>
 		{:else}
@@ -359,7 +373,7 @@
 </Modal>
 <ConfirmDialog bind:open={confirming} title={removed ? 'Hapus isian yang dikosongkan?' : 'Terapkan perubahan ke ' + changes.length + ' soal?'}
 	message={removed ? 'Isian yang dikosongkan akan dihapus dari kisi-kisi soal ini.' : 'Isian baru akan menggantikan isian lama pada soal yang dipilih. Kolom kosong tidak berubah.'}
-	confirmLabel="Simpan perubahan" variant="primary" onconfirm={save} />
+	confirmLabel="Simpan perubahan" variant="primary" onconfirm={() => save()} />
 
 <style>
 	.editor { display: grid; grid-template-columns: minmax(0,1fr); gap: var(--spacing-field); outline: none; overflow-wrap: anywhere; container-type: inline-size; }
@@ -381,6 +395,7 @@
 	details:not([open]) .collapse-label, details[open] .expand, details[open] summary span:first-child { display: none; }
 	.filter { min-height: 2.25rem; border-bottom: 2px solid transparent; padding-inline: var(--spacing-label); color: var(--text-secondary); }
 	.filter[aria-pressed=true] { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+	.old { border-radius: .5rem; background: var(--status-warning-soft); padding: var(--spacing-related) var(--spacing-compact); }
 	textarea { border: 1px solid var(--border-control); border-radius: .5rem; background: var(--bg-surface); padding: var(--spacing-compact); width: 100%; }
 	@container (max-width: 36rem) {
 		.entry { grid-template-columns: auto minmax(0,1fr) auto; padding: var(--spacing-compact); gap: var(--spacing-related); }

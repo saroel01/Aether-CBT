@@ -262,7 +262,10 @@ func TestSharedPackageFromUploadToCorrection(t *testing.T) {
 	})
 	s.want(403)(s.call(s.pak, "POST", base+"/replace", nil, fixed, "MTK.zip", nil))
 	var staged packageReplacement
-	s.want(200)(s.call(s.bu, "POST", base+"/replace", nil, fixed, "MTK.zip", &staged))
+	s.want(200)(s.call(s.bu, "POST", base+"/replace", nil, fixed, "MTK-perbaikan.zip", &staged))
+	if staged.Name != "MTK" {
+		t.Fatalf("renamed to %q", staged.Name)
+	}
 	if want := (replacementSummary{Same: 79, Changed: 1, Carried: 79, Suggested: 1, Exams: 2}); staged.Summary != want {
 		t.Fatalf("%+v, want %+v", staged.Summary, want)
 	}
@@ -372,6 +375,9 @@ func TestSharedPackageFromUploadToCorrection(t *testing.T) {
 		slices.Sort(names)
 		if !slices.Equal(names, want) {
 			t.Fatalf("classes %v, want %v", names, want)
+		}
+		if can := slices.ContainsFunc(report.Items, func(i *responseItem) bool { return i.CanCorrect }); can != (app == s.bu) {
+			t.Fatalf("%v may correct: %v", want, can)
 		}
 	}
 }

@@ -43,16 +43,16 @@ type itemCorrectionView struct {
 	Students   int                     `json:"students"`
 	Blocked    string                  `json:"blocked"` // running or transfer
 	History    []itemCorrectionVersion `json:"history"`
-	owner      int
 }
 
 // readItemCorrection is limited to the maker of the package and admin: a correction
 // changes scores in every class that used it.
 func readItemCorrection(c *fiber.Ctx, tx *sql.Tx, id int, question string) (*itemCorrectionView, error) {
 	ctx := c.UserContext()
-	owner, err := packageForChange(c, tx, id)
-	if err != nil {
+	if a, err := readPackageAccess(c, tx, id); err != nil {
 		return nil, err
+	} else if a.Viewer {
+		return nil, errTeachingViewer
 	}
 	var raw string
 	var running, transfer bool
@@ -64,7 +64,7 @@ func readItemCorrection(c *fiber.Ctx, tx *sql.Tx, id int, question string) (*ite
 	if json.Unmarshal([]byte(raw), &key) != nil {
 		return nil, sql.ErrNoRows
 	}
-	v := &itemCorrectionView{QuestionID: question, History: []itemCorrectionVersion{}, Choices: []string{}, Correct: []string{}, owner: owner}
+	v := &itemCorrectionView{QuestionID: question, History: []itemCorrectionVersion{}, Choices: []string{}, Correct: []string{}}
 	for _, q := range key.Questions {
 		if q.ID != question {
 			continue
@@ -291,4 +291,20 @@ func itemCorrectionError(c *fiber.Ctx, err error) error {
 	}
 	log.Printf("[KOREKSI] %v", err)
 	return teachingError(c)
+}
+
+// markCorrectable tells the page which questions the caller may correct.
+func markCorrectable(c *fiber.Ctx, tx *sql.Tx, items []*responseItem, banks map[int]*responseBank) error {
+	allowed := map[int]bool{}
+	for id := range banks {
+		a, err := readPackageAccess(c, tx, id)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		allowed[id] = err == nil && !a.Viewer
+	}
+	for _, item := range items {
+		item.CanCorrect = allowed[item.PackageID] && item.BankPosition > 0 && item.QuestionType != "essayQuestion" && item.Total > 0
+	}
+	return nil
 }

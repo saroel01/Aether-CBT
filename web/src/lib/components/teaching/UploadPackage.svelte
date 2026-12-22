@@ -4,7 +4,7 @@
 </script>
 
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { authState } from '#lib/stores/auth.svelte.js';
 	import { apiRequest, apiUploadWithProgress } from '#lib/api/client.js';
 	import Button from '#lib/components/ui/Button.svelte';
@@ -12,22 +12,23 @@
 	import Modal from '#lib/components/ui/Modal.svelte';
 	import { isPackageCheck, zipIssue, type PackageCheck } from '#lib/utils/packageCheck.js';
 	import CheckReport from './CheckReport.svelte';
+	import ClassPicker from './ClassPicker.svelte';
 	import UploadSteps from './UploadSteps.svelte';
 	import { ApiError, getErrorMessage } from '#lib/utils/errors.js';
-	import { reconcileTeachingUpload, termLabel, type Group } from '#lib/utils/teaching.js';
+	import { coveringPackages, initialClasses, mixesGrades, reconcileTeachingUpload, termLabel, type ClassChoice, type Group, type TeacherPackage } from '#lib/utils/teaching.js';
 
-	const { admin, group, packageBase, oncancel, onsaved }: {
+	const { admin, group, choices, packages, packageBase, oncancel, onsaved }: {
 		admin: boolean;
 		group: Group;
+		choices: ClassChoice[];
+		packages: TeacherPackage[];
 		packageBase: string;
 		oncancel: () => void;
-		onsaved: (pkg: UploadResult, file?: File) => void;
+		onsaved: (pkg: UploadResult) => void;
 	} = $props();
-	let selected = $state<number[]>([]);
+	let selected = $state<number[]>(untrack(() => initialClasses(choices)));
 	let name = $state('');
 	let zip = $state<File>();
-	let excel = $state<File>();
-	let source = $state<HTMLInputElement>();
 	let busy = $state(false);
 	let percent = $state(0);
 	let issue = $state('');
@@ -49,10 +50,11 @@
 		} catch { /* no storage; keep the pending attempt for this dialog */ }
 	}
 
+	const chosen = $derived(choices.filter(c => selected.includes(c.id)));
+	const ids = $derived(chosen.map(c => c.id));
+	const covering = $derived(coveringPackages(packages, group.scope, chosen));
 	const invalid = $derived(zip && (!/\.zip$/i.test(zip.name) || !zip.size) ? 'Pilih berkas ZIP iSpring yang tidak kosong.'
-		: excel && (!/\.xlsx$/i.test(excel.name) || !excel.size || excel.size > 5 * 1024 * 1024)
-			? 'Kisi-kisi harus berupa berkas Excel (.xlsx) berukuran maksimal 5 MB.' : '');
-	const ids = $derived(group.classes.filter(c => selected.includes(c.id)).map(c => c.id));
+		: mixesGrades(chosen) ? 'Soal bersama guru lain hanya untuk kelas di tingkat yang sama.' : '');
 
 	async function upload(e: SubmitEvent) {
 		e.preventDefault();
@@ -70,6 +72,7 @@
 		controller = abort;
 		const body = new FormData();
 		body.set('assignment_ids', JSON.stringify(ids));
+		if (admin) body.set('teacher_id', String(group.scope.teacher_id));
 		body.set('file', zip);
 		body.set('attempt', key);
 		if (name.trim()) body.set('nama', name.trim());
@@ -92,11 +95,11 @@
 			if (!data?.id) throw new Error('Status unggahan tidak dapat dipastikan.');
 			if (!mounted) return;
 			remember(undefined);
-			onsaved({ id: data.id, nama: data.nama || name.trim() || zip.name, check_warnings: data.check_warnings }, excel);
+			onsaved({ id: data.id, nama: data.nama || name.trim() || zip.name, check_warnings: data.check_warnings });
 		} catch (e) {
 			if (!mounted) return;
 			if (abort.signal.aborted || !(e instanceof ApiError) || e.status === 0 || e.status === 408 || e.status >= 500) {
-				issue = 'Belum bisa dipastikan apakah paket tersimpan. Gunakan berkas dan isian yang sama untuk memeriksa sebelum mengunggah ulang.';
+				issue = 'Belum bisa dipastikan apakah soal tersimpan. Gunakan berkas dan isian yang sama untuk memeriksa sebelum mengunggah ulang.';
 			} else {
 				if ((!attempt && [400,403,413,422].includes(e.status)) || (!sameFile && e.status === 409)) remember(undefined);
 				if (e.status === 422 && isPackageCheck(e.data)) {
@@ -109,7 +112,6 @@
 
 	onMount(() => {
 		mounted = true;
-		if (group.classes.length === 1) selected = [group.classes[0]!.id];
 		try {
 			const old = JSON.parse(sessionStorage.getItem(storageKey) ?? 'null');
 			if (old && /^[a-f0-9]{32}$/.test(old.key) && typeof old.signature === 'string') pending = old;
@@ -133,29 +135,17 @@
 			{#if admin}<p class="t-sm mb-1">Atas nama <strong>{group.scope.teacher_name}</strong></p>{/if}
 			<p class="font-semibold">{group.scope.subject_name} <span class="t-sm font-normal text-[var(--text-secondary)]">· {termLabel(group.scope)}</span></p>
 		</div>
-		<fieldset disabled={busy} class="min-w-0">
-			<legend class="t-sm mb-1 font-medium text-[var(--text-secondary)]">Kelas tujuan</legend>
-			<div class="flex max-h-36 flex-wrap gap-related overflow-auto py-1">
-				{#each group.classes as c (c.id)}
-					<label class="choice" class:chosen={selected.includes(c.id)}>
-						<input type="checkbox" value={c.id} bind:group={selected} />{c.class_name}
-					</label>
-				{/each}
+		<ClassPicker {choices} bind:selected disabled={busy} />
+		{#if covering.length}
+			<div role="status" class="t-sm rounded-lg bg-[var(--status-warning-soft)] px-4 py-3 text-[var(--status-warning)]">
+				{#each covering as c (c.pkg.id)}<p>{c.classNames} sudah punya soal <strong>{c.pkg.nama}</strong> dari {c.pkg.teacher_name}.</p>{/each}
 			</div>
-		</fieldset>
-		<Input label="Nama paket (opsional)" bind:value={name} placeholder="Contoh: Ujian akhir semester" disabled={busy} />
+		{/if}
+		<Input label="Nama soal (opsional)" bind:value={name} placeholder="Contoh: Ujian akhir semester" disabled={busy} />
 		<label class="file">Soal iSpring (.zip)
 			<span class="pick"><span>Pilih ZIP</span><span class:truncate={admin}>{zip?.name || 'Belum dipilih'}</span></span>
 			<input class="sr-only" aria-label="Soal iSpring (.zip)" type="file" accept=".zip" required disabled={busy} onchange={e => { zip = e.currentTarget.files?.[0]; issue = ''; }} />
 		</label>
-		<div class:optional={!admin} class="grid grid-cols-1 gap-field">
-			<label class="file">Kisi-kisi Excel (.xlsx, opsional)
-				<span class="pick"><span>Pilih Excel</span><span class:truncate={admin}>{excel?.name || 'Belum dipilih'}</span></span>
-				<input class="sr-only" bind:this={source} aria-label="Kisi-kisi Excel (.xlsx, opsional)" type="file" accept=".xlsx" disabled={busy} onchange={e => { excel = e.currentTarget.files?.[0]; issue = ''; }} />
-			</label>
-			{#if excel}<button type="button" class="t-sm w-fit font-medium text-[var(--accent)]" disabled={busy} onclick={() => { excel = undefined; if (source) source.value = ''; issue = ''; }}>Lepas berkas Excel</button>{/if}
-			<p class="t-sm text-[var(--text-secondary)]">{excel ? 'Paket disimpan lebih dulu. Periksa kecocokan kisi-kisi sebelum menyimpannya.' : 'Template Excel tersedia setelah paket diunggah.'}</p>
-		</div>
 		{#if invalid || issue}
 			<p class="t-sm text-[var(--status-danger)]" role="alert">{invalid || issue}</p>
 		{/if}
@@ -170,30 +160,23 @@
 			{:else}
 				<Button variant="secondary" disabled={busy} onclick={oncancel}>Batal</Button>
 			{/if}
-			<Button type="submit" disabled={!ids.length || !zip || !!invalid} loading={busy}>{excel ? 'Unggah dan periksa' : 'Unggah soal'}</Button>
+			<Button type="submit" disabled={!ids.length || !zip || !!invalid} loading={busy}>Unggah soal</Button>
 		</div>
 	</form>
 </Modal>
 {/if}
 
 <style>
-	.choice, .file { font-size: var(--text-sm); font-weight: 500; color: var(--text-secondary); }
-	.choice, .pick { border-radius: .625rem; border: 1px solid var(--border-control); cursor: pointer; }
-	.choice { display: inline-flex; align-items: center; gap: var(--spacing-related); padding: var(--spacing-related) var(--spacing-compact); overflow-wrap: anywhere; }
-	.choice input { width: 1rem; height: 1rem; accent-color: var(--accent); }
-	.chosen { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+	.file { font-size: var(--text-sm); font-weight: 500; color: var(--text-secondary); }
+	.pick { border-radius: .625rem; border: 1px solid var(--border-control); cursor: pointer; }
 	.file { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--spacing-label); }
 	.pick { display: grid; grid-template-columns: auto minmax(0,1fr); align-items: center; overflow: hidden; font-weight: 400; padding-right: var(--spacing-related); }
 	.file:has(:focus-visible) .pick { outline: 2px solid var(--accent); }
 	.pick span:first-child { padding: var(--spacing-compact); margin-right: var(--spacing-compact); cursor: pointer; background: var(--bg-subtle); color: var(--text-primary); font-weight: 500; }
 	.teacher { --field-label-gap: var(--spacing-label); }
-	.teacher .choice { min-height: 2.5rem; }
-	.teacher .choice input { flex-shrink: 0; }
 	.teacher .pick { border-radius: .75rem; padding-right: var(--spacing-compact); }
 	.teacher .pick span:first-child { align-self: stretch; display: flex; align-items: center; color: var(--accent); font-weight: 600; }
 	.teacher .pick span:last-child { padding-block: var(--spacing-related); overflow-wrap: anywhere; }
-	.optional { gap: var(--spacing-related); }
-	.optional button { min-height: 2rem; }
 	.teacher .submit { margin-top: var(--spacing-related); }
 	@media (max-width: 22rem) {
 		.teacher .submit :global(button) { padding-inline: var(--spacing-related); }

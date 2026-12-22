@@ -135,6 +135,13 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
 	}
 }
 
+/** Pictures need the sign-in header, so an <img> cannot load them by address. */
+export async function apiPicture(path: string, signal: AbortSignal): Promise<string> {
+	const res = await fetch(apiUrl(path), { headers: buildHeaders(true), signal });
+	if (!res.ok) throw new ApiError('Gambar tidak dapat dimuat.', res.status);
+	return URL.createObjectURL(await res.blob());
+}
+
 export async function apiDownloadBlob(path: string, fallbackFilename: string,
 	options?: { body?: unknown; contentType: string }): Promise<void> {
 	const post = options?.body !== undefined;

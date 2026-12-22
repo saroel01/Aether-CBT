@@ -5,7 +5,10 @@
 	import { apiRequest } from '#lib/api/client.js';
 	import BlueprintDialog from '#lib/components/admin/BlueprintDialog.svelte';
 	import Modal from '#lib/components/ui/Modal.svelte';
-	import { hasTags } from '#lib/utils/blueprint.js';
+	import CorrectScore from '#lib/components/teaching/CorrectScore.svelte';
+	import StatusBadge from '#lib/components/ui/StatusBadge.svelte';
+	import { hasTags, tagLabel } from '#lib/utils/blueprint.js';
+	import { toastState } from '#lib/stores/toast.svelte.js';
 	import LoadIssue from '#lib/components/admin/LoadIssue.svelte';
 	import PageWindow from '#lib/components/admin/PageWindow.svelte';
 	import Button from '#lib/components/ui/Button.svelte';
@@ -18,7 +21,7 @@
 	import { ApiError, getErrorMessage } from '#lib/utils/errors.js';
 	import {
 		breakdown, classify, coverageFor, evidenceFor, groupLabel, legacyAnalysis, outcomes, packageLabel, rateLabel, rowsFor,
-		type Analysis, type AnalysisRow, type View
+		type Analysis, type AnalysisRow, type ResponseItem, type View
 	} from '#lib/utils/responseAnalysis.js';
 
 	const { teacher = false, essays = '' }: { teacher?: boolean; essays?: string } = $props();
@@ -46,6 +49,7 @@
 	let viewBar = $state<HTMLDivElement>();
 	let request = 0;
 	let choosingPackage = $state(false);
+	let correcting = $state.raw<ResponseItem>();
 	let target = $state<Analysis['packages'][number]>();
 	const selectedPackage = $derived(data.packages.find(p => p.id === packageId) ??
 		(!packageId && data.packages.length === 1 ? data.packages[0] : undefined));
@@ -62,6 +66,17 @@
 			void loadAnalysis();
 		}
 		target = undefined;
+	}
+
+	function correctionPath(q: ResponseItem) {
+		return (teacher ? '/teacher' : '/admin') + '/teaching/packages/' + q.soal_package_id + '/corrections/' + encodeURIComponent(q.question_id);
+	}
+
+	function closeCorrection(saved: boolean) {
+		correcting = undefined;
+		if (!saved) return;
+		toastState.success('Nilai sudah dikoreksi.');
+		void loadAnalysis();
 	}
 
 	const hasFilters = $derived(Boolean(packageId || sessionId || classId));
@@ -299,6 +314,7 @@
 												</p>
 												{#if first.material}<p class="meta">Materi: {first.material}</p>{/if}
 												{#if first.tp}<p class="meta">Tujuan: {first.tp}</p>{/if}
+												{#if first.level}<p class="meta">Level: {tagLabel('level', first.level)}</p>{/if}
 												{#if first.indicator}<p class="meta">Indikator: {first.indicator}</p>{/if}
 												{#if first.not_drawn_count != null && first.not_drawn_count > 0}
 													<p class="meta">Tidak mendapat soal: {number.format(first.not_drawn_count)}</p>
@@ -327,6 +343,12 @@
 														{number.format(row.items.length)} soal
 													{/if}
 												</p>
+											{/if}
+											{#if current === 'item' && (first.correction || first.can_correct)}
+												<div class="correct">
+													{#if first.correction}<StatusBadge tone="warning">{first.correction === 'key' ? 'Kunci dikoreksi' : 'Dianggap benar'}</StatusBadge>{/if}
+													{#if first.can_correct}<button type="button" class="drill" onclick={() => correcting = first}><Icon name="edit" size={15} />Koreksi nilai</button>{/if}
+												</div>
 											{/if}
 											{#if advice}
 												<p class="advice"><strong>{advice.label === 'Bukti belum cukup' ? '' : 'Saran: '}{advice.label}.</strong> {advice.reason}</p>
@@ -357,9 +379,11 @@
 	{/if}
 </div>
 
-{#if choosingPackage}
-	<Modal open title="Pilih paket untuk kisi-kisi" onclose={() => (choosingPackage = false)}>
-		<PageWindow items={data.packages} unit="paket" placeholder="Cari paket" searchText={p => p.name} size={8}>
+{#if correcting}
+	<CorrectScore path={correctionPath(correcting)} onclose={closeCorrection} />
+{:else if choosingPackage}
+	<Modal open title="Pilih soal untuk kisi-kisi" onclose={() => (choosingPackage = false)}>
+		<PageWindow items={data.packages} unit="soal" placeholder="Cari soal" searchText={p => p.name} size={8}>
 			{#snippet children(visible)}
 				{#each visible as pkg}
 					<button type="button" class="flex w-full items-center justify-between gap-3 border-b border-[var(--border-default)] p-3 text-left break-all hover:bg-[var(--bg-subtle)]"
@@ -394,6 +418,7 @@
 	dt span { width: .5rem; height: .5rem; flex: none; border-radius: 2px; }
 	dd { white-space: nowrap; font: 700 1.25rem/1.45 var(--font-display); padding-inline-start: var(--spacing-field); }
 	.coverage { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--spacing-related); padding: var(--spacing-compact) var(--spacing-field); background: var(--bg-subtle); color: var(--text-secondary); }
+	.correct { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spacing-related) var(--spacing-compact); margin-top: var(--spacing-label); min-height: 2.25rem; }
 	.advice { margin-top: var(--spacing-related); font-weight: 400; color: var(--text-secondary); }
 	.advice strong { font-weight: 600; }
 	.views { display: flex; flex-wrap: wrap; row-gap: 0; column-gap: var(--spacing-group); padding-inline: var(--spacing-field); border-bottom: 1px solid var(--border-default); scroll-margin-top: 5rem; }

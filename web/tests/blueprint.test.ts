@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { editsFor, preparePreview, type BankQuestion, type PreviewRow } from '../src/lib/utils/blueprint.ts';
+import { editsFor, preparePreview, suggestedChanges, tagLabel, type BankQuestion, type PreviewRow } from '../src/lib/utils/blueprint.ts';
 
 const original = {
 	question_id: 'q1', bank_position: 12, question_text: 'Pertanyaan', question_type: 'essayQuestion',
@@ -29,13 +29,21 @@ describe('Kisi-kisi', () => {
 	it('only changes requested fields on bulk edits; single edit can explicitly clear fields', () => {
 		const input = { material: ' Zat ', tp: '', indicator: ' ' };
 		assert.deepEqual(editsFor([original, empty], input), [
-			{ question_id: 'q1', material: 'Zat', tp: original.tp, indicator: original.indicator },
-			{ question_id: 'q2', material: 'Zat', tp: '', indicator: '' }
+			{ question_id: 'q1', material: 'Zat', tp: original.tp, level: '', indicator: original.indicator },
+			{ question_id: 'q2', material: 'Zat', tp: '', level: '', indicator: '' }
 		]);
 		assert.deepEqual(editsFor([original], { ...input, material: '' }), [
-			{ question_id: 'q1', material: '', tp: '', indicator: '' }
+			{ question_id: 'q1', material: '', tp: '', level: '', indicator: '' }
 		]);
 		assert.deepEqual(editsFor([original], original), []);
 		assert.deepEqual(editsFor([empty, original], { ...input, material: '' }), []);
+	});
+	it('offers labels of an edited question without replacing what was filled since', () => {
+		const suggestion = { material: 'Lama', tp: 'Tujuan lama', level: 'L2', indicator: '' };
+		assert.deepEqual(suggestedChanges([{ ...empty, material: 'Baru', suggestion }, original]), [
+			{ question_id: 'q2', material: 'Baru', tp: 'Tujuan lama', level: 'L2', indicator: '' }
+		]);
+		assert.deepEqual(suggestedChanges([{ ...empty, ...suggestion, suggestion }]), []);
+		assert.equal(tagLabel('level', 'L2'), 'L2 Menerapkan');
 	});
 });

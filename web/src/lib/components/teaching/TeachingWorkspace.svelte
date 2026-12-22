@@ -6,7 +6,7 @@
 	import { toastState } from '#lib/stores/toast.svelte.js';
 	import { getErrorMessage } from '#lib/utils/errors.js';
 	import { formatDateTime } from '#lib/utils/format.js';
-	import { buildGroups, detachedTeachingPackages, termLabel, type Assignment, type Group, type TeacherPackage } from '#lib/utils/teaching.js';
+	import { blueprintReminder, buildGroups, classChoices, detachedTeachingPackages, termLabel, type Assignment, type ClassChoice, type Group, type GroupPackage, type TeacherPackage } from '#lib/utils/teaching.js';
 	import BlueprintDialog from '#lib/components/admin/BlueprintDialog.svelte';
 	import LoadIssue from '#lib/components/admin/LoadIssue.svelte';
 	import PageWindow from '#lib/components/admin/PageWindow.svelte';
@@ -24,6 +24,11 @@
 	import StatusBadge from '#lib/components/ui/StatusBadge.svelte';
 	import { checkStatus } from '#lib/utils/packageCheck.js';
 	import PackageInspection from './PackageInspection.svelte';
+	import RowMenu, { type RowAction } from '#lib/components/ui/RowMenu.svelte';
+	import AddClasses from './AddClasses.svelte';
+	import PackageHistory from './PackageHistory.svelte';
+	import PackageQuestions from './PackageQuestions.svelte';
+	import ReplacePackage from './ReplacePackage.svelte';
 
 	const { admin = false }: { admin?: boolean } = $props();
 	const packageBase = $derived(admin ? '/admin/teaching/packages' : '/teacher/teaching/packages');
@@ -34,6 +39,8 @@
 	let sequence = 0;
 	let assignments = $state.raw<Assignment[]>([]);
 	let packages = $state.raw<TeacherPackage[]>([]);
+	/** Classes a soal may cover, including those of colleagues. */
+	let team = $state.raw<Assignment[]>([]);
 	const groups = $derived(buildGroups(assignments, packages));
 	const detached = $derived(admin ? detachedTeachingPackages(groups, packages) : []);
 	let assigning = $state(false);
@@ -42,9 +49,13 @@
 	let revoking = $state(false);
 	let upload = $state.raw<Group>();
 	let inspecting = $state.raw<Pick<TeacherPackage, 'id' | 'nama'>>();
-	let blueprint = $state.raw<{id:number; nama:string; file?:File}>();
+	let blueprint = $state.raw<{id:number; nama:string}>();
+	let reading = $state.raw<TeacherPackage>();
+	let replacing = $state.raw<TeacherPackage>();
+	let history = $state.raw<TeacherPackage>();
+	let extending = $state.raw<{ pkg: TeacherPackage; choices: ClassChoice[] }>();
 	let recent = $state(0);
-	let uploaded = false;
+	let uploaded = $state(false);
 	let workspace: HTMLDivElement;
 	const pageSize = 8;
 	let lastPackage = 0;
@@ -79,9 +90,10 @@
 		loading = true;
 		issue = '';
 		try {
-			const [jobs, list, accounts] = await Promise.all([
+			const [jobs, list, accounts, colleagues] = await Promise.all([
 				apiRequest<Assignment[]>(assignmentBase), apiRequest<TeacherPackage[]>(packageBase),
-				admin ? apiRequest<Teacher[]>('/admin/teachers') : null
+				admin ? apiRequest<Teacher[]>('/admin/teachers') : null,
+				admin ? null : apiRequest<Assignment[]>('/teacher/teaching/team')
 			]);
 			if (ticket !== sequence) return;
 			teachers = (accounts?.data ?? []).filter(t => t.active);
@@ -89,6 +101,7 @@
 			assignments = (jobs.data ?? []).map(job => admin && handles.has(job.teacher_id)
 				? { ...job, teacher_name: job.teacher_name + ' · ' + handles.get(job.teacher_id) } : job);
 			packages = list.data ?? [];
+			team = colleagues ? colleagues.data ?? [] : assignments;
 		} catch (e) {
 			if (ticket !== sequence) return;
 			assignments = [];
@@ -117,18 +130,58 @@
 		if (id) void returnToPackage(id);
 	}
 
-	function saved(pkg: UploadResult, file?: File) {
+	function saved(pkg: UploadResult) {
 		upload = undefined;
 		recent = pkg.id;
-		if (file) blueprint = { ...pkg, file };
 		// The result of the check also confirms that the package was stored.
-		else { inspecting = pkg; uploaded = true; }
+		inspecting = pkg;
+		uploaded = true;
 		void load();
+	}
+
+	function fillBlueprint() {
+		blueprint = inspecting;
+		inspecting = undefined;
+		uploaded = false;
+	}
+
+	function closeReplacement(current?: { id: number; suggested: number }) {
+		const name = replacing?.nama ?? '';
+		replacing = undefined;
+		void load();
+		if (!current) return;
+		toastState.success('Soal sudah diganti.');
+		// Go straight to what needs a teacher's eye.
+		if (current.suggested) blueprint = { id: current.id, nama: name };
+	}
+
+	function moreClasses(group: Group, pkg: TeacherPackage): ClassChoice[] {
+		const covered = new Set((pkg.classes ?? []).map(c => c.class_id));
+		const grades = new Set((pkg.classes ?? []).map(c => c.grade));
+		return classChoices(group, team).filter(c => !covered.has(c.class_id) && !!c.grade && grades.size === 1 && grades.has(c.grade));
+	}
+
+	function actions(group: Group, pkg: GroupPackage): RowAction[] {
+		const list: RowAction[] = [];
+		if (!pkg.viewer) {
+			list.push({ label: 'Periksa soal', icon: 'search', onselect: () => inspecting = pkg });
+			if (!pkg.started && !pkg.transferring) list.push({ label: 'Ganti soal', icon: 'refresh', onselect: () => replacing = pkg });
+			const choices = pkg.shared ? [] : moreClasses(group, pkg);
+			if (choices.length) list.push({ label: 'Tambah kelas', icon: 'plus', onselect: () => extending = { pkg, choices } });
+		}
+		list.push({ label: 'Riwayat', icon: 'clock', onselect: () => history = pkg });
+		return list;
+	}
+
+	/** Who made and who uploaded, only where it is not obvious. */
+	function origin(pkg: GroupPackage): string {
+		const byAdmin = pkg.uploaded_by_role && pkg.uploaded_by_role !== 'teacher';
+		return [pkg.shared ? 'Soal dari ' + pkg.teacher_name : '', byAdmin ? 'Diunggah oleh admin' : ''].filter(Boolean).join('. ');
 	}
 
 	function search(g: Group) {
 		return [g.scope.teacher_name, g.scope.subject_name, termLabel(g.scope),
-			...g.classes.map(c => c.class_name), ...g.packages.map(p => p.nama)].join(' ');
+			...g.classes.map(c => c.class_name), ...g.packages.map(p => p.nama + ' ' + p.teacher_name)].join(' ');
 	}
 	async function start() {
 		await load();
@@ -167,18 +220,22 @@
 			{#if group.packages.length}
 				<ul>
 					{#each group.packages as pkg (pkg.id)}
+						{@const source = origin(pkg)}
+						{@const reminder = blueprintReminder(pkg.blueprint_count, pkg.question_count)}
 						<li class="line">
 							<div class="package">
 								<div>
 									<p class="t-body flex flex-wrap items-center gap-x-2.5 gap-y-1 font-medium">{pkg.nama} {@render status(pkg)}</p>
 									<p class="muted t-sm mt-0.5">{pkg.classNames}, {formatDateTime(pkg.created_at)}</p>
+									{#if source}<p class="t-sm mt-0.5 text-[var(--text-secondary)]">{source}</p>{/if}
+									{#if reminder && !pkg.viewer}<p class="t-sm mt-0.5 text-[var(--status-warning)]">{reminder}</p>{/if}
 								</div>
 							</div>
 							<div class="actions">
-								<Button size="sm" variant="secondary" onclick={() => inspecting = pkg}>Periksa soal</Button>
-								<Button size="sm" variant={pkg.blueprint_locked && admin ? 'ghost' : 'secondary'} data-package-id={pkg.id} onclick={() => blueprint = pkg}>
-									<Icon name={admin ? 'book' : pkg.blueprint_locked ? 'lock' : 'edit'} size={16} />
-									{pkg.blueprint_locked ? 'Lihat kisi-kisi' : pkg.id === recent ? 'Tambah kisi-kisi' : admin ? 'Kisi-kisi' : 'Kelola kisi-kisi'}
+								<Button size="sm" variant="secondary" onclick={() => reading = pkg}><Icon name="eye" size={16} />Lihat soal</Button>
+								<Button size="sm" variant="secondary" data-package-id={pkg.id} onclick={() => blueprint = pkg}>
+									<Icon name={pkg.viewer ? 'book' : pkg.blueprint_locked ? 'lock' : 'edit'} size={16} />
+									{pkg.viewer || pkg.blueprint_locked ? 'Lihat kisi-kisi' : pkg.id === recent || !pkg.blueprint_count ? 'Isi kisi-kisi' : 'Kisi-kisi'}
 								</Button>
 								{#if admin}
 									<LinkButton href={'/admin/exams?package_id=' + pkg.id + '&mapel_id=' + pkg.subject_id} variant="ghost" size="sm">Buat ujian<Icon name="arrow-right" size={14} /></LinkButton>
@@ -188,6 +245,7 @@
 										<Icon name="bar-chart" size={16} />Lihat analisis
 									</LinkButton>
 								{/if}
+								<RowMenu label={pkg.nama} actions={actions(group, pkg)} />
 							</div>
 						</li>
 					{/each}
@@ -278,11 +336,23 @@
 			onconfirm={revoke} oncancel={() => removing = undefined} />
 	{/if}
 {:else if upload}
-	<UploadPackage {admin} group={upload} {packageBase} oncancel={() => upload = undefined} onsaved={saved} />
+	<UploadPackage {admin} group={upload} choices={classChoices(upload, team)} {packages} {packageBase} oncancel={() => upload = undefined} onsaved={saved} />
 {:else if inspecting}
-	<PackageInspection path={packageBase + '/' + inspecting.id} name={inspecting.nama} onchecked={() => void load()} onclose={closeInspection} />
+	<PackageInspection path={packageBase + '/' + inspecting.id} name={inspecting.nama} onchecked={() => void load()} onclose={closeInspection}
+		onblueprint={uploaded ? fillBlueprint : undefined} />
+{:else if reading}
+	<PackageQuestions path={packageBase + '/' + reading.id} name={reading.nama} onclose={() => reading = undefined} />
+{:else if replacing}
+	<ReplacePackage path={packageBase + '/' + replacing.id} name={replacing.nama} onclose={closeReplacement} />
+{:else if history}
+	<PackageHistory path={packageBase + '/' + history.id} name={history.nama} onclose={() => history = undefined} />
+{:else if extending}
+	<AddClasses path={packageBase + '/' + extending.pkg.id} name={extending.pkg.nama} choices={extending.choices} onclose={added => {
+		extending = undefined;
+		if (added) { toastState.success('Kelas ditambahkan.'); void load(); }
+	}} />
 {:else if blueprint}
-	<BlueprintDialog {packageBase} packageId={blueprint.id} name={blueprint.nama} initialFile={blueprint.file} onclose={closeBlueprint} />
+	<BlueprintDialog {packageBase} packageId={blueprint.id} name={blueprint.nama} onclose={closeBlueprint} />
 {/if}
 
 <style>

@@ -5,6 +5,7 @@
 	import ExamBoard from '#lib/components/admin/ExamBoard.svelte';
 	import LoadIssue from '#lib/components/admin/LoadIssue.svelte';
 	import PageWindow from '#lib/components/admin/PageWindow.svelte';
+	import { blueprintReminder } from '#lib/utils/teaching.js';
 	import { onMount } from 'svelte';
 	import { apiRequest } from '#lib/api/client.js';
 	import { toastState } from '#lib/stores/toast.svelte.js';
@@ -604,6 +605,10 @@
 					Pilih soal di Daftar ujian sebelum menjadwalkan jadwal ini.
 				</p>
 			{:else if selectedPackage}
+				{@const reminder = blueprintReminder(selectedExam?.blueprint_count, selectedExam?.question_count)}
+				{#if reminder}
+					<p class="t-sm text-[var(--status-warning)]">{reminder}. Ujian tetap bisa dijadwalkan.</p>
+				{/if}
 				<div class="flex flex-col gap-related rounded-lg border border-[var(--border-default)] bg-[var(--bg-subtle)] p-compact">
 					<div class="flex flex-wrap items-center gap-2">
 						<StatusBadge tone={selectedPackage.answer_key_status === 'full' ? 'success' : selectedPackage.answer_key_status === 'partial' ? 'warning' : 'neutral'}>

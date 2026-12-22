@@ -15,7 +15,11 @@ export interface Breakdown {
 export interface ResponseItem extends Omit<ItemDifficultyAnalysis, 'difficulty_classification' | 'success_rate'>, Breakdown {
 	material?: string;
 	tp?: string;
+	level?: string;
 	indicator?: string;
+	/** How scores for this question were corrected after the exam. */
+	correction?: 'key' | 'all';
+	can_correct?: boolean;
 	group_name: string;
 	group_index: number;
 	bank_position?: number;
