@@ -35,17 +35,17 @@
 	}
 
 	const navItems: ReadonlyArray<NavItem> = [
-		{ id: 'dashboard', label: 'Ringkasan', icon: 'server' },
-		{ id: 'network', label: 'Jaringan & peserta', icon: 'globe' },
+		{ id: 'dashboard', label: 'Beranda', icon: 'home' },
+		{ id: 'clients', label: 'Siswa terhubung', icon: 'users' },
+		{ id: 'network', label: 'Jaringan', icon: 'wifi' },
+		{ id: 'maintenance', label: 'Data dan akun', icon: 'folder' },
 		{ id: 'settings', label: 'Pengaturan', icon: 'settings' },
-		{ id: 'maintenance', label: 'Pemeliharaan', icon: 'wrench' },
-		{ id: 'logs', label: 'Log server', icon: 'terminal' }
+		{ id: 'logs', label: 'Catatan server', icon: 'terminal' }
 	];
 
 	let runtimeConnected = $state(isWailsRuntime());
 	let initialLoading = $state(true);
 	let activeTab = $state<NavTab>('dashboard');
-	let mobileMenuOpen = $state(false);
 	let busyAction = $state('');
 
 	let status = $state<ServerStatus>({
@@ -198,7 +198,7 @@
 		busyAction = 'start';
 		try {
 			status = await desktopApi.startServer();
-			toastState.success(`Server Aether CBT aktif pada port ${status.port}.`);
+			toastState.success('Server ujian menyala.');
 			await Promise.all([refreshNetwork(), refreshClients(), refreshMaintenance()]).catch(reportFailure);
 		} catch (err) {
 			await refreshStatus().catch(reportFailure);
@@ -213,7 +213,7 @@
 		try {
 			status = await desktopApi.stopServer();
 			clients = { activeSessions: [], lanDevices: [] };
-			toastState.success('Server Aether CBT dihentikan dan port telah dilepas.');
+			toastState.success('Server ujian dihentikan.');
 		} catch (err) {
 			toastState.error(getErrorMessage(err, 'Gagal menghentikan server.'));
 		} finally {
@@ -225,7 +225,7 @@
 		busyAction = 'restart';
 		try {
 			status = await desktopApi.restartServer();
-			toastState.success(`Server berhasil dimulai ulang pada port ${status.port}.`);
+			toastState.success('Server ujian sudah menyala kembali.');
 			await Promise.all([refreshNetwork(), refreshClients(), refreshMaintenance()]).catch(reportFailure);
 		} catch (err) {
 			toastState.error(getErrorMessage(err, 'Gagal memulai ulang server.'));
@@ -236,7 +236,7 @@
 
 	async function handleConfigSaved(next: PublicConfig, restartNow: boolean): Promise<void> {
 		config = next;
-		toastState.success('Pengaturan berhasil disimpan.');
+		toastState.success('Pengaturan disimpan.');
 		await refreshReadinessAndStatus().catch(reportFailure);
 		if (restartNow) {
 			await handleRestart();
@@ -253,7 +253,7 @@
 		}
 		logs = logs.filter(entry => entry.id > lastId);
 		unreadErrorLogs = 0;
-		toastState.success('Daftar log dibersihkan.');
+		toastState.success('Catatan server dihapus.');
 	}
 
 	function selectTab(tab: NavTab): void {
@@ -266,14 +266,13 @@
 			workspace?.scrollTo(0, 0);
 			workspace?.focus({ preventScroll: true });
 		});
-		mobileMenuOpen = false;
 		if (tab === 'logs') {
 			unreadErrorLogs = 0;
 		}
 		if (!isWailsRuntime()) return;
 		if (tab === 'dashboard') {
 			void refreshReadinessAndStatus().catch(reportFailure);
-		} else if (tab === 'network') {
+		} else if (tab === 'network' || tab === 'clients') {
 			void Promise.all([refreshNetwork(), refreshClients()]).catch(reportFailure);
 		} else if (tab === 'maintenance') {
 			void refreshMaintenance().catch(reportFailure);
@@ -305,7 +304,7 @@
 		window.addEventListener('focus', onWindowFocus);
 
 		const timer = setInterval(() => {
-			if (isWailsRuntime() && status.state === 'running' && activeTab === 'network') {
+			if (isWailsRuntime() && status.state === 'running' && activeTab === 'clients') {
 				void refreshClients();
 			}
 		}, 5000);
@@ -321,7 +320,7 @@
 
 {#if initialLoading || !runtimeConnected || startupError}
 	<div class="grid min-h-screen place-items-center p-5">
-		<section class="panel w-full max-w-lg p-6">
+		<section class="card w-full max-w-lg p-6">
 			<BrandMark />
 			{#if initialLoading}
 				<p role="status" class="mt-5">Membaca pengaturan dan status server…</p>
@@ -329,123 +328,41 @@
 				<p role="alert" class="my-5 text-[var(--status-danger)]">{startupError}</p>
 				<button type="button" class="text-link" onclick={loadAll}>Coba lagi</button>
 			{:else}
-				<h1 class="mt-5 text-xl font-bold">Buka aplikasi Aether CBT Proctor</h1>
-				<p class="mt-2 text-[var(--text-secondary)]">Kontrol server hanya tersedia di aplikasi desktop untuk Windows atau Linux.</p>
+				<h1 class="mt-5 t-section">Buka lewat aplikasi Aether CBT Proctor</h1>
+				<p class="mt-2 text-[var(--text-secondary)]">Halaman ini hanya berfungsi di dalam aplikasi untuk Windows atau Linux.</p>
 				<div class="mt-5"><ThemeToggle /></div>
 			{/if}
 		</section>
 	</div>
 {:else}
 	<div class="flex h-screen w-full overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
-		<!-- Mobile top header -->
-		<div
-			class="fixed inset-x-0 top-0 z-40 flex h-14 items-center justify-between border-b border-[var(--border-default)] bg-[var(--bg-surface)] px-4 md:hidden"
-		>
-			<BrandMark subtitle="" />
-			<div class="flex items-center gap-2">
-				<span
-					class="h-2.5 w-2.5 rounded-full {status.state === 'running'
-						? 'bg-[var(--status-success)]'
-						: status.state === 'error'
-							? 'bg-[var(--status-danger)]'
-							: 'bg-[var(--text-muted)]'}"
-				></span>
-				<button
-					type="button"
-					aria-label="Buka menu navigasi"
-					onclick={() => (mobileMenuOpen = !mobileMenuOpen)}
-					class="ui-transition inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] text-[var(--text-primary)]"
-				>
-					<Icon name={mobileMenuOpen ? 'x' : 'menu'} size={18} />
-				</button>
-			</div>
-		</div>
+		<aside class="side">
+			<div class="px-3 pt-2"><BrandMark onNight /></div>
 
-		{#if mobileMenuOpen}
-			<button
-				type="button"
-				aria-label="Tutup menu"
-				onclick={() => (mobileMenuOpen = false)}
-				class="fixed inset-0 z-40 bg-black/40 md:hidden"
-			></button>
-		{/if}
-
-		<!-- Sidebar -->
-		<aside
-			class="ui-transition fixed inset-y-0 left-0 z-50 flex w-56 shrink-0 flex-col justify-between gap-6 overflow-y-auto border-r border-[var(--border-default)] bg-[var(--bg-surface)] p-4 md:static md:visible md:translate-x-0 {mobileMenuOpen
-				? 'visible translate-x-0'
-				: 'invisible -translate-x-full'}"
-		>
-			<div class="flex flex-col gap-5">
-				<div class="px-1.5 pt-1">
-					<BrandMark />
-				</div>
-
-				<!-- Live server status strip always visible across tabs -->
-				<div class="flex items-center justify-between rounded-xl border border-[var(--border-default)] bg-[var(--bg-subtle)] px-3 py-2 t-sm">
-					<span class="inline-flex items-center gap-2 font-medium text-[var(--text-primary)]">
-						<span
-							class="h-2 w-2 rounded-full {status.state === 'running'
-								? 'bg-[var(--status-success)]'
-								: status.state === 'error'
-									? 'bg-[var(--status-danger)]'
-									: 'bg-[var(--text-muted)]'}"
-						></span>
-						{status.state === 'running' ? `Aktif :${status.port}` : serverLabels[status.state]}
-					</span>
-					<span class="t-dense tabular text-[var(--text-muted)]">
-						{checks.count}/5
-					</span>
-				</div>
-
-				<nav aria-label="Navigasi utama" class="flex flex-col gap-1">
-					{#each navItems as item (item.id)}
-						{@const active = activeTab === item.id}
-						<button
-							type="button"
-							aria-current={active ? 'page' : undefined}
-							onclick={() => selectTab(item.id)}
-							class="ui-transition flex w-full items-center justify-between rounded-lg px-3 py-3 text-left text-[14px] font-medium {active
-								? 'bg-[var(--accent)] text-[var(--accent-fg)]'
-								: 'text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]'}"
-						>
-							<span class="inline-flex items-center gap-3">
-								<Icon name={item.icon} size={18} />
-								<span>{item.label}</span>
-							</span>
-							{#if item.id === 'logs' && unreadErrorLogs > 0}
-								<span
-									class="inline-flex min-w-5 items-center justify-center rounded-full bg-[var(--status-danger)] px-1.5 py-0.5 t-dense tabular font-semibold text-white"
-									title="Jumlah error server yang belum dibaca"
-								>
-									{unreadErrorLogs}
-								</span>
-							{/if}
-						</button>
-					{/each}
-				</nav>
-			</div>
-
-			<div class="flex flex-col gap-3 border-t border-[var(--border-default)] pt-4">
-				<ThemeToggle fullWidth iconOnly onSelect={saveTheme} />
-				<div class="flex items-center justify-between px-1 t-dense tabular text-[var(--text-muted)]">
-					<span>v{status.appVersion || '2.0.0'}</span>
-					<span>
-						{#if network?.privilege.isElevated}
-							Administrator
-						{:else if network?.privilege.os === 'windows'}
-							Mode standar
-						{:else}
-							{network ? 'Linux lokal' : 'Akses tidak diketahui'}
+			<nav aria-label="Navigasi utama" class="mt-7 flex flex-col gap-1">
+				{#each navItems as item (item.id)}
+					<button type="button" class="nav ui-transition" aria-current={activeTab === item.id ? 'page' : undefined} onclick={() => selectTab(item.id)}>
+						<Icon name={item.icon} size={18} />
+						<span class="flex-1">{item.label}</span>
+						{#if item.id === 'logs' && unreadErrorLogs > 0}
+							<span class="count tabular">{unreadErrorLogs}<span class="sr-only"> kesalahan baru</span></span>
 						{/if}
-					</span>
-				</div>
+					</button>
+				{/each}
+			</nav>
+
+			<div class="mt-auto grid gap-3">
+				<p class="flex items-center gap-2.5 px-3 text-[var(--night-text)] t-sm">
+					<span class="dot" class:on={status.state === 'running'} class:bad={status.state === 'error'}></span>{serverLabels[status.state]}
+				</p>
+				<div class="theme"><ThemeToggle fullWidth iconOnly onSelect={saveTheme} /></div>
+				<p class="px-3 t-dense tabular text-[var(--night-muted)]">Versi {status.appVersion || '2.0.0'}</p>
 			</div>
 		</aside>
 
 		<!-- Main Workspace Content -->
-		<main bind:this={workspace} tabindex="-1" class="min-w-0 flex-1 overflow-y-auto pt-14 outline-none md:pt-0">
-			<div class="mx-auto max-w-[1180px] p-4 sm:p-6 xl:p-8">
+		<main bind:this={workspace} tabindex="-1" class="min-w-0 flex-1 overflow-y-auto outline-none">
+			<div class="mx-auto max-w-[1120px] px-8 py-8">
 				{#if activeTab === 'dashboard'}
 					<DashboardView
 						{status}
@@ -460,8 +377,9 @@
 						onRefreshAll={refreshReadinessAndStatus}
 						onNavigate={selectTab}
 					/>
-				{:else if activeTab === 'network'}
+				{:else if activeTab === 'network' || activeTab === 'clients'}
 					<NetworkView
+						section={activeTab}
 						{network}
 						{clients}
 						{clientError}
@@ -510,3 +428,16 @@
 />
 
 <ToastContainer />
+
+<style>
+	.side { display: flex; flex-direction: column; flex: 0 0 14.5rem; padding: 1rem .75rem; overflow-y: auto; background: var(--night); }
+	.nav { display: flex; align-items: center; gap: .75rem; min-height: 2.5rem; padding-inline: .75rem; border-radius: .5rem; text-align: left; font-size: var(--text-sm); font-weight: 500; color: var(--night-muted); }
+	.nav:hover { color: var(--night-text); background: rgb(255 255 255 / .06); }
+	.nav[aria-current='page'] { color: #fff; background: rgb(255 255 255 / .13); }
+	.nav:focus-visible { outline-color: #fff; outline-offset: -2px; }
+	.count { min-width: 1.25rem; padding: 0 .375rem; border-radius: 1rem; text-align: center; font-size: var(--text-dense); font-weight: 600; color: #fff; background: #B0332C; }
+	.dot { width: .5rem; height: .5rem; border-radius: 50%; background: var(--night-muted); }
+	.dot.on { background: #3BB985; }
+	.dot.bad { background: #F3A29B; }
+	.theme { --bg-subtle: rgb(255 255 255 / .06); --bg-surface: rgb(255 255 255 / .16); --border-strong: transparent; --text-muted: var(--night-muted); --text-primary: #fff; }
+</style>

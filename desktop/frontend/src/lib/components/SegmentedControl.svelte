@@ -35,7 +35,7 @@
 <div
 	role="group"
 	aria-label={ariaLabel}
-	class="inline-flex max-w-full flex-wrap items-center rounded-lg border border-[var(--border-default)] bg-[var(--bg-subtle)] p-1 {fullWidth
+	class="inline-flex max-w-full flex-wrap items-center rounded-xl bg-[var(--bg-subtle)] p-1 {fullWidth
 		? 'w-full'
 		: ''}"
 >
@@ -54,7 +54,7 @@
 					? 'gap-1 px-1.5 py-1.5 t-dense'
 					: 'gap-1.5 px-2.5 py-1.5 t-sm'
 				: 'gap-1.5 px-3 py-1.5 t-sm'} {active
-				? 'bg-[var(--bg-surface)] text-[var(--accent)] shadow-[var(--shadow-surface)]'
+				? 'bg-[var(--bg-surface)] text-[var(--text-primary)] ring-1 ring-[var(--border-strong)]'
 				: 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'}"
 		>
 			{#if opt.icon}

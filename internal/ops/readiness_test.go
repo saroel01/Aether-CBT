@@ -135,3 +135,29 @@ func TestReadinessCountsEverySessionAndExcludesArchivedLinks(t *testing.T) {
 		t.Fatalf("archived links counted as active: %+v, %v", r, err)
 	}
 }
+
+func TestReadinessListsMakeupSittingOnce(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "exam.db")
+	if err := db.Connect(p, db.DefaultPoolConfig()); err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := db.RunMigrations(db.DB, ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, sql := range []string{
+		"INSERT INTO mapel (id, tenant_id, nama_mapel, kode_mapel) VALUES (1, 1, 'Kimia', 'KIM')",
+		"INSERT INTO exam (id, tenant_id, mapel_id, nama) VALUES (1, 1, 1, 'Kimia XII')",
+		// The first session of the sitting is already finished; the other two are still open.
+		"INSERT INTO exam_session (id, tenant_id, exam_id, nama, waktu_mulai, waktu_selesai, token, status, susulan_id) VALUES (1, 1, 1, 'Susulan', '2026-12-03 08:00:00', '2026-12-03 10:00:00', 'ABCDEF', 'selesai', 1)",
+		"INSERT INTO exam_session (id, tenant_id, exam_id, nama, waktu_mulai, waktu_selesai, token, status, susulan_id) VALUES (2, 1, 1, 'Susulan', '2026-12-03 08:00:00', '2026-12-03 10:00:00', 'ABCDEF', 'aktif', 1), (3, 1, 1, 'Susulan', '2026-12-03 08:00:00', '2026-12-03 10:00:00', 'ABCDEF', 'aktif', 1)",
+	} {
+		if _, err := db.DB.Exec(sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r, err := CheckExamReadiness(p)
+	if err != nil || len(r.Sessions) != 1 || r.Sessions[0].ExamName != "Ujian susulan" || r.Sessions[0].Token != "ABCDEF" {
+		t.Fatalf("makeup sitting not listed once: %+v, %v", r.Sessions, err)
+	}
+}

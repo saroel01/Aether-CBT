@@ -2,16 +2,11 @@ export function formatUptime(totalSeconds: number): string {
 	if (!Number.isFinite(totalSeconds) || totalSeconds <= 0) {
 		return '0 detik';
 	}
-	const hrs = Math.floor(totalSeconds / 3600);
-	const mins = Math.floor((totalSeconds % 3600) / 60);
-	const secs = Math.floor(totalSeconds % 60);
-	if (hrs > 0) {
-		return `${hrs}j ${String(mins).padStart(2, '0')}m ${String(secs).padStart(2, '0')}d`;
-	}
-	if (mins > 0) {
-		return `${mins}m ${String(secs).padStart(2, '0')}d`;
-	}
-	return `${secs} detik`;
+	const hours = Math.floor(totalSeconds / 3600);
+	const minutes = Math.floor((totalSeconds % 3600) / 60);
+	if (hours > 0) return `${hours} jam ${minutes} mnt`;
+	if (minutes > 0) return `${minutes} menit`;
+	return `${Math.floor(totalSeconds)} detik`;
 }
 
 export function formatBytes(bytes: number): string {

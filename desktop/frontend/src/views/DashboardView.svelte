@@ -1,7 +1,11 @@
 <script lang="ts">
-	import { examChecks, lanAdapters, serverLabels } from '../lib/utils/readiness';
+	import { connectionName, examChecks, lanAdapters, serverLabels } from '../lib/utils/readiness';
 	import Button from '../lib/components/Button.svelte';
 	import ConfirmDialog from '../lib/components/ConfirmDialog.svelte';
+	import PageHead from '../lib/components/PageHead.svelte';
+	import StatusBadge from '../lib/components/StatusBadge.svelte';
+	import SubjectMark from '../lib/components/SubjectMark.svelte';
+	import { dutySubject } from '../lib/utils/subject';
 	import Icon from '../lib/components/Icon.svelte';
 	import Select, { type SelectOption } from '../lib/components/Select.svelte';
 	import { desktopApi } from '../lib/bridge';
@@ -14,7 +18,7 @@
 		PortalRole,
 		ServerStatus
 	} from '../lib/types';
-	import { copyToClipboard, formatBytes, formatUptime, getErrorMessage } from '../lib/utils/format';
+	import { copyToClipboard, formatUptime, getErrorMessage } from '../lib/utils/format';
 
 	interface Props {
 		status: ServerStatus;
@@ -56,9 +60,32 @@
 	const sessions = $derived(readiness?.sessions.slice(page * 6, page * 6 + 6) ?? []);
 	const localOnly = $derived(status.host === 'localhost' || status.host.startsWith('127.'));
 	const portals: {role: PortalRole; label: string}[] = [
-		{role:'admin', label:'Portal Admin'}, {role:'teacher', label:'Portal Guru'},
-		{role:'student', label:'Portal Peserta'}
+		{role:'admin', label:'Halaman admin'}, {role:'teacher', label:'Halaman guru'},
+		{role:'student', label:'Halaman siswa'}
 	];
+	const isRunning = $derived(status.state === 'running');
+
+	interface Step { ok: boolean; label: string; go?: NavTab }
+	const steps = $derived<Step[]>([
+		{ ok: checks.server, label: checks.server ? 'Server menyala' : isRunning ? 'Data ujian tidak dapat dibaca' : 'Server belum menyala', ...(isRunning ? { go: 'maintenance' as const } : {}) },
+		{ ok: checks.account, label: checks.account ? 'Akun admin tersedia' : 'Belum ada akun admin', go: 'maintenance' },
+		{ ok: checks.lan, label: checks.lan ? 'Perangkat lain diizinkan masuk' : 'Izin perangkat lain belum pasti', go: localOnly ? 'settings' : 'network' },
+		{ ok: checks.data, label: checks.data ? 'Data ujian lengkap' : 'Data ujian belum lengkap' },
+		{ ok: checks.active, label: checks.active ? 'Ada jadwal yang aktif' : 'Belum ada jadwal yang aktif' }
+	]);
+
+	/** The database keeps UTC, sometimes as "2026-12-26 04:00:00" with no zone written. */
+	const utc = (value: string) => new Date(/^\d{4}-\d\d-\d\d \d\d:\d\d(:\d\d)?$/.test(value) ? value.replace(' ', 'T') + 'Z' : value);
+
+	function when(start: string, end: string): string {
+		const from = utc(start);
+		const to = utc(end);
+		if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) return '';
+		const day = new Intl.DateTimeFormat('id-ID', { weekday: 'long', day: 'numeric', month: 'long' }).format(from);
+		const clock = new Intl.DateTimeFormat('id-ID', { hour: '2-digit', minute: '2-digit' });
+		return `${day}, ${clock.format(from)}–${clock.format(to)}`;
+	}
+
 	let refreshingReadiness = $state(false);
 	let confirmServerAction = $state<'none' | 'stop' | 'restart'>('none');
 
@@ -72,13 +99,12 @@
 		}
 	}
 
-	const isRunning = $derived(status.state === 'running');
 	const isTransitioning = $derived(status.state === 'starting' || status.state === 'stopping');
 
 	const lanOptions = $derived<SelectOption<string>[]>(
 		lanAdapters(status, network).map((iface) => ({
 			value: iface.ipv4,
-			label: `${iface.name} (${iface.ipv4})`
+			label: `${connectionName(iface)} (${iface.ipv4})`
 		}))
 	);
 
@@ -122,12 +148,12 @@
 		const ok = await copyToClipboard(activeLanUrl);
 		if (ok) {
 			copiedUrl = true;
-			toastState.success('Alamat LAN berhasil disalin ke papan klip.');
+			toastState.success('Alamat disalin.');
 			setTimeout(() => {
 				copiedUrl = false;
 			}, 1800);
 		} else {
-			toastState.error('Gagal menyalin alamat LAN.');
+			toastState.error('Alamat belum tersalin. Ketik alamatnya secara manual.');
 		}
 	}
 
@@ -135,7 +161,7 @@
 		const ok = await copyToClipboard(token);
 		if (ok) {
 			copiedTokenId = sessionId;
-			toastState.success('Token sesi disalin.');
+			toastState.success('Token ujian disalin.');
 			setTimeout(() => {
 				if (copiedTokenId === sessionId) copiedTokenId = null;
 			}, 1800);
@@ -168,197 +194,184 @@
 
 <svelte:window onblur={() => (visibleToken = null)} />
 
-<div class="grid min-w-0 gap-4">
-	<header class="flex flex-wrap items-center justify-between gap-3">
-		<h2 class="t-section">Ringkasan ujian</h2>
-		<Button variant="secondary" size="sm" loading={refreshingReadiness} onclick={handleManualRefresh}>
-			<Icon name="refresh" size={15} /> Perbarui status
+<div class="flex min-w-0 flex-col gap-5">
+	<PageHead title="Beranda">
+		<Button variant="secondary" loading={refreshingReadiness} onclick={handleManualRefresh}>
+			<Icon name="refresh" size={16} /> Muat ulang
 		</Button>
-	</header>
-	{#if status.lastError}<p class="notice danger" role="alert">{status.lastError}</p>{/if}
-	<section class="panel">
-		<div class="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
-			<div class="flex items-center gap-3">
-				<div class="grid h-11 w-11 place-items-center rounded-lg bg-[var(--accent-soft)] text-[var(--accent)]">
-					<Icon name="server" size={23} />
-				</div>
-				<div>
-					<h3 class="text-[18px] font-bold">{serverLabels[status.state]}</h3>
-					<p class="muted tabular">Port {status.port} · {status.host || 'Semua jaringan'}</p>
-				</div>
-			</div>
-			<div class="flex flex-wrap gap-2">
-				{#if isRunning}
-					<Button size="sm" variant="secondary" disabled={!!busyAction} loading={busyAction === 'restart'} onclick={() => (confirmServerAction = 'restart')}>
-						<Icon name="refresh" size={15} /> Mulai ulang
-					</Button>
-					<Button size="sm" variant="secondary" disabled={!!busyAction} loading={busyAction === 'stop'} onclick={() => (confirmServerAction = 'stop')}>
-						<Icon name="square" size={14} class="text-[var(--status-danger)]" /> Hentikan server
-					</Button>
-				{:else}
-					<Button disabled={!!busyAction || isTransitioning} loading={busyAction === 'start'} onclick={onStart}>
-						<Icon name="play" size={16} /> Mulai server ujian
-					</Button>
-				{/if}
-			</div>
-		</div>
-		<dl class="metrics">
-			<div><dt>Peserta aktif</dt><dd>{isRunning ? status.activeStudents : '—'}</dd></div>
-			<div><dt>Perangkat LAN</dt><dd>{isRunning ? status.lanDevices : '—'}</dd></div>
-			<div><dt>Durasi aktif</dt><dd>{isRunning ? formatUptime(status.uptimeSeconds) : '—'}</dd></div>
-			<div><dt>Basis data</dt><dd>{status.databaseOk ? 'Terhubung' : isRunning ? 'Bermasalah' : 'Tidak aktif'}</dd>
-			{#if status.databaseBytes > 0}<span class="muted">{formatBytes(status.databaseBytes)}</span>{/if}</div>
-		</dl>
-	</section>
-	<div class="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
-		<section class="panel p-5">
-			<div class="flex items-center justify-between gap-2">
-				<h3 class="panel-title">Pemeriksaan ujian</h3>
-				<strong class="t-sm text-[var(--accent)]">{checks.count} dari 5</strong>
-			</div>
-			<ol class="checks">
-				{#each [
-					{ok:checks.server, label:'Server dan basis data', value: checks.server ? 'Terhubung' : isRunning ? 'Periksa basis data' : 'Belum aktif'},
-					{ok:checks.account, label:'Akun admin', value:adminStatus ? adminStatus.adminCount + ' aktif' : 'Tidak diketahui'},
-					{ok:checks.lan, label:'Izin akses LAN', value: checks.lan ? 'Aturan tersedia' : localOnly ? 'Hanya lokal' : !isRunning ? 'Server belum aktif' : 'Periksa jaringan'},
-					{ok:checks.data, label:'Data ujian', value: !readiness ? 'Tidak diketahui' : checks.data ? 'Lengkap' : 'Belum lengkap'},
-					{ok:checks.active, label:'Sesi aktif dengan soal dan kelas', value: readiness ? String(readiness.readyActiveCount ?? 0) : 'Tidak diketahui'}
-				] as step, index}
-					<li>
-						<span class:complete={step.ok}>
-							<Icon name={step.ok ? 'check-circle' : 'alert'} size={17} />
-							<span class="sr-only">{step.ok ? 'Terpenuhi' : 'Belum terkonfirmasi'}</span>
-						</span>
-						<span>{step.label}</span>
-						{#if index === 1 && adminStatus && !step.ok}
-							<button type="button" class="text-link" onclick={() => onNavigate('maintenance')}>Buat akun</button>
-						{:else if index === 2 && !step.ok && isRunning}
-							<button type="button" class="text-link" onclick={() => onNavigate(localOnly ? 'settings' : 'network')}>{step.value}</button>
-						{:else}
-							<span class="muted text-right">{step.value}</span>
-						{/if}
-					</li>
-				{/each}
-			</ol>
-			{#if readiness?.databaseExists}
-				<details class="mt-2 t-sm" open={!!readiness.blockingReasons?.length}>
-					<summary class="text-link">Rincian data ujian</summary>
-					<p class="muted mt-2">{readiness.studentCount} peserta · {readiness.classCount} kelas · {readiness.roomCount} ruang · {readiness.soalPackageCount} paket · {readiness.examCount} ujian</p>
-					{#if readiness.blockingReasons?.length}
-						<ul class="mt-2 max-h-28 list-disc overflow-y-auto pl-5 text-[var(--status-warning)]">
-							{#each readiness.blockingReasons as reason}<li>{reason}</li>{/each}
-						</ul>
-					{:else if !checks.active && readiness.scheduledCount}
-						<p class="muted mt-1">Aktifkan sesi di Portal Admin saat ujian dimulai.</p>
-					{/if}
-				</details>
-			{/if}
-		</section>
+	</PageHead>
 
-		<section class="panel flex flex-col gap-3 p-5">
-			<h3 class="panel-title">Akses ruang ujian</h3>
-			{#if activeLanUrl}
-				{#if lanOptions.length > 1}
-					<Select ariaLabel="Jaringan untuk kode QR" options={lanOptions} value={currentIp} onchange={(ip) => (selectedLanIp = ip)} size="sm" />
-				{/if}
-				<div class="flex flex-wrap items-center gap-3">
-					{#if qrDataUrl}
-						<img src={qrDataUrl} alt="Kode QR alamat server LAN" width="112" height="112" />
-					{:else}
-						<span class="muted">{qrLoading ? 'Memuat QR…' : 'QR tidak tersedia'}</span>
+	{#if status.lastError}<p class="notice danger" role="alert">{status.lastError}</p>{/if}
+
+	<section class="hero">
+		{#if isRunning}
+			<div class="min-w-0 flex-1">
+				<p class="state"><span class="dot"></span>{serverLabels[status.state]}</p>
+				{#if activeLanUrl}
+					<p class="mt-4 t-sm text-[var(--night-muted)]">Alamat untuk siswa dan pengawas</p>
+					<p class="address tabular">{activeLanUrl}</p>
+					{#if lanOptions.length > 1}
+						<div class="mt-3 w-64"><Select ariaLabel="Jaringan yang dipakai siswa" options={lanOptions} value={currentIp} onchange={(ip) => (selectedLanIp = ip)} size="sm" /></div>
 					{/if}
-					<div class="grid min-w-[145px] flex-1 gap-2">
-						<strong class="tabular text-[15px]">{activeLanUrl}</strong>
-						<Button variant="secondary" size="sm" onclick={handleCopyUrl}>
-							<Icon name={copiedUrl ? 'check' : 'copy'} size={14} /> {copiedUrl ? 'Tersalin' : 'Salin alamat'}
-						</Button>
+				{:else}
+					<p class="address">{localOnly ? 'Hanya bisa dibuka di komputer ini' : 'Komputer belum terhubung ke jaringan'}</p>
+					<button type="button" class="link mt-2" onclick={() => onNavigate(localOnly ? 'settings' : 'network')}>{localOnly ? 'Ubah di Pengaturan' : 'Periksa jaringan'}</button>
+				{/if}
+				<div class="mt-5 flex flex-wrap gap-2">
+					{#if activeLanUrl}
+						<button type="button" class="light pressable ui-transition" onclick={handleCopyUrl}><Icon name={copiedUrl ? 'check' : 'copy'} size={16} />{copiedUrl ? 'Tersalin' : 'Salin alamat'}</button>
+					{/if}
+					<button type="button" class="ghost pressable ui-transition" disabled={!!busyAction} onclick={() => (confirmServerAction = 'restart')}><Icon name="refresh" size={16} />Nyalakan ulang</button>
+					<button type="button" class="ghost pressable ui-transition" disabled={!!busyAction} onclick={() => (confirmServerAction = 'stop')}><Icon name="square" size={15} />Matikan</button>
+				</div>
+			</div>
+			{#if activeLanUrl}
+				<div class="grid shrink-0 justify-items-center gap-2">
+					<div class="qr">
+						{#if qrDataUrl}<img src={qrDataUrl} alt="Kode QR alamat ujian" width="132" height="132" />{:else}<span class="t-sm">{qrLoading ? 'Memuat…' : 'Kode QR tidak tersedia'}</span>{/if}
 					</div>
 				</div>
-				<p class="muted">Uji alamat dari perangkat peserta di jaringan yang sama sebelum dibagikan.</p>
-			{:else if !isRunning}
-				<p class="muted">Mulai server untuk membuka portal dan menampilkan alamat LAN.</p>
-			{:else if localOnly}
-				<p class="notice">Server hanya dapat dibuka di komputer ini.</p>
-				<button class="text-link self-start" onclick={() => onNavigate('settings')}>Ubah alamat server</button>
-			{:else}
-				<p class="notice">Tidak ada alamat LAN yang cocok dengan pengaturan server.</p>
-				<button class="text-link self-start" onclick={() => onNavigate('network')}>Periksa jaringan</button>
 			{/if}
-			<div class="mt-auto flex flex-wrap gap-x-4 gap-y-2 border-t border-[var(--border-default)] pt-3">
-				{#each portals as portal}
-					<button type="button" class="text-link inline-flex items-center gap-1" disabled={!isRunning} onclick={() => openPortal(portal.role)}>
-						{portal.label}<Icon name="external-link" size={13} />
-					</button>
-				{/each}
+		{:else}
+			<div class="min-w-0 flex-1">
+				<p class="state"><span class="dot off"></span>{serverLabels[status.state]}</p>
+				<p class="address">{isTransitioning ? 'Tunggu sebentar' : 'Siswa belum bisa membuka ujian'}</p>
 			</div>
-		</section>
-	</div>
+			<button type="button" class="light big pressable ui-transition" disabled={!!busyAction || isTransitioning} onclick={onStart}><Icon name="play" size={18} />{busyAction === 'start' ? 'Menyalakan…' : 'Nyalakan server'}</button>
+		{/if}
+	</section>
 
-	<section class="panel px-5">
-		<header class="flex flex-wrap items-center justify-between gap-2 py-4">
-			<h3 class="panel-title">Token ujian</h3>
-			{#if readiness}<span class="muted">{readiness.activeCount} aktif · {readiness.scheduledCount} terjadwal</span>{/if}
-		</header>
-		{#each sessions as session (session.sessionId)}
-			<div class="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border-default)] py-3">
-				<div>
-					<strong>{session.examName || session.subjectName || session.sessionName}</strong>
-					<p class="muted">{session.sessionName} · {session.status === 'aktif' ? 'Aktif' : 'Terjadwal'}
-						{#if session.hasPackage === false || session.classCount === 0} · Belum lengkap{/if}
-					</p>
-				</div>
-				{#if session.token}
-					<div class="flex items-center gap-2">
-						<button type="button" class="text-link" aria-label={'Tampilkan token ' + session.sessionName}
-							aria-pressed={visibleToken === session.sessionId}
+	{#if isRunning}
+		<dl class="stats">
+			<div class="card"><dt><Icon name="users" size={16} />Siswa mengerjakan</dt><dd>{status.activeStudents}</dd></div>
+			<div class="card"><dt><Icon name="laptop" size={16} />Perangkat terhubung</dt><dd>{status.lanDevices}</dd></div>
+			<div class="card"><dt><Icon name="activity" size={16} />Lama menyala</dt><dd>{formatUptime(status.uptimeSeconds)}</dd></div>
+		</dl>
+	{/if}
+
+	<div class="columns">
+		<section class="card overflow-hidden">
+			<h2 class="card-title px-5 py-4">Token ujian</h2>
+			{#each sessions as session (session.sessionId)}
+				{@const name = session.examName || session.subjectName || session.sessionName}
+				<div class="exam">
+					<SubjectMark name={dutySubject({ exam_name: session.examName, subject: session.subjectName }) || name} />
+					<div class="min-w-0 flex-1">
+						<h3>{name}</h3>
+						<p class="muted">{when(session.startTime, session.endTime)}</p>
+						{#if session.hasPackage === false || session.classCount === 0}<p class="t-sm text-[var(--status-warning)]">Jadwal belum lengkap</p>{/if}
+					</div>
+					{#if session.status === 'aktif'}<StatusBadge tone="success">Aktif</StatusBadge>{/if}
+					{#if session.token}
+						<button type="button" class="token tabular" aria-label={(visibleToken === session.sessionId ? 'Sembunyikan token ' : 'Tampilkan token ') + name}
 							onclick={() => (visibleToken = visibleToken === session.sessionId ? null : session.sessionId)}>
 							{visibleToken === session.sessionId ? session.token : 'Lihat token'}
 						</button>
-						<Button variant="secondary" size="sm" aria-label={'Salin token ' + session.sessionName} onclick={() => handleCopyToken(session.sessionId, session.token)}>
-							<Icon name={copiedTokenId === session.sessionId ? 'check' : 'copy'} size={14} /> Salin
-						</Button>
-					</div>
-				{:else}<span class="muted">Belum ada token</span>{/if}
-			</div>
-		{:else}
-			<p class="muted pb-5">{readiness ? 'Belum ada sesi aktif atau terjadwal.' : 'Data sesi belum dapat dibaca.'}</p>
-		{/each}
-		{#if pageCount > 1}
-			<div class="flex flex-wrap items-center justify-end gap-3 py-3">
-				<Button variant="secondary" size="sm" disabled={!page} onclick={() => (sessionPage = page - 1)}>Sebelumnya</Button>
-				<span class="muted">{page + 1} / {pageCount}</span>
-				<Button variant="secondary" size="sm" disabled={page + 1 >= pageCount} onclick={() => (sessionPage = page + 1)}>Berikutnya</Button>
-			</div>
-		{/if}
-	</section>
+						<button type="button" class="copy ui-transition" aria-label={'Salin token ' + name} title="Salin token" onclick={() => handleCopyToken(session.sessionId, session.token)}>
+							<Icon name={copiedTokenId === session.sessionId ? 'check' : 'copy'} size={16} />
+						</button>
+					{:else}<span class="muted">Belum ada token</span>{/if}
+				</div>
+			{:else}
+				<p class="muted border-t border-[var(--border-default)] px-5 py-8 text-center">{readiness ? 'Belum ada jadwal ujian.' : 'Jadwal ujian belum dapat dibaca.'}</p>
+			{/each}
+			{#if pageCount > 1}
+				<div class="flex items-center justify-end gap-3 border-t border-[var(--border-default)] px-5 py-3">
+					<Button variant="secondary" size="sm" disabled={!page} onclick={() => (sessionPage = page - 1)}>Sebelumnya</Button>
+					<span class="muted tabular">{page + 1} dari {pageCount}</span>
+					<Button variant="secondary" size="sm" disabled={page + 1 >= pageCount} onclick={() => (sessionPage = page + 1)}>Berikutnya</Button>
+				</div>
+			{/if}
+		</section>
+
+		<div class="grid content-start gap-5">
+			<section class="card p-5">
+				<div class="flex items-baseline justify-between gap-2">
+					<h2 class="card-title">Kesiapan</h2>
+					<span class="muted tabular">{checks.count} dari 5</span>
+				</div>
+				<div class="bar" aria-hidden="true">{#each steps as step (step.label)}<i class:ok={step.ok}></i>{/each}</div>
+				<ul class="checks">
+					{#each steps as step (step.label)}
+						<li>
+							<span class="icon" class:ok={step.ok}><Icon name={step.ok ? 'check' : 'alert'} size={14} /></span>
+							<span class="min-w-0 flex-1" class:font-medium={!step.ok}>{step.label}</span>
+							{#if !step.ok && step.go}<button type="button" class="text-link" onclick={() => step.go && onNavigate(step.go)}>Perbaiki</button>{/if}
+						</li>
+					{/each}
+				</ul>
+				{#if readiness?.blockingReasons?.length}
+					<ul class="note-box t-sm mt-2 grid max-h-32 gap-1 overflow-y-auto text-[var(--text-secondary)]">
+						{#each readiness.blockingReasons as reason (reason)}<li>{reason}</li>{/each}
+					</ul>
+				{/if}
+			</section>
+
+			<section class="card overflow-hidden">
+				<h2 class="card-title px-5 py-4">Buka di komputer ini</h2>
+				{#each portals as portal (portal.role)}
+					<button type="button" class="portal ui-transition" disabled={!isRunning} onclick={() => openPortal(portal.role)}>
+						{portal.label}<Icon name="external-link" size={15} />
+					</button>
+				{/each}
+			</section>
+		</div>
+	</div>
 </div>
 
 <style>
-	.metrics {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding:14px 0;border-top:1px solid var(--border-default)}
-	.metrics div {padding:0 20px}
-	.metrics div + div {border-left:1px solid var(--border-default)}
-	dt {color:var(--text-muted);font-size:var(--text-sm)}
-	dd {font-size:1.125rem;font-weight:650;font-variant-numeric:tabular-nums;display:inline;margin-right:6px}
-	.checks {margin-top:10px;font-size:0.875rem}
-	.checks li {display:grid;grid-template-columns:18px minmax(0,1fr) auto;align-items:center;gap:8px;padding:8px 0}
-	.checks li + li {border-top:1px solid var(--border-default)}
-	.checks li > span:first-child {color:var(--status-warning)}
-	.checks li > span.complete {color:var(--status-success)}
-	@media(max-width:720px) {
-		.metrics {grid-template-columns:repeat(2,minmax(0,1fr));row-gap:12px}
-		.metrics div:nth-child(3) {border:none}
-		.checks li {grid-template-columns:18px minmax(0,1fr);row-gap:1px}
-		.checks li > :last-child {grid-column:2;text-align:left}
-	}
+	.hero { display: flex; align-items: center; gap: 1.5rem; min-height: 9rem; padding: 1.5rem; border-radius: .875rem; color: var(--night-text); background: radial-gradient(90% 160% at 0% 0%, #27407F 0%, transparent 60%), #101A33; }
+	.state { display: flex; align-items: center; gap: .5rem; font-weight: 500; }
+	.dot { width: .5rem; height: .5rem; border-radius: 50%; background: #3BB985; }
+	.dot.off { background: var(--night-muted); }
+	.address { margin-top: .25rem; font-size: 1.625rem; line-height: 1.25; font-weight: 600; letter-spacing: -.02em; overflow-wrap: anywhere; }
+	.hero button { display: inline-flex; align-items: center; justify-content: center; gap: .5rem; }
+	.light, .ghost { min-height: 2.5rem; padding-inline: 1rem; border-radius: .5rem; font-weight: 500; }
+	.light { color: #1C3266; background: #fff; }
+	.light:hover:not(:disabled) { background: #E8EDFA; }
+	.light.big { min-height: 3rem; padding-inline: 1.5rem; }
+	.ghost { color: var(--night-text); background: rgb(255 255 255 / .12); }
+	.ghost:hover:not(:disabled) { background: rgb(255 255 255 / .2); }
+	.hero button:disabled { opacity: .55; }
+	.hero button:focus-visible { outline-color: #fff; }
+	.link { text-decoration: underline; }
+	.qr { display: grid; place-items: center; width: 9.25rem; height: 9.25rem; border-radius: .625rem; text-align: center; color: #3F4A60; background: #fff; }
+
+	.stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; }
+	.stats .card { padding: 1rem 1.25rem; }
+	dt { display: flex; align-items: center; gap: .5rem; font-size: var(--text-sm); color: var(--text-secondary); }
+	dt :global(svg) { color: var(--accent-vivid); }
+	dd { margin-top: .25rem; font-size: 1.5rem; line-height: 1.2; font-weight: 600; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+
+	.columns { display: grid; grid-template-columns: minmax(0, 1fr) 19rem; align-items: start; gap: 1.25rem; }
+	@media (max-width: 66rem) { .columns { grid-template-columns: minmax(0, 1fr); } }
+	.exam { display: flex; align-items: center; gap: .75rem; padding: .75rem 1.25rem; border-top: 1px solid var(--border-default); }
+	h3 { font-size: var(--text-body); line-height: 1.35; font-weight: 600; }
+	.token { min-height: 2.25rem; min-width: 5.5rem; text-align: right; font-weight: 600; color: var(--accent); }
+	.token:hover { text-decoration: underline; }
+	.copy { display: grid; place-items: center; width: 2.25rem; height: 2.25rem; border-radius: .5rem; color: var(--text-muted); }
+	.copy:hover { color: var(--text-primary); background: var(--bg-subtle); }
+
+	.bar { display: flex; gap: .25rem; margin: .75rem 0 .5rem; }
+	.bar i { flex: 1; height: .25rem; border-radius: 1rem; background: var(--status-warning-vivid); }
+	.bar i.ok { background: var(--status-success-vivid); }
+	.checks li { display: flex; align-items: center; gap: .625rem; min-height: 2.25rem; font-size: var(--text-sm); }
+	.icon { display: grid; place-items: center; width: 1.5rem; height: 1.5rem; flex-shrink: 0; border-radius: 50%; color: var(--status-warning); background: var(--status-warning-soft); }
+	.icon.ok { color: var(--status-success); background: var(--status-success-soft); }
+	.portal { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 2.75rem; padding-inline: 1.25rem; border-top: 1px solid var(--border-default); font-weight: 500; }
+	.portal :global(svg) { color: var(--text-muted); }
+	.portal:hover:not(:disabled) { background: var(--bg-canvas); }
+	.portal:disabled { color: var(--text-muted); }
+	.portal:focus-visible { outline-offset: -2px; }
 </style>
 
 <ConfirmDialog
 	open={confirmServerAction === 'stop'}
-	title="Hentikan server ujian?"
+	title="Matikan server ujian?"
 	message={status.activeStudents > 0
-		? `Saat ini ada ${status.activeStudents} peserta yang tercatat sedang aktif. Menghentikan server akan memutus seluruh komputer peserta dan pengawas di ruang ujian.`
-		: 'Seluruh komputer peserta dan pengawas yang sedang tersambung ke server ini akan terputus sampai server dinyalakan kembali.'}
-	confirmLabel="Ya, hentikan server"
+		? `${status.activeStudents} siswa sedang mengerjakan ujian. Semua perangkat siswa dan pengawas akan terputus.`
+		: 'Ujian tidak dapat dibuka sampai server dinyalakan lagi.'}
+	confirmLabel="Matikan server"
 	danger
 	loading={busyAction === 'stop'}
 	onconfirm={executeConfirmedServerAction}
@@ -367,11 +380,11 @@
 
 <ConfirmDialog
 	open={confirmServerAction === 'restart'}
-	title="Mulai ulang server ujian?"
+	title="Nyalakan ulang server ujian?"
 	message={status.activeStudents > 0
-		? `Saat ini ada ${status.activeStudents} peserta yang tercatat sedang aktif. Koneksi peserta dan pengawas akan terputus sesaat selama server dimulai ulang.`
-		: 'Koneksi seluruh komputer peserta dan pengawas yang tersambung akan terputus sesaat selama server dimulai ulang.'}
-	confirmLabel="Ya, mulai ulang server"
+		? `${status.activeStudents} siswa sedang mengerjakan ujian. Semua perangkat akan terputus sebentar.`
+		: 'Semua perangkat akan terputus sebentar.'}
+	confirmLabel="Nyalakan ulang"
 	loading={busyAction === 'restart'}
 	onconfirm={executeConfirmedServerAction}
 	oncancel={() => (confirmServerAction = 'none')}

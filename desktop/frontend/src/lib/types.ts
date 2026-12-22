@@ -5,7 +5,7 @@ export type ResolvedTheme = 'light' | 'dark';
 
 export type LogLevel = 'info' | 'warn' | 'error' | 'http';
 export type PortalRole = 'admin' | 'teacher' | 'student';
-export type NavTab = 'dashboard' | 'network' | 'settings' | 'maintenance' | 'logs';
+export type NavTab = 'dashboard' | 'clients' | 'network' | 'settings' | 'maintenance' | 'logs';
 
 export interface ServerStatus {
 	state: ServerState;

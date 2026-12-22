@@ -79,7 +79,7 @@ func CheckExamReadiness(dbPath string) (*ExamReadiness, error) {
 	rows, err := conn.Query(`
 		SELECT
 			es.id,
-			COALESCE(es.nama, 'Gelombang Ujian'),
+			COALESCE(es.nama, 'Jadwal ujian'),
 			COALESCE(e.nama, ''),
 			COALESCE(m.nama_mapel, ''),
 			COALESCE(es.token, ''),
@@ -95,7 +95,8 @@ func CheckExamReadiness(dbPath string) (*ExamReadiness, error) {
 			(SELECT COUNT(DISTINCT p.kelas_id) FROM exam_session_peserta sp
 			 JOIN peserta p ON p.id = sp.peserta_id AND p.deleted_at IS NULL
 			 WHERE sp.session_id = es.id)
-			END AS class_count
+			END AS class_count,
+			COALESCE(es.susulan_id, 0)
 		FROM exam_session es
 		LEFT JOIN exam e ON e.id = es.exam_id AND e.tenant_id = es.tenant_id AND e.deleted_at IS NULL
 		LEFT JOIN soal_package sp ON sp.id = e.soal_package_id AND sp.tenant_id = es.tenant_id AND sp.deleted_at IS NULL
@@ -116,9 +117,10 @@ func CheckExamReadiness(dbPath string) (*ExamReadiness, error) {
 	}
 	defer rows.Close()
 
+	listedMakeup := map[int]bool{}
 	for rows.Next() {
 		var tok ActiveSessionToken
-		var hasPkgInt int
+		var hasPkgInt, makeup int
 		if scanErr := rows.Scan(
 			&tok.SessionID,
 			&tok.SessionName,
@@ -130,6 +132,7 @@ func CheckExamReadiness(dbPath string) (*ExamReadiness, error) {
 			&tok.EndTime,
 			&hasPkgInt,
 			&tok.ClassCount,
+			&makeup,
 		); scanErr != nil {
 			return res, fmt.Errorf("scan exam session token: %w", scanErr)
 		}
@@ -143,14 +146,23 @@ func CheckExamReadiness(dbPath string) (*ExamReadiness, error) {
 		}
 		if !tok.HasPackage {
 			res.SessionsMissingPackage++
-			res.BlockingReasons = append(res.BlockingReasons, fmt.Sprintf("Gelombang %s belum memiliki paket soal", label))
+			res.BlockingReasons = append(res.BlockingReasons, fmt.Sprintf("Jadwal %s belum punya soal", label))
 		}
 		if tok.ClassCount == 0 {
 			res.SessionsMissingClasses++
-			res.BlockingReasons = append(res.BlockingReasons, fmt.Sprintf("Gelombang %s belum memiliki kelas", label))
+			res.BlockingReasons = append(res.BlockingReasons, fmt.Sprintf("Jadwal %s belum punya kelas", label))
 		}
 		if tok.Status == "aktif" && tok.HasPackage && tok.ClassCount > 0 {
 			res.ReadyActiveCount++
+		}
+		if makeup > 0 {
+			// The subjects of a makeup sitting share one token, so the sitting is listed once,
+			// under whichever subject is still open.
+			if listedMakeup[makeup] {
+				continue
+			}
+			listedMakeup[makeup] = true
+			tok.ExamName, tok.SubjectName = "Ujian susulan", ""
 		}
 		res.Sessions = append(res.Sessions, tok)
 	}
@@ -159,19 +171,19 @@ func CheckExamReadiness(dbPath string) (*ExamReadiness, error) {
 	}
 
 	if res.ClassCount == 0 || res.RoomCount == 0 {
-		res.BlockingReasons = append(res.BlockingReasons, "Kelas dan ruang ujian belum lengkap di Portal Admin")
+		res.BlockingReasons = append(res.BlockingReasons, "Kelas dan ruang belum diisi")
 	}
 	if res.StudentCount == 0 {
-		res.BlockingReasons = append(res.BlockingReasons, "Daftar peserta belum dimasukkan di Portal Admin")
+		res.BlockingReasons = append(res.BlockingReasons, "Siswa belum dimasukkan")
 	}
 	if res.SoalPackageCount == 0 {
-		res.BlockingReasons = append(res.BlockingReasons, "Paket soal belum diunggah di Portal Admin")
+		res.BlockingReasons = append(res.BlockingReasons, "Soal belum diunggah")
 	}
 	if res.ExamCount == 0 {
-		res.BlockingReasons = append(res.BlockingReasons, "Definisi ujian belum dibuat di Portal Admin")
+		res.BlockingReasons = append(res.BlockingReasons, "Ujian belum dibuat")
 	}
 	if res.ActiveCount == 0 && res.ScheduledCount == 0 {
-		res.BlockingReasons = append(res.BlockingReasons, "Belum ada gelombang ujian yang dijadwalkan atau diaktifkan")
+		res.BlockingReasons = append(res.BlockingReasons, "Belum ada jadwal ujian")
 	}
 
 	return res, nil

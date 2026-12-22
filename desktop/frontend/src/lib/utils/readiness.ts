@@ -1,9 +1,14 @@
 import type { AdminStatus, ExamReadiness, NetworkOverview, ServerStatus } from '../types';
 
 export const serverLabels = {
-	running: 'Server aktif', starting: 'Menyalakan server…',
-	stopping: 'Menghentikan server…', stopped: 'Server berhenti', error: 'Server bermasalah'
+	running: 'Server menyala', starting: 'Menyalakan server…',
+	stopping: 'Menghentikan server…', stopped: 'Server mati', error: 'Server bermasalah'
 };
+
+/** How people know the connection, instead of the system's own device name. */
+export function connectionName(iface: { name: string; kind: string }): string {
+	return iface.kind === 'wifi' ? 'Wi-Fi' : iface.kind === 'ethernet' ? 'Kabel LAN' : iface.name;
+}
 
 // Restrict sharing to the actual listener, never an unrelated Wi-Fi adapter.
 export function lanAdapters(status: ServerStatus, network: NetworkOverview | null) {
