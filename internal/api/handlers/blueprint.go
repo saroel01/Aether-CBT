@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/saroel01/aether-cbt/internal/blueprint"
 	"github.com/saroel01/aether-cbt/internal/db"
 	"github.com/saroel01/aether-cbt/internal/ispring"
 	"github.com/saroel01/aether-cbt/internal/submission"
@@ -32,9 +33,15 @@ type blueprintLabels struct {
 	Material  string `json:"material"`
 	TP        string `json:"tp"`
 	Indicator string `json:"indicator"`
+	Level     string `json:"level,omitempty"` // L1, L2 or L3
 }
 
 func (l *blueprintLabels) clean() bool {
+	level, ok := blueprint.Level(l.Level)
+	if !ok {
+		return false
+	}
+	l.Level = level
 	for _, v := range []struct {
 		text *string
 		max  int
@@ -54,12 +61,15 @@ type blueprintQuestion struct {
 	Group    string `json:"group_name"`
 	Type     string `json:"question_type"`
 	blueprintLabels
+	// Labels of this question before it was edited in a replacement, until reviewed.
+	Suggestion *blueprintLabels `json:"suggestion,omitempty"`
 }
 
 type blueprintDocument struct {
 	Revision            string              `json:"revision"`
 	Version             int                 `json:"version"`
 	BlueprintLocked     bool                `json:"blueprint_locked,omitempty"`
+	Viewer              bool                `json:"viewer,omitempty"`
 	Questions           []blueprintQuestion `json:"questions"`
 	byID                map[string]int
 	tenantID, packageID int
@@ -80,11 +90,11 @@ func readBlueprint(c *fiber.Ctx, tx *sql.Tx) (*blueprintDocument, error) {
 	if err != nil || id <= 0 || tenantID <= 0 {
 		return nil, errBlueprintPackage
 	}
-	_, lockErr := teachingBlueprintCheck(c, tx, id, true)
-	if lockErr != nil && !errors.Is(lockErr, errTeachingLock) {
-		return nil, lockErr
+	access, err := readPackageAccess(c, tx, id)
+	if err != nil {
+		return nil, err
 	}
-	d := &blueprintDocument{tenantID: tenantID, packageID: id, byID: map[string]int{}, BlueprintLocked: errors.Is(lockErr, errTeachingLock)}
+	d := &blueprintDocument{tenantID: tenantID, packageID: id, byID: map[string]int{}, BlueprintLocked: access.Locked || access.Viewer, Viewer: access.Viewer}
 	var key, uuid, checksum string
 	ctx := c.UserContext()
 	err = tx.QueryRowContext(ctx, `SELECT nama,package_uuid,COALESCE(checksum,''),COALESCE(answer_key,'') FROM soal_package WHERE tenant_id=? AND id=? AND deleted_at IS NULL`, tenantID, id).Scan(&d.name, &uuid, &checksum, &key)
@@ -110,18 +120,27 @@ func readBlueprint(c *fiber.Ctx, tx *sql.Tx) (*blueprintDocument, error) {
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
+	suggestions, err := readSuggestions(ctx, tx, id)
+	if err != nil {
+		return nil, err
+	}
 	for i, q := range source.Questions {
 		item := bank.items[q.ID]
 		d.byID[q.ID] = i
 		d.Questions = append(d.Questions, blueprintQuestion{ID: q.ID, Position: i + 1, Text: item.Text, Type: item.QuestionType, Group: item.GroupName, blueprintLabels: labels[q.ID]})
+		if old, ok := suggestions[q.ID]; ok && labels[q.ID] == (blueprintLabels{}) {
+			d.Questions[i].Suggestion = &old
+		}
 	}
 	return d, nil
 }
 
 func blueprintFailure(c *fiber.Ctx, err error) error {
 	switch {
+	case errors.Is(err, errTeachingViewer):
+		return utils.ErrorResponse(c, 403, "Kisi-kisi hanya bisa diubah oleh guru pembuat soal dan admin.")
 	case errors.Is(err, errTeachingLock):
-		return utils.ErrorResponse(c, 409, "Kisi-kisi dikunci setelah ujian dijadwalkan atau penugasan berubah.")
+		return utils.ErrorResponse(c, 409, "Kisi-kisi belum bisa diubah selama ujian berlangsung atau tugas mengajar berubah.")
 	case errors.Is(err, errBlueprintPackage):
 		return utils.ErrorResponse(c, 400, "Paket tidak valid.")
 	case errors.Is(err, sql.ErrNoRows):
@@ -163,11 +182,12 @@ type blueprintEdit struct {
 		Material  *string `json:"material"`
 		TP        *string `json:"tp"`
 		Indicator *string `json:"indicator"`
+		Level     *string `json:"level"` // absent in requests from an older page: keep the level
 	} `json:"changes"`
 }
 
 // Manual, bulk and approved import edits have exactly the same semantics: only
-// listed IDs are replaced, and a deliberate triple-empty value clears one ID.
+// listed IDs are replaced, and deliberately empty values clear one ID.
 func saveBlueprint(c *fiber.Ctx) error {
 	var edit blueprintEdit
 	dec := json.NewDecoder(bytes.NewReader(c.Body()))
@@ -203,7 +223,10 @@ func saveBlueprint(c *fiber.Ctx) error {
 			return utils.ErrorResponse(c, 400, "Ada soal yang tidak dikenal, berulang, atau belum lengkap.")
 		}
 		seen[change.ID] = true
-		labels := blueprintLabels{*change.Material, *change.TP, *change.Indicator}
+		labels := blueprintLabels{*change.Material, *change.TP, *change.Indicator, d.Questions[i].Level}
+		if change.Level != nil {
+			labels.Level = *change.Level
+		}
 		if !labels.clean() {
 			return utils.ErrorResponse(c, 400, "Periksa isi kolom. Maksimal 200 karakter untuk materi dan 500 untuk tujuan atau indikator.")
 		}

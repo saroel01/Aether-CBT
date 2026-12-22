@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"path/filepath"
@@ -9,15 +8,8 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/saroel01/aether-cbt/internal/blueprint"
-	"github.com/saroel01/aether-cbt/internal/submission"
 	"github.com/saroel01/aether-cbt/internal/utils"
 )
-
-// Bind even an offline template to the exact version the teacher downloaded.
-// Never reapply an older copy over another editor's work.
-func (d *blueprintDocument) fingerprint() string {
-	return submission.PayloadHash(fmt.Sprintf("%s:%d", d.Revision, d.Version))
-}
 
 var blueprintTypes = map[string]string{
 	"multipleChoiceQuestion": "Pilihan ganda", "multipleResponseQuestion": "Pilihan ganda kompleks",
@@ -39,11 +31,11 @@ func templateBlueprint(c *fiber.Ctx) error {
 	d := c.Locals("question_blueprint").(*blueprintDocument)
 	items := make([]blueprint.Item, len(d.Questions))
 	for i, q := range d.Questions {
-		items[i] = blueprint.Item{ID: q.ID, Position: q.Position, Text: q.Text, Type: blueprintType(q.Type), Group: q.Group, Material: q.Material, TP: q.TP, Indicator: q.Indicator}
+		items[i] = blueprint.Item{ID: q.ID, Position: q.Position, Text: q.Text, Type: blueprintType(q.Type), Group: q.Group, Material: q.Material, TP: q.TP, Indicator: q.Indicator, Level: q.Level}
 	}
-	data, err := blueprint.Template(d.name, d.fingerprint(), items)
+	data, err := blueprint.Template(d.name, d.Revision, items)
 	if err != nil {
-		return utils.ErrorResponse(c, 422, "Templat tidak dapat dibuat. Gunakan paket dengan maksimal 2.000 soal dan teks singkat.")
+		return utils.ErrorResponse(c, 422, "Template tidak bisa dibuat untuk soal ini.")
 	}
 	c.Attachment(fmt.Sprintf("Kisi-kisi-%d.xlsx", d.packageID))
 	c.Set("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
@@ -87,109 +79,89 @@ func previewBlueprint(c *fiber.Ctx) error {
 	if err != nil {
 		return utils.ErrorResponse(c, 422, err.Error())
 	}
-	rows, err := d.suggest(source)
-	if err != nil {
-		return utils.ErrorResponse(c, 422, err.Error())
-	}
-	return utils.SuccessResponse(c, fiber.Map{"revision": d.Revision, "version": d.Version, "rows": rows}, "Pratinjau kisi-kisi")
+	return utils.SuccessResponse(c, fiber.Map{"revision": d.Revision, "version": d.Version, "rows": d.suggest(source)}, "Pratinjau kisi-kisi")
 }
 
 func normalized(s string) string { return strings.Join(strings.Fields(s), " ") }
 
-// Number and text from a teacher's document identify candidates, not matches.
-// Only a current template with the original ID AND unchanged visible context
-// may be preselected. No suggestion causes a write.
-func (d *blueprintDocument) suggest(source []blueprint.Row) ([]blueprintSuggestion, error) {
-	fingerprint := d.fingerprint()
-	unique := map[string]int{}
-	for _, q := range d.Questions {
-		if s := normalized(q.Text); s != "" {
-			if _, ok := unique[s]; ok {
-				unique[s] = 0
+// suggest compares each filled row with the current questions. A row is only preselected
+// when its question is certain and nothing saved in the app would be lost. Rows from an
+// older template are still offered, one by one. No suggestion causes a write.
+func (d *blueprintDocument) suggest(source []blueprint.Row) []blueprintSuggestion {
+	byText := map[string]int{}
+	for i, q := range d.Questions {
+		if text := normalized(blueprint.Preview(q.Text)); text != "" {
+			if _, twice := byText[text]; twice {
+				byText[text] = -1
 			} else {
-				unique[s] = q.Position
+				byText[text] = i
 			}
 		}
 	}
-	var out []blueprintSuggestion
-	seen := map[int]int{}
-	idCounts := map[string]int{}
+	out := make([]blueprintSuggestion, 0, len(source))
+	uses := map[string]int{}
 	for _, row := range source {
-		if row.ID != "" {
-			idCounts[row.ID]++
-		}
-		positions := row.Positions
-		if len(positions) == 0 {
-			positions = []int{unique[normalized(row.Text)]}
-		}
-		if len(out)+len(positions) > 2000 {
-			return nil, errors.New("Gunakan paling banyak 2.000 nomor soal per berkas.")
-		}
-		for _, n := range positions {
-			seen[n]++
-			suggestion := blueprintSuggestion{Row: row.Number, Position: n, Text: blueprint.Preview(row.Text), Status: "unmatched", blueprintLabels: blueprintLabels{row.Material, row.TP, row.Indicator}}
-			switch {
-			case row.Problem != "":
-				suggestion.Reason = row.Problem
-			case !suggestion.blueprintLabels.clean() || suggestion.blueprintLabels == (blueprintLabels{}):
-				suggestion.Reason = "Periksa isi kolom. Batas materi 200 karakter, tujuan dan indikator masing-masing 500."
-			case n <= 0 || n > len(d.Questions):
-				suggestion.Reason = "Nomor soal tidak ditemukan atau teksnya tidak unik."
-			case (row.ID != "" || row.Fingerprint != "") && (row.Fingerprint != fingerprint || row.ID != d.Questions[n-1].ID || len(row.Positions) != 1):
-				suggestion.Reason = "Paket, versi, atau nomor soal berbeda. Unduh templat terbaru."
-			default:
-				q := d.Questions[n-1]
-				suggestion.compare(q, row)
+		s := blueprintSuggestion{Row: row.Number, Position: row.Position, Text: row.Text, Status: "unmatched",
+			blueprintLabels: blueprintLabels{row.Material, row.TP, row.Indicator, row.Level}}
+		i, known := d.byID[row.ID]
+		known = known && sameQuestion(d.Questions[i], row)
+		current := known && row.Fingerprint == d.Revision
+		if !known {
+			if j, ok := byText[normalized(row.Text)]; ok && j >= 0 && sameQuestion(d.Questions[j], row) {
+				i, known = j, true
 			}
-			out = append(out, suggestion)
 		}
+		switch {
+		case row.Problem != "":
+			s.Reason = row.Problem
+		case !s.blueprintLabels.clean():
+			s.Reason = s.blueprintLabels.problem()
+		case !known:
+			s.Reason = "Soal ini tidak ada, atau isinya sudah berbeda dari soal yang sekarang."
+		default:
+			s.fill(d.Questions[i], current)
+			uses[s.ID]++
+		}
+		out = append(out, s)
 	}
 	for i, s := range out {
-		if (seen[s.Position] > 1 || idCounts[s.ID] > 1) && s.Status != "unmatched" {
-			out[i].Status, out[i].ID, out[i].Reason = "unmatched", "", "Nomor atau identitas soal muncul di beberapa baris."
+		if uses[s.ID] > 1 {
+			out[i].Status, out[i].ID, out[i].Reason = "unmatched", "", "Soal ini muncul di beberapa baris."
 		}
 	}
-	return out, nil
+	return out
 }
 
-func (s *blueprintSuggestion) compare(q blueprintQuestion, row blueprint.Row) {
-	bound := row.ID != ""
-	kind := strings.ToLower(normalized(row.Type))
-	switch kind {
-	case "pg":
-		kind = "pilihan ganda"
-	case "pgk", "pg kompleks":
-		kind = "pilihan ganda kompleks"
-	case "bs", "benar/salah":
-		kind = "benar atau salah"
-	case "uraian", "essay":
-		kind = "esai"
+func (l blueprintLabels) problem() string {
+	if _, ok := blueprint.Level(l.Level); !ok {
+		return "Level kognitif harus L1 Memahami, L2 Menerapkan, atau L3 Menalar."
 	}
-	text := normalized(q.Text)
-	if bound {
-		text = blueprint.Preview(q.Text)
-	}
-	if (bound || row.Text != "") && normalized(row.Text) != text ||
-		(bound || row.Group != "") && normalized(row.Group) != normalized(q.Group) ||
-		(bound || row.Type != "") && !strings.EqualFold(kind, blueprintType(q.Type)) && !strings.EqualFold(kind, q.Type) {
-		s.Reason = "Teks, grup, atau bentuk soal tidak sesuai dengan paket."
-		return
-	}
-	s.ID = q.ID
-	if s.Material == "" {
-		s.Material = q.Material
-	}
-	if s.TP == "" {
-		s.TP = q.TP
-	}
-	if s.Indicator == "" {
-		s.Indicator = q.Indicator
+	return "Isian terlalu panjang. Materi paling banyak 200 huruf, tujuan dan indikator 500 huruf."
+}
+
+func sameQuestion(q blueprintQuestion, row blueprint.Row) bool {
+	return blueprint.SamePreview(row.Text, q.Text) && strings.EqualFold(normalized(row.Type), blueprintType(q.Type))
+}
+
+// fill keeps what is already saved where the file is blank.
+func (s *blueprintSuggestion) fill(q blueprintQuestion, current bool) {
+	s.ID, s.Position = q.ID, q.Position
+	replaces := false
+	for _, v := range []struct {
+		in    *string
+		saved string
+	}{{&s.Material, q.Material}, {&s.TP, q.TP}, {&s.Indicator, q.Indicator}, {&s.Level, q.Level}} {
+		if *v.in == "" {
+			*v.in = v.saved
+		} else if v.saved != "" && *v.in != v.saved {
+			replaces = true
+		}
 	}
 	switch {
-	case q.Material != "" && s.Material != q.Material || q.TP != "" && s.TP != q.TP || q.Indicator != "" && s.Indicator != q.Indicator:
-		s.Status, s.Reason = "review", "Mengganti data yang sudah tersimpan."
-	case !bound:
-		s.Status, s.Reason = "review", "Cocokkan dengan soal di paket."
+	case replaces:
+		s.Status, s.Reason = "review", "Mengganti isian yang sudah tersimpan."
+	case !current:
+		s.Status, s.Reason = "review", "Berasal dari template lama. Pastikan soalnya sama."
 	default:
 		s.Status = "matched"
 	}

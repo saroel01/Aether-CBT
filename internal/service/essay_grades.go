@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/saroel01/aether-cbt/internal/handoff"
+	"github.com/saroel01/aether-cbt/internal/submission"
 )
 
 var ErrEssayGradeInvalid = errors.New("invalid essay correction")
@@ -157,10 +158,31 @@ func ReadEssayGradeEvidence(ctx context.Context, tx *sql.Tx, tenantID, resultID 
 	if err := rows.Err(); err != nil {
 		return evidence, err
 	}
-	if last.Version == 0 || !flush() || !essayScoreEqual(automatic+delta, current) {
+	if last.Version == 0 || !flush() {
+		return evidence, ErrEssayGradeConflict
+	}
+	expected, err := withItemCorrections(ctx, tx, resultID, automatic+delta)
+	if err != nil {
+		return evidence, err
+	}
+	if !essayScoreEqual(expected, current) {
 		return evidence, ErrEssayGradeConflict
 	}
 	return evidence, nil
+}
+
+// withItemCorrections adds corrections of automatically graded questions, which are kept
+// apart from the essay baseline.
+func withItemCorrections(ctx context.Context, tx *sql.Tx, resultID int64, score float64) (float64, error) {
+	points, err := submission.ItemCorrectionPoints(ctx, tx, resultID)
+	if err != nil || points == 0 {
+		return score, err
+	}
+	var max float64
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(skor_maks,0) FROM hasil_tes WHERE id=?`, resultID).Scan(&max); err != nil {
+		return 0, err
+	}
+	return submission.ClampScore(score+points, max), nil
 }
 
 func essayScoreEqual(a, b float64) bool {
@@ -193,7 +215,7 @@ func AppendEssayGrade(ctx context.Context, tx *sql.Tx, tenant, result, detail in
 		return 0, ErrEssayGradeReason
 	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO essay_grade_result_baseline(result_id,tenant_id,automatic_score)
- VALUES(?,?,?) ON CONFLICT(result_id) DO NOTHING`, result, tenant, score); err != nil {
+ VALUES(?1,?2,COALESCE((SELECT base_score FROM item_correction_result WHERE result_id=?1),?3)) ON CONFLICT(result_id) DO NOTHING`, result, tenant, score); err != nil {
 		return 0, err
 	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO essay_grade_baseline(detail_id,result_id,question_id,points,max_points,status)
@@ -213,6 +235,9 @@ func AppendEssayGrade(ctx context.Context, tx *sql.Tx, tenant, result, detail in
  FROM essay_grade_baseline a JOIN hasil_tes_detail d ON d.id=a.detail_id AND d.hasil_tes_id=a.result_id
  WHERE a.result_id=b.result_id),0) FROM essay_grade_result_baseline b WHERE b.result_id=? AND b.tenant_id=?`, result, tenant).Scan(&score)
 	if err != nil {
+		return 0, err
+	}
+	if score, err = withItemCorrections(ctx, tx, result, score); err != nil {
 		return 0, err
 	}
 	if !essayScoreEqual(score, score) || !essayScoreEqual(examMax, examMax) || examMax < 0 ||

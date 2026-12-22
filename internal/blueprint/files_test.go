@@ -3,7 +3,6 @@ package blueprint
 import (
 	"archive/zip"
 	"bytes"
-	"reflect"
 	"strings"
 	"testing"
 
@@ -19,54 +18,75 @@ func save(t *testing.T, f *excelize.File) []byte {
 	return b.Bytes()
 }
 
-func TestPackageTemplate(t *testing.T) {
-	items := []Item{
-		{ID: "001", Position: 1, Text: "=1+1", Group: "A", Type: "Pilihan ganda"},
-		{ID: "002", Position: 2, Text: strings.Repeat("Kelas XI  ", 20), Material: "=1+1"},
-		{ID: "003", Position: 3, Text: "Kosong"},
-	}
-	data, err := Template("Kimia XI", "sha-1", items)
-	if err != nil {
-		t.Fatal(err)
-	}
+func open(t *testing.T, data []byte) *excelize.File {
+	t.Helper()
 	f, err := excelize.OpenReader(bytes.NewReader(data))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
-	const sheet = "Kisi-kisi"
-	for _, cell := range []string{"E4", "F4", "G6"} {
+	t.Cleanup(func() { f.Close() })
+	return f
+}
+
+func fill(t *testing.T, f *excelize.File, cells map[string]string) {
+	t.Helper()
+	for cell, v := range cells {
+		if err := f.SetCellStr(sheet, cell, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func sample(t *testing.T) *excelize.File {
+	t.Helper()
+	data, err := Template("Kimia XI", "sha-1", []Item{
+		{ID: "001", Position: 1, Text: "=1+1", Group: "A", Type: "Pilihan ganda"},
+		{ID: "002", Position: 2, Text: strings.Repeat("Kelas XI  ", 40), Material: "=1+1", Level: "L3"},
+		{ID: "003", Position: 3, Text: "Kosong", Type: "Esai"},
+		{ID: "004", Position: 4, Text: "Lain", Type: "Esai"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return open(t, data)
+}
+
+func TestTemplateRoundTrip(t *testing.T) {
+	f := sample(t)
+	for _, cell := range []string{"D6", "E6", "G9"} {
 		id, err := f.GetCellStyle(sheet, cell)
 		if err != nil {
 			t.Fatal(err)
 		}
 		style, err := f.GetStyle(id)
-		if err != nil || style.NumFmt != 49 {
-			t.Fatal("teacher labels must preserve literal codes", cell, style, err)
+		if err != nil || style.NumFmt != 49 || style.Protection == nil || style.Protection.Locked {
+			t.Fatal("teacher cells must be open and keep literal codes", cell, style, err)
 		}
 	}
-	for _, c := range []string{"H", "I"} {
+	for _, c := range []string{"H", "I", "J"} {
 		if visible, err := f.GetColVisible(sheet, c); err != nil || visible {
 			t.Fatal(c, visible, err)
 		}
 	}
-	for _, c := range []string{"B4", "E5"} {
+	for _, c := range []string{"B6", "D7"} {
 		if formula, err := f.GetCellFormula(sheet, c); err != nil || formula != "" {
 			t.Fatal(c, formula, err)
 		}
 	}
-	if err = f.SetCellStr(sheet, "F4", "Mengenali rumus"); err != nil {
-		t.Fatal(err)
+	if v, _ := f.GetCellValue(listSheet, "B5"); v != "=1+1" {
+		t.Fatalf("saved topics belong in the list: %q", v)
 	}
-	if err = f.SetCellStr(sheet, "G4", "A & B < C"); err != nil {
-		t.Fatal(err)
+	if dv, err := f.GetDataValidations(sheet); err != nil || len(dv) != 4 {
+		t.Fatal(dv, err)
 	}
+	fill(t, f, map[string]string{"D6": "Mol", "E6": "3.10", "F6": "L2 Menerapkan", "G6": "A & B < C"})
+	// Teachers sort and filter the table; each row carries its own identity.
 	a, err := f.GetRows(sheet)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i, row := range [][]string{a[4], a[3]} {
-		cell, _ := excelize.CoordinatesToCellName(1, i+4)
+	for i, row := range [][]string{a[6], a[5]} {
+		cell, _ := excelize.CoordinatesToCellName(1, i+firstRow)
 		if err = f.SetSheetRow(sheet, cell, &row); err != nil {
 			t.Fatal(err)
 		}
@@ -75,14 +95,78 @@ func TestPackageTemplate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) != 2 || rows[0].Number != 4 || rows[0].ID != "002" || rows[0].Fingerprint != "sha-1" || rows[0].Material != "=1+1" || rows[0].Text != Preview(items[1].Text) || rows[0].Problem != "" || rows[1].ID != "001" || rows[1].TP != "Mengenali rumus" || rows[1].Indicator != "A & B < C" || rows[1].Positions[0] != 1 || rows[1].Problem != "" {
+	if len(rows) != 2 || rows[0].Number != 6 || rows[0].ID != "002" || rows[0].Fingerprint != "sha-1" || rows[0].Material != "=1+1" || rows[0].Level != "L3 Menalar" ||
+		!SamePreview(rows[0].Text, strings.Repeat("Kelas XI  ", 40)) || rows[0].Problem != "" ||
+		rows[1].ID != "001" || rows[1].TP != "3.10" || rows[1].Indicator != "A & B < C" || rows[1].Position != 1 || rows[1].Level != "L2 Menerapkan" || rows[1].Problem != "" {
 		t.Fatalf("%+v", rows)
 	}
-	if err = f.SetCellStr(sheet, "I4", ""); err != nil {
+	fill(t, f, map[string]string{"I6": ""})
+	if rows, err = Parse("a.xlsx", save(t, f)); err != nil || len(rows) != 2 || rows[0].Problem == "" || rows[1].Problem != "" {
+		t.Fatalf("a row without identity must be reported on its own: %+v %v", rows, err)
+	}
+}
+
+func TestMergedCellsCoverEveryRow(t *testing.T) {
+	f := sample(t)
+	fill(t, f, map[string]string{"D6": "Kinetika", "D7": "", "F8": "L1 Memahami"})
+	for _, m := range [][2]string{{"D6", "D8"}, {"F8", "F9"}} {
+		if err := f.MergeCell(sheet, m[0], m[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := Parse("m.xlsx", save(t, f))
+	if err != nil || len(rows) != 4 || rows[0].Material != "Kinetika" || rows[1].Material != "Kinetika" || rows[2].Material != "Kinetika" ||
+		rows[2].Level != "L1 Memahami" || rows[3].Level != "L1 Memahami" || rows[3].Material != "" {
+		t.Fatalf("merge: %+v %v", rows, err)
+	}
+}
+
+func TestFormulaNamesItsCell(t *testing.T) {
+	f := sample(t)
+	fill(t, f, map[string]string{"D6": "Mol"})
+	if err := f.SetCellFormula(sheet, "E8", "=D6"); err != nil {
 		t.Fatal(err)
 	}
-	if rows, err = Parse("a.xlsx", save(t, f)); err == nil && rows[0].Problem == "" {
-		t.Fatal("missing binding accepted")
+	rows, err := Parse("a.xlsx", save(t, f))
+	if err != nil || len(rows) != 3 || rows[0].Problem != "" || !strings.Contains(rows[2].Problem, "E8") {
+		t.Fatalf("%+v %v", rows, err)
+	}
+}
+
+func TestOnlyTheTemplateIsAccepted(t *testing.T) {
+	for _, data := range [][]byte{
+		plain(t, []string{"No.", "Materi Pokok", "Tujuan Pembelajaran", "Indikator Soal", "No. Soal"}, []string{"1", "Ikatan", "Analisis", "I1", "1"}),
+		plain(t, []string{"No. soal", "Materi"}, []string{"2", "Tema"}),
+	} {
+		if _, err := Parse("guru.xlsx", data); err != errTemplate {
+			t.Fatalf("want template message, got %v", err)
+		}
+	}
+	if _, err := Parse("kosong.xlsx", save(t, func() *excelize.File { f := sample(t); fill(t, f, map[string]string{"D7": "", "F7": ""}); return f }())); err == nil || err == errTemplate {
+		t.Fatalf("an empty template needs its own message: %v", err)
+	}
+}
+
+func TestLevel(t *testing.T) {
+	for in, want := range map[string]string{"": "", "L2": "L2", " l3  menalar ": "L3", "Memahami": "L1"} {
+		if got, ok := Level(in); !ok || got != want {
+			t.Errorf("%q: %q %v", in, got, ok)
+		}
+	}
+	if _, ok := Level("C4"); ok {
+		t.Error("unknown level accepted")
+	}
+}
+
+func TestPreviewKeepsTheQuestion(t *testing.T) {
+	text := strings.Repeat("Cerita panjang tentang percobaan. ", 12) + "Berapakah pH larutan itu?"
+	short := Preview(text)
+	if len([]rune(short)) > 190 || !strings.HasPrefix(short, "Cerita") || !strings.HasSuffix(short, "Berapakah pH larutan itu?") || !SamePreview(short, text) {
+		t.Fatal(short)
+	}
+	old := string([]rune(text)[:95]) + "…"
+	if !SamePreview(old, text) || SamePreview("lain", text) {
+		t.Fatal("excerpt of an older template")
 	}
 }
 
@@ -96,29 +180,6 @@ func plain(t *testing.T, rs ...[]string) []byte {
 		}
 	}
 	return save(t, f)
-}
-
-func TestTeacherXLSX(t *testing.T) {
-	data := plain(t, []string{"KISI-KISI SEMESTER GANJIL"}, []string{"No.", "Materi Pokok", "Tujuan Pembelajaran (TP)", "Indikator Soal", "No. Soal", "Bentuk Soal"}, []string{"8", "Ikatan", "Analisis", "I1", "1, 3–5 dan 7", "PG"}, []string{"9", "Asam", "", "I2", "7–3"}, []string{"10", "", "TP3", "", "1-99999999"}, []string{"11", "A", "", "", "1-3; 3"})
-	rows, err := Parse("guru.xlsx", data)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(rows) != 4 || rows[0].Number != 3 || !reflect.DeepEqual(rows[0].Positions, []int{1, 3, 4, 5, 7}) || rows[0].Material != "Ikatan" || rows[0].TP != "Analisis" || rows[0].Indicator != "I1" || rows[0].Type != "PG" || rows[0].Problem != "" {
-		t.Fatalf("%+v", rows)
-	}
-	for _, r := range rows[1:] {
-		if r.Problem == "" || len(r.Positions) > 0 {
-			t.Fatalf("ambiguous input %+v", r)
-		}
-	}
-	rows, err = Parse("t.xlsx", plain(t, []string{"No", "Materi", "Indikator"}, []string{"2", "Tema", "I"}))
-	if err != nil || len(rows) != 1 || len(rows[0].Positions) != 0 {
-		t.Fatal("ordinal used as question", rows, err)
-	}
-	if _, err = Parse("t.xlsx", plain(t, []string{"Nomor soal", "Materi", "Materi Pokok"}, []string{"2", "Tema", "Lain"})); err == nil {
-		t.Fatal("duplicate header")
-	}
 }
 
 func zipped(t *testing.T, parts map[string]string) []byte {
@@ -155,33 +216,6 @@ func TestRejectInvalidFiles(t *testing.T) {
 			t.Fatal(file)
 		}
 	}
-	f := excelize.NewFile()
-	defer f.Close()
-	f.SetCellStr("Sheet1", "A1", "Materi")
-	f.SetCellStr("Sheet1", "B1", "No. Soal")
-	f.SetCellStr("Sheet1", "A2", "A")
-	f.SetCellFormula("Sheet1", "B2", "=1+1")
-	rows, err := Parse("a.xlsx", save(t, f))
-	if err == nil && (len(rows) == 0 || rows[0].Problem == "") {
-		t.Fatal("formula accepted")
-	}
-}
-
-func TestMergedTeacherLabels(t *testing.T) {
-	f := excelize.NewFile()
-	defer f.Close()
-	for c, v := range map[string]string{"A1": "No. soal", "B1": "Materi", "C1": "TP", "A2": "1", "B2": "Kinetika", "C2": "Laju reaksi", "A3": "2", "A4": "3", "C4": "Ion"} {
-		if err := f.SetCellStr("Sheet1", c, v); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := f.MergeCell("Sheet1", "B2", "B3"); err != nil {
-		t.Fatal(err)
-	}
-	rows, err := Parse("m.xlsx", save(t, f))
-	if err != nil || len(rows) != 3 || rows[1].Material != "Kinetika" || rows[1].TP != "" || rows[2].Material != "" {
-		t.Fatalf("merge: %+v %v", rows, err)
-	}
 }
 
 func TestLongLabels(t *testing.T) {
@@ -189,12 +223,7 @@ func TestLongLabels(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f, err := excelize.OpenReader(bytes.NewReader(data))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	if h, err := f.GetRowHeight(sheet, 4); err != nil || h < 140 {
+	if h, err := open(t, data).GetRowHeight(sheet, firstRow); err != nil || h < 130 {
 		t.Fatal(h, err)
 	}
 }

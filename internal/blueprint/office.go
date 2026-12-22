@@ -3,7 +3,6 @@ package blueprint
 import (
 	"archive/zip"
 	"encoding/xml"
-	"errors"
 	"io"
 	"path"
 	"strconv"
@@ -11,8 +10,6 @@ import (
 
 	"github.com/xuri/excelize/v2"
 )
-
-var errFormula = errors.New("Ubah rumus dan galat Excel menjadi nilai biasa sebelum mengunggah.")
 
 // Scan the required XML parts in memory, never extract paths or open relation
 // targets outside the zip. Keep the entire document bounded, including repeated
@@ -126,7 +123,7 @@ func (d *document) excel(parts map[string]*zip.File) error {
 			return nil
 		}
 		switch strings.ToLower(strings.TrimSpace(attr(e, "name"))) {
-		case "petunjuk", "contoh":
+		case "petunjuk", "contoh", "daftar":
 			return nil
 		}
 		target := rels[attr(e, "id")]
@@ -153,6 +150,7 @@ func (d *document) excel(parts map[string]*zip.File) error {
 				n = i
 			}
 			var cells []string
+			formulas := map[int]bool{}
 			for {
 				tok, err := dec.Token()
 				if err != nil {
@@ -177,11 +175,14 @@ func (d *document) excel(parts map[string]*zip.File) error {
 					for len(cells) < col {
 						cells = append(cells, "")
 					}
-					v, err := excelValue(dec, cell, ss)
+					v, formula, err := excelValue(dec, cell, ss)
 					if err != nil {
 						return err
 					}
 					cells[col-1] = v
+					if formula {
+						formulas[col-1] = true
+					}
 				case xml.EndElement:
 					if cell.Name == e.Name {
 						for _, m := range ranges[n] {
@@ -192,14 +193,15 @@ func (d *document) excel(parts map[string]*zip.File) error {
 								cells = append(cells, "")
 							}
 							if n == m.first {
-								m.text = cells[m.col]
+								m.text, m.formula = cells[m.col], formulas[m.col]
 							} else if cells[m.col] == "" {
 								cells[m.col] = m.text
-							} else {
-								return errHeaders
+								if m.formula {
+									formulas[m.col] = true
+								}
 							}
 						}
-						return d.add(&t, n, cells)
+						return d.add(&t, n, cells, formulas)
 					}
 				}
 			}
@@ -207,26 +209,29 @@ func (d *document) excel(parts map[string]*zip.File) error {
 	})
 }
 
-func excelValue(dec *xml.Decoder, e xml.StartElement, ss []string) (string, error) {
-	var value string
+// excelValue also reports a formula or an Excel error, whose shown value is not trusted.
+func excelValue(dec *xml.Decoder, e xml.StartElement, ss []string) (value string, formula bool, err error) {
 	for {
 		tok, err := dec.Token()
 		if err != nil {
-			return "", errFormat
+			return "", false, errFormat
 		}
 		switch sub := tok.(type) {
 		case xml.StartElement:
 			switch sub.Name.Local {
 			case "f":
-				return "", errFormula
+				formula = true
+				if dec.Skip() != nil {
+					return "", false, errFormat
+				}
 			case "is":
 				value, err = richText(dec, sub)
 				if err != nil {
-					return "", err
+					return "", false, err
 				}
 			case "v":
 				if dec.DecodeElement(&value, &sub) != nil {
-					return "", errFormat
+					return "", false, errFormat
 				}
 			}
 		case xml.EndElement:
@@ -235,25 +240,22 @@ func excelValue(dec *xml.Decoder, e xml.StartElement, ss []string) (string, erro
 				case "s":
 					i, err := strconv.Atoi(value)
 					if err != nil || i < 0 || i >= len(ss) {
-						return "", errFormat
+						return "", false, errFormat
 					}
 					value = ss[i]
 				case "e":
-					return "", errFormula
+					return "", true, nil
 				}
-				return value, nil
+				return value, formula, nil
 			}
 		}
 	}
 }
 
-// Never infer a mapping by filling down blank cells. Only explicit vertical
-// merges in an ordinary teacher table carry metadata, not numbers or IDs.
+// Never infer a mapping by filling down blank cells. Only explicit vertical merges carry
+// a value to the rows below, and only in the columns a teacher fills in.
 func (t *table) teachingColumn(col int) bool {
-	if t.bound {
-		return false
-	}
-	for _, key := range []string{"material", "tp", "indicator"} {
+	for _, key := range teacherColumns {
 		if i, ok := t.columns[key]; ok && i == col {
 			return true
 		}
@@ -264,6 +266,7 @@ func (t *table) teachingColumn(col int) bool {
 type mergeRange struct {
 	col, first int
 	text       string
+	formula    bool
 }
 
 // Excel writes merge declarations after its rows. Index the bounded ranges

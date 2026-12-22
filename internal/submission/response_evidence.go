@@ -36,6 +36,11 @@ func replaceDetails(ctx context.Context, tx *sql.Tx, resultID int, snapshot anal
  WHERE id=?`, snapshot.packageID, snapshot.keyHash, snapshot.classID, snapshot.roomID, resultID); err != nil {
 		return fmt.Errorf("capture result provenance: %w", err)
 	}
+	for _, q := range []string{"DELETE FROM item_correction_detail WHERE result_id=?", "DELETE FROM item_correction_result WHERE result_id=?"} {
+		if _, err := tx.ExecContext(ctx, q, resultID); err != nil {
+			return fmt.Errorf("reset item corrections: %w", err)
+		}
+	}
 	if _, err := tx.ExecContext(ctx, "DELETE FROM hasil_tes_detail WHERE hasil_tes_id = ?", resultID); err != nil {
 		return fmt.Errorf("delete hasil_tes_detail: %w", err)
 	}
@@ -48,7 +53,7 @@ func replaceDetails(ctx context.Context, tx *sql.Tx, resultID int, snapshot anal
 			return err
 		}
 	}
-	return nil
+	return CorrectNewResult(ctx, tx, int64(resultID))
 }
 
 // DetailRow is the exact stored projection of a graded item. Offline returns

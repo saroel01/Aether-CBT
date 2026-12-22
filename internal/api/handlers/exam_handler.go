@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 
@@ -56,6 +57,13 @@ func ListExams(c *fiber.Ctx) error {
 	type adminExam struct {
 		models.Exam
 		EligibleClassIDs *[]int `json:"eligible_class_ids,omitempty"`
+		// How much of the kisi-kisi is filled, for a reminder that never blocks.
+		QuestionCount  int `json:"question_count"`
+		BlueprintCount int `json:"blueprint_count"`
+	}
+	counts, err := packageCounts(c.UserContext(), tenantID)
+	if err != nil {
+		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Kisi-kisi belum dapat dibaca.")
 	}
 	out := make([]adminExam, 0, len(exams))
 	for _, e := range exams {
@@ -64,10 +72,31 @@ func ListExams(c *fiber.Ctx) error {
 			if ids, scoped := scope[*e.SoalPackageID]; scoped {
 				row.EligibleClassIDs = &ids
 			}
+			row.QuestionCount, row.BlueprintCount = counts[*e.SoalPackageID][0], counts[*e.SoalPackageID][1]
 		}
 		out = append(out, row)
 	}
 	return utils.SuccessResponse(c, out, "Exams retrieved")
+}
+
+// packageCounts returns the number of questions and of filled kisi-kisi per linked package.
+func packageCounts(ctx context.Context, tenantID int) (map[int][2]int, error) {
+	rows, err := db.DB.QueryContext(ctx, `SELECT p.id,`+packageQuestionCount+`,`+packageBlueprintCount+` FROM soal_package p
+ WHERE p.tenant_id=? AND p.id IN (SELECT soal_package_id FROM exam WHERE tenant_id=? AND deleted_at IS NULL)`, tenantID, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int][2]int{}
+	for rows.Next() {
+		var id int
+		var n [2]int
+		if err := rows.Scan(&id, &n[0], &n[1]); err != nil {
+			return nil, err
+		}
+		out[id] = n
+	}
+	return out, rows.Err()
 }
 
 // CreateExam creates a new exam definition (Requirement 2.1, 2.2, 2.3).

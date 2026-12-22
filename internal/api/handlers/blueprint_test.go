@@ -141,7 +141,7 @@ func TestBlueprintFilePreviewNeverWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	for cell, value := range map[string]string{"E4": "Termokimia", "F6": "Daya", "I6": "wrong-version"} {
+	for cell, value := range map[string]string{"D6": "Termokimia", "E8": "Daya", "B8": "Soal lain", "I8": "bukan-id"} {
 		if err := f.SetCellStr("Kisi-kisi", cell, value); err != nil {
 			t.Fatal(err)
 		}
@@ -161,50 +161,48 @@ func TestBlueprintFilePreviewNeverWrites(t *testing.T) {
 	}
 }
 
-func TestBlueprintSuggestHonorsEvidence(t *testing.T) {
-	d := &blueprintDocument{Revision: "rev", Version: 1, Questions: []blueprintQuestion{
-		{ID: "a", Position: 1, Text: "Pertanyaan", Group: "Satu", Type: "essayQuestion", blueprintLabels: blueprintLabels{TP: "Lama"}},
-		{ID: "b", Position: 2, Text: "Sama", Type: "multipleChoiceQuestion"},
-		{ID: "c", Position: 3, Text: "Sama", Type: "multipleChoiceQuestion"},
-	}}
-	for _, tc := range []struct {
-		row  blueprint.Row
-		want string
-	}{
-		{blueprint.Row{Positions: []int{1}, Material: "Baru"}, "review"},
-		{blueprint.Row{Text: "Sama", Material: "A"}, "unmatched"},
-		{blueprint.Row{Text: "Pertanyaan", Material: "A"}, "review"},
-		{blueprint.Row{Positions: []int{4}, TP: "A"}, "unmatched"},
-		{blueprint.Row{Positions: []int{2}, TP: "A", Group: "Kedua"}, "unmatched"},
-		{blueprint.Row{Positions: []int{2}, TP: "A", Type: "PG"}, "review"},
-		{blueprint.Row{Positions: []int{2}, TP: "A", Type: "Esai"}, "unmatched"},
-		{blueprint.Row{Positions: []int{2}, ID: "a", Fingerprint: d.fingerprint(), TP: "A"}, "unmatched"},
-		{blueprint.Row{Positions: []int{1}, ID: "a", Fingerprint: d.fingerprint(), Text: "Pertanyaan", Group: "Satu", Type: "Esai", TP: "Baru"}, "review"},
-		{blueprint.Row{Positions: []int{1}, ID: "a", Fingerprint: "old", TP: "A"}, "unmatched"},
-		{blueprint.Row{Positions: []int{1}, Text: "Lain", TP: "A"}, "unmatched"},
-	} {
-		rows, err := d.suggest([]blueprint.Row{tc.row})
-		if err != nil || len(rows) != 1 || rows[0].Status != tc.want {
-			t.Errorf("source=%+v want %s got %+v %v", tc.row, tc.want, rows, err)
-		}
+func planDocument(questions ...blueprintQuestion) *blueprintDocument {
+	d := &blueprintDocument{Revision: "rev", Questions: questions, byID: map[string]int{}}
+	for i, q := range questions {
+		d.byID[q.ID] = i
 	}
-	rows, err := d.suggest([]blueprint.Row{{Positions: []int{1, 2}, TP: "New"}, {Positions: []int{2}, Material: "Overwrite"}})
-	if err != nil || len(rows) != 3 || rows[0].Status != "review" || rows[1].Status != "unmatched" || rows[2].Status != "unmatched" {
-		t.Fatal(rows, err)
+	return d
+}
+
+func TestBlueprintSuggestHonorsEvidence(t *testing.T) {
+	d := planDocument(
+		blueprintQuestion{ID: "a", Position: 1, Text: "Pertanyaan", Type: "essayQuestion", blueprintLabels: blueprintLabels{TP: "Lama"}},
+		blueprintQuestion{ID: "b", Position: 2, Text: "Sama", Type: "multipleChoiceQuestion"},
+		blueprintQuestion{ID: "c", Position: 3, Text: "Sama", Type: "multipleChoiceQuestion"},
+	)
+	for name, tc := range map[string]struct {
+		row      blueprint.Row
+		want, id string
+	}{
+		"new label":            {blueprint.Row{ID: "a", Fingerprint: "rev", Text: "Pertanyaan", Type: "Esai", Material: "M", Level: "L2 Menerapkan"}, "matched", "a"},
+		"replaces saved label": {blueprint.Row{ID: "a", Fingerprint: "rev", Text: "Pertanyaan", Type: "Esai", TP: "Baru"}, "review", "a"},
+		"same text, own ID":    {blueprint.Row{ID: "c", Fingerprint: "rev", Text: "Sama", Type: "Pilihan ganda", TP: "A"}, "matched", "c"},
+		"moved excerpt":        {blueprint.Row{ID: "b", Fingerprint: "rev", Text: "Lain", Type: "Pilihan ganda", TP: "A"}, "unmatched", ""},
+		"other type":           {blueprint.Row{ID: "b", Fingerprint: "rev", Text: "Sama", Type: "Esai", TP: "A"}, "unmatched", ""},
+		"older template":       {blueprint.Row{ID: "a", Fingerprint: "old", Text: "Pertanyaan", Type: "Esai", TP: "Lama"}, "review", "a"},
+		"new ID, unique text":  {blueprint.Row{ID: "zz", Fingerprint: "old", Text: "Pertanyaan", Type: "Esai", Material: "M"}, "review", "a"},
+		"new ID, shared text":  {blueprint.Row{ID: "zz", Fingerprint: "old", Text: "Sama", Type: "Pilihan ganda", Material: "M"}, "unmatched", ""},
+		"unknown level":        {blueprint.Row{ID: "b", Fingerprint: "rev", Text: "Sama", Type: "Pilihan ganda", Level: "C9"}, "unmatched", ""},
+		"formula":              {blueprint.Row{ID: "b", Fingerprint: "rev", Text: "Sama", Type: "Pilihan ganda", Problem: "Sel D7 berisi rumus."}, "unmatched", ""},
+	} {
+		rows := d.suggest([]blueprint.Row{tc.row})
+		if len(rows) != 1 || rows[0].Status != tc.want || rows[0].ID != tc.id || (tc.want != "matched" && rows[0].Reason == "") {
+			t.Errorf("%s: %+v", name, rows)
+		}
 	}
 }
 
-func TestBlueprintDuplicateIdentityRejectedEvenIfOtherRowChanged(t *testing.T) {
-	d := &blueprintDocument{Revision: "old", Questions: []blueprintQuestion{
-		{ID: "x", Position: 1, Text: "Soal A", Type: "essayQuestion"},
-		{ID: "y", Position: 2, Text: "Soal B", Type: "essayQuestion"},
-	}}
-	first := blueprint.Row{Number: 4, ID: "x", Fingerprint: d.fingerprint(), Positions: []int{1}, Text: "Soal A", Type: "Esai", TP: "TP-1"}
-	second := first
-	second.Number, second.Text, second.Positions = 5, "Soal B", []int{2}
-	rows, err := d.suggest([]blueprint.Row{first, second})
-	if err != nil || len(rows) != 2 || rows[0].Status != "unmatched" || rows[1].Status != "unmatched" {
-		t.Fatal(rows, err)
+func TestBlueprintDuplicateIdentityRejected(t *testing.T) {
+	d := planDocument(blueprintQuestion{ID: "x", Position: 1, Text: "Soal A", Type: "essayQuestion"})
+	row := blueprint.Row{Number: 6, ID: "x", Fingerprint: "rev", Text: "Soal A", Type: "Esai", TP: "TP-1"}
+	rows := d.suggest([]blueprint.Row{row, row})
+	if len(rows) != 2 || rows[0].Status != "unmatched" || rows[1].Status != "unmatched" {
+		t.Fatal(rows)
 	}
 }
 
@@ -216,7 +214,6 @@ func TestBlueprintBulkConflictKeepsOriginalScores(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := initial.Data
-	original := d.fingerprint()
 	patch := fmt.Sprintf(`{"revision":%q,"version":0,"changes":[{"question_id":"q1","material":"A","tp":"T1","indicator":"I1"},{"question_id":"q2","material":"B","tp":"T2","indicator":"I2"}]}`, d.Revision)
 	if r := doJSON(t, app, "PUT", planURL, strings.NewReader(patch)); r.StatusCode != 200 {
 		t.Fatal(r.StatusCode)
@@ -230,13 +227,15 @@ func TestBlueprintBulkConflictKeepsOriginalScores(t *testing.T) {
 	if other.Version != 1 || other.Questions[0].Material != "A" || other.Questions[1].Indicator != "I2" || other.Questions[2].TP != "" {
 		t.Fatal(body)
 	}
-	rows, err := other.suggest([]blueprint.Row{{Number: 4, ID: "q1", Fingerprint: original, Positions: []int{1}, Text: "Pertanyaan", Group: "Kelompok", Type: "Esai", Material: "B"}})
-	if err != nil || len(rows) != 1 || rows[0].Status != "unmatched" {
-		t.Fatal(rows, err)
-	}
-	rows, err = other.suggest([]blueprint.Row{{Number: 1, Positions: []int{1}, Material: "C"}})
-	if err != nil || len(rows) != 1 || rows[0].Status != "review" || rows[0].Material != "C" || rows[0].TP != "T1" || rows[0].Indicator != "I1" {
-		t.Fatal(rows, err)
+	// A template downloaded before that edit still works; only real changes need a look.
+	var reloaded blueprintDocument = *planDocument(other.Questions...)
+	reloaded.Revision = other.Revision
+	rows := reloaded.suggest([]blueprint.Row{
+		{Number: 6, ID: "q1", Fingerprint: d.Revision, Text: "Pertanyaan", Type: "Esai", Material: "C"},
+		{Number: 7, ID: "q2", Fingerprint: d.Revision, Text: "Sama", Type: "Pilihan ganda", Material: "B", Level: "L1"},
+	})
+	if len(rows) != 2 || rows[0].Status != "review" || rows[0].Material != "C" || rows[0].TP != "T1" || rows[0].Indicator != "I1" || rows[1].Status != "matched" || rows[1].TP != "T2" || rows[1].Level != "L1" {
+		t.Fatal(rows)
 	}
 	var n int
 	if err := db.DB.QueryRow(`SELECT COUNT(*) FROM hasil_tes h JOIN hasil_tes_detail hd ON h.id=hd.hasil_tes_id WHERE (h.id=1 AND h.skor=10 AND hd.awarded_points=10 AND hd.user_answer='jawab A') OR (h.id=2 AND h.skor=0 AND hd.awarded_points=0 AND hd.user_answer='jawab B')`).Scan(&n); err != nil || n != 2 {

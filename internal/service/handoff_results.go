@@ -462,6 +462,10 @@ func AcceptWaveResults(ctx context.Context, tx *sql.Tx, h Handoff, ids SnapshotL
 				return ErrHandoffConflict
 			}
 		}
+		// The other server does not know corrections made here in the meantime.
+		if err := submission.CorrectNewResult(ctx, tx, id); err != nil {
+			return err
+		}
 		if err := insertWaveDeviceTransfers(ctx, tx, h, student, s.ReceiptID, entry.DeviceTransfers); err != nil {
 			return err
 		}

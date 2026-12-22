@@ -21,6 +21,7 @@ func RegisterTeachingRoutes(r fiber.Router, adminOnly fiber.Handler) {
 	r.Post("/admin/teaching/assignments", adminOnly, createTeachingAssignment)
 	r.Delete("/admin/teaching/assignments/:id", adminOnly, revokeTeachingAssignment)
 	r.Get("/teacher/teaching/assignments", teacherOnly, listTeachingAssignments)
+	r.Get("/teacher/teaching/team", teacherOnly, listTeamAssignments)
 	r.Get("/teacher/teaching/essays", teacherOnly, GetEssayAnswers)
 	r.Post("/teacher/teaching/essays/grade", teacherOnly, GradeEssayAnswer)
 	for _, scope := range []struct {
@@ -32,6 +33,16 @@ func RegisterTeachingRoutes(r fiber.Router, adminOnly fiber.Handler) {
 		r.Get(path+"/_attempt/:attempt", scope.role, getTeachingUploadAttempt)
 		r.Post(path, scope.role, func(c *fiber.Ctx) error { c.Locals("teaching_upload", true); return UploadSoalPackage(c) })
 		r.Post(path+"/:id/check", scope.role, teachingBlueprintAccess, checkStoredPackage)
+		r.Get(path+"/:id/questions", scope.role, teachingBlueprintAccess, getPackageQuestions)
+		r.Get(path+"/:id/questions/image/:name", scope.role, teachingBlueprintAccess, getPackageImage)
+		r.Get(path+"/:id/history", scope.role, teachingBlueprintAccess, getPackageHistory)
+		r.Post(path+"/:id/classes", scope.role, teachingBlueprintAccess, addPackageClasses)
+		r.Post(path+"/:id/replace", scope.role, teachingBlueprintAccess, stagePackageReplacement)
+		r.Post(path+"/:id/replace/:replacement/confirm", scope.role, teachingBlueprintAccess, confirmPackageReplacement)
+		r.Delete(path+"/:id/replace/:replacement", scope.role, teachingBlueprintAccess, cancelPackageReplacement)
+		r.Get(path+"/:id/corrections/:question", scope.role, teachingBlueprintAccess, getItemCorrection)
+		r.Post(path+"/:id/corrections/:question/preview", scope.role, teachingBlueprintAccess, previewItemCorrection)
+		r.Post(path+"/:id/corrections/:question", scope.role, teachingBlueprintAccess, saveItemCorrection)
 		path += "/:id/blueprint"
 		r.Get(path, scope.role, teachingBlueprintAccess, loadBlueprint, getBlueprint)
 		r.Put(path, scope.role, teachingBlueprintAccess, saveBlueprint)
@@ -55,6 +66,11 @@ type teachingAssignment struct {
 	SubjectName  string `json:"subject_name"`
 	AcademicYear string `json:"academic_year"`
 	Semester     int    `json:"semester"`
+	Grade        string `json:"grade"` // kelas.tingkat, empty when the school has not set it
+}
+
+func (a *teachingAssignment) scan(row interface{ Scan(...any) error }) error {
+	return row.Scan(&a.ID, &a.TeacherID, &a.TeacherName, &a.ClassID, &a.ClassName, &a.SubjectID, &a.SubjectName, &a.AcademicYear, &a.Semester, &a.Grade)
 }
 
 const teachingAssignmentTables = ` FROM teaching_assignment a
@@ -63,7 +79,7 @@ const teachingAssignmentTables = ` FROM teaching_assignment a
  JOIN mapel m ON m.id=a.subject_id AND m.tenant_id=a.tenant_id AND m.deleted_at IS NULL
  JOIN kelas_mapel km ON km.tenant_id=a.tenant_id AND km.kelas_id=a.class_id AND km.mapel_id=a.subject_id AND km.is_active=1`
 
-const teachingAssignmentColumns = `a.id,a.teacher_id,t.name,a.class_id,k.nama_kelas,a.subject_id,m.nama_mapel,a.academic_year,a.semester`
+const teachingAssignmentColumns = `a.id,a.teacher_id,t.name,a.class_id,k.nama_kelas,a.subject_id,m.nama_mapel,a.academic_year,a.semester,upper(trim(COALESCE(k.tingkat,'')))`
 
 func teachingActor(c *fiber.Ctx) (tenant, actor int, role string) {
 	tenant, _ = c.Locals("tenant_id").(int)
@@ -124,6 +140,23 @@ func listTeachingAssignments(c *fiber.Ctx) error {
 		q += " AND a.teacher_id=?"
 		args = append(args, actor)
 	}
+	return sendTeachingAssignments(c, q, args)
+}
+
+// listTeamAssignments also lists colleagues who teach the same subject and grade in the
+// same semester, so one teacher can prepare questions for all of their classes.
+func listTeamAssignments(c *fiber.Ctx) error {
+	tenant, actor, _ := teachingActor(c)
+	c.Set("Cache-Control", "private, no-store")
+	return sendTeachingAssignments(c, "SELECT "+teachingAssignmentColumns+teachingAssignmentTables+
+		` WHERE a.tenant_id=? AND a.revoked_at IS NULL AND (a.teacher_id=? OR EXISTS(
+ SELECT 1 FROM teaching_assignment own JOIN kelas ok ON ok.id=own.class_id AND ok.tenant_id=own.tenant_id AND ok.deleted_at IS NULL
+ WHERE own.tenant_id=a.tenant_id AND own.teacher_id=? AND own.revoked_at IS NULL AND own.subject_id=a.subject_id
+ AND own.academic_year=a.academic_year AND own.semester=a.semester
+ AND trim(COALESCE(ok.tingkat,''))<>'' AND upper(trim(ok.tingkat))=upper(trim(k.tingkat))))`, []any{tenant, actor, actor})
+}
+
+func sendTeachingAssignments(c *fiber.Ctx, q string, args []any) error {
 	rows, err := db.DB.QueryContext(c.UserContext(), q+" ORDER BY a.academic_year DESC,a.semester DESC,t.name,m.nama_mapel,k.nama_kelas,a.id", args...)
 	if err != nil {
 		return teachingError(c)
@@ -132,7 +165,7 @@ func listTeachingAssignments(c *fiber.Ctx) error {
 	out := []teachingAssignment{}
 	for rows.Next() {
 		var a teachingAssignment
-		if err = rows.Scan(&a.ID, &a.TeacherID, &a.TeacherName, &a.ClassID, &a.ClassName, &a.SubjectID, &a.SubjectName, &a.AcademicYear, &a.Semester); err != nil {
+		if err = a.scan(rows); err != nil {
 			return teachingError(c)
 		}
 		out = append(out, a)
@@ -222,7 +255,7 @@ func teachingScheduleError(c *fiber.Ctx, err error) (bool, error) {
 	case strings.Contains(err.Error(), "teaching class mismatch"):
 		return true, utils.ErrorResponse(c, 422, "Pilih kelas yang sudah ditetapkan pada paket guru.")
 	case strings.Contains(err.Error(), "teaching revision frozen"):
-		return true, utils.ErrorResponse(c, 409, "Paket dan mata pelajaran tidak bisa diganti setelah ujian dijadwalkan. Buat ujian baru untuk versi lain.")
+		return true, utils.ErrorResponse(c, 409, "Soal dan mata pelajaran tidak bisa diganti di sini setelah ujian dijadwalkan. Gunakan Ganti soal di halaman Tugas mengajar.")
 	}
 	return false, nil
 }

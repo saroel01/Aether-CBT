@@ -210,6 +210,7 @@ func normalizeHandoffBlueprint(raw []byte, key *ispring.AnswerKey) (json.RawMess
 		Material  string `json:"material"`
 		TP        string `json:"tp"`
 		Indicator string `json:"indicator"`
+		Level     string `json:"level,omitempty"`
 	}
 	var labels map[string]label
 	d := json.NewDecoder(strings.NewReader(string(raw)))

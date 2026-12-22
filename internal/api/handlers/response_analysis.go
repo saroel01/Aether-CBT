@@ -202,6 +202,17 @@ func readBanks(ctx context.Context, tx *sql.Tx, tenantID int, scope string, args
 		if err := attachBlueprints(ctx, tx, tenantID, banks, revisions); err != nil {
 			return nil, err
 		}
+		for id, bank := range banks {
+			corrections, err := submission.ItemCorrections(ctx, tx, int64(id))
+			if err != nil {
+				return nil, err
+			}
+			for question, c := range corrections {
+				if item := bank.items[question]; item != nil {
+					item.Correction = c.Mode
+				}
+			}
+		}
 	}
 	return banks, nil
 }

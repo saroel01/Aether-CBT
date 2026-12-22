@@ -133,10 +133,13 @@ func (r *SoalPackageRepository) GetByID(tenantID, id int) (*models.SoalPackage, 
 	return p, nil
 }
 
-// List returns every package in the tenant (Requirement 3.9), newest first.
+// List returns every package in use in the tenant (Requirement 3.9), newest first. A package
+// that was replaced by a corrected one is kept for history only.
 func (r *SoalPackageRepository) List(tenantID int) ([]models.SoalPackage, error) {
 	rows, err := r.db.Query(
-		`SELECT `+soalPackageColumns+` FROM soal_package WHERE tenant_id = ? AND deleted_at IS NULL ORDER BY created_at DESC`,
+		`SELECT `+soalPackageColumns+` FROM soal_package WHERE tenant_id = ? AND deleted_at IS NULL
+		 AND NOT EXISTS(SELECT 1 FROM teaching_replacement r WHERE r.old_package_id=soal_package.id AND r.status='done')
+		 ORDER BY created_at DESC`,
 		tenantID,
 	)
 	if err != nil {

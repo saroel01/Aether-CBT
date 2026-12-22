@@ -37,7 +37,7 @@ func attachBlueprints(ctx context.Context, tx *sql.Tx, tenantID int, banks map[i
 		}
 		for id, l := range labels {
 			if item := banks[pkg].items[id]; item != nil {
-				item.Material, item.TP, item.Indicator = l.Material, l.TP, l.Indicator
+				item.Material, item.TP, item.Indicator, item.Level = l.Material, l.TP, l.Indicator, l.Level
 			}
 		}
 	}
