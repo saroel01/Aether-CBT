@@ -8,7 +8,7 @@
 
 <span class="inline-flex items-center gap-2.5 select-none">
 	<span
-		class="inline-flex shrink-0 items-center justify-center rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] shadow-sm {size === 'sm'
+		class="inline-flex shrink-0 items-center justify-center rounded-lg bg-[var(--accent)] text-[var(--accent-fg)]  {size === 'sm'
 			? 'h-7 w-7'
 			: 'h-8 w-8'}"
 		aria-hidden="true"
@@ -28,8 +28,8 @@
 		</svg>
 	</span>
 	<span
-		class="font-display font-extrabold tracking-[-0.03em] text-[var(--text-primary)] {size === 'sm'
-			? 'text-[17px]'
+		class="font-semibold tracking-[-0.015em] whitespace-nowrap text-[var(--text-primary)] {size === 'sm'
+			? 't-body'
 			: 'text-[19px]'}"
 	>
 		Aether CBT

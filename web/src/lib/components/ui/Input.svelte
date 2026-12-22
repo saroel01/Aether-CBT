@@ -31,7 +31,7 @@
 	<input
 		id={inputId}
 		bind:value
-		class="ui-transition h-11 w-full rounded-xl border bg-[var(--bg-surface)] px-3.5 t-body text-[var(--text-primary)] placeholder:text-[var(--text-muted)] disabled:opacity-60 {error
+		class="ui-transition h-11 w-full rounded-lg border bg-[var(--bg-surface)] px-3.5 t-body text-[var(--text-primary)] placeholder:text-[var(--text-muted)] disabled:opacity-60 {error
 			? 'border-[var(--status-danger)]'
 			: 'border-[var(--border-control)] hover:border-[var(--text-secondary)] focus:border-[var(--accent)]'} {className}"
 		aria-invalid={error ? 'true' : undefined}

@@ -74,7 +74,7 @@
 		const rect = triggerEl.getBoundingClientRect();
 		const viewportH = window.innerHeight;
 		const viewportW = window.innerWidth;
-		const estimatedHeight = Math.min(options.length * 40 + 16, 268);
+		const estimatedHeight = Math.min(options.length * 44 + 16, 268);
 		const spaceBelow = viewportH - rect.bottom - 12;
 		const spaceAbove = rect.top - 12;
 
@@ -264,8 +264,8 @@
 		onclick={toggleMenu}
 		onkeydown={handleTriggerKeydown}
 		class="ui-transition inline-flex w-full items-center justify-between gap-2 border bg-[var(--bg-surface)] text-left disabled:cursor-not-allowed disabled:opacity-60 {size === 'sm'
-			? 'h-9 rounded-lg px-3 t-dense'
-			: 'h-11 rounded-xl px-3.5 t-body'} {error
+			? 'h-10 pointer-coarse:min-h-11 rounded-lg px-3 t-sm'
+			: 'h-11 rounded-lg px-3.5 t-body'} {error
 			? 'border-[var(--status-danger)]'
 			: open
 				? 'border-[var(--accent)] ring-2 ring-[var(--accent)]/15'
@@ -300,7 +300,7 @@
 		role="listbox"
 		aria-label={ariaLabel || label || placeholder}
 		style={menuStyle}
-		class="fixed z-[70] overflow-y-auto rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-1.5 shadow-[var(--shadow-elevated)] {opensUp
+		class="fixed z-[70] overflow-y-auto transition-[opacity,scale] duration-150 ease-[var(--ease-out)] starting:scale-[0.97] starting:opacity-0 rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-1.5 shadow-[var(--shadow-elevated)] {opensUp
 			? 'origin-bottom'
 			: 'origin-top'}"
 	>
@@ -317,9 +317,9 @@
 					if (!opt.disabled) highlightedIndex = index;
 				}}
 				onclick={() => commitOption(opt)}
-				class="ui-transition flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2 text-left disabled:cursor-not-allowed disabled:opacity-45 {size === 'sm'
-					? 't-dense'
-					: 't-sm'} {isSelected
+				class="ui-transition flex w-full items-center justify-between gap-3 min-h-10 pointer-coarse:min-h-11 rounded-lg px-3 py-2 text-left disabled:cursor-not-allowed disabled:opacity-45 {size === 'sm'
+					? 't-sm'
+					: 't-body'} {isSelected
 					? 'bg-[var(--accent-soft)] font-medium text-[var(--accent)]'
 					: isHighlighted
 						? 'bg-[var(--bg-subtle)] text-[var(--text-primary)]'

@@ -77,8 +77,8 @@
 			});
 			toastState.success(
 				activeDecision.action === 'approve'
-					? `Kiriman ${activeDecision.item.no_id} disetujui untuk dinilai.`
-					: `Kiriman ${activeDecision.item.no_id} ditolak.`
+					? `Jawaban ${activeDecision.item.no_id} disetujui untuk dinilai.`
+					: `Jawaban ${activeDecision.item.no_id} ditolak.`
 			);
 			reviews = reviews.filter((item) => item.receipt_id !== activeDecision?.item.receipt_id);
 			activeDecision = null;
@@ -99,14 +99,14 @@
 
 {#if reviewUnavailable || failureUnavailable}
 	<div role="alert" class="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[var(--status-warning-soft)] p-3 text-[var(--status-warning)]">
-		Data pengiriman belum dapat diperbarui.
+		Status jawaban belum dapat diperbarui.
 		<Button variant="secondary" size="sm" onclick={() => void refresh()} disabled={loading}>Periksa ulang</Button>
 	</div>
 {/if}
 {#if totalAttentionCount > 0}
 	<section
-		aria-label="Antrean pemeriksaan dan kegagalan pengumpulan jawaban"
-		class="rounded-xl border border-[var(--status-warning)]/40 bg-[var(--status-warning-soft)] px-4 py-3.5"
+		aria-label="Jawaban yang perlu diperiksa"
+		class="rounded-xl bg-[var(--status-warning-soft)] px-4 py-3"
 	>
 		<div class="flex flex-wrap items-center justify-between gap-3">
 			<div class="flex items-start gap-3">
@@ -114,16 +114,16 @@
 				<div>
 					<h3 class="t-body font-semibold text-[var(--status-warning)]">
 						{#if reviews.length > 0}
-							<span class="tabular">{reviews.length}</span> kiriman menunggu pemeriksaan pengawas
+							<span class="tabular">{reviews.length}</span> jawaban menunggu diperiksa
 							{#if failures.length > 0}
-								· <span class="tabular">{failures.length}</span> catatan kegagalan
+								· <span class="tabular">{failures.length}</span> pengiriman jawaban bermasalah
 							{/if}
 						{:else}
-							<span class="tabular">{failures.length}</span> pengumpulan jawaban perlu ditinjau
+							<span class="tabular">{failures.length}</span> pengiriman jawaban bermasalah
 						{/if}
 					</h3>
 					{#if reviews.some((item) => item.status === 'pending_review')}
-						<p class="t-sm text-[var(--text-secondary)]">Kiriman terlambat belum dinilai sampai disetujui.</p>
+						<p class="t-sm text-[var(--text-secondary)]">Jawaban yang terlambat belum dinilai sebelum disetujui.</p>
 					{/if}
 				</div>
 			</div>
@@ -133,7 +133,7 @@
 						type="button"
 						onclick={() => void refresh()}
 						disabled={loading}
-						class="t-sm font-medium text-[var(--text-secondary)] underline-offset-4 hover:underline disabled:opacity-50"
+						class="t-sm min-h-11 font-medium text-[var(--text-secondary)] underline-offset-4 hover:underline disabled:opacity-50"
 					>
 						Muat ulang
 					</button>
@@ -142,7 +142,7 @@
 					type="button"
 					aria-expanded={expanded}
 					onclick={() => (expanded = !expanded)}
-					class="t-sm font-medium text-[var(--status-warning)] underline-offset-4 hover:underline"
+					class="t-sm min-h-11 font-medium text-[var(--status-warning)] underline-offset-4 hover:underline"
 				>
 					{expanded ? 'Sembunyikan rincian' : 'Lihat rincian'}
 				</button>
@@ -152,11 +152,11 @@
 		{#if expanded}
 			{#if reviews.length > 0}
 				<div class="mt-3 max-h-96 overflow-auto border-t border-[var(--status-warning)]/20 pt-3">
-					<p class="t-sm mb-2 font-semibold text-[var(--text-primary)]">Antrean pemeriksaan</p>
+					<p class="t-sm mb-2 font-semibold text-[var(--text-primary)]">Menunggu diperiksa</p>
 					<table class="w-full border-collapse text-left">
 						<thead>
 							<tr class="border-b border-[var(--border-default)] text-[var(--text-muted)]">
-								<th class="t-sm py-2 pr-4 font-medium">Peserta</th>
+								<th class="t-sm py-2 pr-4 font-medium">Siswa</th>
 								<th class="t-sm py-2 pr-4 font-medium">Status</th>
 								<th class="t-sm py-2 pr-4 font-medium">Alasan</th>
 								<th class="t-sm py-2 pr-4 font-medium">Waktu kirim</th>
@@ -204,7 +204,7 @@
 
 			{#if failures.length > 0}
 				<div class="mt-3 max-h-96 overflow-auto border-t border-[var(--status-warning)]/20 pt-3">
-					<p class="t-sm mb-2 font-semibold text-[var(--text-primary)]">Catatan kegagalan pengiriman</p>
+					<p class="t-sm mb-2 font-semibold text-[var(--text-primary)]">Pengiriman jawaban bermasalah</p>
 					<table class="w-full border-collapse text-left">
 						<thead>
 							<tr class="border-b border-[var(--border-default)] text-[var(--text-muted)]">
@@ -229,8 +229,8 @@
 	</section>
 {:else if alwaysShow && checked && !reviewUnavailable && !failureUnavailable}
 	<section
-		aria-label="Antrean pengiriman yang ditolak"
-		class="rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)] px-5 py-4 shadow-[var(--shadow-card)]"
+		aria-label="Pengiriman jawaban"
+		class="rounded-xl border border-[var(--border-default)] px-4 py-3"
 	>
 		<div class="flex flex-wrap items-center justify-between gap-3">
 			<div class="flex flex-wrap items-center gap-3">
@@ -239,7 +239,7 @@
 				</span>
 				<div>
 					<h3 class="t-body font-semibold text-[var(--text-primary)]">Pengiriman jawaban</h3>
-					<p class="t-sm text-[var(--text-muted)]">Tidak ada kiriman yang perlu diperiksa.</p>
+					<p class="t-sm text-[var(--text-muted)]">Tidak ada jawaban yang perlu diperiksa.</p>
 				</div>
 			</div>
 			<button
@@ -264,15 +264,15 @@
 	{#if activeDecision}
 		<div class="flex flex-col gap-3">
 			<p class="t-body text-[var(--text-secondary)]">
-				Peserta <span class="tabular font-semibold text-[var(--text-primary)]">{activeDecision.item.no_id}</span>
+				Siswa <span class="tabular font-semibold text-[var(--text-primary)]">{activeDecision.item.no_id}</span>
 				{#if activeDecision.item.nama} ({activeDecision.item.nama}){/if}
 				· Tanda terima <span class="tabular font-medium [overflow-wrap:anywhere]">{activeDecision.item.receipt_id}</span>.
 			</p>
-			{#if reviewUnavailable}<p role="alert">Antrean belum dapat diperbarui. Coba lagi nanti.</p>{/if}
+			{#if reviewUnavailable}<p role="alert">Daftar belum dapat diperbarui. Coba lagi nanti.</p>{/if}
 			<Input
 				id="decision-reason"
 				label="Alasan keputusan"
-				placeholder={activeDecision.action === 'approve' ? 'Mis. Wi-Fi ruang terputus saat pengiriman akhir' : 'Mis. Peserta terlambat tanpa kendala teknis'}
+				placeholder={activeDecision.action === 'approve' ? 'Mis. Wi-Fi ruang terputus saat pengiriman akhir' : 'Mis. Siswa terlambat tanpa kendala teknis'}
 				bind:value={decisionReason}
 				required
 			/>
@@ -286,7 +286,7 @@
 			disabled={reviewUnavailable || !decisionReason.trim()}
 			onclick={() => void submitDecision()}
 		>
-			{activeDecision?.action === 'approve' ? 'Setujui dan nilai' : 'Tolak kiriman'}
+			{activeDecision?.action === 'approve' ? 'Setujui dan nilai' : 'Tolak jawaban'}
 		</Button>
 	{/snippet}
 </Modal>

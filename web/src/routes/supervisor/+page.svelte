@@ -18,6 +18,7 @@
 	import { formatDateTime, formatTime, toLocalDateTimeInput, schoolZoneLabel, type SchoolTimezone } from '#lib/utils/format.js';
 	import ProctorAttendance from '#lib/components/staffing/ProctorAttendance.svelte';
 	import SubmissionFailuresBanner from '#lib/components/domain/SubmissionFailuresBanner.svelte';
+	import AccountMenu from '#lib/components/ui/AccountMenu.svelte';
 	import BrandMark from '#lib/components/ui/BrandMark.svelte';
 	import Button from '#lib/components/ui/Button.svelte';
 	import LinkButton from '#lib/components/ui/LinkButton.svelte';
@@ -27,11 +28,8 @@
 	import Input from '#lib/components/ui/Input.svelte';
 	import Modal from '#lib/components/ui/Modal.svelte';
 	import PasswordField from '#lib/components/ui/PasswordField.svelte';
-	import type { SegmentOption } from '#lib/components/ui/SegmentedControl.svelte';
 	import Select, { type SelectOption } from '#lib/components/ui/Select.svelte';
 	import Spinner from '#lib/components/ui/Spinner.svelte';
-	import StatusBadge, { type StatusTone } from '#lib/components/ui/StatusBadge.svelte';
-	import ThemeToggle from '#lib/components/ui/ThemeToggle.svelte';
 
 	type FilterMode = 'all' | StudentLiveState;
 
@@ -77,14 +75,19 @@
 	let queuedRefresh = false;
 	let requestNumber = 0;
 
-	const filterOptions: ReadonlyArray<SegmentOption<FilterMode>> = [
+	// Locked students are listed only under "Perlu dibantu", so the filters skip them.
+	const filterOptions: ReadonlyArray<{ value: FilterMode; label: string }> = [
 		{ value: 'all', label: 'Semua' },
 		{ value: 'in_progress', label: 'Mengerjakan' },
-		{ value: 'locked', label: 'Terkunci' },
 		{ value: 'submitted', label: 'Selesai' },
 		{ value: 'not_logged_in', label: 'Belum masuk' },
-		{ value: 'closed_no_submission', label: 'Ditutup tanpa jawaban' }
+		{ value: 'closed_no_submission', label: 'Diakhiri tanpa jawaban' }
 	];
+
+	const needsHelp = (s: LiveStudentStatus): boolean => s.locked && s.status !== 'submitted';
+	const actionable = (s: LiveStudentStatus): boolean => s.is_logged_in && s.status !== 'submitted';
+	const helpList = $derived(students.filter(needsHelp));
+	const calmList = $derived(students.filter((s) => !needsHelp(s)));
 
 	const activeSession = $derived(
 		activeSessions.find((s) => s.id === selectedSessionId) ?? activeSessions[0] ?? null
@@ -96,30 +99,33 @@
 			label:
 				s.exam_nama && s.nama && s.exam_nama.toLowerCase() !== s.nama.toLowerCase()
 					? `${s.exam_nama} (${s.nama})`
-					: s.exam_nama || s.nama || `Gelombang #${s.id}`
+					: s.exam_nama || s.nama || `Jadwal ujian #${s.id}`
 		}))
 	);
 
 	const counts = $derived.by(() => {
 		const tally: Record<FilterMode, number> = {
-			all: students.length, not_logged_in: 0, in_progress: 0, locked: 0, submitted: 0, closed_no_submission: 0
+			all: calmList.length, not_logged_in: 0, in_progress: 0, locked: 0, submitted: 0, closed_no_submission: 0
 		};
-		for (const student of students) tally[student.status]++;
+		for (const student of calmList) tally[student.status]++;
 		return tally;
 	});
 
-	const filteredStudents = $derived.by(() => {
-		const q = searchQuery.trim().toLowerCase();
-		return students.filter((s) => {
-			if (statusFilter !== 'all' && s.status !== statusFilter) return false;
-			if (!q) return true;
-			return (
-				s.nama_peserta.toLowerCase().includes(q) ||
-				s.no_id.toLowerCase().includes(q) ||
-				s.nama_kelas.toLowerCase().includes(q)
-			);
-		});
-	});
+	const searchTerm = $derived(searchQuery.trim().toLowerCase());
+
+	function matchesSearch(s: LiveStudentStatus): boolean {
+		return (
+			s.nama_peserta.toLowerCase().includes(searchTerm) ||
+			s.no_id.toLowerCase().includes(searchTerm) ||
+			s.nama_kelas.toLowerCase().includes(searchTerm)
+		);
+	}
+
+	const filteredStudents = $derived(
+		calmList.filter((s) => (statusFilter === 'all' || s.status === statusFilter) && matchesSearch(s))
+	);
+	// Search also reports matches that are listed under "Perlu dibantu".
+	const helpMatches = $derived(searchTerm ? helpList.filter(matchesSearch).length : 0);
 
 	function sessionTime(s: RoomSessionSummary): string {
         if (!zone) return '';
@@ -130,7 +136,7 @@
         return formatDateTime(s.waktu_mulai, zone) + ' – ' + end + ' ' + zoneLabel;
     }
 
-    function statusLabel(state: StudentLiveState): string {
+	function statusLabel(state: StudentLiveState): string {
 		switch (state) {
 			case 'in_progress':
 				return 'Mengerjakan';
@@ -139,25 +145,24 @@
 			case 'submitted':
 				return 'Selesai';
 			case 'closed_no_submission':
-				return 'Ditutup tanpa jawaban';
+				return 'Diakhiri tanpa jawaban';
 			default:
 				return 'Belum masuk';
 		}
 	}
 
-	function statusTone(state: StudentLiveState): StatusTone {
-		switch (state) {
-			case 'in_progress':
-				return 'accent';
-			case 'locked':
-				return 'danger';
-			case 'submitted':
-				return 'success';
-			case 'closed_no_submission':
-				return 'warning';
-			default:
-				return 'neutral';
-		}
+	const statusColor: Record<StudentLiveState, string> = {
+		in_progress: 'text-[var(--text-primary)]',
+		locked: 'text-[var(--status-warning)]',
+		submitted: 'text-[var(--status-success)]',
+		closed_no_submission: 'text-[var(--status-warning)]',
+		not_logged_in: 'text-[var(--text-muted)]'
+	};
+
+	function scoreText(s: LiveStudentStatus): string {
+		if (s.skor === null || s.skor === undefined) return '';
+		const max = s.skor_maks ? ` dari ${s.skor_maks.toFixed(0)}` : '';
+		return `Skor ${s.skor.toFixed(1).replace('.', ',')}${max}`;
 	}
 
 	// Keep one consistent selection, roster and token even when a poll finishes late.
@@ -217,11 +222,11 @@
 		void fetchLiveRoom(false, nextId);
 	}
 
-	function openAction(student: LiveStudentStatus, type: 'unlock' | 'reset' | 'transfer' | 'force'): void {
+	function openAction(student: LiveStudentStatus, type: 'unlock' | 'reset' | 'transfer' | 'trigger' | 'close'): void {
 		actionsFor = null;
 		const target = { ...student, session_id: student.session_id ?? selectedSessionId };
 		if (type === 'transfer') openTransfer(target);
-		else if (type === 'force') openForceSubmit(target);
+		else if (type === 'trigger' || type === 'close') openForceSubmit(target, type);
 		else confirmAction = { type, student: target };
 	}
 
@@ -233,7 +238,7 @@
 	async function executeConfirmAction(): Promise<void> {
 		if (!confirmAction || actionLoading) return;
 		if (!targetCurrent(confirmAction.student)) {
-			toastState.warning('Status sesi berubah. Periksa kembali daftar peserta.');
+			toastState.warning('Status siswa berubah. Periksa kembali daftar siswa.');
 			return;
 		}
 		const { type, student } = confirmAction;
@@ -250,13 +255,13 @@
 			});
 			toastState.success(
 				type === 'unlock'
-					? `Kunci sesi ${student.nama_peserta} telah dibuka.`
-					: `Sesi ${student.nama_peserta} telah diatur ulang. Riwayat lama diarsipkan.`
+					? `Kunci ${student.nama_peserta} sudah dibuka.`
+					: `Ujian ${student.nama_peserta} diulang dari awal. Riwayat lama disimpan.`
 			);
 			confirmAction = null;
 			await fetchLiveRoom(false);
 		} catch (err: unknown) {
-			toastState.error(getErrorMessage(err, 'Gagal menjalankan aksi pengawas.', 'supervisor'));
+			toastState.error(getErrorMessage(err, 'Tindakan tidak dapat dijalankan.', 'supervisor'));
 		} finally {
 			actionLoading = false;
 		}
@@ -270,12 +275,12 @@
 	async function executeTransferDevice(): Promise<void> {
 		if (!transferTarget || actionLoading) return;
 		if (!targetCurrent(transferTarget)) {
-			toastState.warning('Status sesi berubah. Periksa kembali daftar peserta.');
+			toastState.warning('Status siswa berubah. Periksa kembali daftar siswa.');
 			return;
 		}
 		const reason = transferReason.trim();
 		if (!reason) {
-			toastState.error('Alasan transfer perangkat wajib diisi.');
+			toastState.error('Isi alasan pindah perangkat.');
 			return;
 		}
 		actionLoading = true;
@@ -295,21 +300,21 @@
 			transferReason = '';
 			await fetchLiveRoom(false);
 		} catch (err: unknown) {
-			toastState.error(getErrorMessage(err, 'Gagal memproses transfer perangkat.', 'supervisor'));
+			toastState.error(getErrorMessage(err, 'Gagal memindahkan perangkat.', 'supervisor'));
 		} finally {
 			actionLoading = false;
 		}
 	}
 
-	function openForceSubmit(student: LiveStudentStatus): void {
+	function openForceSubmit(student: LiveStudentStatus, mode: 'trigger' | 'close'): void {
 		forceSubmitTarget = student;
-		forceSubmitMode = 'trigger';
+		forceSubmitMode = mode;
 	}
 
 	async function executeForceSubmit(): Promise<void> {
 		if (!forceSubmitTarget || actionLoading) return;
 		if (!targetCurrent(forceSubmitTarget)) {
-			toastState.warning('Status sesi berubah. Periksa kembali daftar peserta.');
+			toastState.warning('Status siswa berubah. Periksa kembali daftar siswa.');
 			return;
 		}
 		actionLoading = true;
@@ -326,17 +331,17 @@
 				toastState.success(`Perintah dikirim ke perangkat ${forceSubmitTarget.nama_peserta}. Tunggu status selesai.`);
 			} else if (res.data?.has_server_submission) {
 				toastState.success(
-					`Sesi ${forceSubmitTarget.nama_peserta} ditutup. Jawaban sudah diterima server (${res.data.receipt_id || 'tersimpan'}).`
+					`Ujian ${forceSubmitTarget.nama_peserta} diakhiri. Jawabannya sudah diterima (${res.data.receipt_id || 'tersimpan'}).`
 				);
 			} else {
 				toastState.warning(
-					`Sesi ${forceSubmitTarget.nama_peserta} ditutup tanpa jawaban di server.`
+					`Ujian ${forceSubmitTarget.nama_peserta} diakhiri tanpa jawaban.`
 				);
 			}
 			forceSubmitTarget = null;
 			await fetchLiveRoom(false);
 		} catch (err: unknown) {
-			toastState.error(getErrorMessage(err, 'Gagal memproses kirim paksa.', 'supervisor'));
+			toastState.error(getErrorMessage(err, 'Permintaan tidak dapat diproses.', 'supervisor'));
 		} finally {
 			actionLoading = false;
 		}
@@ -375,6 +380,12 @@
 		}
 	}
 
+	function openPasswordModal(): void {
+		currentPassword = '';
+		newPassword = '';
+		showPasswordModal = true;
+	}
+
 	async function handleLogout(): Promise<void> {
 		authState.logout();
 		await goto('/teacher/login', { replaceState: true });
@@ -406,191 +417,191 @@
 </script>
 
 <svelte:head>
-	<title>Pengawas Ruang | Aether CBT</title>
+	<title>Pengawas ruang | Aether CBT</title>
 </svelte:head>
 
-
-<header class="border-b border-[var(--border-default)] bg-[var(--bg-surface)]">
-	<div class="mx-auto flex min-h-16 max-w-7xl flex-wrap items-center justify-between gap-2 px-4 py-2 sm:px-8">
-		<div class="flex flex-wrap items-center gap-2">
-			<BrandMark size="sm" />
+<header class="border-b border-[var(--border-default)]">
+	<div class="mx-auto flex min-h-14 max-w-5xl flex-wrap items-center justify-between gap-x-2 px-4 sm:px-6">
+		<BrandMark size="sm" />
+		<div class="flex items-center gap-1">
 			<LinkButton href="/teacher" variant="ghost" size="sm"><Icon name="arrow-left" size={16} /> Jadwal saya</LinkButton>
-		</div>
-		<div class="flex items-center gap-1 sm:gap-3">
-			<ThemeToggle iconOnly />
-			<Button variant="ghost" size="sm" aria-label="Ganti sandi" onclick={() => {
-				currentPassword = '';
-				newPassword = '';
-				showPasswordModal = true;
-			}}>
-				<Icon name="key" size={16} />
-				<span class="hidden sm:inline">Ganti sandi</span>
-			</Button>
-			<Button variant="ghost" size="sm" aria-label="Keluar" onclick={handleLogout}>
-				<Icon name="logout" size={16} />
-				<span class="hidden sm:inline">Keluar</span>
-			</Button>
+			<AccountMenu
+				name={authState.user?.full_name || authState.user?.username || 'Guru'}
+				actions={[{ label: 'Ganti kata sandi', icon: 'key', onselect: openPasswordModal }]}
+				onlogout={handleLogout}
+			/>
 		</div>
 	</div>
 </header>
 
-<main class="mx-auto max-w-7xl space-y-5 px-4 py-6 [overflow-wrap:anywhere] sm:px-8 sm:py-8">
-	<div class="flex flex-wrap items-center justify-between gap-3">
-		<h1 class="t-section">{roomName || 'Ruang ujian'}</h1>
-		<div class="flex flex-wrap items-center gap-3">
-			<LinkButton href="/supervisor/documents" size="sm"><Icon name="file-text" size={16} /> Dokumen ujian</LinkButton>
-			{#if lastUpdated !== '-'}
-				<span class="t-sm tabular text-[var(--text-muted)]">Diperbarui {lastUpdated}</span>
+<main class="mx-auto max-w-5xl px-4 py-4 [overflow-wrap:anywhere] sm:px-6 sm:py-8">
+	<div class="room">
+		<div class="min-w-0">
+			<h1 class="t-section">{roomName || 'Ruang ujian'}</h1>
+			{#if !loading && activeSession}
+				{#if activeSessions.length > 1}
+					<Select class="mt-2 max-w-sm" options={sessionOptions} ariaLabel="Pilih jadwal ujian" value={selectedSessionId} disabled={switching || savingPresence} onchange={handleSessionChange} />
+				{:else}
+					<h2 class="t-body mt-1 font-semibold">{sessionOptions[0]?.label}</h2>
+				{/if}
+				<p class="t-sm tabular mt-0.5 text-[var(--text-secondary)]">{sessionTime(activeSession)}</p>
+				{#if activeSession.has_package === false}
+					<p class="t-sm font-medium text-[var(--status-warning)]">Soal belum tersedia. Hubungi admin.</p>
+				{/if}
 			{/if}
-			<Button variant="secondary" size="sm" disabled={loading || switching} onclick={() => void fetchLiveRoom()}>
-				<Icon name="refresh" size={15} /> Segarkan
-			</Button>
 		</div>
+		{#if !loading && hasLinkedSession && activeSession}
+			{#if activeSession.token}
+				<div class="token-box">
+					<div class="flex min-w-0 items-center gap-1">
+						<div class="min-w-0">
+							<p class="t-sm text-[var(--text-muted)]">Token ujian</p>
+							<p class="tabular text-3xl font-bold tracking-[0.14em] whitespace-nowrap">{activeSession.token}</p>
+						</div>
+						<Button variant="ghost" size="sm" class="min-w-11 self-end" disabled={!canAct} onclick={handleCopyToken} aria-label="Salin token ujian" title="Salin token ujian">
+							<Icon name="copy" size={18} />
+						</Button>
+					</div>
+					<Button variant="secondary" disabled={!canAct} onclick={() => { qrFailed = false; projection = selectedSessionId; }}>
+						<Icon name="maximize" size={17} /> Tampilkan token
+					</Button>
+				</div>
+			{:else}
+				<p class="t-sm text-[var(--text-muted)]">Token belum tersedia</p>
+			{/if}
+		{/if}
 	</div>
+
+	<div class="mt-2 flex flex-wrap items-center gap-x-1 border-b border-[var(--border-default)] pb-2">
+		<LinkButton href="/supervisor/documents" variant="ghost" size="sm" class="-ml-3"><Icon name="file-text" size={16} /> Dokumen ujian</LinkButton>
+		<Button variant="ghost" size="sm" disabled={loading || switching} onclick={() => void fetchLiveRoom()} aria-label="Muat ulang status ruang">
+			<Icon name="refresh" size={16} /> Muat ulang
+		</Button>
+		{#if lastUpdated !== '-'}
+			<span class="t-sm tabular ml-auto text-[var(--text-muted)] max-[26rem]:hidden">Diperbarui {lastUpdated}</span>
+		{/if}
+	</div>
+
 	{#if roomError}
-		<p role="alert" class="t-sm rounded-lg bg-[var(--status-warning-soft)] p-4 text-[var(--status-warning)]">
-			{roomError} {lastUpdated === '-' ? 'Status ruang belum tersedia.' : 'Data belum diperbarui. Tindakan peserta dijeda.'}
+		<p role="alert" class="t-body mt-4 rounded-xl bg-[var(--status-warning-soft)] p-4 text-[var(--status-warning)]">
+			{roomError} {lastUpdated === '-' ? 'Status ruang belum tersedia.' : 'Data belum diperbarui. Tindakan untuk siswa dijeda.'}
 		</p>
 	{/if}
+
 	{#if loading}
 		<Spinner label="Memuat status ruang ujian…" />
 	{:else if !hasLinkedSession}
 		{#if !roomError}
-			<EmptyState icon="calendar" title="Belum ada sesi di ruang ini" description="Hubungi admin jika jadwal seharusnya sudah tersedia." />
+			<EmptyState icon="calendar" title="Belum ada jadwal ujian di ruang ini" description="Hubungi admin jika seharusnya sudah ada." />
 		{/if}
-	{:else if activeSession}
-		<section aria-label="Sesi yang dipantau" class="session">
-			<div class="min-w-0">
-				{#if activeSessions.length > 1}
-					<Select options={sessionOptions} ariaLabel="Pilih gelombang" value={selectedSessionId} disabled={switching || savingPresence} onchange={handleSessionChange} />
-				{:else}
-					<h2 class="text-lg font-semibold">{sessionOptions[0]?.label}</h2>
+	{:else}
+		<div class="mt-4 flex flex-col gap-4">
+			{#if !switching && helpList.length > 0}
+				<section aria-labelledby="help-heading" class="rounded-xl bg-[var(--status-warning-soft)] px-4 py-3">
+					<h2 id="help-heading" class="t-body font-semibold text-[var(--status-warning)]">Perlu dibantu ({helpList.length})</h2>
+					<ul class="divide-y divide-[var(--border-default)]">
+						{#each helpList as s (s.id)}
+							{#snippet who()}
+								<span class="t-body block font-semibold">{s.nama_peserta}</span>
+								<span class="t-sm block text-[var(--text-secondary)]">{s.no_id}, {s.nama_kelas}</span>
+								<span class="t-sm block font-medium text-[var(--status-warning)]">Terkunci{s.tab_switches > 0 ? `, ${s.tab_switches} kali keluar layar` : ''}</span>
+							{/snippet}
+							<li class="flex flex-wrap items-center justify-between gap-2 py-2">
+								{#if actionable(s)}
+									<button type="button" class="min-h-11 min-w-0 flex-1 rounded-lg text-left disabled:opacity-60" disabled={!canAct} onclick={() => (actionsFor = s.id)} aria-label={`Tindakan lain untuk ${s.nama_peserta}`}>{@render who()}</button>
+								{:else}
+									<div class="min-w-0 flex-1">{@render who()}</div>
+								{/if}
+								<Button disabled={!canAct} onclick={() => openAction(s, 'unlock')} aria-label={'Buka kunci ' + s.nama_peserta}>
+									<Icon name="unlock" size={16} /> Buka kunci
+								</Button>
+							</li>
+						{/each}
+					</ul>
+				</section>
+			{/if}
+
+			{#if !roomError}
+				{#if activeSession}
+					{#key activeSession.id}
+						<ProctorAttendance session={activeSession.id} locked={switching} bind:busy={savingPresence} />
+					{/key}
 				{/if}
-				<p class="t-sm tabular mt-1.5 text-[var(--text-secondary)]">{sessionTime(activeSession)}</p>
-				{#if activeSession.has_package === false}
-					<p class="t-sm font-medium text-[var(--status-warning)]">Soal belum tersedia. Hubungi admin.</p>
-				{/if}
-			</div>
-			{#if activeSession.token}
-				<div class="flex min-w-0 flex-wrap items-center gap-2">
-					<div class="min-w-0">
-						<p class="t-sm text-[var(--text-secondary)]">Token ujian</p>
-						<p class="tabular text-2xl font-bold tracking-[0.12em] text-[var(--accent)]">{activeSession.token}</p>
+				<SubmissionFailuresBanner zone={zone ?? undefined} bind:this={failuresBanner} ondecided={() => void fetchLiveRoom()} />
+			{/if}
+
+			{#if switching}
+				<Spinner label="Mengganti jadwal…" />
+			{:else}
+				<section aria-label="Daftar siswa">
+					<div class="relative">
+						<Icon name="search" size={17} class="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-[var(--text-muted)]" />
+						<input
+							type="search"
+							bind:value={searchQuery}
+							aria-label="Cari nama, nomor, atau kelas"
+							placeholder="Cari nama, nomor, atau kelas"
+							enterkeyhint="search"
+							class="t-body h-11 w-full rounded-lg border border-[var(--border-control)] bg-[var(--bg-surface)] pr-3 pl-10 placeholder:text-[var(--text-muted)] sm:max-w-sm"
+						/>
 					</div>
-					<Button variant="ghost" size="sm" disabled={!canAct} onclick={handleCopyToken} aria-label="Salin token ujian" title="Salin token ujian">
-						<Icon name="copy" size={17} />
-					</Button>
-				</div>
-				<Button disabled={!canAct} onclick={() => { qrFailed = false; projection = selectedSessionId; }}>
-					<Icon name="maximize" size={17} /> Mode proyektor
-				</Button>
-			{:else}
-				<p class="t-sm text-[var(--text-muted)]">Token belum tersedia</p>
-			{/if}
-		</section>
-	{/if}
+					<div class="mt-2 flex flex-wrap gap-1.5" role="group" aria-label="Filter status siswa">
+						{#each filterOptions as option (option.value)}
+							{#if option.value === 'all' || counts[option.value] > 0 || statusFilter === option.value}
+								<button type="button" aria-pressed={statusFilter === option.value} onclick={() => (statusFilter = option.value)}
+									class="ui-transition pressable t-sm min-h-10 rounded-lg border px-3 font-medium pointer-coarse:min-h-11 {statusFilter === option.value
+										? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]'
+										: 'border-[var(--border-default)] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]'}">
+									{option.label} <span class="tabular">{counts[option.value]}</span>
+								</button>
+							{/if}
+						{/each}
+					</div>
 
-	{#if hasLinkedSession && !roomError}
-		{#if activeSession}
-			{#key activeSession.id}
-				<ProctorAttendance session={activeSession.id} locked={switching} bind:busy={savingPresence} />
-			{/key}
-		{/if}
-		<SubmissionFailuresBanner zone={zone ?? undefined} bind:this={failuresBanner} ondecided={() => void fetchLiveRoom()} />
-	{/if}
+					{#if helpMatches > 0}
+						<p class="t-body mt-3 text-[var(--text-secondary)]" role="status">Ada {helpMatches} siswa yang cocok di bagian Perlu dibantu.</p>
+					{/if}
 
-	{#if switching}
-		<Spinner label="Mengganti sesi…" />
-	{:else if hasLinkedSession}
-		<section aria-label="Peserta" class="overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)]">
-			<div class="summary" role="group" aria-label="Filter status peserta">
-				{#each filterOptions as option}
-					<button type="button" aria-pressed={statusFilter === option.value} onclick={() => (statusFilter = option.value)}>
-						<span class="t-sm">{option.label}</span>
-						<strong class:attention={option.value === 'locked' && counts.locked > 0} class="tabular">{counts[option.value]}</strong>
-					</button>
-				{/each}
-			</div>
-			<div class="flex flex-wrap items-center justify-between gap-2 p-4 sm:px-5">
-				<h2 class="font-semibold">Daftar peserta</h2>
-				<div class="relative w-full sm:w-72">
-					<Icon name="search" size={16} class="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-[var(--text-muted)]" />
-					<input
-						type="search"
-						bind:value={searchQuery}
-						aria-label="Cari nama, nomor, atau kelas"
-						placeholder="Cari nama, nomor, atau kelas"
-						class="t-sm h-10 w-full rounded-lg border border-[var(--border-default)] pr-3 pl-9 placeholder:text-[var(--text-muted)]"
-					/>
-				</div>
-			</div>
-			{#if students.length === 0}
-				<EmptyState
-					icon="users"
-					title="Belum ada peserta pada gelombang ini"
-					description="Pastikan peserta sudah dimasukkan ke kelas dan ruang yang tertaut dengan gelombang ujian."
-				/>
-			{:else if filteredStudents.length === 0}
-				<EmptyState
-					icon="search"
-					title="Tidak ada peserta yang cocok"
-					description="Ubah kata kunci pencarian atau pilih filter status lainnya."
-				/>
-			{:else}
-				<div class="overflow-x-auto">
-					<table class="roster w-full border-collapse text-left">
-						<thead>
-							<tr class="border-b border-[var(--border-default)] bg-[var(--bg-subtle)]/50 text-[var(--text-muted)]">
-								<th class="t-sm px-4 py-2.5 font-medium">Peserta</th>
-								<th class="t-sm px-3 py-2.5 font-medium">Kelas</th>
-								<th class="t-sm px-3 py-2.5 font-medium">Status</th>
-								<th class="t-sm px-3 py-2.5 font-medium">Pindah tab</th>
-								<th class="t-sm px-3 py-2.5 font-medium">Skor</th>
-								<th class="t-sm px-4 py-2.5 text-right font-medium">Tindakan</th>
-							</tr>
-						</thead>
-						<tbody class="divide-y divide-[var(--border-default)]">
+					{#if students.length === 0}
+						<EmptyState icon="users" title="Belum ada siswa di jadwal ini" description="Pastikan siswa sudah dimasukkan ke kelas dan ruang untuk jadwal ujian ini." />
+					{:else if filteredStudents.length === 0 && helpMatches > 0}
+						<!-- The note above already says where the matches are. -->
+					{:else if calmList.length === 0}
+						<p class="t-body mt-3 text-[var(--text-muted)]">Semua siswa di jadwal ini ada di bagian Perlu dibantu.</p>
+					{:else if filteredStudents.length === 0}
+						<EmptyState icon="search" title="Tidak ada siswa yang cocok" description="Ubah kata pencarian atau pilih status lain." />
+					{:else}
+						<div class="row head t-sm font-medium text-[var(--text-muted)]" aria-hidden="true">
+							<span class="who">Siswa</span><span class="class">Kelas</span><span class="state">Status</span><span class="exits">Keluar layar</span><span class="score">Skor</span>
+						</div>
+						<ul class="mt-2 divide-y divide-[var(--border-default)] border-y border-[var(--border-default)]">
 							{#each filteredStudents as s (s.id)}
-								<tr class="ui-transition hover:bg-[var(--bg-subtle)]/45">
-									<td class="px-4 py-2.5">
-										<div class="t-sm font-medium text-[var(--text-primary)]">{s.nama_peserta}</div>
-										<div class="t-sm tabular text-[var(--text-muted)]">{s.no_id}</div>
-									</td>
-									<td class="t-sm px-3 py-2.5 text-[var(--text-secondary)]">{s.nama_kelas}</td>
-									<td class="px-3 py-2.5">
-										<StatusBadge tone={statusTone(s.status)}>{statusLabel(s.status)}</StatusBadge>
-									</td>
-									<td class="t-sm tabular px-3 py-2.5 {s.tab_switches > 0 ? 'font-semibold text-[var(--status-danger)]' : 'text-[var(--text-muted)]'}">
-										{s.tab_switches}
-									</td>
-									<td class="t-sm tabular px-3 py-2.5 text-[var(--text-primary)]">
-										{#if s.skor !== null && s.skor !== undefined}
-											{s.skor.toFixed(1).replace('.', ',')}{#if s.skor_maks} / {s.skor_maks.toFixed(0)}{/if}
-										{:else}
-											-
-										{/if}
-									</td>
-									<td class="px-4 py-2.5 text-right">
-										<div class="flex flex-wrap justify-end gap-1">
-											{#if s.locked && s.status !== 'submitted'}
-												<Button variant="warning" size="sm" disabled={!canAct} onclick={() => openAction(s, 'unlock')} aria-label={'Buka kunci ' + s.nama_peserta}>
-													<Icon name="unlock" size={15} /> Buka kunci
-												</Button>
-											{/if}
-											{#if s.is_logged_in && s.status !== 'submitted'}
-												<Button variant="secondary" size="sm" disabled={!canAct} onclick={() => (actionsFor = s.id)} aria-label={'Tindakan ' + s.nama_peserta}>
-													Tindakan
-												</Button>
-											{/if}
-										</div>
-									</td>
-								</tr>
+								{#snippet cells()}
+									<span class="who"><span class="t-body block font-medium">{s.nama_peserta}</span><span class="t-sm tabular block text-[var(--text-muted)]">{s.no_id}</span></span>
+									<span class="class t-sm text-[var(--text-muted)]">{s.nama_kelas}</span>
+									<span class="state t-sm font-medium {statusColor[s.status]}">{statusLabel(s.status)}</span>
+									{#if s.tab_switches > 0}
+										<span class="exits t-sm tabular text-[var(--status-warning)]">{s.tab_switches} kali<span class="phone-only">&nbsp;keluar layar</span></span>
+									{/if}
+									{#if scoreText(s)}<span class="score t-sm tabular text-[var(--text-secondary)]">{scoreText(s)}</span>{/if}
+								{/snippet}
+								<li>
+									{#if actionable(s)}
+										<button type="button" class="row clickable" disabled={!canAct} onclick={() => (actionsFor = s.id)}>
+											{@render cells()}
+											<Icon name="chevron-down" size={16} class="chevron -rotate-90 text-[var(--text-muted)]" />
+											<span class="sr-only">Buka tindakan</span>
+										</button>
+									{:else}
+										<div class="row">{@render cells()}</div>
+									{/if}
+								</li>
 							{/each}
-						</tbody>
-					</table>
-				</div>
+						</ul>
+					{/if}
+				</section>
 			{/if}
-		</section>
+		</div>
 	{/if}
 </main>
 
@@ -598,7 +609,7 @@
 	<dialog use:project aria-label="Proyeksi token ujian" onclose={() => (projection = null)}>
 		<div class="screen">
 			<div class="flex justify-end">
-				<Button variant="secondary" onclick={() => (projection = null)}>Tutup proyektor</Button>
+				<Button variant="secondary" onclick={() => (projection = null)}>Tutup</Button>
 			</div>
 			{#if activeSession?.token && activeSession.id === projection && !roomError}
 				<div class="content">
@@ -615,24 +626,29 @@
 					{/if}
 				</div>
 			{:else}
-				<h2 class="my-auto text-center text-2xl">Token sesi ini belum dapat ditampilkan.</h2>
+				<h2 class="my-auto text-center text-2xl">Token ujian ini belum dapat ditampilkan.</h2>
 			{/if}
 		</div>
 	</dialog>
 {/if}
 
-<Modal open={actionsFor !== null} title="Tindakan peserta" size="sm" onclose={() => (actionsFor = null)}>
+<Modal open={actionsFor !== null} title="Tindakan untuk siswa" size="sm" onclose={() => (actionsFor = null)}>
 	{#if selectedStudent?.is_logged_in && selectedStudent.status !== 'submitted' && canAct}
 		{@const target = selectedStudent}
-		<p class="font-semibold">{target.nama_peserta}</p>
-		<p class="t-sm text-[var(--text-muted)]">{target.no_id} · {target.nama_kelas}</p>
-		<div class="mt-5 grid gap-3">
+		<p class="t-body font-semibold">{target.nama_peserta}</p>
+		<p class="t-sm text-[var(--text-muted)]">{target.no_id}, {target.nama_kelas}</p>
+		<div class="mt-4 grid gap-2">
 			<Button variant="secondary" onclick={() => openAction(target, 'transfer')}>Pindah perangkat</Button>
-			<Button variant="warning" onclick={() => openAction(target, 'force')}>Kirim paksa atau tutup sesi</Button>
-			<Button variant="ghost" onclick={() => openAction(target, 'reset')}>Mulai ulang ujian</Button>
+			<Button variant="secondary" onclick={() => openAction(target, 'reset')}>Mulai ulang ujian</Button>
+		</div>
+		<div class="mt-4 grid gap-2 border-t border-[var(--border-default)] pt-4">
+			<Button variant="secondary" onclick={() => openAction(target, 'trigger')}>Kumpulkan jawaban sekarang</Button>
+			<p class="t-sm mb-2 text-[var(--text-muted)]">Ujian siswa selesai dengan jawaban yang ada di layarnya.</p>
+			<Button variant="danger" onclick={() => openAction(target, 'close')}>Akhiri tanpa jawaban</Button>
+			<p class="t-sm text-[var(--text-muted)]">Jawaban yang belum terkirim bisa hilang.</p>
 		</div>
 	{:else}
-		<p>Status peserta berubah atau tidak tersedia. Periksa kembali daftar peserta.</p>
+		<p>Status siswa berubah atau tidak tersedia. Periksa kembali daftar siswa.</p>
 	{/if}
 </Modal>
 
@@ -660,43 +676,20 @@
 	{/snippet}
 </Modal>
 
-<!-- Force Submit Modal -->
-<Modal closeOnBackdrop={!actionLoading} open={forceSubmitTarget !== null} onclose={() => (forceSubmitTarget = null)} title="Kirim paksa atau tutup sesi" size="sm">
+<!-- Force submit / close without answers: the mode is chosen in the actions dialog. -->
+<Modal closeOnBackdrop={!actionLoading} open={forceSubmitTarget !== null} onclose={() => (forceSubmitTarget = null)} title={forceSubmitMode === 'trigger' ? 'Kumpulkan jawaban sekarang?' : 'Akhiri tanpa jawaban?'} size="sm">
 	{#if forceSubmitTarget}
-		<div class="flex flex-col gap-4">
-			<p class="t-body text-[var(--text-secondary)]">
-				Pilih tindakan untuk <strong class="text-[var(--text-primary)]">{forceSubmitTarget.nama_peserta}</strong> ({forceSubmitTarget.no_id}):
-			</p>
-			<div class="flex flex-col gap-2.5">
-				<label class="flex cursor-pointer items-start gap-3 rounded-xl border p-3.5 {forceSubmitMode === 'trigger' ? 'border-[var(--accent)] bg-[var(--accent-soft)]/40' : 'border-[var(--border-default)]'}">
-					<input type="radio" disabled={actionLoading} name="force_mode" value="trigger" bind:group={forceSubmitMode} class="mt-1" />
-					<div>
-						<div class="t-sm font-semibold text-[var(--text-primary)]">Minta perangkat mengirim jawaban</div>
-						<p class="t-sm mt-0.5 text-[var(--text-secondary)]">
-							Layar ujian harus tetap terbuka dan terhubung. Periksa status peserta setelah mengirim perintah.
-						</p>
-					</div>
-				</label>
-				<label class="flex cursor-pointer items-start gap-3 rounded-xl border p-3.5 {forceSubmitMode === 'close' ? 'border-[var(--status-danger)] bg-[var(--status-danger-soft)]/50' : 'border-[var(--border-default)]'}">
-					<input type="radio" disabled={actionLoading} name="force_mode" value="close" bind:group={forceSubmitMode} class="mt-1" />
-					<div>
-						<div class="t-sm font-semibold text-[var(--text-primary)]">Tutup sesi tanpa menunggu jawaban</div>
-						<p class="t-sm mt-0.5 text-[var(--text-secondary)]">
-							Gunakan jika perangkat tidak bisa dipakai lagi. Jawaban yang belum terkirim bisa hilang.
-						</p>
-					</div>
-				</label>
-			</div>
-		</div>
+		<p class="t-body text-[var(--text-secondary)]">
+			<strong class="text-[var(--text-primary)]">{forceSubmitTarget.nama_peserta}</strong> ({forceSubmitTarget.no_id}).
+			{forceSubmitMode === 'trigger'
+				? 'Perangkat siswa diminta mengirim jawaban. Layar ujiannya harus masih terbuka dan tersambung. Periksa statusnya setelah ini.'
+				: 'Ujian diakhiri tanpa menunggu perangkat siswa. Jawaban yang belum terkirim bisa hilang. Pakai hanya jika perangkat tidak bisa dipakai lagi.'}
+		</p>
 	{/if}
 	{#snippet footer()}
 		<Button variant="secondary" onclick={() => (forceSubmitTarget = null)} disabled={actionLoading}>Batal</Button>
-		<Button
-			variant={forceSubmitMode === 'close' ? 'danger' : 'warning'}
-			loading={actionLoading}
-			onclick={executeForceSubmit}
-		>
-			{forceSubmitMode === 'trigger' ? 'Kirim perintah' : 'Tutup sesi sekarang'}
+		<Button variant={forceSubmitMode === 'close' ? 'danger' : 'primary'} loading={actionLoading} onclick={executeForceSubmit}>
+			{forceSubmitMode === 'trigger' ? 'Kumpulkan jawaban' : 'Akhiri tanpa jawaban'}
 		</Button>
 	{/snippet}
 </Modal>
@@ -706,12 +699,12 @@
 	{#if transferTarget}
 		<div class="flex flex-col gap-3">
 			<p class="t-body text-[var(--text-secondary)]">
-				Akses <strong class="text-[var(--text-primary)]">{transferTarget.nama_peserta}</strong> ({transferTarget.no_id}) di perangkat lama akan dicabut. Peserta dapat masuk di perangkat baru tanpa mengulang waktu ujian.
+				Akses <strong class="text-[var(--text-primary)]">{transferTarget.nama_peserta}</strong> ({transferTarget.no_id}) di perangkat lama akan dicabut. Siswa dapat masuk di perangkat baru tanpa mengulang waktu ujian.
 			</p>
 			<Input
 				id="transfer-reason"
 				label="Alasan pindah perangkat"
-				placeholder="Contoh: Komputer peserta mati"
+				placeholder="Contoh: komputer siswa mati"
 				bind:value={transferReason}
 				required
 			/>
@@ -728,87 +721,56 @@
 <!-- Unlock / Reset Confirmation -->
 <ConfirmDialog
 	open={confirmAction !== null}
-	title={confirmAction?.type === 'unlock' ? 'Buka kunci sesi peserta?' : 'Mulai ulang ujian peserta?'}
+	title={confirmAction?.type === 'unlock' ? 'Buka kunci siswa ini?' : 'Mulai ulang ujian siswa ini?'}
 	message={confirmAction?.type === 'unlock'
-		? `Peserta ${confirmAction.student.nama_peserta} dapat melanjutkan ujian.`
-		: `Sesi ${confirmAction?.student.nama_peserta ?? ''} (${confirmAction?.student.no_id ?? ''}) akan diarsipkan dan peserta harus mulai dari awal. Untuk mempertahankan sisa waktu, pilih Pindah perangkat.`}
-	confirmLabel={confirmAction?.type === 'unlock' ? 'Buka kunci' : 'Arsipkan dan ulangi'}
-	variant={confirmAction?.type === 'unlock' ? 'warning' : 'danger'}
+		? `${confirmAction.student.nama_peserta} dapat melanjutkan ujian.`
+		: `${confirmAction?.student.nama_peserta ?? ''} (${confirmAction?.student.no_id ?? ''}) harus mengerjakan dari awal. Pekerjaan lama disimpan sebagai arsip. Jika hanya ganti perangkat, pilih Pindah perangkat agar sisa waktu tetap.`}
+	confirmLabel={confirmAction?.type === 'unlock' ? 'Buka kunci' : 'Mulai ulang'}
+	variant={confirmAction?.type === 'unlock' ? 'primary' : 'danger'}
 	loading={actionLoading}
 	onconfirm={executeConfirmAction}
 	oncancel={() => (confirmAction = null)}
 />
 
 <style>
-	.session {
+	.room { display: grid; gap: .75rem; }
+	.token-box { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: .5rem 1rem; }
+	.row {
 		display: grid;
-		grid-template-columns: minmax(0, 1fr) minmax(0, auto) auto;
+		width: 100%;
+		grid-template-columns: minmax(0, 1fr) auto 1rem;
+		grid-template-areas: 'who state chevron' 'class exits chevron' 'class score chevron';
+		align-content: center;
 		align-items: center;
-		gap: 1.5rem;
-		padding: 1.25rem;
-		border-radius: .8rem;
-		background: var(--accent-soft);
+		column-gap: .75rem;
+		min-height: 3.5rem;
+		padding: .625rem .25rem;
+		text-align: left;
 	}
-	.session > div:first-child { max-width: 32rem; }
-	.session > div:nth-child(2) { max-width: 20rem; }
-	.summary {
-		display: grid;
-		grid-template-columns: repeat(6, minmax(0, 1fr));
-		border-bottom: 1px solid var(--border-default);
+	.clickable:disabled { opacity: .6; }
+	.clickable:focus-visible { outline-offset: -2px; }
+	@media (hover: hover) {
+		.clickable:not(:disabled):hover { background: var(--bg-subtle); }
 	}
-	.summary button { display: grid; text-align: left; padding: 1rem 1.25rem; gap: .2rem; color: var(--text-secondary); }
-	.summary button:focus-visible { outline-offset: -4px; }
-	.summary button:hover { background: var(--bg-subtle); }
-	.summary button[aria-pressed=true] {
-		background: var(--accent-soft);
-		color: var(--accent);
-		box-shadow: inset 0 -3px var(--accent);
-	}
-	.summary strong { font-size: 1.45rem; }
-	.attention { color: var(--status-danger); font-weight: 700; }
-	.roster tbody td:first-child { max-width: 17rem; }
-	.roster td:last-child { width: 18rem; }
-	@media (max-width: 66rem) {
-		.roster th, .roster td { padding-inline: .65rem; }
-		.roster td:last-child { width: 16rem; }
-		.summary button { padding-inline: .75rem; }
-	}
-	@media (max-width: 55rem) {
-		.session { grid-template-columns: minmax(0, 1fr) auto; padding: 1rem; gap: .75rem; }
-		.session > div:first-child { grid-column: 1 / -1; max-width: none; }
-		.roster thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
-		.roster, .roster tbody { display: block; }
-		.roster tr {
-			display: grid;
-			grid-template-columns: repeat(3, minmax(0, 1fr));
-			gap: .8rem .45rem;
-			align-items: start;
-			padding: 1rem;
+	.who { grid-area: who; min-width: 0; }
+	.class { grid-area: class; min-width: 0; align-self: start; }
+	.state { grid-area: state; justify-self: end; text-align: right; }
+	.exits { grid-area: exits; justify-self: end; }
+	.score { grid-area: score; justify-self: end; }
+	.row :global(.chevron) { grid-area: chevron; }
+	.head { display: none; }
+	@media (min-width: 48rem) {
+		.room { grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 2rem; }
+		.token-box { gap: 1.5rem; }
+		.row {
+			grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1.2fr) 6rem 8rem 1rem;
+			grid-template-areas: 'who class state exits score chevron';
 		}
-		.roster th, .roster td { padding: 0; }
-		.roster tbody td:first-child { grid-column: span 2; max-width: none; padding-right: .6rem; }
-		.roster td:nth-child(2) { grid-column: span 3; grid-row: 2; margin-top: -.8rem; color: var(--text-muted); }
-		.roster td:nth-child(3) { grid-column: 3; grid-row: 1; justify-self: end; }
-		.roster td:nth-child(4)::before { content: 'Terjawab'; }
-		.roster td:nth-child(5)::before { content: 'Pindah tab'; }
-		.roster td:nth-child(6)::before { content: 'Skor'; }
-		.roster td::before { display: block; font-weight: 400; color: var(--text-muted); }
-		.roster td:last-child { grid-column: 1 / -1; width: 100%; }
-		.roster td:last-child:not(:has(button)) { display: none; }
-	}
-	@media (max-width: 43rem) {
-		.summary { grid-template-columns: 1fr 1fr; }
-		.summary button { display: flex; gap: .25rem; align-items: center; justify-content: space-between; padding: .65rem .75rem; }
-		.summary strong { font-size: 1rem; }
-		.summary button:first-child { grid-column: 1 / -1; }
-	}
-	@media (max-width: 24rem) {
-		header > div { justify-content: center; }
-	}
-	@media (max-width: 27rem) {
-		.session { grid-template-columns: minmax(0, 1fr); }
-		.session > div:nth-child(2) { justify-content: space-between; }
-		.summary button { padding-inline: .5rem; }
+		.head { display: grid; margin-top: 1rem; min-height: 0; padding-block: 0; }
+		.head + ul { margin-top: .25rem; }
+		.class { align-self: center; }
+		.state, .exits, .score { justify-self: start; text-align: left; }
+		.phone-only { display: none; }
 	}
 	dialog {
 		inset: 0; margin: 0; padding: 0; border: 0;

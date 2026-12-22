@@ -38,7 +38,7 @@
 <div
 	role="radiogroup"
 	aria-label={ariaLabel}
-	class="inline-flex items-center rounded-xl border border-[var(--border-default)] bg-[var(--bg-subtle)] p-1"
+	class="inline-flex items-center rounded-xl bg-[var(--bg-subtle)] p-1"
 >
 	{#each options as opt (opt.value)}
 		{@const active = value === opt.value}
@@ -49,9 +49,9 @@
 			title={opt.label}
 			onclick={() => select(opt.value)}
 			class="ui-transition inline-flex items-center justify-center gap-1.5 rounded-lg font-medium whitespace-nowrap {compact
-				? 'h-7 px-2.5 t-sm'
-				: 'h-8 px-3.5 t-sm'} {active
-				? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-[var(--shadow-surface)]'
+				? 'h-8 px-2.5 pointer-coarse:h-11 pointer-coarse:min-w-11 t-sm'
+				: 'h-10 px-3.5 pointer-coarse:h-11 t-sm'} {active
+				? 'bg-[var(--bg-surface)] text-[var(--text-primary)] ring-1 ring-[var(--border-strong)]'
 				: 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'}"
 		>
 			{#if opt.icon}

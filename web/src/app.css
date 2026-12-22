@@ -1,13 +1,13 @@
 @import 'tailwindcss';
 
-/* Atlas: cool neutral surfaces, a restrained teal action color, and local fonts. */
-/* Local offline variable fonts (100% air-gapped school LAN ready) */
+/* Meja panitia: white and cool grey surfaces, navy actions, colour only for meaning. See DESIGN.md. */
+/* One local variable font so the app works on a school LAN without internet (OFL, see static/fonts). */
 @font-face {
-	font-family: 'Inter';
+	font-family: 'Atkinson Hyperlegible Next';
 	font-style: normal;
-	font-weight: 100 900;
+	font-weight: 200 800;
 	font-display: swap;
-	src: url('/fonts/inter-latin.woff2') format('woff2');
+	src: url('/fonts/atkinson-hyperlegible-next-latin.woff2') format('woff2');
 	unicode-range:
 		U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC,
 		U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193,
@@ -15,39 +15,15 @@
 }
 
 @font-face {
-	font-family: 'Inter';
-	font-style: normal;
-	font-weight: 100 900;
-	font-display: swap;
-	src: url('/fonts/inter-latin-ext.woff2') format('woff2');
-	unicode-range:
-		U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304,
-		U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020,
-		U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
-}
-
-@font-face {
-	font-family: 'Plus Jakarta Sans';
+	font-family: 'Atkinson Hyperlegible Next';
 	font-style: normal;
 	font-weight: 200 800;
 	font-display: swap;
-	src: url('/fonts/plus-jakarta-sans-latin.woff2') format('woff2');
-	unicode-range:
-		U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC,
-		U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193,
-		U+2212, U+2215, U+FEFF, U+FFFD;
-}
-
-@font-face {
-	font-family: 'Plus Jakarta Sans';
-	font-style: normal;
-	font-weight: 200 800;
-	font-display: swap;
-	src: url('/fonts/plus-jakarta-sans-latin-ext.woff2') format('woff2');
+	src: url('/fonts/atkinson-hyperlegible-next-latin-ext.woff2') format('woff2');
 	unicode-range:
 		U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304,
 		U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020,
-		U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+		U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
 }
 
 @theme static {
@@ -62,82 +38,85 @@
 }
 
 @theme {
-	--font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-	--font-display: 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+	--font-sans: 'Atkinson Hyperlegible Next', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+	--font-display: var(--font-sans);
+	/* 8px controls (rounded-lg), 12px panels (rounded-xl), 14px windows (rounded-2xl). */
+	--radius-2xl: 0.875rem;
 }
 
 :root {
 	color-scheme: light;
-	--bg-canvas: #F3F6F8;
+	--bg-canvas: #FFFFFF;
 	--bg-surface: #FFFFFF;
-	--bg-subtle: #E8EEF2;
-	--bg-exam-stage: #E4EDF1;
-	--border-default: #D3DFE6;
-	--border-strong: #8C9FAC;
-	--border-control: #748B9A;
+	--bg-subtle: #F3F5F8;
+	--bg-exam-stage: #EDF0F5;
+	--border-default: #DDE1E8;
+	--border-strong: #A9B1C0;
+	--border-control: #7F899B;
 
-	--text-primary: #14283C;
-	--text-secondary: #374D60;
-	--text-muted: #536879;
+	--text-primary: #1B2436;
+	--text-secondary: #3C4659;
+	--text-muted: #566073;
 
-	--accent: #086665;
-	--accent-hover: #064F4F;
+	--accent: #2B3F63;
+	--accent-hover: #1D2C48;
 	--accent-fg: #FFFFFF;
-	--accent-soft: #E0F2EF;
+	--accent-soft: #EDF0F5;
 
-	--status-success: #146C43;
-	--status-success-soft: #E6F4EC;
-	--status-warning: #945605;
-	--status-warning-soft: #FCF2DF;
-	--status-danger: #B42334;
+	--status-success: #2F6049;
+	--status-success-soft: #EAF2ED;
+	--status-warning: #7A4212;
+	--status-warning-soft: #F8EFE4;
+	--status-danger: #9B332E;
 	--status-danger-fg: #FFFFFF;
-	--status-danger-soft: #FCEBEE;
+	--status-danger-soft: #F9ECEA;
 
-	--shadow-surface: 0 1px 2px rgba(20, 22, 25, 0.04);
-	--shadow-card: 0 1px 3px rgba(20, 22, 25, 0.04), 0 8px 24px -16px rgba(20, 22, 25, 0.12);
-	--shadow-elevated: 0 2px 6px rgba(20, 22, 25, 0.05), 0 24px 56px -20px rgba(20, 22, 25, 0.18);
-	--shadow-overlay: 0 16px 44px -12px rgba(20, 22, 25, 0.24);
+	/* Only floating things cast a shadow; panels are separated by lines. */
+	--shadow-surface: 0 0 #0000;
+	--shadow-card: 0 0 #0000;
+	--shadow-elevated: 0 4px 12px rgba(20, 28, 46, 0.08), 0 20px 48px -16px rgba(20, 28, 46, 0.22);
+	--shadow-overlay: 0 12px 32px -8px rgba(20, 28, 46, 0.24);
 
-	/* Strict 3-step body scale (+ 1 compact dense table step) */
-	--text-section: 1.625rem; /* 26px: h2 section headings */
-	--text-body: 0.9375rem;   /* 15px: body prose, lists, buttons, h3 */
-	--text-sm: 0.8125rem;     /* 13px: labels, metadata, table headers (never <13px above fold) */
-	--text-dense: 0.75rem;    /* 12px: dense multi-column table cells only */
+	/* Three reading sizes plus a compact one for dense cells and documents. */
+	--text-section: 1.75rem; /* 28px, 32px from 48rem */
+	--text-body: 1rem;       /* 16px */
+	--text-sm: 0.875rem;     /* 14px */
+	--text-dense: 0.8125rem; /* 13px */
 
-	--ease-out: cubic-bezier(0.22, 1, 0.36, 1);
-	--dur-fast: 160ms;
+	--ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+	--dur-fast: 140ms;
 }
 
 :root[data-theme='dark'] {
 	color-scheme: dark;
-	--bg-canvas: #101821;
-	--bg-surface: #16232D;
-	--bg-subtle: #20313D;
-	--bg-exam-stage: #0C151E;
-	--border-default: #304653;
-	--border-strong: #627D8C;
-	--border-control: #718B9B;
+	--bg-canvas: #10141C;
+	--bg-surface: #171C27;
+	--bg-subtle: #232B39;
+	--bg-exam-stage: #0C1017;
+	--border-default: #323B4C;
+	--border-strong: #56627A;
+	--border-control: #75829B;
 
-	--text-primary: #EEF5F9;
-	--text-secondary: #C3D3DC;
-	--text-muted: #A3B7C3;
+	--text-primary: #E8EBF1;
+	--text-secondary: #C5CCD9;
+	--text-muted: #A3ACBD;
 
-	--accent: #6BD5C8;
-	--accent-hover: #90E7DD;
-	--accent-fg: #0C2628;
-	--accent-soft: #1D3B40;
+	--accent: #B9C8E6;
+	--accent-hover: #D3DEF3;
+	--accent-fg: #16203A;
+	--accent-soft: #26314A;
 
-	--status-success: #3ECF8E;
-	--status-success-soft: #102B22;
-	--status-warning: #F2B649;
-	--status-warning-soft: #2E2311;
-	--status-danger: #F46B7A;
-	--status-danger-fg: #270C16;
-	--status-danger-soft: #33141B;
+	--status-success: #9ACCB3;
+	--status-success-soft: #1D2F28;
+	--status-warning: #EBBD8E;
+	--status-warning-soft: #362A1F;
+	--status-danger: #F0A19A;
+	--status-danger-fg: #33110E;
+	--status-danger-soft: #3A211F;
 
-	--shadow-surface: 0 1px 2px rgba(0, 0, 0, 0.32);
-	--shadow-card: 0 1px 3px rgba(0, 0, 0, 0.3), 0 10px 28px -16px rgba(0, 0, 0, 0.55);
-	--shadow-elevated: 0 4px 12px rgba(0, 0, 0, 0.35), 0 28px 64px -20px rgba(0, 0, 0, 0.72);
+	--shadow-surface: 0 0 #0000;
+	--shadow-card: 0 0 #0000;
+	--shadow-elevated: 0 4px 12px rgba(0, 0, 0, 0.35), 0 24px 56px -20px rgba(0, 0, 0, 0.7);
 	--shadow-overlay: 0 20px 48px -12px rgba(0, 0, 0, 0.7);
 }
 
@@ -149,6 +128,9 @@
 		font-size: 16px;
 		-webkit-font-smoothing: antialiased;
 		-moz-osx-font-smoothing: grayscale;
+		-webkit-tap-highlight-color: transparent;
+		scrollbar-color: var(--border-strong) transparent;
+		caret-color: var(--accent);
 	}
 
 	body {
@@ -174,14 +156,19 @@
 	}
 
 	::selection {
-		background-color: var(--accent-soft);
-		color: var(--text-primary);
+		background-color: var(--accent);
+		color: var(--accent-fg);
 	}
 
 	button,
 	[role='button'],
 	a {
 		cursor: pointer;
+		touch-action: manipulation;
+	}
+
+	a {
+		text-underline-offset: 0.2em;
 	}
 
 	button:disabled,
@@ -202,8 +189,14 @@
 	font-family: var(--font-display);
 	font-size: var(--text-section);
 	line-height: 1.2;
-	letter-spacing: -0.025em;
-	font-weight: 700;
+	letter-spacing: -0.015em;
+	font-weight: 600;
+}
+
+@media (min-width: 48rem) {
+	.t-section {
+		font-size: 2rem;
+	}
 }
 
 .t-body {
@@ -229,9 +222,14 @@
 	max-width: 65ch;
 }
 
+/* Press feedback shared by every button. */
+.pressable:active:not(:disabled) {
+	scale: 0.97;
+}
+
 /* Explicit transitions only (never transition: all) */
 .ui-transition {
-	transition-property: color, background-color, border-color, opacity, transform;
+	transition-property: color, background-color, border-color, opacity, transform, translate, scale, rotate;
 	transition-duration: var(--dur-fast);
 	transition-timing-function: var(--ease-out);
 }
@@ -259,6 +257,10 @@
 		--text-primary: #000000 !important;
 		--text-secondary: #1F2937 !important;
 		--text-muted: #374151 !important;
+		--border-control: #374151 !important;
+		--accent: #2B3F63 !important;
+		--accent-fg: #FFFFFF !important;
+		--accent-soft: #EDF0F5 !important;
 		color-scheme: light !important;
 	}
 

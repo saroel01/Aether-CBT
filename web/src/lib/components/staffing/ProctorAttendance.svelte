@@ -25,6 +25,10 @@
  let loading = $state(false);
  const changes = $derived(slot ? attendanceChanges(slot, draft) : []);
  const options = ['present', 'absent'] as const;
+ // In the supervisor room a fully recorded slot folds to one line, so students stay in view.
+ let editing = $state(false);
+ const folded = $derived(!adminSlot && !editing && !issue && !changes.length && !!slot && !slot.remote &&
+  slot.rows.length > 0 && slot.rows.every(row => row.status !== 'unfilled'));
 
  async function load(quiet = false) {
   if (busy || loading || (quiet && (changes.length || issue || locked))) return;
@@ -60,6 +64,7 @@
    draft = {};
    issue = '';
    recorded = true;
+   editing = false;
    saved?.();
   } catch (err) {
    if (!request.isCurrent(id)) return;
@@ -80,6 +85,16 @@
  });
 </script>
 
+{#if folded && slot}
+<section aria-label="Kehadiran pengawas" class="summary">
+ <p class="t-sm">
+  <span class="font-semibold">Kehadiran pengawas:</span>
+  {slot.rows.map(row => `${row.name} ${labels[row.status].toLowerCase()}`).join(', ')}
+  {#if recorded}<span role="status" class="sr-only">Tersimpan</span>{/if}
+ </p>
+ {#if slot.editable}<Button size="sm" variant="ghost" onclick={() => (editing = true)}>Ubah</Button>{/if}
+</section>
+{:else}
 <section aria-label="Kehadiran pengawas" class:embedded={adminSlot} class="attendance">
  <header>
   {#if !adminSlot}<h2 class="font-semibold">Kehadiran pengawas</h2>{/if}
@@ -134,8 +149,10 @@
   {/if}
  {/if}
 </section>
+{/if}
 
 <style>
+ .summary { display:flex; align-items:center; justify-content:space-between; gap:.75rem; overflow-wrap:anywhere; }
  .attendance { display:grid; grid-template-columns:minmax(0,1fr); gap: .75rem; container-type:inline-size; }
  .attendance:not(.embedded) { border:1px solid var(--border-default); border-radius:.75rem; background:var(--bg-surface); padding:1rem; }
  header { display:flex; align-items:center; justify-content:space-between; gap:.5rem; flex-wrap:wrap; }
@@ -144,9 +161,9 @@
  .roster { display:grid; gap:1rem; grid-template-columns: minmax(0,1fr); }
  .person { display:grid; gap:.5rem; min-width:0; overflow-wrap:anywhere; }
  .options { display:grid; grid-template-columns:1fr 1fr; background:var(--bg-subtle); border-radius:.625rem; padding:.25rem; gap:.25rem; }
- .options button { display:flex; align-items:center; justify-content:center; gap:.25rem; padding:.375rem; min-height:2.5rem; color:var(--text-secondary); font-weight:500; border-radius:.5rem; }
+ .options button { display:flex; align-items:center; justify-content:center; gap:.25rem; padding:.375rem; min-height:2.75rem; color:var(--text-secondary); font-weight:500; border-radius:.5rem; }
  .options button[aria-pressed=true] { color:var(--accent-fg); background:var(--accent); }
- .options button[aria-pressed=false]:hover { background:var(--bg-surface); }
+ @media (hover: hover) { .options button[aria-pressed=false]:hover { background:var(--bg-surface); } }
  .options button:disabled { opacity:.65; }
  @container (min-width: 38rem) {
   .roster { grid-template-columns: repeat(2,minmax(0,1fr)); }

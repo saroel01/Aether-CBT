@@ -3,10 +3,10 @@
 	import Icon, { type IconName } from './Icon.svelte';
 
 	const toneAccent: Record<ToastTone, string> = {
-		success: 'border-l-[var(--status-success)] text-[var(--status-success)]',
-		error: 'border-l-[var(--status-danger)] text-[var(--status-danger)]',
-		warning: 'border-l-[var(--status-warning)] text-[var(--status-warning)]',
-		info: 'border-l-[var(--accent)] text-[var(--accent)]'
+		success: 'text-[var(--status-success)]',
+		error: 'text-[var(--status-danger)]',
+		warning: 'text-[var(--status-warning)]',
+		info: 'text-[var(--accent)]'
 	};
 
 	const toneIcon: Record<ToastTone, IconName> = {
@@ -25,7 +25,7 @@
 		{#each toastState.items as item (item.id)}
 			<div
 				role="alert"
-				class="pointer-events-auto flex items-start gap-3 rounded-lg border border-[var(--border-default)] border-l-4 bg-[var(--bg-surface)] px-4 py-3 shadow-[var(--shadow-overlay)] {toneAccent[item.tone]}"
+				class="pointer-events-auto flex items-start gap-3 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-4 py-3 transition-[opacity,translate] duration-200 ease-[var(--ease-out)] starting:translate-y-2 starting:opacity-0 shadow-[var(--shadow-overlay)] {toneAccent[item.tone]}"
 			>
 				<Icon name={toneIcon[item.tone]} size={18} class="mt-0.5 shrink-0" />
 				<p class="t-sm flex-1 text-[var(--text-primary)]">{item.message}</p>
@@ -33,7 +33,7 @@
 					type="button"
 					aria-label="Tutup notifikasi"
 					onclick={() => toastState.dismiss(item.id)}
-					class="ui-transition inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+					class="ui-transition -my-2 -mr-3 inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
 				>
 					<Icon name="x" size={14} />
 				</button>

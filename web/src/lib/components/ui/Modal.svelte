@@ -98,7 +98,7 @@
 
 {#if open}
 	<div
-		class="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4"
+		class="fixed inset-0 z-50 flex items-center justify-center p-2 max-sm:has-[input:not([type=radio])]:items-start sm:p-4"
 		role="dialog"
 		aria-modal="true"
 		aria-label={title}
@@ -109,14 +109,14 @@
 			tabindex="-1"
 			aria-label="Tutup dialog"
 			onclick={() => closeOnBackdrop && handleClose()}
-			class="fixed inset-0 bg-black/55 backdrop-blur-[2px]"
+			class="fixed inset-0 bg-black/55 transition-opacity duration-200 ease-[var(--ease-out)] starting:opacity-0"
 		></button>
 
 		<!-- Panel -->
 		<div
 			bind:this={panel}
 			tabindex="-1"
-			class="relative z-10 max-h-[calc(100dvh-1rem)] w-full overscroll-contain overflow-y-auto outline-none sm:max-h-[calc(100dvh-2rem)] rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)] shadow-[var(--shadow-elevated)] {widths[size]}"
+			class="relative z-10 max-h-[calc(100dvh-1rem)] w-full overscroll-contain overflow-y-auto outline-none sm:max-h-[calc(100dvh-2rem)] rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)] shadow-[var(--shadow-elevated)] transition-[opacity,scale] duration-200 ease-[var(--ease-out)] starting:scale-[0.97] starting:opacity-0 {widths[size]}"
 		>
 			<div class="flex items-center justify-between gap-3 border-b border-[var(--border-default)] px-4 py-3 sm:px-6 sm:py-4">
 				<h2 class="t-body font-semibold text-[var(--text-primary)]">{title}</h2>
@@ -125,7 +125,7 @@
 						type="button"
 						onclick={handleClose}
 						aria-label="Tutup"
-						class="ui-transition inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+						class="ui-transition inline-flex h-10 w-10 pointer-coarse:h-11 pointer-coarse:w-11 -my-1.5 -mr-2 shrink-0 items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
 					>
 						<Icon name="x" size={18} />
 					</button>
@@ -137,7 +137,7 @@
 			</div>
 
 			{#if footer}
-				<div class="flex flex-wrap items-center justify-end gap-2.5 border-t border-[var(--border-default)] bg-[var(--bg-subtle)] px-4 py-3 sm:px-6">
+				<div class="flex flex-wrap items-center justify-end gap-2.5 border-t border-[var(--border-default)] px-4 py-3 sm:px-6">
 					{@render footer()}
 				</div>
 			{/if}
