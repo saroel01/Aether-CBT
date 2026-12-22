@@ -12,55 +12,65 @@ Mereka bukan orang teknis. Aplikasi berjalan di jaringan sekolah tanpa internet.
 
 ## Arah
 
-Meja panitia yang tertata: tenang, resmi, jelas. Putih dan abu-abu sejuk mengisi hampir seluruh layar. Warna dipakai karena ada artinya, bukan untuk menghias.
+Kartu putih di atas latar abu-abu sejuk, dengan satu bidang biru malam sebagai ciri khas. Setiap layar mengisi ruangnya: ringkasan di atas, isi utama di kiri, pendukung di kanan. Warna cerah hanya untuk keadaan dan kemajuan.
 
 ## Warna
 
 | Token | Terang | Gelap | Peran |
 | --- | --- | --- | --- |
-| `--bg-canvas` | `#FFFFFF` | `#10141C` | Latar halaman |
-| `--bg-surface` | `#FFFFFF` | `#171C27` | Isi, jendela, menu |
-| `--bg-subtle` | `#F3F5F8` | `#232B39` | Panel, pilihan, baris disorot |
-| `--bg-exam-stage` | `#EDF0F5` | `#0C1017` | Sekeliling lembar soal |
-| `--border-default` | `#DDE1E8` | `#323B4C` | Pemisah |
-| `--border-strong` | `#A9B1C0` | `#56627A` | Pemisah saat disorot |
-| `--border-control` | `#7F899B` | `#75829B` | Tepi isian dan tombol kedua |
-| `--text-primary` | `#1B2436` | `#E8EBF1` | Tulisan utama |
-| `--text-secondary` | `#3C4659` | `#C5CCD9` | Tulisan pendukung |
-| `--text-muted` | `#566073` | `#A3ACBD` | Keterangan |
-| `--accent` | `#2B3F63` | `#B9C8E6` | Tombol utama, pilihan aktif, tautan |
-| `--accent-hover` | `#1D2C48` | `#D3DEF3` | |
-| `--accent-fg` | `#FFFFFF` | `#16203A` | |
-| `--accent-soft` | `#EDF0F5` | `#26314A` | |
-| `--status-success` | `#2F6049` | `#9ACCB3` | Siap, selesai |
-| `--status-success-soft` | `#EAF2ED` | `#1D2F28` | |
-| `--status-warning` | `#7A4212` | `#EBBD8E` | Perlu perhatian |
-| `--status-warning-soft` | `#F8EFE4` | `#362A1F` | |
-| `--status-danger` | `#9B332E` | `#F0A19A` | Tindakan berisiko, gagal |
-| `--status-danger-fg` | `#FFFFFF` | `#33110E` | |
-| `--status-danger-soft` | `#F9ECEA` | `#3A211F` | |
+| `--bg-canvas` | `#F4F6FA` | `#0B101B` | Latar halaman |
+| `--bg-surface` | `#FFFFFF` | `#131A2A` | Kartu, jendela, menu |
+| `--bg-subtle` | `#EFF2F7` | `#1C2539` | Pilihan, baris disorot |
+| `--bg-exam-stage` | `#E8ECF3` | `#080C15` | Sekeliling lembar soal |
+| `--border-default` | `#E2E7EF` | `#242E45` | Tepi kartu dan pemisah |
+| `--border-strong` | `#C9D0DD` | `#3A4763` | Tepi tombol kedua |
+| `--border-control` | `#8691A6` | `#687693` | Tepi isian |
+| `--text-primary` | `#121A2C` | `#ECF0F8` | Tulisan utama |
+| `--text-secondary` | `#3F4A60` | `#C1CADB` | Tulisan pendukung |
+| `--text-muted` | `#5C677D` | `#98A4BC` | Keterangan |
+| `--accent` | `#26427F` | `#9BB7F4` | Tombol utama, pilihan aktif, tautan |
+| `--accent-hover` | `#1C3266` | `#B5CAF9` |  |
+| `--accent-fg` | `#FFFFFF` | `#0D1833` |  |
+| `--accent-soft` | `#EAEFFA` | `#1D2B4D` | Latar pilihan dan jadwal |
+| `--accent-vivid` | `#4A72D4` | `#6F94EA` | Ikon, titik, dan batang kemajuan |
+| `--night` | `#101A33` | `#0E1628` | Menu samping, kartu token, halaman masuk |
+| `--status-success` | `#17694A` | `#84D3AE` | Siap, selesai |
+| `--status-success-soft` | `#E4F4EC` | `#14302A` |  |
+| `--status-success-vivid` | `#27A571` | `#3BB985` | Titik dan batang |
+| `--status-warning` | `#864A0B` | `#F0BE7C` | Perlu perhatian |
+| `--status-warning-soft` | `#FDF3E2` | `#33271A` |  |
+| `--status-warning-vivid` | `#DD8F24` | `#DD9A3C` | Titik dan batang |
+| `--status-danger` | `#B0332C` | `#F3A29B` | Tindakan berisiko, gagal |
+| `--status-danger-fg` | `#FFFFFF` | `#33110E` |  |
+| `--status-danger-soft` | `#FCECEA` | `#3A2023` |  |
 
+- Bidang biru malam dipakai untuk menu samping, kartu token, kepala kartu ujian siswa, dan halaman masuk. Paling banyak satu kartu biru malam per layar.
 - Tombol tindakan memakai biru malam, juga di dalam bagian “perlu perhatian”. Tembaga hanya untuk latar dan tulisan keadaan.
 - Merah hanya untuk tindakan yang bisa menghilangkan jawaban atau data. Jangan ulangi tombol merah di setiap baris.
 - Keadaan selalu ditulis dengan kata, tidak hanya warna.
 
 ## Tulisan
 
-Satu keluarga huruf: **Atkinson Hyperlegible Next**, disimpan di aplikasi. Angka memakai `tabular-nums`.
+Satu keluarga huruf: **Geist**, disimpan di aplikasi. Angka dalam tabel memakai `tabular-nums`.
 
 | Kelas | Ukuran | Pemakaian |
 | --- | --- | --- |
-| `.t-section` | 28px (32px mulai layar 48rem), 600 | Judul halaman |
-| `.t-body` | 16px | Isi, tombol, isian |
-| `.t-sm` | 14px | Keterangan |
-| `.t-dense` | 13px | Hanya sel tabel padat dan dokumen |
+| `.t-section` | 24px (28px mulai layar 48rem), 600 | Judul halaman |
+| Angka ringkasan | 30px, 600 | Kartu ringkasan |
+| `.t-body`, `.card-title` | 15px | Isi, tombol, judul kartu (600) |
+| `.t-sm` | 13,5px | Keterangan |
+| `.t-dense` | 12,5px | Label keadaan, sel padat |
+
+Isian di layar sentuh selalu 16px agar ponsel tidak memperbesar halaman.
 
 ## Bentuk
 
-- Kelompokkan dengan jarak dan garis tipis. Jangan menaruh kotak di dalam kotak.
-- Sudut: 8px untuk kontrol, 12px untuk panel, 14px untuk jendela. Bayangan hanya untuk yang melayang.
+- Panel memakai `.card`: putih, garis tipis, bayangan halus, sudut 14px. Jangan menaruh kartu di dalam kartu.
+- Sudut kontrol 8px. Tombol setinggi 40px dengan tetikus, 44px di layar sentuh.
+- Jarak antar-kartu 16 sampai 20px, isi kartu 20px. Tepi kiri judul, isi, dan tombol harus segaris.
+- Orang memakai `Avatar` (inisial). Keadaan memakai `StatusBadge` (titik dan kata). Pembagian jumlah memakai batang dengan keterangan.
 - Satu tombol utama per layar. Bidang sentuh minimal 44px di ponsel.
-- Tidak ada garis tebal di satu sisi kotak, gradasi, kaca buram, tulisan kecil di atas judul, atau emoji.
+- Tidak ada garis tebal di satu sisi kotak, gradasi di luar bidang biru malam, kaca buram, tulisan kecil di atas judul, atau emoji.
 - Pilihan tema (terang, gelap, ikuti perangkat) berada di menu akun.
 
 ## Gerak

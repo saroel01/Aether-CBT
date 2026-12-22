@@ -40,7 +40,7 @@ This repository contains **Aether CBT**, a cross-platform Computer-Based Testing
   - Support **Light Mode**, **Dark Mode**, and **System** cleanly across every view (including forced Light Mode in `@media print`).
   - Use our custom portal-rendered `Select.svelte` for all dropdowns — never introduce raw native `<select>` / `<option>` elements.
   - Follow [`DESIGN.md`](DESIGN.md) for color roles, type scale, shape, motion, and vocabulary. It is the single source of truth for the UI.
-  - One bundled offline font family (`Atkinson Hyperlegible Next` with `tabular-nums`, no `font-mono`), sentence case UI labels, and generous whitespace without jargon or clutter.
+  - One bundled offline font family (`Geist` with `tabular-nums`, no `font-mono`), sentence case UI labels, and generous whitespace without jargon or clutter.
 
 ### Backend & Exam Domain (`cmd/`, `internal/`, `desktop/`)
 - **Pure-Go Cross-OS Compatibility**: Never introduce CGO-only Go dependencies in core server packages or Windows desktop targets so `GOOS=windows GOARCH=amd64 CGO_ENABLED=0` remains cleanly cross-compilable from Linux.

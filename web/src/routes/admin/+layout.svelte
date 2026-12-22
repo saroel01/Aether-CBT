@@ -6,25 +6,25 @@
 	import { apiUrl } from '#lib/api/client.js';
 	import { authState } from '#lib/stores/auth.svelte.js';
 	import { lockBodyScroll } from '#lib/utils/platform.js';
+	import AccountMenu from '#lib/components/ui/AccountMenu.svelte';
 	import BrandMark from '#lib/components/ui/BrandMark.svelte';
 	import ConfirmDialog from '#lib/components/ui/ConfirmDialog.svelte';
 	import Icon, { type IconName } from '#lib/components/ui/Icon.svelte';
-	import ThemeToggle from '#lib/components/ui/ThemeToggle.svelte';
 
 	interface Props {
 		children: Snippet;
 	}
 
-	interface NavItem {
+	interface NavChild {
 		href: string;
 		label: string;
-		icon: IconName;
 		superadminOnly?: boolean;
 	}
 
-	interface NavGroup {
-		title: string;
-		items: NavItem[];
+	interface NavSection {
+		label: string;
+		icon: IconName;
+		items: NavChild[];
 	}
 
 	let { children }: Props = $props();
@@ -44,59 +44,52 @@
 	);
 	const isSuperadmin = $derived(authState.role === 'superadmin');
 
-	const navGroups: NavGroup[] = [
+	// The first item is where the section opens.
+	const sections: ReadonlyArray<NavSection> = [
+		{ label: 'Beranda', icon: 'home', items: [{ href: '/admin', label: 'Beranda' }] },
 		{
-			title: '',
-			items: [{ href: '/admin', label: 'Dasbor', icon: 'monitor' }]
-		},
-		{
-			title: 'Data sekolah',
+			label: 'Ujian', icon: 'calendar',
 			items: [
-				{ href: '/admin/school-profile', label: 'Profil sekolah', icon: 'building' },
-				{ href: '/admin/mapel', label: 'Mata pelajaran', icon: 'book' },
-				{ href: '/admin/classes', label: 'Kelas dan kurikulum', icon: 'layers' },
-				{ href: '/admin/rooms', label: 'Ruang ujian', icon: 'building' },
-				{ href: '/admin/students', label: 'Peserta ujian', icon: 'users' }
+				{ href: '/admin/exam-sessions', label: 'Jadwal ujian' },
+				{ href: '/admin/exams', label: 'Daftar ujian' },
+				{ href: '/admin/soal-packages', label: 'Soal' },
+				{ href: '/admin/documents', label: 'Berkas' }
+			]
+		},
+		{ label: 'Siswa', icon: 'users', items: [{ href: '/admin/students', label: 'Siswa' }] },
+		{
+			label: 'Guru', icon: 'book',
+			items: [
+				{ href: '/admin/teaching', label: 'Tugas mengajar' },
+				{ href: '/admin/staffing', label: 'Jadwal pengawas' }
 			]
 		},
 		{
-			title: 'Persiapan',
+			label: 'Nilai', icon: 'bar-chart',
 			items: [
-				{ href: '/admin/teaching', label: 'Tugas mengajar', icon: 'book' },
-				{ href: '/admin/soal-packages', label: 'Paket soal', icon: 'archive' },
-				{ href: '/admin/exams', label: 'Daftar ujian', icon: 'file-text' }
+				{ href: '/admin/results', label: 'Rekap nilai' },
+				{ href: '/admin/results/essays', label: 'Koreksi esai' },
+				{ href: '/admin/results/analysis', label: 'Analisis soal' }
 			]
 		},
 		{
-			title: 'Pelaksanaan',
+			label: 'Sekolah', icon: 'school',
 			items: [
-				{ href: '/admin/exam-sessions', label: 'Jadwal dan gelombang', icon: 'calendar' },
-				{ href: '/admin/staffing', label: 'Jadwal pengawas', icon: 'users' },
-				{ href: '/admin/documents', label: 'Dokumen ujian', icon: 'file-text' }
-			]
-		},
-		{
-			title: 'Penilaian',
-			items: [
-				{ href: '/admin/results', label: 'Hasil ujian', icon: 'file-text' },
-				{ href: '/admin/results/essays', label: 'Koreksi esai', icon: 'edit' },
-				{ href: '/admin/results/analysis', label: 'Analisis butir soal', icon: 'bar-chart' }
-			]
-		},
-		{
-			title: 'Sistem',
-			items: [
-				{ href: '/admin/settings', label: 'Pengaturan dan akun', icon: 'settings' },
-				{ href: '/admin/tenants', label: 'Daftar sekolah', icon: 'globe', superadminOnly: true }
+				{ href: '/admin/school-profile', label: 'Profil sekolah' },
+				{ href: '/admin/mapel', label: 'Mata pelajaran' },
+				{ href: '/admin/classes', label: 'Kelas' },
+				{ href: '/admin/rooms', label: 'Ruang' },
+				{ href: '/admin/settings', label: 'Pengaturan' },
+				{ href: '/admin/tenants', label: 'Daftar sekolah', superadminOnly: true }
 			]
 		}
 	];
 
-	const visibleGroups = $derived(navGroups.map((group) => ({
-		...group,
-		items: group.items.filter((item) => !item.superadminOnly || isSuperadmin)
+	const visibleSections = $derived(sections.map((section) => ({
+		...section,
+		items: section.items.filter((item) => !item.superadminOnly || isSuperadmin)
 	})));
-	const currentGroup = $derived(visibleGroups.find((group) => group.items.some((item) => item.href === navPath)));
+	const currentSection = $derived(visibleSections.find((section) => section.items.some((item) => item.href === navPath)));
 	const restricted = $derived(!isAdminSession || (pathname === '/admin/tenants' && !isSuperadmin));
 	const displayName = $derived(authState.user?.full_name || authState.user?.username || 'Administrator');
 
@@ -155,40 +148,33 @@
 
 {#snippet navigation(mobile: boolean)}
 	<div class="flex h-16 shrink-0 items-center justify-between px-5">
-		<a href="/admin" onclick={() => (mobileNavOpen = false)}><BrandMark /></a>
+		<a href="/admin" class="rounded-lg" onclick={() => (mobileNavOpen = false)}><BrandMark onNight /></a>
 		{#if mobile}
-			<button type="button" class="icon-action" aria-label="Tutup menu" onclick={() => (mobileNavOpen = false)}>
-				<Icon name="x" size={21} />
+			<button type="button" class="close" aria-label="Tutup menu" onclick={() => (mobileNavOpen = false)}>
+				<Icon name="x" size={20} />
 			</button>
 		{/if}
 	</div>
-	<nav aria-label="Navigasi administrator" class="min-h-0 flex-1 overflow-y-auto px-3 pb-5">
-		{#each visibleGroups as group (group.title)}
-			{#if group.title}
-				<h2 class="nav-title">{group.title}</h2>
+	<nav aria-label="Menu utama" class="min-h-0 flex-1 overflow-y-auto px-3 py-3">
+		{#each visibleSections as section (section.label)}
+			{@const open = currentSection?.label === section.label}
+			{@const single = section.items.length === 1}
+			<a href={section.items[0]?.href} class="route" class:open
+				aria-current={single && open ? 'page' : undefined} onclick={() => (mobileNavOpen = false)}>
+				<Icon name={section.icon} size={18} />
+				{section.label}
+				{#if !single}<Icon name="chevron-down" size={15} class={'ml-auto opacity-60 ' + (open ? '' : '-rotate-90')} />{/if}
+			</a>
+			{#if open && !single}
+				<div class="children" role="group" aria-label={section.label}>
+					{#each section.items as item (item.href)}
+						<a href={item.href} class="child" aria-current={navPath === item.href ? 'page' : undefined}
+							onclick={() => (mobileNavOpen = false)}>{item.label}</a>
+					{/each}
+				</div>
 			{/if}
-			{#each group.items as item (item.href)}
-				<a href={item.href} aria-current={navPath === item.href ? 'page' : undefined}
-					onclick={() => (mobileNavOpen = false)} class="route ui-transition">
-					<Icon name={item.icon} size={17} />
-					{item.label}
-				</a>
-			{/each}
 		{/each}
 	</nav>
-	<div class="flex shrink-0 items-center gap-3 border-t border-[var(--border-default)] px-4 py-3">
-		<a href="/admin/settings" class="flex min-w-0 flex-1 items-center gap-3" onclick={() => (mobileNavOpen = false)}>
-			<span class="grid size-9 shrink-0 place-items-center rounded-lg bg-[var(--bg-subtle)] font-semibold" aria-hidden="true">{displayName.slice(0, 1).toUpperCase()}</span>
-			<div class="min-w-0">
-				<p class="t-sm truncate font-semibold">{displayName}</p>
-				<p class="t-sm text-[var(--text-muted)]">{isSuperadmin ? 'Superadmin' : 'Admin sekolah'}</p>
-			</div>
-		</a>
-		<button type="button" title="Keluar" aria-label="Keluar" class="icon-action" onclick={() => {
-			mobileNavOpen = false;
-			showLogoutConfirm = true;
-		}}><Icon name="logout" /></button>
-	</div>
 {/snippet}
 
 {#if restricted}
@@ -200,7 +186,7 @@
 {:else}
 	<a class="skip" href="#admin-content">Ke isi halaman</a>
 	<div class="flex min-h-dvh text-[var(--text-primary)]">
-		<aside class="no-print sticky top-0 hidden h-dvh w-64 shrink-0 flex-col border-r border-[var(--border-default)] bg-[var(--bg-surface)] lg:flex">
+		<aside class="no-print sticky top-0 hidden h-dvh w-60 shrink-0 flex-col bg-[var(--night)] lg:flex">
 			{@render navigation(false)}
 		</aside>
 		<dialog bind:this={drawer} aria-label="Menu navigasi" onclose={() => (mobileNavOpen = false)}
@@ -209,21 +195,16 @@
 		</dialog>
 		<div class="min-w-0 flex-1">
 			<header class="no-print sticky top-0 z-20 border-b border-[var(--border-default)] bg-[var(--bg-surface)]">
-				<div class="mx-auto flex h-16 max-w-[86rem] items-center justify-between gap-2 px-3 sm:px-8">
+				<div class="mx-auto flex h-14 max-w-[82rem] items-center justify-between gap-2 px-3 sm:px-8">
 					<div class="flex items-center gap-2 lg:hidden">
 						<button type="button" class="icon-action" aria-label="Buka menu navigasi" aria-expanded={mobileNavOpen}
 							onclick={() => (mobileNavOpen = true)}><Icon name="menu" size={21} /></button>
 						<BrandMark size="sm" />
 					</div>
-					<div class="t-sm hidden items-center gap-3 text-[var(--text-muted)] lg:flex">
-						<a class="hover:underline" href="/admin">Administrasi</a>
-						<span aria-hidden="true">/</span>
-						<span class="font-medium text-[var(--text-primary)]">{currentGroup?.title || 'Dasbor'}</span>
-					</div>
-					<div class="flex items-center gap-5">
-						<span class="t-sm hidden text-[var(--text-secondary)] md:inline">{calendar.format(date)}</span>
-						<ThemeToggle iconOnly />
-					</div>
+					<span class="t-sm hidden text-[var(--text-muted)] lg:inline">{calendar.format(date)}</span>
+					<AccountMenu name={displayName}
+						actions={[{ label: 'Pengaturan akun', icon: 'settings', onselect: () => void goto('/admin/settings') }]}
+						onlogout={() => (showLogoutConfirm = true)} />
 				</div>
 			</header>
 			{#if serverOffline}
@@ -232,7 +213,7 @@
 					<p class="t-sm font-medium">Koneksi ke server terputus. Mencoba menghubungkan kembali.</p>
 				</div>
 			{/if}
-			<main id="admin-content" tabindex="-1" class="mx-auto max-w-[86rem] px-4 py-6 sm:px-8 sm:py-8">
+			<main id="admin-content" tabindex="-1" class="mx-auto max-w-[82rem] px-4 py-6 sm:px-8 sm:py-8">
 				{@render children()}
 			</main>
 		</div>
@@ -252,28 +233,22 @@
 		height: 100dvh;
 		max-height: none;
 		border: 0;
-		color: var(--text-primary);
-		background: var(--bg-surface);
+		color: var(--night-text);
+		background: var(--night);
 	}
 	dialog::backdrop { background: rgb(8 26 43 / 55%); }
-	.nav-title {
-		padding: 1.1rem .8rem .3rem;
-		color: var(--text-muted);
-		font: 620 .72rem/1.4 var(--font-sans);
-		letter-spacing: .075em;
-		text-transform: uppercase;
-	}
-	.icon-action, .route {
-		display: flex;
-		align-items: center;
-		border-radius: .48rem;
-		color: var(--text-secondary);
-	}
-	.route { gap: .75rem; padding: .5rem .8rem; min-height: 2.55rem; font-size: .875rem; font-weight: 500; }
-	.icon-action { justify-content: center; width: 2.65rem; height: 2.65rem; }
-	.icon-action:hover, .route:hover { background: var(--bg-subtle); }
-	.route[aria-current] { background: var(--accent-soft); color: var(--accent); font-weight: 650; }
-	.route[aria-current]::after { content: ''; margin-left: auto; height: 1rem; width: 3px; background: currentColor; border-radius: 2px; }
+	.icon-action, .close { display: grid; place-items: center; width: 2.75rem; height: 2.75rem; border-radius: .5rem; color: var(--text-secondary); }
+	.close { color: var(--night-muted); }
+	.icon-action:hover { background: var(--bg-subtle); }
+	.route, .child { display: flex; align-items: center; border-radius: .5rem; font-size: .875rem; font-weight: 500; color: var(--night-muted); transition: color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out); }
+	.route { gap: .75rem; min-height: 2.5rem; padding: .375rem .75rem; margin-bottom: .125rem; }
+	.child { min-height: 2.125rem; padding: .25rem .75rem; }
+	.children { display: grid; gap: .125rem; margin: .125rem 0 .625rem 1.3rem; padding-left: .8rem; border-left: 1px solid var(--night-line); }
+	.route:hover, .child:hover { color: var(--night-text); background: rgb(255 255 255 / 5%); }
+	.route.open { color: #fff; font-weight: 600; }
+	.route[aria-current], .child[aria-current] { color: #fff; font-weight: 600; background: rgb(255 255 255 / 11%); }
+	aside a:focus-visible, dialog a:focus-visible, .close:focus-visible { outline-color: #9DB8F5; outline-offset: -2px; }
+	@media (pointer: coarse) { .route, .child { min-height: 2.75rem; } }
 	main { scroll-margin-top: 4rem; overflow-wrap: anywhere; }
 	main :global(button), main :global(a), main :global(input) { scroll-margin-block-start: 5rem; }
 	main :global(form), main :global(section), main :global(form > div) { min-width: 0; }

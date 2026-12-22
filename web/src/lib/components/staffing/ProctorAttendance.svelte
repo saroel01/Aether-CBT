@@ -152,9 +152,9 @@
 {/if}
 
 <style>
- .summary { display:flex; align-items:center; justify-content:space-between; gap:.75rem; overflow-wrap:anywhere; }
+ .summary { border:1px solid var(--border-default); border-radius:.875rem; background:var(--bg-surface); box-shadow:var(--shadow-card); padding:.75rem 1.25rem; display:flex; align-items:center; justify-content:space-between; gap:.75rem; overflow-wrap:anywhere; }
  .attendance { display:grid; grid-template-columns:minmax(0,1fr); gap: .75rem; container-type:inline-size; }
- .attendance:not(.embedded) { border:1px solid var(--border-default); border-radius:.75rem; background:var(--bg-surface); padding:1rem; }
+ .attendance:not(.embedded) { border:1px solid var(--border-default); border-radius:.875rem; background:var(--bg-surface); box-shadow:var(--shadow-card); padding:1.125rem 1.25rem; }
  header { display:flex; align-items:center; justify-content:space-between; gap:.5rem; flex-wrap:wrap; }
  .embedded header { order:2; justify-content:flex-end; }
  header:empty { display:none; }

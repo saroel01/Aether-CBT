@@ -19,6 +19,7 @@
 	import ProctorAttendance from '#lib/components/staffing/ProctorAttendance.svelte';
 	import SubmissionFailuresBanner from '#lib/components/domain/SubmissionFailuresBanner.svelte';
 	import AccountMenu from '#lib/components/ui/AccountMenu.svelte';
+	import Avatar from '#lib/components/ui/Avatar.svelte';
 	import BrandMark from '#lib/components/ui/BrandMark.svelte';
 	import Button from '#lib/components/ui/Button.svelte';
 	import LinkButton from '#lib/components/ui/LinkButton.svelte';
@@ -28,6 +29,7 @@
 	import Input from '#lib/components/ui/Input.svelte';
 	import Modal from '#lib/components/ui/Modal.svelte';
 	import PasswordField from '#lib/components/ui/PasswordField.svelte';
+	import StatusBadge, { type StatusTone } from '#lib/components/ui/StatusBadge.svelte';
 	import Select, { type SelectOption } from '#lib/components/ui/Select.svelte';
 	import Spinner from '#lib/components/ui/Spinner.svelte';
 
@@ -151,13 +153,21 @@
 		}
 	}
 
-	const statusColor: Record<StudentLiveState, string> = {
-		in_progress: 'text-[var(--text-primary)]',
-		locked: 'text-[var(--status-warning)]',
-		submitted: 'text-[var(--status-success)]',
-		closed_no_submission: 'text-[var(--status-warning)]',
-		not_logged_in: 'text-[var(--text-muted)]'
+	const statusTone: Record<StudentLiveState, StatusTone> = {
+		in_progress: 'accent',
+		locked: 'warning',
+		submitted: 'success',
+		closed_no_submission: 'warning',
+		not_logged_in: 'neutral'
 	};
+
+	const share = $derived([
+		{ key: 'submitted', label: 'Selesai', count: counts.submitted },
+		{ key: 'working', label: 'Mengerjakan', count: counts.in_progress },
+		{ key: 'help', label: 'Perlu dibantu', count: helpList.length },
+		{ key: 'closed', label: 'Diakhiri tanpa jawaban', count: counts.closed_no_submission },
+		{ key: 'absent', label: 'Belum masuk', count: counts.not_logged_in }
+	].filter((part) => part.count > 0));
 
 	function scoreText(s: LiveStudentStatus): string {
 		if (s.skor === null || s.skor === undefined) return '';
@@ -420,8 +430,8 @@
 	<title>Pengawas ruang | Aether CBT</title>
 </svelte:head>
 
-<header class="border-b border-[var(--border-default)]">
-	<div class="mx-auto flex min-h-14 max-w-5xl flex-wrap items-center justify-between gap-x-2 px-4 sm:px-6">
+<header class="border-b border-[var(--border-default)] bg-[var(--bg-surface)]">
+	<div class="mx-auto flex min-h-14 max-w-[76rem] flex-wrap items-center justify-between gap-x-2 px-4 sm:px-6">
 		<BrandMark size="sm" />
 		<div class="flex items-center gap-1">
 			<LinkButton href="/teacher" variant="ghost" size="sm"><Icon name="arrow-left" size={16} /> Jadwal saya</LinkButton>
@@ -434,7 +444,7 @@
 	</div>
 </header>
 
-<main class="mx-auto max-w-5xl px-4 py-4 [overflow-wrap:anywhere] sm:px-6 sm:py-8">
+<main class="mx-auto max-w-[76rem] px-4 py-5 [overflow-wrap:anywhere] sm:px-6 sm:py-8">
 	<div class="room">
 		<div class="min-w-0">
 			<h1 class="t-section">{roomName || 'Ruang ujian'}</h1>
@@ -442,44 +452,22 @@
 				{#if activeSessions.length > 1}
 					<Select class="mt-2 max-w-sm" options={sessionOptions} ariaLabel="Pilih jadwal ujian" value={selectedSessionId} disabled={switching || savingPresence} onchange={handleSessionChange} />
 				{:else}
-					<h2 class="t-body mt-1 font-semibold">{sessionOptions[0]?.label}</h2>
+					<h2 class="t-body mt-1 font-medium text-[var(--text-secondary)]">{sessionOptions[0]?.label}</h2>
 				{/if}
-				<p class="t-sm tabular mt-0.5 text-[var(--text-secondary)]">{sessionTime(activeSession)}</p>
 				{#if activeSession.has_package === false}
 					<p class="t-sm font-medium text-[var(--status-warning)]">Soal belum tersedia. Hubungi admin.</p>
 				{/if}
 			{/if}
 		</div>
-		{#if !loading && hasLinkedSession && activeSession}
-			{#if activeSession.token}
-				<div class="token-box">
-					<div class="flex min-w-0 items-center gap-1">
-						<div class="min-w-0">
-							<p class="t-sm text-[var(--text-muted)]">Token ujian</p>
-							<p class="tabular text-3xl font-bold tracking-[0.14em] whitespace-nowrap">{activeSession.token}</p>
-						</div>
-						<Button variant="ghost" size="sm" class="min-w-11 self-end" disabled={!canAct} onclick={handleCopyToken} aria-label="Salin token ujian" title="Salin token ujian">
-							<Icon name="copy" size={18} />
-						</Button>
-					</div>
-					<Button variant="secondary" disabled={!canAct} onclick={() => { qrFailed = false; projection = selectedSessionId; }}>
-						<Icon name="maximize" size={17} /> Tampilkan token
-					</Button>
-				</div>
-			{:else}
-				<p class="t-sm text-[var(--text-muted)]">Token belum tersedia</p>
+		<div class="tools">
+			{#if lastUpdated !== '-'}
+				<span class="t-sm tabular mr-1 text-[var(--text-muted)]">Diperbarui {lastUpdated}</span>
 			{/if}
-		{/if}
-	</div>
-
-	<div class="mt-2 flex flex-wrap items-center gap-x-1 border-b border-[var(--border-default)] pb-2">
-		<LinkButton href="/supervisor/documents" variant="ghost" size="sm" class="-ml-3"><Icon name="file-text" size={16} /> Dokumen ujian</LinkButton>
-		<Button variant="ghost" size="sm" disabled={loading || switching} onclick={() => void fetchLiveRoom()} aria-label="Muat ulang status ruang">
-			<Icon name="refresh" size={16} /> Muat ulang
-		</Button>
-		{#if lastUpdated !== '-'}
-			<span class="t-sm tabular ml-auto text-[var(--text-muted)] max-[26rem]:hidden">Diperbarui {lastUpdated}</span>
-		{/if}
+			<Button variant="secondary" disabled={loading || switching} onclick={() => void fetchLiveRoom()} aria-label="Muat ulang status ruang">
+				<Icon name="refresh" size={16} /> Muat ulang
+			</Button>
+			<LinkButton href="/supervisor/documents" variant="secondary"><Icon name="file-text" size={16} /> Dokumen ujian</LinkButton>
+		</div>
 	</div>
 
 	{#if roomError}
@@ -495,22 +483,26 @@
 			<EmptyState icon="calendar" title="Belum ada jadwal ujian di ruang ini" description="Hubungi admin jika seharusnya sudah ada." />
 		{/if}
 	{:else}
-		<div class="mt-4 flex flex-col gap-4">
+		<div class="board">
+		<div class="stack main-column">
 			{#if !switching && helpList.length > 0}
-				<section aria-labelledby="help-heading" class="rounded-xl bg-[var(--status-warning-soft)] px-4 py-3">
-					<h2 id="help-heading" class="t-body font-semibold text-[var(--status-warning)]">Perlu dibantu ({helpList.length})</h2>
-					<ul class="divide-y divide-[var(--border-default)]">
+				<section aria-labelledby="help-heading" class="card help">
+					<h2 id="help-heading" class="card-title"><Icon name="lock" size={16} /> Perlu dibantu <span class="tabular">{helpList.length}</span></h2>
+					<ul>
 						{#each helpList as s (s.id)}
 							{#snippet who()}
-								<span class="t-body block font-semibold">{s.nama_peserta}</span>
-								<span class="t-sm block text-[var(--text-secondary)]">{s.no_id}, {s.nama_kelas}</span>
-								<span class="t-sm block font-medium text-[var(--status-warning)]">Terkunci{s.tab_switches > 0 ? `, ${s.tab_switches} kali keluar layar` : ''}</span>
+								<Avatar name={s.nama_peserta} />
+								<span class="min-w-0">
+									<span class="t-body block font-medium">{s.nama_peserta}</span>
+									<span class="t-sm block text-[var(--text-muted)]">{s.no_id}, {s.nama_kelas}</span>
+									<span class="t-sm block font-medium text-[var(--status-warning)]">Terkunci{s.tab_switches > 0 ? `, ${s.tab_switches} kali keluar layar` : ''}</span>
+								</span>
 							{/snippet}
-							<li class="flex flex-wrap items-center justify-between gap-2 py-2">
+							<li class="flex items-center justify-between gap-3">
 								{#if actionable(s)}
-									<button type="button" class="min-h-11 min-w-0 flex-1 rounded-lg text-left disabled:opacity-60" disabled={!canAct} onclick={() => (actionsFor = s.id)} aria-label={`Tindakan lain untuk ${s.nama_peserta}`}>{@render who()}</button>
+									<button type="button" class="flex min-h-11 min-w-0 flex-1 items-center gap-3 rounded-lg text-left disabled:opacity-60" disabled={!canAct} onclick={() => (actionsFor = s.id)} aria-label={`Tindakan lain untuk ${s.nama_peserta}`}>{@render who()}</button>
 								{:else}
-									<div class="min-w-0 flex-1">{@render who()}</div>
+									<div class="flex min-w-0 flex-1 items-center gap-3">{@render who()}</div>
 								{/if}
 								<Button disabled={!canAct} onclick={() => openAction(s, 'unlock')} aria-label={'Buka kunci ' + s.nama_peserta}>
 									<Icon name="unlock" size={16} /> Buka kunci
@@ -522,44 +514,51 @@
 			{/if}
 
 			{#if !roomError}
-				{#if activeSession}
-					{#key activeSession.id}
-						<ProctorAttendance session={activeSession.id} locked={switching} bind:busy={savingPresence} />
-					{/key}
-				{/if}
 				<SubmissionFailuresBanner zone={zone ?? undefined} bind:this={failuresBanner} ondecided={() => void fetchLiveRoom()} />
 			{/if}
 
 			{#if switching}
 				<Spinner label="Mengganti jadwal…" />
 			{:else}
-				<section aria-label="Daftar siswa">
+				<section aria-label="Daftar siswa" class="card overflow-hidden">
+					{#if students.length}
+						<div class="progress">
+							<div class="bar" aria-hidden="true">
+								{#each share as part (part.key)}<span class={part.key} style:flex-grow={part.count}></span>{/each}
+							</div>
+							<ul class="legend">
+								{#each share as part (part.key)}<li><span class="key {part.key}" aria-hidden="true"></span>{part.label} <strong class="tabular">{part.count}</strong></li>{/each}
+							</ul>
+						</div>
+					{/if}
+					<div class="filters">
 					<div class="relative">
 						<Icon name="search" size={17} class="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-[var(--text-muted)]" />
 						<input
 							type="search"
 							bind:value={searchQuery}
 							aria-label="Cari nama, nomor, atau kelas"
-							placeholder="Cari nama, nomor, atau kelas"
+							placeholder="Cari siswa"
 							enterkeyhint="search"
-							class="t-body h-11 w-full rounded-lg border border-[var(--border-control)] bg-[var(--bg-surface)] pr-3 pl-10 placeholder:text-[var(--text-muted)] sm:max-w-sm"
+							class="t-body h-10 w-full rounded-lg border border-[var(--border-control)] bg-[var(--bg-surface)] pr-3 pl-10 placeholder:text-[var(--text-muted)] pointer-coarse:h-11"
 						/>
 					</div>
-					<div class="mt-2 flex flex-wrap gap-1.5" role="group" aria-label="Filter status siswa">
+					<div class="flex flex-wrap gap-1" role="group" aria-label="Filter status siswa">
 						{#each filterOptions as option (option.value)}
 							{#if option.value === 'all' || counts[option.value] > 0 || statusFilter === option.value}
 								<button type="button" aria-pressed={statusFilter === option.value} onclick={() => (statusFilter = option.value)}
-									class="ui-transition pressable t-sm min-h-10 rounded-lg border px-3 font-medium pointer-coarse:min-h-11 {statusFilter === option.value
-										? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]'
-										: 'border-[var(--border-default)] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]'}">
-									{option.label} <span class="tabular">{counts[option.value]}</span>
+									class="ui-transition pressable t-sm min-h-9 rounded-lg px-3 font-medium pointer-coarse:min-h-11 {statusFilter === option.value
+										? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+										: 'text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]'}">
+									{option.label} <span class="tabular ml-0.5 opacity-70">{counts[option.value]}</span>
 								</button>
 							{/if}
 						{/each}
 					</div>
+					</div>
 
 					{#if helpMatches > 0}
-						<p class="t-body mt-3 text-[var(--text-secondary)]" role="status">Ada {helpMatches} siswa yang cocok di bagian Perlu dibantu.</p>
+						<p class="t-sm px-5 pb-3 text-[var(--text-secondary)]" role="status">Ada {helpMatches} siswa yang cocok di bagian Perlu dibantu.</p>
 					{/if}
 
 					{#if students.length === 0}
@@ -567,19 +566,19 @@
 					{:else if filteredStudents.length === 0 && helpMatches > 0}
 						<!-- The note above already says where the matches are. -->
 					{:else if calmList.length === 0}
-						<p class="t-body mt-3 text-[var(--text-muted)]">Semua siswa di jadwal ini ada di bagian Perlu dibantu.</p>
+						<p class="t-body px-5 pb-5 text-[var(--text-muted)]">Semua siswa di jadwal ini ada di bagian Perlu dibantu.</p>
 					{:else if filteredStudents.length === 0}
 						<EmptyState icon="search" title="Tidak ada siswa yang cocok" description="Ubah kata pencarian atau pilih status lain." />
 					{:else}
 						<div class="row head t-sm font-medium text-[var(--text-muted)]" aria-hidden="true">
 							<span class="who">Siswa</span><span class="class">Kelas</span><span class="state">Status</span><span class="exits">Keluar layar</span><span class="score">Skor</span>
 						</div>
-						<ul class="mt-2 divide-y divide-[var(--border-default)] border-y border-[var(--border-default)]">
+						<ul class="divide-y divide-[var(--border-default)] border-t border-[var(--border-default)]">
 							{#each filteredStudents as s (s.id)}
 								{#snippet cells()}
-									<span class="who"><span class="t-body block font-medium">{s.nama_peserta}</span><span class="t-sm tabular block text-[var(--text-muted)]">{s.no_id}</span></span>
+									<span class="who"><Avatar name={s.nama_peserta} /><span class="min-w-0"><span class="t-body block font-medium">{s.nama_peserta}</span><span class="t-sm tabular block text-[var(--text-muted)]">{s.no_id}</span></span></span>
 									<span class="class t-sm text-[var(--text-muted)]">{s.nama_kelas}</span>
-									<span class="state t-sm font-medium {statusColor[s.status]}">{statusLabel(s.status)}</span>
+									<span class="state"><StatusBadge tone={statusTone[s.status]}>{statusLabel(s.status)}</StatusBadge></span>
 									{#if s.tab_switches > 0}
 										<span class="exits t-sm tabular text-[var(--status-warning)]">{s.tab_switches} kali<span class="phone-only">&nbsp;keluar layar</span></span>
 									{/if}
@@ -601,6 +600,31 @@
 					{/if}
 				</section>
 			{/if}
+		</div>
+		<aside class="stack side-column" aria-label="Token dan pengawas">
+			{#if activeSession?.token}
+				<section class="token-card" aria-labelledby="token-heading">
+					<div class="flex items-start justify-between gap-3">
+						<div class="min-w-0">
+							<h2 id="token-heading" class="quiet">Token ujian</h2>
+							<p class="code tabular">{activeSession.token}</p>
+						</div>
+						<button type="button" class="night-button square ui-transition pressable" disabled={!canAct} onclick={handleCopyToken} aria-label="Salin token ujian" title="Salin token ujian"><Icon name="copy" size={17} /></button>
+					</div>
+					<p class="quiet tabular mt-3 flex items-center gap-2"><Icon name="clock" size={15} />{sessionTime(activeSession)}</p>
+					<button type="button" class="night-button ui-transition pressable mt-4 w-full" disabled={!canAct} onclick={() => { qrFailed = false; projection = selectedSessionId; }}>
+						<Icon name="maximize" size={16} /> Tampilkan token
+					</button>
+				</section>
+			{:else if activeSession}
+				<p class="card t-sm p-5 text-[var(--text-muted)]">Token belum tersedia</p>
+			{/if}
+			{#if !roomError && activeSession}
+				{#key activeSession.id}
+					<div class="attendance-slot"><ProctorAttendance session={activeSession.id} locked={switching} bind:busy={savingPresence} /></div>
+				{/key}
+			{/if}
+		</aside>
 		</div>
 	{/if}
 </main>
@@ -733,8 +757,48 @@
 />
 
 <style>
-	.room { display: grid; gap: .75rem; }
-	.token-box { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: .5rem 1rem; }
+	.room { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem 2rem; }
+	.tools { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+	/* On phones: token, help, attendance, then students. On wide screens the side column stands beside the list. */
+	.board { display: flex; flex-direction: column; gap: 1rem; margin-top: 1.25rem; }
+	.stack { display: flex; flex-direction: column; gap: 1rem; min-width: 0; }
+	.main-column, .side-column { display: contents; }
+	.token-card { order: 1; }
+	.help { order: 2; }
+	.attendance-slot { order: 3; }
+	.main-column > :global(:not(.help)) { order: 4; }
+	.tools > span { width: 100%; order: 1; }
+
+	.token-card { border-radius: .875rem; padding: 1.25rem; color: var(--night-text); background: radial-gradient(130% 120% at 0% 0%, #2B4585 0%, transparent 62%), var(--night); box-shadow: var(--shadow-card); }
+	.quiet { font-size: var(--text-sm); font-weight: 500; color: #BECAE6; }
+	.code { font-size: 2rem; line-height: 1.2; font-weight: 600; letter-spacing: .12em; white-space: nowrap; }
+	.night-button { display: inline-flex; align-items: center; justify-content: center; gap: .5rem; min-height: 2.5rem; padding-inline: 1rem; border-radius: .5rem; font-weight: 500; background: rgb(255 255 255 / 13%); }
+	.night-button:hover:not(:disabled) { background: rgb(255 255 255 / 20%); }
+	.night-button:disabled { opacity: .5; }
+	.night-button:focus-visible { outline-color: #9DB8F5; }
+	.square { width: 2.5rem; padding: 0; }
+
+	.help { border-color: color-mix(in srgb, var(--status-warning-vivid) 45%, var(--border-default)); overflow: hidden; }
+	.help h2 { display: flex; align-items: center; gap: .5rem; padding: .75rem 1.25rem; color: var(--status-warning); background: var(--status-warning-soft); }
+	.help h2 span { margin-left: auto; }
+	.help li { padding: .75rem 1.25rem; }
+	.help li + li { border-top: 1px solid var(--border-default); }
+
+	.progress { padding: 1.125rem 1.25rem; border-bottom: 1px solid var(--border-default); }
+	.bar { display: flex; gap: 3px; height: .625rem; }
+	.bar span { min-width: .375rem; flex-basis: 0; border-radius: 3px; }
+	.bar span:first-child { border-top-left-radius: 9px; border-bottom-left-radius: 9px; }
+	.bar span:last-child { border-top-right-radius: 9px; border-bottom-right-radius: 9px; }
+	.legend { display: flex; flex-wrap: wrap; gap: .375rem 1.25rem; margin-top: .75rem; font-size: var(--text-sm); color: var(--text-secondary); }
+	.legend li { display: flex; align-items: center; gap: .5rem; }
+	.legend strong { font-weight: 600; color: var(--text-primary); }
+	.key { width: .625rem; height: .625rem; border-radius: 3px; }
+	.submitted { background: var(--status-success-vivid); }
+	.working { background: var(--accent-vivid); }
+	.help.key, .bar .help { border: 0; background: var(--status-warning-vivid); }
+	.closed { background: var(--status-danger); }
+	.absent { background: var(--border-strong); }
+	.filters { display: grid; gap: .625rem; padding: .875rem 1.25rem; }
 	.row {
 		display: grid;
 		width: 100%;
@@ -743,8 +807,8 @@
 		align-content: center;
 		align-items: center;
 		column-gap: .75rem;
-		min-height: 3.5rem;
-		padding: .625rem .25rem;
+		min-height: 3.75rem;
+		padding: .625rem 1.25rem;
 		text-align: left;
 	}
 	.clickable:disabled { opacity: .6; }
@@ -752,25 +816,30 @@
 	@media (hover: hover) {
 		.clickable:not(:disabled):hover { background: var(--bg-subtle); }
 	}
-	.who { grid-area: who; min-width: 0; }
-	.class { grid-area: class; min-width: 0; align-self: start; }
+	.who { grid-area: who; min-width: 0; display: flex; align-items: center; gap: .75rem; }
+	.class { grid-area: class; min-width: 0; align-self: start; padding-left: 3rem; }
 	.state { grid-area: state; justify-self: end; text-align: right; }
 	.exits { grid-area: exits; justify-self: end; }
 	.score { grid-area: score; justify-self: end; }
 	.row :global(.chevron) { grid-area: chevron; }
 	.head { display: none; }
 	@media (min-width: 48rem) {
-		.room { grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 2rem; }
-		.token-box { gap: 1.5rem; }
+		.tools > span { width: auto; order: 0; }
+		.filters { grid-template-columns: minmax(0, 1fr) minmax(12rem, 16rem); align-items: center; }
+		.filters > :first-child { order: 1; }
 		.row {
-			grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1.2fr) 6rem 8rem 1rem;
+			grid-template-columns: minmax(0, 2.2fr) minmax(0, 1fr) minmax(0, 1.3fr) 5.5rem 7rem 1rem;
 			grid-template-areas: 'who class state exits score chevron';
 		}
-		.head { display: grid; margin-top: 1rem; min-height: 0; padding-block: 0; }
-		.head + ul { margin-top: .25rem; }
-		.class { align-self: center; }
+		.head { display: grid; min-height: 2.25rem; padding-block: 0; border-top: 1px solid var(--border-default); background: var(--bg-canvas); }
+		.class { align-self: center; padding-left: 0; }
 		.state, .exits, .score { justify-self: start; text-align: left; }
 		.phone-only { display: none; }
+	}
+	@media (min-width: 64rem) {
+		.board { display: grid; grid-template-columns: minmax(0, 1fr) 20rem; align-items: start; gap: 1.25rem; }
+		.main-column { display: flex; }
+		.side-column { display: flex; position: sticky; top: 1.25rem; }
 	}
 	dialog {
 		inset: 0; margin: 0; padding: 0; border: 0;

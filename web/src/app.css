@@ -1,13 +1,13 @@
 @import 'tailwindcss';
 
-/* Meja panitia: white and cool grey surfaces, navy actions, colour only for meaning. See DESIGN.md. */
+/* White cards on a cool canvas, night-blue brand surfaces, colour only for meaning. See DESIGN.md. */
 /* One local variable font so the app works on a school LAN without internet (OFL, see static/fonts). */
 @font-face {
-	font-family: 'Atkinson Hyperlegible Next';
+	font-family: 'Geist';
 	font-style: normal;
-	font-weight: 200 800;
+	font-weight: 100 900;
 	font-display: swap;
-	src: url('/fonts/atkinson-hyperlegible-next-latin.woff2') format('woff2');
+	src: url('/fonts/geist-latin.woff2') format('woff2');
 	unicode-range:
 		U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC,
 		U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193,
@@ -15,11 +15,11 @@
 }
 
 @font-face {
-	font-family: 'Atkinson Hyperlegible Next';
+	font-family: 'Geist';
 	font-style: normal;
-	font-weight: 200 800;
+	font-weight: 100 900;
 	font-display: swap;
-	src: url('/fonts/atkinson-hyperlegible-next-latin-ext.woff2') format('woff2');
+	src: url('/fonts/geist-latin-ext.woff2') format('woff2');
 	unicode-range:
 		U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304,
 		U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020,
@@ -38,7 +38,7 @@
 }
 
 @theme {
-	--font-sans: 'Atkinson Hyperlegible Next', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+	--font-sans: 'Geist', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
 	--font-display: var(--font-sans);
 	/* 8px controls (rounded-lg), 12px panels (rounded-xl), 14px windows (rounded-2xl). */
 	--radius-2xl: 0.875rem;
@@ -46,42 +46,50 @@
 
 :root {
 	color-scheme: light;
-	--bg-canvas: #FFFFFF;
+	--bg-canvas: #F4F6FA;
 	--bg-surface: #FFFFFF;
-	--bg-subtle: #F3F5F8;
-	--bg-exam-stage: #EDF0F5;
-	--border-default: #DDE1E8;
-	--border-strong: #A9B1C0;
-	--border-control: #7F899B;
+	--bg-subtle: #EFF2F7;
+	--bg-exam-stage: #E8ECF3;
+	--border-default: #E2E7EF;
+	--border-strong: #C9D0DD;
+	--border-control: #8691A6;
 
-	--text-primary: #1B2436;
-	--text-secondary: #3C4659;
-	--text-muted: #566073;
+	--text-primary: #121A2C;
+	--text-secondary: #3F4A60;
+	--text-muted: #5C677D;
 
-	--accent: #2B3F63;
-	--accent-hover: #1D2C48;
+	--accent: #26427F;
+	--accent-hover: #1C3266;
 	--accent-fg: #FFFFFF;
-	--accent-soft: #EDF0F5;
+	--accent-soft: #EAEFFA;
+	--accent-vivid: #4A72D4;
 
-	--status-success: #2F6049;
-	--status-success-soft: #EAF2ED;
-	--status-warning: #7A4212;
-	--status-warning-soft: #F8EFE4;
-	--status-danger: #9B332E;
+	/* Night-blue brand surfaces: sidebar, token card, login artwork. Same in both themes. */
+	--night: #101A33;
+	--night-raised: #1A2747;
+	--night-line: rgba(255, 255, 255, 0.1);
+	--night-text: #F2F5FC;
+	--night-muted: #A9B6D3;
+
+	--status-success: #17694A;
+	--status-success-soft: #E4F4EC;
+	--status-success-vivid: #27A571;
+	--status-warning: #864A0B;
+	--status-warning-soft: #FDF3E2;
+	--status-warning-vivid: #DD8F24;
+	--status-danger: #B0332C;
 	--status-danger-fg: #FFFFFF;
-	--status-danger-soft: #F9ECEA;
+	--status-danger-soft: #FCECEA;
 
-	/* Only floating things cast a shadow; panels are separated by lines. */
-	--shadow-surface: 0 0 #0000;
-	--shadow-card: 0 0 #0000;
-	--shadow-elevated: 0 4px 12px rgba(20, 28, 46, 0.08), 0 20px 48px -16px rgba(20, 28, 46, 0.22);
-	--shadow-overlay: 0 12px 32px -8px rgba(20, 28, 46, 0.24);
+	--shadow-surface: 0 1px 2px rgba(18, 28, 56, 0.06);
+	--shadow-card: 0 1px 2px rgba(18, 28, 56, 0.04), 0 8px 20px -12px rgba(18, 28, 56, 0.1);
+	--shadow-elevated: 0 4px 12px rgba(18, 28, 56, 0.08), 0 24px 56px -16px rgba(18, 28, 56, 0.28);
+	--shadow-overlay: 0 12px 32px -8px rgba(18, 28, 56, 0.24);
 
-	/* Three reading sizes plus a compact one for dense cells and documents. */
-	--text-section: 1.75rem; /* 28px, 32px from 48rem */
-	--text-body: 1rem;       /* 16px */
-	--text-sm: 0.875rem;     /* 14px */
-	--text-dense: 0.8125rem; /* 13px */
+	--text-section: 1.5rem;     /* 24px, 28px from 48rem */
+	--text-body: 0.9375rem;     /* 15px */
+	--text-sm: 0.84375rem;      /* 13.5px */
+	--text-dense: 0.78125rem;   /* 12.5px */
 
 	--ease-out: cubic-bezier(0.23, 1, 0.32, 1);
 	--dur-fast: 140ms;
@@ -89,33 +97,39 @@
 
 :root[data-theme='dark'] {
 	color-scheme: dark;
-	--bg-canvas: #10141C;
-	--bg-surface: #171C27;
-	--bg-subtle: #232B39;
-	--bg-exam-stage: #0C1017;
-	--border-default: #323B4C;
-	--border-strong: #56627A;
-	--border-control: #75829B;
+	--bg-canvas: #0B101B;
+	--bg-surface: #131A2A;
+	--bg-subtle: #1C2539;
+	--bg-exam-stage: #080C15;
+	--border-default: #242E45;
+	--border-strong: #3A4763;
+	--border-control: #687693;
 
-	--text-primary: #E8EBF1;
-	--text-secondary: #C5CCD9;
-	--text-muted: #A3ACBD;
+	--text-primary: #ECF0F8;
+	--text-secondary: #C1CADB;
+	--text-muted: #98A4BC;
 
-	--accent: #B9C8E6;
-	--accent-hover: #D3DEF3;
-	--accent-fg: #16203A;
-	--accent-soft: #26314A;
+	--accent: #9BB7F4;
+	--accent-hover: #B5CAF9;
+	--accent-fg: #0D1833;
+	--accent-soft: #1D2B4D;
+	--accent-vivid: #6F94EA;
 
-	--status-success: #9ACCB3;
-	--status-success-soft: #1D2F28;
-	--status-warning: #EBBD8E;
-	--status-warning-soft: #362A1F;
-	--status-danger: #F0A19A;
+	--night: #0E1628;
+	--night-raised: #1A2645;
+
+	--status-success: #84D3AE;
+	--status-success-soft: #14302A;
+	--status-success-vivid: #3BB985;
+	--status-warning: #F0BE7C;
+	--status-warning-soft: #33271A;
+	--status-warning-vivid: #DD9A3C;
+	--status-danger: #F3A29B;
 	--status-danger-fg: #33110E;
-	--status-danger-soft: #3A211F;
+	--status-danger-soft: #3A2023;
 
-	--shadow-surface: 0 0 #0000;
-	--shadow-card: 0 0 #0000;
+	--shadow-surface: 0 1px 2px rgba(0, 0, 0, 0.3);
+	--shadow-card: 0 1px 2px rgba(0, 0, 0, 0.3);
 	--shadow-elevated: 0 4px 12px rgba(0, 0, 0, 0.35), 0 24px 56px -20px rgba(0, 0, 0, 0.7);
 	--shadow-overlay: 0 20px 48px -12px rgba(0, 0, 0, 0.7);
 }
@@ -189,13 +203,13 @@
 	font-family: var(--font-display);
 	font-size: var(--text-section);
 	line-height: 1.2;
-	letter-spacing: -0.015em;
+	letter-spacing: -0.025em;
 	font-weight: 600;
 }
 
 @media (min-width: 48rem) {
 	.t-section {
-		font-size: 2rem;
+		font-size: 1.75rem;
 	}
 }
 
@@ -220,6 +234,30 @@
 
 .prose-measure {
 	max-width: 65ch;
+}
+
+/* The one panel shape: white card, hairline, faint shadow. */
+.card {
+	min-width: 0;
+	border: 1px solid var(--border-default);
+	border-radius: 0.875rem;
+	background: var(--bg-surface);
+	box-shadow: var(--shadow-card);
+}
+
+.card-title {
+	font-size: var(--text-body);
+	line-height: 1.35;
+	font-weight: 600;
+	letter-spacing: -0.01em;
+}
+
+/* 16px fields on touch screens, so phones do not zoom in while typing. */
+@media (pointer: coarse) {
+	input,
+	textarea {
+		font-size: max(1rem, 16px) !important;
+	}
 }
 
 /* Press feedback shared by every button. */
@@ -258,7 +296,7 @@
 		--text-secondary: #1F2937 !important;
 		--text-muted: #374151 !important;
 		--border-control: #374151 !important;
-		--accent: #2B3F63 !important;
+		--accent: #26427F !important;
 		--accent-fg: #FFFFFF !important;
 		--accent-soft: #EDF0F5 !important;
 		color-scheme: light !important;

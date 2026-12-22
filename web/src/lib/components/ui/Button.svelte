@@ -28,16 +28,16 @@
 	}: Props = $props();
 
 	const sizeStyles: Record<ButtonSize, string> = {
-		sm: 'h-10 pointer-coarse:min-h-11 px-3.5 t-sm gap-1.5',
-		md: 'h-11 px-4 t-body gap-2',
-		lg: 'h-13 px-6 t-body gap-2'
+		sm: 'h-9 pointer-coarse:min-h-11 px-3 t-sm gap-1.5',
+		md: 'h-10 pointer-coarse:min-h-11 px-4 t-body gap-2',
+		lg: 'h-12 px-6 t-body gap-2'
 	};
 
 	const variantStyles: Record<ButtonVariant, string> = {
 		primary:
-			'bg-[var(--accent)] text-[var(--accent-fg)] border border-transparent hover:bg-[var(--accent-hover)]',
+			'bg-[var(--accent)] text-[var(--accent-fg)] border border-transparent shadow-[inset_0_1px_0_rgb(255_255_255/0.14),0_1px_2px_rgb(18_28_56/0.2)] hover:bg-[var(--accent-hover)]',
 		secondary:
-			'bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-control)] hover:bg-[var(--bg-subtle)]',
+			'bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-strong)] shadow-[var(--shadow-surface)] hover:bg-[var(--bg-subtle)]',
 		ghost:
 			'bg-transparent text-[var(--text-secondary)] border border-transparent hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]',
 		danger:

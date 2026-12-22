@@ -11,6 +11,7 @@
 <script lang="ts">
 	import { tick } from 'svelte';
 	import { themeState, type ThemePreference } from '#lib/stores/theme.svelte.js';
+	import Avatar from './Avatar.svelte';
 	import Icon from './Icon.svelte';
 
 	interface Props {
@@ -128,7 +129,7 @@
 	onkeydown={handleTriggerKeydown}
 	class="ui-transition pressable t-sm inline-flex h-11 min-w-11 items-center justify-center gap-2 rounded-lg px-2.5 font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
 >
-	<Icon name="user" size={18} class="shrink-0" />
+	<Avatar {name} size="sm" />
 	<span class="max-w-40 truncate max-[26rem]:hidden">{name}</span>
 	<Icon name="chevron-down" size={15} class="shrink-0 text-[var(--text-muted)] max-[26rem]:hidden" />
 </button>

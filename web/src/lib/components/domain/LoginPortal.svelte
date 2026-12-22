@@ -8,6 +8,7 @@
 	import { toastState } from '#lib/stores/toast.svelte.js';
 	import type { StaffLoginData, StudentLoginData } from '#lib/types/api.js';
 	import { ApiError, getErrorMessage } from '#lib/utils/errors.js';
+	import AnswerSheetArt from '#lib/components/ui/AnswerSheetArt.svelte';
 	import BrandMark from '#lib/components/ui/BrandMark.svelte';
 	import Button from '#lib/components/ui/Button.svelte';
 	import Icon from '#lib/components/ui/Icon.svelte';
@@ -177,14 +178,16 @@
 	});
 </script>
 
-<main class="flex min-h-dvh flex-col bg-[var(--bg-canvas)] px-5 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(1.5rem,env(safe-area-inset-bottom))] [overflow-wrap:anywhere]">
-	<div class="flex justify-end">
-		<ThemeToggle iconOnly />
+<main class="portal">
+	<div class="cover">
+		<a class="brand" href="/"><BrandMark onNight /></a>
+		<div class="sheet"><AnswerSheetArt /></div>
 	</div>
 
-	<div class="mx-auto my-auto w-full max-w-sm py-6">
-		<a class="inline-flex" href="/"><BrandMark /></a>
-		<h1 class="t-section mt-8">{headingText}</h1>
+	<div class="side">
+	<div class="theme"><ThemeToggle iconOnly /></div>
+	<div class="form [overflow-wrap:anywhere]">
+		<h1 class="t-section">{headingText}</h1>
 
 		{#if activeRole !== 'student'}
 			<fieldset class="mt-5 grid grid-cols-2 gap-1 rounded-xl bg-[var(--bg-subtle)] p-1" disabled={loading}>
@@ -253,7 +256,7 @@
 						spellcheck="false"
 						enterkeyhint="go"
 						required
-						class="ui-transition tabular h-14 w-full rounded-lg border border-[var(--border-control)] bg-[var(--bg-surface)] px-3.5 text-2xl font-semibold tracking-[0.3em] text-[var(--text-primary)] uppercase hover:border-[var(--text-secondary)] focus:border-[var(--accent)]"
+						class="ui-transition tabular h-12 w-full rounded-lg border border-[var(--border-control)] bg-[var(--bg-surface)] px-3.5 !text-xl font-semibold tracking-[0.28em] text-[var(--text-primary)] uppercase hover:border-[var(--text-secondary)] focus:border-[var(--accent)]"
 					/>
 				</div>
 			{/if}
@@ -274,4 +277,25 @@
 			</a>
 		</p>
 	</div>
+	</div>
 </main>
+
+<style>
+	.portal { display: flex; flex-direction: column; min-height: 100dvh; background: var(--night); }
+	.cover { position: relative; flex-shrink: 0; height: clamp(9rem, 24dvh, 13rem); overflow: hidden; background: radial-gradient(120% 90% at 15% 0%, #2A4482 0%, transparent 60%), var(--night); }
+	.brand { position: absolute; z-index: 1; left: 1.25rem; top: max(1.25rem, env(safe-area-inset-top)); display: inline-flex; border-radius: .6rem; }
+	.sheet { position: absolute; left: 50%; top: 3rem; width: 38rem; transform: translateX(-50%) rotate(-6deg); mask-image: linear-gradient(transparent 1.5rem, #000 4rem); }
+	.side { position: relative; flex: 1; display: flex; flex-direction: column; margin-top: -1.25rem; border-radius: 1.25rem 1.25rem 0 0; padding: 1.75rem 1.25rem max(1.5rem, env(safe-area-inset-bottom)); background: var(--bg-surface); }
+	.theme { position: absolute; right: 1rem; top: 1.25rem; }
+	.form { width: 100%; max-width: 23rem; margin-inline: auto; }
+	.form > h1 { min-height: 2.75rem; display: flex; align-items: center; padding-right: 9.5rem; }
+	@media (min-width: 60rem) {
+		.portal { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(28rem, 1fr); }
+		.cover { height: auto; }
+		.brand { left: 3rem; top: 2.75rem; }
+		.sheet { left: 54%; top: 54%; width: max(100%, 46rem); transform: translate(-50%, -50%) rotate(-8deg); mask-image: linear-gradient(transparent 14%, #000 34%, #000 78%, transparent); }
+		.side { margin: 0; border-radius: 0; padding: 2rem; justify-content: center; }
+		.theme { right: 2rem; top: 2rem; }
+		.form > h1 { min-height: 0; padding: 0; }
+	}
+</style>

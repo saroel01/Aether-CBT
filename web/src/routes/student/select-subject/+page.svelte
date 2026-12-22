@@ -9,6 +9,7 @@
 	import { getErrorMessage } from '#lib/utils/errors.js';
 	import { formatDateTime, formatTime, toLocalDateTimeInput } from '#lib/utils/format.js';
 	import AccountMenu from '#lib/components/ui/AccountMenu.svelte';
+	import Avatar from '#lib/components/ui/Avatar.svelte';
 	import BrandMark from '#lib/components/ui/BrandMark.svelte';
 	import Button from '#lib/components/ui/Button.svelte';
 	import EmptyState from '#lib/components/ui/EmptyState.svelte';
@@ -215,7 +216,7 @@
 {/snippet}
 
 <div class="flex min-h-dvh flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]">
-	<header class="border-b border-[var(--border-default)]">
+	<header class="border-b border-[var(--border-default)] bg-[var(--bg-surface)]">
 		<div class="mx-auto flex min-h-16 max-w-2xl items-center justify-between gap-2 px-4">
 			<BrandMark size="sm" />
 			<AccountMenu name={authState.user?.nama_peserta ?? 'Siswa'} onlogout={handleLogout} logoutDisabled={startingId !== null} />
@@ -244,33 +245,40 @@
 		{:else}
 			{#if current}
 				{@const ready = canEnter(current)}
-				<section aria-labelledby="current-exam">
-					<h1 id="current-exam" class="t-section">{sessionTitle(current)}</h1>
-					<p class="t-body mt-3">
-						<strong class="font-semibold">{authState.user?.nama_peserta ?? 'Siswa'}</strong>
-						<span class="tabular block text-[var(--text-muted)]">Nomor peserta {authState.user?.no_id}</span>
-					</p>
-					<p class="t-body tabular mt-3 text-[var(--text-secondary)]">
-						{schedule(current)}
-						{#if current.durasi_menit}<span class="block">{current.durasi_menit} menit</span>{/if}
-					</p>
-					{#if examInfo?.exam_title && examInfo.exam_title !== current.exam_nama}
-						<p class="t-sm mt-1 text-[var(--text-muted)]">{examInfo.exam_title}</p>
-					{/if}
-					<div class="mt-6">
-						{#if ready}
-							<Button size="lg" fullWidth disabled={startingId !== null} loading={startingId === current.id} onclick={() => startSession(current)}>
-								{wasOpened(current) ? 'Lanjutkan ujian' : 'Mulai ujian'}
-							</Button>
-						{:else}
-							<p class="t-body rounded-xl bg-[var(--bg-subtle)] p-4 font-medium" role="status">{blockedReason(current)}.</p>
+				<section aria-labelledby="current-exam" class="card overflow-hidden">
+					<div class="lead">
+						<h1 id="current-exam" class="t-section">{sessionTitle(current)}</h1>
+						{#if examInfo?.exam_title && examInfo.exam_title !== current.exam_nama}
+							<p class="mt-1.5">{examInfo.exam_title}</p>
 						{/if}
+						<p class="tabular mt-4 flex flex-wrap items-center gap-x-5 gap-y-1.5">
+							<span class="flex items-center gap-2"><Icon name="calendar" size={16} />{schedule(current)}</span>
+							{#if current.durasi_menit}<span class="flex items-center gap-2"><Icon name="clock" size={16} />{current.durasi_menit} menit</span>{/if}
+						</p>
 					</div>
-					{#if startError?.id === current.id}
-						<p class="t-body mt-3 font-medium text-[var(--status-danger)]" role="alert">{startError.message}</p>
-					{/if}
-					{@render notes(current)}
-					<div class="mt-1">{@render receiptButton(current)}</div>
+					<div class="p-5 sm:p-7">
+						<div class="flex items-center gap-3">
+							<Avatar name={authState.user?.nama_peserta ?? 'Siswa'} />
+							<p class="t-body min-w-0">
+								<strong class="font-semibold">{authState.user?.nama_peserta ?? 'Siswa'}</strong>
+								<span class="t-sm tabular block text-[var(--text-muted)]">Nomor peserta {authState.user?.no_id}</span>
+							</p>
+						</div>
+						<div class="mt-5">
+							{#if ready}
+								<Button size="lg" fullWidth disabled={startingId !== null} loading={startingId === current.id} onclick={() => startSession(current)}>
+									{wasOpened(current) ? 'Lanjutkan ujian' : 'Mulai ujian'}
+								</Button>
+							{:else}
+								<p class="t-body rounded-lg bg-[var(--bg-subtle)] p-4 font-medium" role="status">{blockedReason(current)}.</p>
+							{/if}
+						</div>
+						{#if startError?.id === current.id}
+							<p class="t-body mt-3 font-medium text-[var(--status-danger)]" role="alert">{startError.message}</p>
+						{/if}
+						{@render notes(current)}
+						<div class="mt-1">{@render receiptButton(current)}</div>
+					</div>
 				</section>
 			{:else}
 				<h1 class="t-section">Ujian Anda</h1>
@@ -285,11 +293,11 @@
 			{/if}
 
 			{#if others.length > 0}
-				<section aria-labelledby="other-exams" class="mt-10">
-					<h2 id="other-exams" class="t-body font-semibold">Jadwal lain</h2>
-					<ul class="mt-2 divide-y divide-[var(--border-default)] border-y border-[var(--border-default)]">
+				<section aria-labelledby="other-exams" class="mt-8">
+					<h2 id="other-exams" class="card-title">Jadwal lain</h2>
+					<ul class="card mt-3 divide-y divide-[var(--border-default)]">
 						{#each others as sess (sess.id)}
-							<li class="py-3">
+							<li class="px-5 py-3.5">
 								<div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
 									<div class="min-w-0">
 										<h3 class="t-body font-medium">{sessionTitle(sess)}</h3>
@@ -316,3 +324,9 @@
 		{/if}
 	</main>
 </div>
+
+<style>
+	.lead { padding: 1.5rem 1.25rem; color: #C9D4EE; background: radial-gradient(130% 140% at 0% 0%, #2B4585 0%, transparent 62%), var(--night); }
+	.lead h1 { color: #fff; }
+	@media (min-width: 40rem) { .lead { padding: 1.75rem; } }
+</style>
