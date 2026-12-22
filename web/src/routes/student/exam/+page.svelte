@@ -60,6 +60,7 @@
 	let sessionSuperseded = $state(false);
 	let supersededMessage = $state('');
 	let lastInfractionAt = 0;
+	let leavingPage = false;
 
 	// Connection and retry state for captured final submissions
 	let isOnline = $state(true);
@@ -542,7 +543,48 @@
 		void sendInfractionToServer();
 	}
 
+	// A reload and a real departure look the same while the page unloads. Remember the unload
+	// and decide on return: a reload is free, coming back any other way counts once.
+	function leftPageKey(): string {
+		return `aether_exam_left:${tenantId}:${pesertaId}:${sessionId}`;
+	}
+
+	function handlePageHide(): void {
+		leavingPage = true;
+		// A page that was already hidden has been counted by the visibility change.
+		if (document.visibilityState === 'hidden' || locked || resultVisible) return;
+		try {
+			localStorage.setItem(leftPageKey(), '1');
+		} catch {
+			// Ignore.
+		}
+	}
+
+	function handleReturn(byReload: boolean): void {
+		leavingPage = false;
+		try {
+			const left = localStorage.getItem(leftPageKey()) !== null;
+			localStorage.removeItem(leftPageKey());
+			if (left && !byReload) recordInfraction();
+		} catch {
+			// Ignore.
+		}
+	}
+
+	function handlePageShow(event: PageTransitionEvent): void {
+		if (event.persisted) handleReturn(false);
+	}
+
+	/** True only when this very page was reloaded, not a login page reloaded earlier in the tab. */
+	function openedByReload(): boolean {
+		return performance.getEntriesByType('navigation').some(
+			(entry) =>
+				(entry as PerformanceNavigationTiming).type === 'reload' && new URL(entry.name).pathname === window.location.pathname
+		);
+	}
+
 	function handleVisibilityChange(): void {
+		if (leavingPage) return;
 		if (document.visibilityState === 'hidden') {
 			recordInfraction();
 		} else if (document.visibilityState === 'visible') {
@@ -554,7 +596,7 @@
 		// Ignore focus moving inside the same-origin iSpring iframe; only flag genuine
 		// split-screen / dual-monitor / external application switches.
 		setTimeout(() => {
-			if (document.visibilityState === 'hidden') return;
+			if (leavingPage || document.visibilityState === 'hidden') return;
 			if (document.activeElement && document.activeElement === iframeEl) return;
 			if (!document.hasFocus()) {
 				recordInfraction();
@@ -812,6 +854,9 @@
 			wasOffline = true;
 		};
 
+		handleReturn(openedByReload());
+		window.addEventListener('pagehide', handlePageHide);
+		window.addEventListener('pageshow', handlePageShow);
 		document.addEventListener('visibilitychange', handleVisibilityChange);
 		window.addEventListener('blur', handleWindowBlur);
 		window.addEventListener('keydown', handleExamKeydown);
@@ -851,6 +896,8 @@
 		}, 10_000);
 
 		return () => {
+			window.removeEventListener('pagehide', handlePageHide);
+			window.removeEventListener('pageshow', handlePageShow);
 			document.removeEventListener('visibilitychange', handleVisibilityChange);
 			window.removeEventListener('blur', handleWindowBlur);
 			window.removeEventListener('keydown', handleExamKeydown);
