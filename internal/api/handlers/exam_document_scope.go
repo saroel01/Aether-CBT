@@ -97,7 +97,49 @@ type documentGroup struct {
 	Archived    bool              `json:"archived"`
 	ReportStale bool              `json:"report_stale"`
 	History     []documentReceipt `json:"history"`
+	// Report is the state of the berita acara now; absent for upcoming and archived waves.
+	Report *documentReportState `json:"report,omitempty"`
 }
+
+type documentReportState struct {
+	Open       bool       `json:"open"`
+	OpensAt    *time.Time `json:"opens_at,omitempty"`
+	Present    int        `json:"present"`
+	Registered int        `json:"registered"`
+	Notes      string     `json:"notes,omitempty"`
+	NoIncident bool       `json:"no_incident,omitempty"`
+	// Unsigned names the supervisors missing on the latest signed report.
+	Unsigned  []string `json:"unsigned,omitempty"`
+	CanCosign bool     `json:"can_cosign,omitempty"`
+}
+
+func (s documentScope) reportState(q documentDB, w documentWave, a waveActivity) (*documentReportState, bool, error) {
+	s.room = w.RoomID
+	now, err := s.attendance(q, w, a)
+	if err != nil {
+		return nil, false, err
+	}
+	state := &documentReportState{Open: now.Open, OpensAt: now.OpensAt, Present: now.Present, Registered: len(now.Students)}
+	r, err := s.latestReport(q, w.SessionID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return state, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	if state.NoIncident = r.snapshot.Notes == noIncident; !state.NoIncident {
+		state.Notes = r.snapshot.Notes
+	}
+	for _, p := range r.snapshot.Supervisors {
+		if !p.Signed {
+			state.Unsigned = append(state.Unsigned, p.Name)
+		}
+	}
+	stale := now.changedSince(r.snapshot.Students)
+	state.CanCosign = !stale && r.canCosign(s.teacher, w.Supervisors)
+	return state, stale, nil
+}
+
 type documentDB interface {
 	Query(string, ...any) (*sql.Rows, error)
 	QueryRow(string, ...any) *sql.Row
@@ -215,6 +257,8 @@ func ListExamDocuments(c *fiber.Ctx) error {
 	if rows.Err() != nil {
 		return docFailure(c)
 	}
+	rows.Close() // the queries below need the connection
+	activity := map[int]waveActivity{}
 	out := make([]*documentGroup, 0, len(groups))
 	for _, g := range groups {
 		var attendance, report int
@@ -226,7 +270,20 @@ func ListExamDocuments(c *fiber.Ctx) error {
 				report = v.AttendanceVersion
 			}
 		}
-		g.ReportStale = report > 0 && report != attendance
+		if g.Archived || g.Upcoming {
+			g.ReportStale = report > 0 && report != attendance
+		} else {
+			a, known := activity[g.SessionID]
+			if !known {
+				if a, err = s.activity(db.DB, g.SessionID); err != nil {
+					return docFailure(c)
+				}
+				activity[g.SessionID] = a
+			}
+			if g.Report, g.ReportStale, err = s.reportState(db.DB, g.documentWave, a); err != nil {
+				return docFailure(c)
+			}
+		}
 		out = append(out, g)
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -319,6 +376,25 @@ func ExamDocumentRoster(c *fiber.Ctx) error {
 	if err != nil {
 		return docFailure(c)
 	}
+	// Students seen in the exam are marked present already. The others stay open until the
+	// report opens, because early in the exam they may still be on their way.
+	activity, err := s.activity(tx, id)
+	if err != nil {
+		return docFailure(c)
+	}
+	now, err := s.attendance(tx, waves[0], activity)
+	if err != nil {
+		return docFailure(c)
+	}
+	recorded := make(map[int]*bool, len(now.Students))
+	for _, p := range now.Students {
+		if *p.Present || now.Open {
+			recorded[p.ID] = p.Present
+		}
+	}
+	for i, p := range list {
+		list[i].Present = recorded[p.ID]
+	}
 	baseArg := c.Query("base_version")
 	if baseArg == "" {
 		return utils.SuccessResponse(c, list, "")
@@ -352,7 +428,9 @@ func ExamDocumentRoster(c *fiber.Ctx) error {
 			old, found := saved[item.ID]
 			delete(saved, item.ID)
 			if found && old.Name == item.Name && old.Number == item.Number && old.Class == item.Class && old.Present != nil {
-				list[i].Present = old.Present
+				if list[i].Present == nil {
+					list[i].Present = old.Present
+				}
 			} else {
 				needsReview++
 			}
@@ -387,6 +465,12 @@ func DownloadExamDocument(c *fiber.Ctx) error {
 	label := "daftar-hadir"
 	if kind == "report" {
 		label = "berita-acara"
+	}
+	if c.Query("signature") == "none" {
+		label += "-tanpa-tanda-tangan"
+		if pdf, err = s.unsignedCopy(db.DB, id); err != nil {
+			return docFailure(c)
+		}
 	}
 	c.Set("Content-Type", "application/pdf")
 	c.Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"%s-ruang-%d-sesi-%d-v%d.pdf\"", label, room, session, version))

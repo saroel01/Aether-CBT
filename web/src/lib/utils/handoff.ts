@@ -123,7 +123,7 @@ export function readArchivedDocuments(value: unknown): ArchivedHandoffDocument[]
 		if (!row || !Number.isSafeInteger(row.id) || row.id <= 0 || ids.has(row.id) ||
 			typeof row.room !== 'string' || (row.kind !== 'attendance' && row.kind !== 'report') ||
 			!Number.isSafeInteger(row.version) || row.version <= 0 ||
-			!Number.isSafeInteger(row.attendance_version) || row.attendance_version <= 0 ||
+			!Number.isSafeInteger(row.attendance_version) || row.attendance_version < (row.kind === 'report' ? 0 : 1) ||
 			typeof row.signer !== 'string' || typeof row.submitted_by !== 'string' || (row.signed_at && typeof row.signed_at !== 'string')) throw unreadable;
 		ids.add(row.id);
 	}
@@ -146,7 +146,7 @@ export function latestAttendanceVersions(docs: ArchivedHandoffDocument[]) {
 
 export function staleReportAttendanceVersion(doc: ArchivedHandoffDocument, latest: ReadonlyMap<string, number>) {
 	const version = latest.get(doc.room);
-	return doc.kind === 'report' && version !== undefined && doc.attendance_version < version ? version : null;
+	return doc.kind === 'report' && version !== undefined && doc.attendance_version > 0 && doc.attendance_version < version ? version : null;
 }
 
 export function readDirectory(raw: unknown): Directory {

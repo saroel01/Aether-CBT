@@ -128,12 +128,12 @@
 									: {#if preview}<strong>{preview.subject} · {preview.wave}</strong>{:else}......................................................................{/if}
 								</td>
 							</tr>
-							<tr>
+							{#if preview?.present == null}<tr>
 								<td class="py-1.5 text-slate-700">Waktu pelaksanaan</td>
 								<td class="py-1.5">
 									: Pukul ............ s.d. ............{schoolZone ? ' ' + schoolZone : ''}
 								</td>
-							</tr>
+							</tr>{/if}
 							<tr>
 								<td class="py-1.5 text-slate-700">Jumlah peserta terdaftar</td>
 								<td class="tabular py-1.5">: <strong>{participantCount}</strong> orang</td>
@@ -159,7 +159,7 @@
          {/each}
         </ul>
        {:else}
-        <p class="mt-2">Tidak ada, sesuai daftar hadir digital.</p>
+        <p class="mt-2">Tidak ada. Semua peserta hadir.</p>
        {/if}
       {:else}
 						<div class="mt-2 space-y-6 pt-3">
@@ -181,9 +181,9 @@
 						</div>
 					</div>
 
-					<p class="pt-2 text-slate-700">
+					{#if preview?.present == null}<p class="pt-2 text-slate-700">
 						Tanggal penandatanganan : ............................................................
-					</p>
+					</p>{/if}
 				</div>
 
 				<div class="signatures mt-8 grid grid-cols-2 gap-8 text-center text-sm">

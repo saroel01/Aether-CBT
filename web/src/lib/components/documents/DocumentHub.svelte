@@ -1,6 +1,6 @@
 <script lang="ts">
  import { loadSchoolTimezone } from '#lib/api/school.js';
- import type { SchoolTimezone } from '#lib/utils/format.js';
+ import { formatTime, schoolZoneLabel, type SchoolTimezone } from '#lib/utils/format.js';
  import { onMount, tick } from 'svelte';
  import { goto } from '$app/navigation';
  import { apiDownloadBlob, apiRequest } from '#lib/api/client.js';
@@ -29,14 +29,13 @@ import { dutySubject } from '#lib/utils/subject.js';
  let search = $state('');
  let incomplete = $state(false);
  let count = $state(12);
- let selection = $state<{ group: Group; kind: Kind } | null>(null);
+ let selection = $state<{ group: Group; kind: Kind; cosign: boolean } | null>(null);
  let anchor = '';
  let downloading = $state(0);
  let paperInProgress = $state<string | null>(null);
- const kinds: Kind[] = ['attendance','report'];
  const actionable = (g: Group) => !g.upcoming && !g.archived && (!g.empty || g.history.length>0);
  const current = $derived(groups.filter(actionable));
- const complete = (g: Group) => Boolean(latest(g,'attendance') && latest(g,'report') && !g.report_stale);
+ const complete = (g: Group) => Boolean(latest(g,'report') && !g.report_stale);
  const finished = $derived(current.filter(complete).length);
  const filtered = $derived(groups.filter(g =>
   (!incomplete || (actionable(g) && !complete(g))) &&
@@ -64,7 +63,7 @@ import { dutySubject } from '#lib/utils/subject.js';
  async function close(receipt?:Receipt, refresh = false) {
   selection = null;
   if (receipt) {
-   message = labels[receipt.kind] + ' versi ' + receipt.version + ' diterima server.';
+   message = labels[receipt.kind] + ' tersimpan.';
    incomplete = false;
   }
   if (receipt || refresh) await load();
@@ -87,12 +86,12 @@ import { dutySubject } from '#lib/utils/subject.js';
   } finally { paperInProgress=null; }
  }
 
- async function download(receipt:Receipt) {
+ async function download(receipt:Receipt, unsigned=false) {
   if (downloading || paperInProgress) return;
-  downloading = receipt.id;
+  downloading = unsigned ? -receipt.id : receipt.id;
   error = '';
   try {
-   await apiDownloadBlob('/exam-documents/' + receipt.id + '/pdf',labels[receipt.kind]+'.pdf');
+   await apiDownloadBlob('/exam-documents/' + receipt.id + '/pdf'+(unsigned?'?signature=none':''),labels[receipt.kind]+(unsigned?' tanpa tanda tangan':'')+'.pdf');
   } catch (err) {
    error = getErrorMessage(err,'Unduhan gagal. Coba lagi.');
    await tick();
@@ -101,6 +100,14 @@ import { dutySubject } from '#lib/utils/subject.js';
    downloading = 0;
   }
  }
+
+ function open(g:Group, kind:Kind, cosign=false) {
+  message='';
+  anchor=key(g);
+  selection={group:g,kind,cosign};
+ }
+
+ const attended = (g:Group) => g.report ? `${g.report.present} hadir, ${g.report.registered-g.report.present} tidak hadir` : '';
 
  onMount(() => {
   if (supervisor) {
@@ -119,7 +126,7 @@ import { dutySubject } from '#lib/utils/subject.js';
 <svelte:head><title>Dokumen ujian | Aether CBT</title></svelte:head>
 
 {#if selection}
- <DocumentEditor {zone} group={selection.group} kind={selection.kind} onclose={close} />
+ <DocumentEditor {zone} group={selection.group} kind={selection.kind} cosign={selection.cosign} onclose={close} />
 {:else}
  <div class="space-y-5 [overflow-wrap:anywhere]">
   {#if supervisor}
@@ -131,7 +138,7 @@ import { dutySubject } from '#lib/utils/subject.js';
    </div>
   {/if}
   <div id="docs-title" tabindex="-1">
-   <PageHead title="Berkas ujian" detail={!loading && current.length ? `${finished} dari ${current.length} ruang sudah lengkap` : ''}>
+   <PageHead title="Dokumen ujian" detail={!loading && current.length ? `${finished} dari ${current.length} ruang sudah lengkap` : ''}>
     <Button variant="secondary" loading={busy} aria-label="Segarkan" onclick={load}><Icon name="refresh" size={16} /></Button>
    </PageHead>
   </div>
@@ -170,55 +177,83 @@ import { dutySubject } from '#lib/utils/subject.js';
      {/if}
      {#if !g.archived && g.empty}<p class="muted mx-5 mb-3">Belum ada siswa di ruang ini.</p>{/if}
      <div class="docs">
-      {#each kinds as k}
-       {@const latestDoc = latest(g,k)}
-       {@const stale = k==='report' && g.report_stale}
-       {@const waiting = k==='report' && !g.ended}
-       {@const blocked = k==='report' && !latest(g,'attendance')}
-       {@const digital = !((g.upcoming || g.empty) && !g.history.length)}
-       {@const printable = !g.archived && !(g.empty && k==='attendance')}
-       {#if digital || printable}
-        <div class="doc">
-         <div>
-          <h3 class="flex items-center gap-2 font-medium"><Icon name={k==='report'?'file-text':'users'} size={17} class="text-[var(--text-muted)]" />{labels[k]}</h3>
-          {#if !digital}<p class="muted">{g.empty ? 'Belum ada siswa' : 'Diisi saat ujian'}</p>
-          {:else if stale}<p class="muted warn">Daftar hadir berubah. Perlu tanda tangan baru.</p>
-          {:else if latestDoc}<p class="muted">Ditandatangani {latestDoc.signer}, {dateTime(latestDoc.signed_at,zone)}{latestDoc.version > 1 ? ` (versi ${latestDoc.version})` : ''}</p>
-          {:else if waiting && !g.archived}<p class="muted">Diisi setelah ujian selesai, {dateTime(g.end,zone)}</p>
-          {:else if blocked && supervisor && !g.archived}<p class="muted">Kirim daftar hadir terlebih dahulu.</p>
-          {:else}<p class="muted">Belum diterima</p>{/if}
-          {#if latestDoc?.submitted_by && latestDoc.submitted_by!==latestDoc.signer}<p class="muted">Dikirim oleh {latestDoc.submitted_by}</p>{/if}
-         </div>
-         <div class="flex flex-wrap items-center gap-2">
-          {#if digital && supervisor && !g.upcoming && !blocked && !waiting && !g.archived && !(g.empty && k==="attendance")}
-           <Button size="sm" variant={latestDoc && !stale ? 'ghost':'primary'} disabled={busy || !!downloading || !!paperInProgress}
-            onclick={() => {message='';anchor=key(g);selection={group:g,kind:k};}}>
-            <Icon name="edit" size={16} /> {latestDoc && !stale ? 'Buat koreksi' : stale ? 'Perbarui' : k==='attendance' ? 'Isi daftar hadir' : 'Isi berita acara'}
-           </Button>
-          {/if}
-          {#if digital && latestDoc}
-           <Button size="sm" variant="secondary" loading={downloading===latestDoc.id} disabled={!!downloading || !!paperInProgress}
-            onclick={() => download(latestDoc)}><Icon name="download" size={16} /> {stale ? 'PDF lama' : 'Unduh PDF'}</Button>
-          {/if}
-          {#if printable}
-           <Button size="sm" variant={latestDoc ? 'ghost' : 'secondary'} loading={paperInProgress===paperKey(g,k)} disabled={!!downloading || !!paperInProgress} onclick={()=>paper(g,k)}>
-            <Icon name="printer" size={16}/> {k==='attendance' ? 'Cetak daftar hadir' : 'Cetak berita acara'}
-           </Button>
-           {#if !supervisor}
-            <LinkButton href={`/admin/rooms/${k==='attendance' ? 'print-attendance' : 'print-report'}?room_id=${g.room_id}&session_id=${g.session_id}`} target="_blank" size="sm" variant="ghost">Pratinjau</LinkButton>
-           {/if}
-          {/if}
-         </div>
+      {#if !g.archived || latest(g,'attendance')}
+       {@const doc = latest(g,'attendance')}
+       <div class="doc">
+        <div>
+         <h3 class="flex items-center gap-2 font-medium"><Icon name="users" size={17} class="text-[var(--text-muted)]" />Daftar hadir</h3>
+         {#if doc}<p class="muted">Kehadiran ditandai {doc.signer}, {dateTime(doc.signed_at,zone)}</p>
+         {:else if g.empty}<p class="muted">Belum ada siswa</p>
+         {:else}<p class="muted">Dicetak untuk ditandatangani siswa. Kehadiran dicatat otomatis dari ujian.</p>{/if}
         </div>
-       {/if}
-      {/each}
+        <div class="flex flex-wrap items-center gap-2">
+         {#if !g.archived && !g.empty}
+          <Button size="sm" variant="secondary" loading={paperInProgress===paperKey(g,'attendance')} disabled={!!downloading || !!paperInProgress} onclick={()=>paper(g,'attendance')}>
+           <Icon name="printer" size={16}/> Cetak daftar hadir
+          </Button>
+          {#if supervisor && !g.upcoming}
+           <Button size="sm" variant="ghost" disabled={busy || !!downloading || !!paperInProgress} onclick={() => open(g,'attendance')}>
+            <Icon name="edit" size={16} /> {doc ? 'Ubah kehadiran' : 'Tandai kehadiran'}
+           </Button>
+          {:else if !supervisor}
+           <LinkButton href={`/admin/rooms/print-attendance?room_id=${g.room_id}&session_id=${g.session_id}`} target="_blank" size="sm" variant="ghost">Pratinjau</LinkButton>
+          {/if}
+         {/if}
+         {#if doc}
+          <Button size="sm" variant="ghost" loading={downloading===doc.id} disabled={!!downloading || !!paperInProgress} onclick={() => download(doc)}>
+           <Icon name="download" size={16} /> Catatan pengawas
+          </Button>
+         {/if}
+        </div>
+       </div>
+      {/if}
+      {#if !g.archived || latest(g,'report')}
+       {@const doc = latest(g,'report')}
+       {@const unsigned = g.report?.unsigned ?? []}
+       <div class="doc">
+        <div>
+         <h3 class="flex items-center gap-2 font-medium"><Icon name="file-text" size={17} class="text-[var(--text-muted)]" />Berita acara</h3>
+         {#if doc && g.report_stale}
+          <p class="muted warn">Data berubah, perbarui berita acara.{g.report ? ` Sekarang ${attended(g)}.` : ''}</p>
+         {:else if doc}
+          <p class="muted">Ditandatangani {doc.signer}, {dateTime(doc.signed_at,zone)}</p>
+          {#if unsigned.length}<p class="muted">Belum tanda tangan: {unsigned.join(' dan ')}</p>{/if}
+         {:else if g.empty}<p class="muted">Belum ada siswa</p>
+         {:else if g.upcoming}<p class="muted">Diisi saat ujian</p>
+         {:else if g.report?.open}<p class="muted">Sudah bisa diisi. {attended(g)}.</p>
+         {:else if g.report?.opens_at}<p class="muted">Bisa diisi mulai pukul {formatTime(g.report.opens_at,zone).split(/[.:]/,2).join('.')} {schoolZoneLabel(zone)}</p>
+         {:else}<p class="muted">Bisa diisi setelah setengah waktu ujian</p>{/if}
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+         {#if supervisor && g.report?.open && !g.archived}
+          {#if g.report.can_cosign}
+           <Button size="sm" disabled={busy || !!downloading || !!paperInProgress} onclick={() => open(g,'report',true)}><Icon name="edit" size={16} /> Tanda tangani</Button>
+          {:else if !doc || g.report_stale}
+           <Button size="sm" disabled={busy || !!downloading || !!paperInProgress} onclick={() => open(g,'report')}><Icon name="edit" size={16} /> {doc ? 'Perbarui' : 'Isi dan tanda tangani'}</Button>
+          {/if}
+         {/if}
+         {#if doc}
+          <Button size="sm" variant="secondary" loading={downloading===doc.id} disabled={!!downloading || !!paperInProgress} onclick={() => download(doc)}>
+           <Icon name="printer" size={16} /> Cetak dengan tanda tangan</Button>
+          <Button size="sm" variant="secondary" loading={downloading===-doc.id} disabled={!!downloading || !!paperInProgress} onclick={() => download(doc,true)}>
+           <Icon name="printer" size={16} /> Cetak tanpa tanda tangan</Button>
+         {:else if g.report?.open}
+          <Button size="sm" variant="secondary" loading={paperInProgress===paperKey(g,'report')} disabled={!!downloading || !!paperInProgress} onclick={()=>paper(g,'report')}>
+           <Icon name="printer" size={16}/> Cetak tanpa tanda tangan</Button>
+         {/if}
+         {#if supervisor && doc && g.report?.open && !g.report_stale && !g.archived}
+          <Button size="sm" variant="ghost" disabled={busy || !!downloading || !!paperInProgress} onclick={() => open(g,'report')}><Icon name="edit" size={16} /> Ubah</Button>
+         {/if}
+        </div>
+       </div>
+      {/if}
      </div>
      {#if g.history.length>2 || g.history.some(r=>r.version>1)}
       <details class="border-t border-[var(--border-default)] px-4 py-3 sm:px-6">
        <summary class="cursor-pointer text-sm font-medium">Riwayat dokumen</summary>
        {#each g.history as r (r.id)}
         <div class="mt-3 flex flex-wrap items-center justify-between gap-2">
-         <div><p class="text-sm">{labels[r.kind]} · Versi {r.version} {r.kind==='report' ? '(daftar hadir v'+r.attendance_version+')' : ''}</p>
+         <div><p class="text-sm">{labels[r.kind]} · Versi {r.version}</p>
          <p class="muted">{r.signer} · {dateTime(r.signed_at,zone)}</p>{#if r.submitted_by && r.submitted_by!==r.signer}<p class="muted">Dikirim oleh {r.submitted_by}</p>{/if}</div>
          <Button size="sm" variant="ghost" disabled={!!downloading || !!paperInProgress} onclick={() => download(r)}>Unduh PDF</Button>
         </div>

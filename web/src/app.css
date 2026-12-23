@@ -26,6 +26,23 @@
 		U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
 }
 
+/* Typed signatures. The server prints the same files (internal/api/handlers/signfonts). */
+@font-face {
+	font-family: 'Tanda Tangan 1';
+	font-display: block;
+	src: url('/fonts/tanda-tangan-1.ttf') format('truetype');
+}
+@font-face {
+	font-family: 'Tanda Tangan 2';
+	font-display: block;
+	src: url('/fonts/tanda-tangan-2.ttf') format('truetype');
+}
+@font-face {
+	font-family: 'Tanda Tangan 3';
+	font-display: block;
+	src: url('/fonts/tanda-tangan-3.ttf') format('truetype');
+}
+
 @theme static {
 	/* Atlas spacing: one 4px step at the default root font size. */
 	--spacing: 0.25rem;

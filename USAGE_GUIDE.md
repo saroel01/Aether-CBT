@@ -93,7 +93,7 @@ Buka `http://<IP-SERVER>:3000/admin` dan masuk menggunakan akun Admin. Dasbor ak
 ### Mencetak Dokumen Ujian
 Semua halaman cetak otomatis tampil hitam-putih kontras tinggi untuk kertas A4:
 - **Kartu Peserta**: Buka **Peserta ujian** → klik **Cetak kartu**. QR pada kartu mengisi nomor peserta otomatis saat dipindai, sementara kata sandi ditulis tangan dan **Token ujian** diambil peserta dari papan Pengawas Ruang.
-- **Daftar hadir dan berita acara per gelombang**: Buka **Dokumen ujian** dan pilih ruang serta gelombang yang sesuai. Gunakan **Cetak daftar hadir** atau **Cetak untuk tanda tangan manual**.
+- **Daftar hadir dan berita acara per gelombang**: Buka **Dokumen ujian** dan pilih ruang serta gelombang yang sesuai. Gunakan **Cetak daftar hadir**, **Cetak dengan tanda tangan**, atau **Cetak tanpa tanda tangan**. Berita acara tersedia setelah setengah waktu ujian.
 - Untuk mencetak formulir per ruang, buka **Ruang ujian** dan pilih **Daftar hadir** atau **Berita acara**. Untuk menandatangani di layar, ikuti [panduan dokumen digital](docs/DOKUMEN_PENGAWAS.md).
 
 ### Pengaturan Umum & Keamanan Akun (`/admin/settings`)
