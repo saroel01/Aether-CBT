@@ -403,7 +403,7 @@
 		.wide .left{flex-basis:34%}
 		.wide .ans{flex-basis:66%}
 		.wide .fig{margin-top:0}
-		.tray{position:static;margin:14px 0 0;padding:0;background:none;border:0}
+		.tray{margin:14px 0 0;padding:8px 0 0;background:var(--bg-surface);border:0;bottom:0}
 		.ps{max-height:none;gap:6px}
 		.ps.rol{margin-inline:-4px;padding-inline:4px}
 		.ps.rol .piece{max-width:300px}
@@ -433,7 +433,7 @@
 		.foto .fig{margin:0;position:sticky;top:18px}
 		.foto .fig img{max-height:max(140px,calc(100cqh - 190px))}
 		.foto .ans{align-self:center;width:100%}
-		.foto .tray{grid-column:1}
+		.foto .tray{grid-column:1;position:static}
 		.para{font-size:calc(17px*var(--fs,1))}
 		textarea.field{min-height:190px}
 		.info{order:0}
@@ -478,6 +478,8 @@
 		.split{max-width:1120px;flex-direction:row;gap:44px;padding-right:44px}
 		.split .left{display:block;flex:1 1 52%;position:sticky;top:0;align-self:flex-start}
 		.split .ans{flex:1 1 48%;margin-top:0}
+		.ans .tray{position:static;margin:20px 0 0;padding:0;background:none;border:0}
+		.ans .ps{max-height:none}
 		.split .fig img{max-height:max(260px,calc(100cqh - 480px))}
 		.foto{display:grid;grid-template-columns:minmax(0,52fr) minmax(0,48fr);gap:26px 44px;align-items:start}
 		.foto .left,.foto .ask{display:contents!important}

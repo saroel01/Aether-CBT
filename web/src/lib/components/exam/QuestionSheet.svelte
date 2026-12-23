@@ -45,6 +45,8 @@
 	const canvas = $derived(q.type === 'hotspot' || (q.type === 'place' && q.targets?.some(t => t.area)) ? images[0] : undefined);
 	const figures = $derived(images.filter(m => m !== canvas));
 	const tray = $derived(hasTray(q));
+	// Next to a long question the options belong under the places they go to.
+	const trayBeside = $derived(tray && !teacher && desktop && /\bsplit\b(?! wide)/.test(layout(q)));
 	const slots = $derived(slotCount(q));
 	const optionPicture = (o: Item | undefined): Media | undefined => pictures(o?.media)[0];
 	const withPictures = $derived((q.options ?? []).some(o => optionPicture(o)));
@@ -435,7 +437,7 @@
 				</div>
 			{/each}
 		</div>
-		{#if !teacher}{@render options()}{/if}
+		{#if !teacher && !trayBeside}{@render options()}{/if}
 	</div>
 	<div class="ans">
 		{#if !teacher && howTo(q)}<p class="how">{howTo(q)}</p>{/if}
@@ -522,7 +524,7 @@
 		{:else}
 			{@render paragraphs()}
 		{/if}
-		{#if teacher}{@render options()}{/if}
+		{#if teacher || trayBeside}{@render options()}{/if}
 		{@render info?.()}
 	</div>
 </div>

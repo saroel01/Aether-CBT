@@ -44,8 +44,6 @@
 	let remainingSeconds = $state(0);
 	let countdown: Countdown | null = null;
 	let warned10 = false;
-	let warned5 = false;
-	let warned1 = false;
 	let forceSubmitSent = $state(false);
 	let timerReady = $state(false);
 	let syncDelayed = $state(false);
@@ -796,12 +794,6 @@
 			if (next > 300 && next <= 600 && !warned10) {
 				warned10 = true;
 				toastState.info('Waktu tinggal kurang dari 10 menit.');
-			} else if (next > 60 && next <= 300 && !warned5) {
-				warned5 = true;
-				toastState.warning('Waktu tinggal kurang dari 5 menit. Periksa kembali jawabanmu.');
-			} else if (next > 0 && next <= 60 && !warned1) {
-				warned1 = true;
-				toastState.error('Waktu tinggal kurang dari 1 menit. Jawaban akan dikumpulkan otomatis.');
 			}
 			if (next <= 0) {
 				triggerForceSubmit();

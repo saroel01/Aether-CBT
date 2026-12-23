@@ -136,7 +136,7 @@
 	{:else if !online}
 		<div class="strip" role="alert"><Glyph name="off" /><span>Sambungan terputus. Tetap kerjakan, jawabanmu aman di perangkat ini dan dikirim setelah tersambung.</span></div>
 	{:else if low}
-		<div class="strip" role="status"><Glyph name="clock" /><span>Waktu hampir habis. {empty.length + partly.length ? `Masih ada ${empty.length + partly.length} soal yang belum selesai dijawab.` : 'Semua soal sudah dijawab.'}</span></div>
+		<div class="strip" role="status"><Glyph name="clock" /><span>{(remaining ?? 0) <= 60 ? 'Waktu tinggal kurang dari 1 menit. Jawabanmu dikumpulkan otomatis.' : 'Waktu hampir habis.'} {empty.length + partly.length ? `Masih ada ${empty.length + partly.length} soal yang belum selesai dijawab.` : 'Semua soal sudah dijawab.'}</span></div>
 	{:else if timeDelayed}
 		<div class="strip" role="status"><Glyph name="clock" /><span>Waktu belum diperbarui. Kalau terus begini, panggil pengawas.</span></div>
 	{:else if reconnected}
