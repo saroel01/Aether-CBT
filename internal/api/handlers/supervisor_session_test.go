@@ -429,3 +429,42 @@ func TestForceSubmitStudentSession_TriggerAndClose(t *testing.T) {
 	}
 
 }
+
+// The supervisor keeps seeing how often a student left, after an unlock, a device transfer
+// and after the student finished.
+func TestRoomStatusKeepsExits(t *testing.T) {
+	app, _, database, cleanup := newAdminTestApp(t, "admin")
+	defer cleanup()
+	app.Get("/api/supervisor/room-status", GetRoomStatus)
+	sid := seedContentGraph(t, database, defaultTenant1Seed("ct-exits"))
+	repo := repository.NewCekLoginRepository(database)
+	leave := func(times int) {
+		t.Helper()
+		for range times {
+			if _, err := repo.IncrementInfraction(1, 1, sid); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	want := func(when string, n int) {
+		t.Helper()
+		if got := roomStatusOf(t, app)[1].TabSwitches; got != n {
+			t.Fatalf("%s: %d exits, want %d", when, got, n)
+		}
+	}
+	leave(3)
+	if err := repo.Unlock(1, 1, sid); err != nil {
+		t.Fatal(err)
+	}
+	want("after unlock", 3)
+	leave(1)
+	if _, err := database.Exec(`INSERT INTO cek_login_history(tenant_id,peserta_id,session_id,attempt_status,exit_total) VALUES(1,1,?,'transferred',4)`, sid); err != nil {
+		t.Fatal(err)
+	}
+	want("after device transfer", 4)
+	if _, err := database.Exec(`INSERT INTO cek_login_history(tenant_id,peserta_id,session_id,attempt_status,exit_total) SELECT tenant_id,peserta_id,session_id,'submitted',exit_total FROM cek_login;
+		DELETE FROM cek_login`); err != nil {
+		t.Fatal(err)
+	}
+	want("after finishing", 4)
+}

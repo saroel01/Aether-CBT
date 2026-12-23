@@ -16,7 +16,7 @@
 	import { supervisionRedirect } from '#lib/utils/portal.js';
 	import { getErrorMessage } from '#lib/utils/errors.js';
 	import { loadSchoolTimezone } from '#lib/api/school.js';
-	import { formatDateTime, formatTime, toLocalDateTimeInput, schoolZoneLabel, type SchoolTimezone } from '#lib/utils/format.js';
+	import { formatDateTime, formatScore, formatTime, toLocalDateTimeInput, schoolZoneLabel, type SchoolTimezone } from '#lib/utils/format.js';
 	import ProctorAttendance from '#lib/components/staffing/ProctorAttendance.svelte';
 	import SubmissionFailuresBanner from '#lib/components/domain/SubmissionFailuresBanner.svelte';
 	import AccountMenu from '#lib/components/ui/AccountMenu.svelte';
@@ -174,10 +174,11 @@
 		{ key: 'absent', label: 'Belum masuk', count: counts.not_logged_in }
 	].filter((part) => part.count > 0));
 
+	// Scores stay hidden until asked for, and hide again whenever the page is opened.
+	let showScores = $state(false);
+	const hasScores = $derived(students.some((s) => scoreText(s)));
 	function scoreText(s: LiveStudentStatus): string {
-		if (s.skor === null || s.skor === undefined) return '';
-		const max = s.skor_maks ? ` dari ${s.skor_maks.toFixed(0)}` : '';
-		return `Skor ${s.skor.toFixed(1).replace('.', ',')}${max}`;
+		return s.awaiting_correction ? 'Menunggu koreksi' : formatScore(s.nilai);
 	}
 
 	// Keep one consistent selection, roster and token even when a poll finishes late.
@@ -560,6 +561,11 @@
 							{/if}
 						{/each}
 					</div>
+					{#if hasScores}
+						<Button variant="secondary" size="sm" class="show-scores" aria-pressed={showScores} onclick={() => (showScores = !showScores)}>
+							<Icon name={showScores ? 'eye-off' : 'eye'} size={16} /> {showScores ? 'Sembunyikan nilai' : 'Tampilkan nilai'}
+						</Button>
+					{/if}
 					</div>
 
 					{#if helpMatches > 0}
@@ -576,7 +582,7 @@
 						<EmptyState icon="search" title="Tidak ada siswa yang cocok" description="Ubah kata pencarian atau pilih status lain." />
 					{:else}
 						<div class="row head t-sm font-medium text-[var(--text-muted)]" aria-hidden="true">
-							<span class="who">Siswa</span><span class="class">{makeup ? 'Mapel dan kelas' : 'Kelas'}</span><span class="state">Status</span><span class="exits">Keluar layar</span><span class="score">Skor</span>
+							<span class="who">Siswa</span><span class="class">{makeup ? 'Mapel dan kelas' : 'Kelas'}</span><span class="state">Status</span><span class="exits">Keluar layar</span>{#if showScores}<span class="score">Nilai</span>{/if}
 						</div>
 						<ul class="divide-y divide-[var(--border-default)] border-t border-[var(--border-default)]">
 							{#each filteredStudents as s (s.id)}
@@ -587,7 +593,7 @@
 									{#if s.tab_switches > 0}
 										<span class="exits t-sm tabular text-[var(--status-warning)]">{s.tab_switches} kali<span class="phone-only">&nbsp;keluar layar</span></span>
 									{/if}
-									{#if scoreText(s)}<span class="score t-sm tabular text-[var(--text-secondary)]">{scoreText(s)}</span>{/if}
+									{#if showScores && scoreText(s)}<span class="score t-sm tabular {s.awaiting_correction ? 'text-[var(--text-muted)]' : 'font-semibold'}">{#if !s.awaiting_correction}<span class="phone-only font-normal text-[var(--text-muted)]">Nilai&nbsp;</span>{/if}{scoreText(s)}</span>{/if}
 								{/snippet}
 								<li>
 									{#if actionable(s)}
@@ -804,6 +810,7 @@
 	.closed { background: var(--status-danger); }
 	.absent { background: var(--border-strong); }
 	.filters { display: grid; gap: .625rem; padding: .875rem 1.25rem; }
+	.filters > :global(.show-scores) { justify-self: start; }
 	.row {
 		display: grid;
 		width: 100%;
@@ -833,13 +840,16 @@
 		.tools > span { width: auto; order: 0; }
 		.filters { grid-template-columns: minmax(0, 1fr) minmax(12rem, 16rem); align-items: center; }
 		.filters > :first-child { order: 1; }
+		.filters:has(> :global(.show-scores)) { grid-template-columns: minmax(0, 1fr) minmax(9rem, 14rem) auto; }
+		.filters > :global(.show-scores) { order: 2; }
 		.row {
-			grid-template-columns: minmax(0, 2.2fr) minmax(0, 1fr) minmax(0, 1.3fr) 5.5rem 7rem 1rem;
+			grid-template-columns: minmax(0, 2.2fr) minmax(0, 1fr) minmax(0, 1.3fr) 5.5rem 8rem 1rem;
 			grid-template-areas: 'who class state exits score chevron';
 		}
 		.head { display: grid; min-height: 2.25rem; padding-block: 0; border-top: 1px solid var(--border-default); background: var(--bg-canvas); }
 		.class { align-self: center; padding-left: 0; }
 		.state, .exits, .score { justify-self: start; text-align: left; }
+		.score { justify-self: end; text-align: right; }
 		.phone-only { display: none; }
 	}
 	@media (min-width: 64rem) {

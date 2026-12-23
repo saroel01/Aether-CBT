@@ -106,6 +106,9 @@ func ResultType(kind string) string {
 	if kind == "" {
 		return ""
 	}
+	if kind == "DND" {
+		return "dndQuestion"
+	}
 	return strings.ToLower(kind[:1]) + kind[1:] + "Question"
 }
 

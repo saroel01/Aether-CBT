@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"fmt"
 	"io"
 	"path/filepath"
 	"strings"
@@ -17,8 +16,11 @@ var blueprintTypes = map[string]string{
 	"sequenceQuestion": "Mengurutkan", "essayQuestion": "Esai", "numericQuestion": "Angka",
 	"wordBankQuestion": "Seret kata", "typeInQuestion": "Isian singkat",
 	"fillInTheBlankQuestion": "Melengkapi kalimat", "fillInTheBlankQuestionEx": "Melengkapi kalimat",
-	"multipleChoiceTextQuestion": "Pilih kata", "dndQuestion": "Seret dan lepas",
+	"multipleChoiceTextQuestion": "Pilih kata", "dndQuestion": "Seret ke kotak", "hotspotQuestion": "Klik gambar",
 }
+
+// Names used by templates that teachers may still have.
+var oldBlueprintTypes = map[string]string{"dndQuestion": "Jenis lain", "hotspotQuestion": "Jenis lain"}
 
 func blueprintType(kind string) string {
 	if label := blueprintTypes[kind]; label != "" {
@@ -35,9 +37,9 @@ func templateBlueprint(c *fiber.Ctx) error {
 	}
 	data, err := blueprint.Template(d.name, d.Revision, items)
 	if err != nil {
-		return utils.ErrorResponse(c, 422, "Template tidak bisa dibuat untuk soal ini.")
+		return utils.ErrorResponse(c, 422, "Lembar isian tidak bisa dibuat untuk soal ini.")
 	}
-	c.Attachment(fmt.Sprintf("Kisi-kisi-%d.xlsx", d.packageID))
+	attachNamed(c, "RAHASIA - Lembar isian guru - "+d.name, ".xlsx")
 	c.Set("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 	return c.Send(data)
 }
@@ -88,9 +90,13 @@ func normalized(s string) string { return strings.Join(strings.Fields(s), " ") }
 // when its question is certain and nothing saved in the app would be lost. Rows from an
 // older template are still offered, one by one. No suggestion causes a write.
 func (d *blueprintDocument) suggest(source []blueprint.Row) []blueprintSuggestion {
+	// The digest or, in an older template, the excerpt finds a question whose ID changed.
 	byText := map[string]int{}
 	for i, q := range d.Questions {
-		if text := normalized(blueprint.Preview(q.Text)); text != "" {
+		for _, text := range []string{normalized(blueprint.Preview(q.Text)), "#" + blueprint.Digest(q.Text)} {
+			if normalized(q.Text) == "" {
+				continue
+			}
 			if _, twice := byText[text]; twice {
 				byText[text] = -1
 			} else {
@@ -107,7 +113,11 @@ func (d *blueprintDocument) suggest(source []blueprint.Row) []blueprintSuggestio
 		known = known && sameQuestion(d.Questions[i], row)
 		current := known && row.Fingerprint == d.Revision
 		if !known {
-			if j, ok := byText[normalized(row.Text)]; ok && j >= 0 && sameQuestion(d.Questions[j], row) {
+			text := normalized(row.Text)
+			if row.Digest != "" {
+				text = "#" + row.Digest
+			}
+			if j, ok := byText[text]; ok && j >= 0 && sameQuestion(d.Questions[j], row) {
 				i, known = j, true
 			}
 		}
@@ -140,7 +150,8 @@ func (l blueprintLabels) problem() string {
 }
 
 func sameQuestion(q blueprintQuestion, row blueprint.Row) bool {
-	return blueprint.SamePreview(row.Text, q.Text) && strings.EqualFold(normalized(row.Type), blueprintType(q.Type))
+	kind := normalized(row.Type)
+	return row.Describes(q.Text) && (strings.EqualFold(kind, blueprintType(q.Type)) || kind != "" && strings.EqualFold(kind, oldBlueprintTypes[q.Type]))
 }
 
 // fill keeps what is already saved where the file is blank.
@@ -161,7 +172,7 @@ func (s *blueprintSuggestion) fill(q blueprintQuestion, current bool) {
 	case replaces:
 		s.Status, s.Reason = "review", "Mengganti isian yang sudah tersimpan."
 	case !current:
-		s.Status, s.Reason = "review", "Berasal dari template lama. Pastikan soalnya sama."
+		s.Status, s.Reason = "review", "Berasal dari lembar isian lama. Pastikan soalnya sama."
 	default:
 		s.Status = "matched"
 	}

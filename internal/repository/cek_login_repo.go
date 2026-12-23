@@ -527,12 +527,12 @@ func insertCekLoginHistoryTx(tx *sql.Tx, c *models.CekLogin, status string, clos
 		INSERT INTO cek_login_history (
 			attempt_id, tenant_id, peserta_id, ruang_id, mapel_id, session_id,
 			attempt_token, device_id, lease_epoch, attempt_status,
-			tab_switch_count, answered_count, total_questions,
+			tab_switch_count, exit_total, answered_count, total_questions,
 			login_time, closed_at, closed_by, close_reason
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE((SELECT exit_total FROM cek_login WHERE id = ?), 0), ?, ?, ?, ?, ?, ?)
 	`, c.AttemptID, c.TenantID, c.PesertaID, c.RuangID, c.MapelID, c.SessionID,
 		tok, c.DeviceID, c.LeaseEpoch, status,
-		c.TabSwitchCount, c.AnsweredCount, c.TotalQuestions,
+		c.TabSwitchCount, c.ID, c.AnsweredCount, c.TotalQuestions,
 		c.LoginTime, now, closedBy, reason,
 	)
 	return err
@@ -582,6 +582,7 @@ func (r *CekLoginRepository) Lock(tenantID, pesertaID, sessionID int) error {
 
 // Unlock clears the server lock and the infraction counter (Requirement 10.4, L1), so a
 // single further infraction after an unlock does not re-lock the student immediately.
+// exit_total keeps counting: it is what the supervisor sees.
 func (r *CekLoginRepository) Unlock(tenantID, pesertaID, sessionID int) error {
 	res, err := r.db.Exec(
 		`UPDATE cek_login SET locked = 0, tab_switch_count = 0 WHERE tenant_id = ? AND peserta_id = ? AND session_id = ?`,
@@ -638,7 +639,7 @@ func (r *CekLoginRepository) IsLocked(tenantID, pesertaID, sessionID int) (bool,
 func (r *CekLoginRepository) IncrementInfraction(tenantID, pesertaID, sessionID int) (int, error) {
 	var count int
 	err := r.db.QueryRow(
-		`UPDATE cek_login SET tab_switch_count = tab_switch_count + 1, last_activity = CURRENT_TIMESTAMP WHERE tenant_id = ? AND peserta_id = ? AND session_id = ? RETURNING tab_switch_count`,
+		`UPDATE cek_login SET tab_switch_count = tab_switch_count + 1, exit_total = exit_total + 1, last_activity = CURRENT_TIMESTAMP WHERE tenant_id = ? AND peserta_id = ? AND session_id = ? RETURNING tab_switch_count`,
 		tenantID, pesertaID, sessionID,
 	).Scan(&count)
 	if err != nil {

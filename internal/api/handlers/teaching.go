@@ -22,6 +22,8 @@ func RegisterTeachingRoutes(r fiber.Router, adminOnly fiber.Handler) {
 	r.Delete("/admin/teaching/assignments/:id", adminOnly, revokeTeachingAssignment)
 	r.Get("/teacher/teaching/assignments", teacherOnly, listTeachingAssignments)
 	r.Get("/teacher/teaching/team", teacherOnly, listTeamAssignments)
+	r.Get("/teacher/teaching/results", teacherOnly, ListExamResults)
+	r.Get("/teacher/teaching/results/export/:format", teacherOnly, ExportResultsByFormat)
 	r.Get("/teacher/teaching/essays", teacherOnly, GetEssayAnswers)
 	r.Post("/teacher/teaching/essays/grade", teacherOnly, GradeEssayAnswer)
 	for _, scope := range []struct {
@@ -48,6 +50,7 @@ func RegisterTeachingRoutes(r fiber.Router, adminOnly fiber.Handler) {
 		r.Get(path, scope.role, teachingBlueprintAccess, loadBlueprint, getBlueprint)
 		r.Put(path, scope.role, teachingBlueprintAccess, saveBlueprint)
 		r.Get(path+"/template", scope.role, teachingBlueprintAccess, loadBlueprint, templateBlueprint)
+		r.Get(path+"/document", scope.role, teachingBlueprintAccess, loadBlueprint, documentBlueprint)
 		r.Post(path+"/preview", scope.role, teachingBlueprintAccess, loadBlueprint, previewBlueprint)
 	}
 	r.Get("/teacher/teaching/analysis-filters", teacherOnly, getTeacherAnalysisFilters)

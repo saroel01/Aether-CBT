@@ -12,6 +12,7 @@
 	import Modal from '#lib/components/ui/Modal.svelte';
 	import Select from '#lib/components/ui/Select.svelte';
 	import Spinner from '#lib/components/ui/Spinner.svelte';
+	import BlueprintDownload from './BlueprintDownload.svelte';
 	import PageWindow from './PageWindow.svelte';
 
 	const { packageId, name, onclose, packageBase = '/admin/soal-packages' }: {
@@ -95,7 +96,7 @@
 		busy = 'template';
 		message = '';
 		try {
-			await apiDownloadBlob(path + '/template', 'Kisi-kisi.xlsx');
+			await apiDownloadBlob(path + '/template', `RAHASIA - Lembar isian guru - ${name}.xlsx`);
 		} catch (err) {
 			fail(err);
 		} finally {
@@ -124,7 +125,7 @@
 			body.set('file', file);
 			const { data } = await apiRequest<Preview>(path + '/preview', { method: 'POST', body, timeoutMs: 45000 });
 			if (data.revision !== bank.revision || data.version !== bank.version) throw new ApiError('', 409);
-			if (!data.rows?.length) throw new Error('Template ini masih kosong.');
+			if (!data.rows?.length) throw new Error('Lembar isian ini masih kosong.');
 			preview = preparePreview(questions, data.rows);
 			filter = 'all';
 			void focusPanel();
@@ -212,17 +213,7 @@
 				{/if}
 			</div>
 			{#if bank && !preview && !editing.length}
-				<div class="actions">
-					<Button variant="secondary" size="sm" onclick={download} disabled={!!busy || stale} loading={busy === 'template'}>
-						<Icon name="download" size={16} /> Unduh template
-					</Button>
-					{#if !locked}
-					<input type="file" class="hidden" aria-label="Berkas kisi-kisi" accept=".xlsx" bind:this={source} onchange={readFile} />
-					<Button size="sm" onclick={() => source?.click()} disabled={!!busy || stale} loading={busy === 'reading'}>
-						<Icon name="upload" size={16} /> Unggah kisi-kisi
-					</Button>
-					{/if}
-				</div>
+				<BlueprintDownload {path} {name} {questions} disabled={!!busy || stale} onfix={locked ? undefined : () => {}} />
 			{/if}
 		</div>
 		{#if busy === 'loading'}
@@ -283,11 +274,12 @@
 				{/if}
 				{#each fields as field}
 					{#if field.key === 'level'}
-						<Select label={field.label} bind:value={input.level} disabled={!!busy || stale}
+						<Select label={field.label} hint={field.hint} bind:value={input.level} disabled={!!busy || stale}
 							options={[{ value: '', label: editing.length > 1 ? 'Tidak diubah' : 'Belum dipilih' }, ...levels]} />
 					{:else}
 					<label class="grid gap-1">
 						<span class="font-medium">{field.label}</span>
+						{#if field.hint}<span class="muted">{field.hint}</span>{/if}
 						<textarea rows={field.key === 'material' ? 1 : 2} bind:value={input[field.key]} disabled={!!busy || stale}></textarea>
 						{#if [...input[field.key].trim()].length > field.limit}
 							<span role="alert" class="attention">Maksimal {field.limit} huruf.</span>
@@ -296,6 +288,23 @@
 					{/if}
 				{/each}
 			{:else}
+				{#if !locked}
+					<div class="line sheet">
+						<div>
+							<p class="font-semibold">Isi lewat Excel</p>
+							<p class="attention">Lembar isian memuat bagian soal ujian. Jangan dibagikan ke siswa.</p>
+						</div>
+						<div class="actions">
+							<Button variant="secondary" size="sm" onclick={download} disabled={!!busy || stale} loading={busy === 'template'}>
+								<Icon name="download" size={16} /> Unduh lembar isian guru
+							</Button>
+							<input type="file" class="hidden" aria-label="Lembar isian guru" accept=".xlsx" bind:this={source} onchange={readFile} />
+							<Button variant="secondary" size="sm" onclick={() => source?.click()} disabled={!!busy || stale} loading={busy === 'reading'}>
+								<Icon name="upload" size={16} /> Unggah lembar isian
+							</Button>
+						</div>
+					</div>
+				{/if}
 				<div class="line">
 					{#if suggestions.length}
 						<p>{suggestions.length} soal berubah saat diganti. Tinjau kisi-kisi lamanya.</p>
@@ -380,6 +389,7 @@
 	.line, .actions, .check { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spacing-related); }
 	.line { justify-content: space-between; gap: var(--spacing-compact); }
 	.line > * { min-width: 0; }
+	.sheet { border: 1px solid var(--border-default); border-radius: .75rem; background: var(--bg-canvas); padding: var(--spacing-compact) var(--spacing-field); }
 	.muted, dt { color: var(--text-muted); }
 	.attention { color: var(--status-warning); }
 	.list { max-height: min(52dvh, 32rem); overflow: auto; overscroll-behavior: contain; border: 1px solid var(--border-default); border-radius: .75rem; }

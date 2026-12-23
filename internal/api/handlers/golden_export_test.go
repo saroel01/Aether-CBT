@@ -33,7 +33,7 @@ import (
 // ---------------------------------------------------------------------------
 
 // TestGoldenExportResultsCSV records the full CSV body of ExportResultsCSV: the header row, the
-// column order, the two-decimal score formatting, and the row order produced by
+// column order, the one-decimal score out of 100, and the row order produced by
 // ORDER BY k.nama_kelas ASC, p.no_id ASC.
 func TestGoldenExportResultsCSV(t *testing.T) {
 	app, _ := newGoldenApp(t, "admin")
@@ -41,7 +41,7 @@ func TestGoldenExportResultsCSV(t *testing.T) {
 
 	expected := readLegacyEssayExport(t, "export_results.csv")
 	if actual := getGoldenExport(t, app, "/api/export/results"); !bytes.Equal(actual, expected) {
-		t.Fatal("result CSV header, values or ordering differ from the expected contract")
+		t.Fatalf("result CSV header, values or ordering differ from the expected contract:\n%s", actual)
 	}
 }
 

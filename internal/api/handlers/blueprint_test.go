@@ -46,7 +46,7 @@ func TestBlueprintScopeAndPartialUpdates(t *testing.T) {
 	app := seedPlan(t)
 	for _, role := range []string{"student", "teacher", "supervisor"} {
 		scoped := planApp(role)
-		for _, req := range [][2]string{{"GET", ""}, {"PUT", ""}, {"GET", "/template"}, {"POST", "/preview"}} {
+		for _, req := range [][2]string{{"GET", ""}, {"PUT", ""}, {"GET", "/template"}, {"GET", "/document"}, {"POST", "/preview"}} {
 			if r := doJSON(t, scoped, req[0], planURL+req[1], nil); r.StatusCode != 403 {
 				t.Fatalf("%s %v: %d", role, req, r.StatusCode)
 			}
@@ -250,6 +250,68 @@ func TestBlueprintRejectsNonExcelBeforeParsing(t *testing.T) {
 		b, _ := io.ReadAll(resp.Body)
 		if resp.StatusCode != 415 || !bytes.Contains(b, []byte(".xlsx")) {
 			t.Fatalf("invalid format %s: %d %s", ext, resp.StatusCode, b)
+		}
+	}
+}
+
+func TestBlueprintDocumentHoldsNoQuestions(t *testing.T) {
+	app := seedPlan(t)
+	_, body := getRaw(t, app, planURL)
+	var got struct{ Data blueprintDocument }
+	if err := json.Unmarshal([]byte(body), &got); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.DB.Exec(`UPDATE soal_package SET nama='Kimia XII/IPA: "akhir"' WHERE id=10`); err != nil {
+		t.Fatal(err)
+	}
+	patch := fmt.Sprintf(`{"revision":%q,"version":0,"changes":[{"question_id":"q1","material":"Termokimia","tp":"Entalpi","indicator":"Hukum H₂O","level":"L2"}]}`, got.Data.Revision)
+	if r := doJSON(t, app, "PUT", planURL, strings.NewReader(patch)); r.StatusCode != 200 {
+		t.Fatal(r.StatusCode)
+	}
+	resp, raw := getRaw(t, app, planURL+"/document")
+	if resp.StatusCode != 200 || resp.Header.Get("Content-Type") != "application/pdf" {
+		t.Fatal(resp.StatusCode, raw)
+	}
+	if name := resp.Header.Get("Content-Disposition"); !strings.Contains(name, `filename="Kisi-kisi Kimia XII IPA akhir.pdf"`) {
+		t.Fatal(name)
+	}
+	for _, want := range []string{"Termokimia", "Entalpi", "L2 Menerapkan", "Indikator soal"} {
+		if !testPDFContains(t, []byte(raw), want) {
+			t.Errorf("%q is missing", want)
+		}
+	}
+	for _, secret := range []string{"Pertanyaan", "Sama", "Rahasia"} {
+		if testPDFContains(t, []byte(raw), secret) {
+			t.Errorf("the document shows %q", secret)
+		}
+	}
+	resp, _ = getRaw(t, app, planURL+"/template")
+	if name := resp.Header.Get("Content-Disposition"); !strings.Contains(name, `filename="RAHASIA - Lembar isian guru - Kimia XII IPA akhir.xlsx"`) {
+		t.Fatal(name)
+	}
+}
+
+func TestShortExcerptsStillFindTheirQuestion(t *testing.T) {
+	text := "Perubahan wujud gas menjadi cair disebut apa?"
+	d := planDocument(
+		blueprintQuestion{ID: "a", Position: 1, Text: text, Type: "hotspotQuestion"},
+		blueprintQuestion{ID: "b", Position: 2, Text: "Perubahan wujud gas menjadi padat disebut apa?", Type: "hotspotQuestion"},
+	)
+	row := func(id, revision, text, kind string) blueprint.Row {
+		return blueprint.Row{ID: id, Fingerprint: revision, Text: blueprint.Excerpt(text, false), Digest: blueprint.Digest(text), Type: kind, Material: "M"}
+	}
+	for name, tc := range map[string]struct {
+		row      blueprint.Row
+		want, id string
+	}{
+		"same question":           {row("a", "rev", text, "Klik gambar"), "matched", "a"},
+		"type name used before":   {row("a", "rev", text, "Jenis lain"), "matched", "a"},
+		"new ID, same wording":    {row("zz", "old", text, "Klik gambar"), "review", "a"},
+		"same ID, edited wording": {row("a", "old", "Perubahan wujud gas menjadi embun disebut apa?", "Klik gambar"), "unmatched", ""},
+		"template from before":    {blueprint.Row{ID: "a", Fingerprint: "rev", Text: text, Type: "Jenis lain", Material: "M"}, "matched", "a"},
+	} {
+		if got := d.suggest([]blueprint.Row{tc.row}); got[0].Status != tc.want || got[0].ID != tc.id {
+			t.Errorf("%s: %+v", name, got)
 		}
 	}
 }

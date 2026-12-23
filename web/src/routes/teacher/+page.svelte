@@ -9,6 +9,7 @@
  import { latestStaffingRequest } from '#lib/utils/staffingSuggestion.js';
  import TeachingWorkspace from '#lib/components/teaching/TeachingWorkspace.svelte';
  import EssayGrading from '#lib/components/admin/EssayGrading.svelte';
+ import ScoreRecap from '#lib/components/admin/ScoreRecap.svelte';
  import ItemAnalysis from '#lib/components/admin/ItemAnalysis.svelte';
  import { goto } from '$app/navigation';
  import { apiRequest } from '#lib/api/client.js';
@@ -34,6 +35,7 @@ import { dutySubject } from '#lib/utils/subject.js';
  const tabs = [
   {id: 'mengawas', label: 'Mengawas', icon: 'calendar', href: '/teacher'},
   {id: 'mengajar', label: 'Mengajar', icon: 'book', href: '/teacher?tab=mengajar'},
+  {id: 'nilai', label: 'Nilai', icon: 'file-text', href: '/teacher?tab=nilai'},
   {id: 'analisis', label: 'Analisis', icon: 'bar-chart', href: '/teacher?tab=analisis'}
  ] as const;
  const tab = $derived(tabs.find(t => t.id === page.url.searchParams.get('tab')) ?? tabs[0]!);
@@ -152,6 +154,8 @@ import { dutySubject } from '#lib/utils/subject.js';
  <main class="shell py-group [overflow-wrap:anywhere] sm:py-section">
   {#if tab.id === 'mengajar'}
    <TeachingWorkspace />
+  {:else if tab.id === 'nilai'}
+   <ScoreRecap teacher />
   {:else if essayView}
    <EssayGrading teacher />
   {:else if tab.id === 'analisis'}

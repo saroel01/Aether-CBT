@@ -166,8 +166,9 @@ export async function apiDownloadBlob(path: string, fallbackFilename: string,
 	}
 
 	const disposition = res.headers.get('content-disposition') ?? '';
+	const named = /filename\*=UTF-8''([^;]+)/i.exec(disposition);
 	const match = /filename="?([^";]+)"?/i.exec(disposition);
-	const filename = match?.[1] ?? fallbackFilename;
+	const filename = (named && decodeURIComponent(named[1]!)) ?? match?.[1] ?? fallbackFilename;
 
 	if (options && res.headers.get('content-type')?.split(';')[0]?.trim() !== options.contentType) {
 		throw new ApiError('Server tidak mengirim berkas yang diminta. Periksa status sebelum mengulang.', 502);

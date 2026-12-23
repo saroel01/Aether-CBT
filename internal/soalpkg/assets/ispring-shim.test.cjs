@@ -211,7 +211,7 @@ function openQuiz({ root, storage = new Map(), sessionStorage = new Map(), conte
 const exported = (branching = {}) => ({ d: {
 	T: 'Kimia kelas 11 – soal Bu Ani',
 	s: { q: { t: { e: true, t: 60 }, st: 'oneByOne', co: true }, r: { ss: { e: false }, ads: { e: true }, sts: { e: true } } },
-	sk: { s: { p: true } },
+	sk: { um: false, s: { p: true } },
 	sl: { i: { cover: 1 }, au: { form: 1 }, in: [{ rules: 1 }], r: { result: 1 }, g: [{ S: [
 		{ C: { chs: ['kunci'] }, s: { a: 3, t: { e: true }, F: { gt: 'byResult', st: 'x' }, e: { pt: 5, p: 1 }, B: { t: 'x', ...branching }, sh: true } }
 	] }] }
@@ -226,6 +226,7 @@ test('exam settings replace the ones left in iSpring, content stays untouched', 
 	assert.equal(d.s.q.st, 'allAtOnce');
 	assert.equal(d.s.q.co, false);
 	assert.equal(d.sk.s.p, false);
+	assert.equal(d.sk.um, true); // phones get the player's own layout
 	assert.equal(d.T, 'Kimia XII');
 	assert.equal(quiz.document.title, 'Kimia XII');
 	assert.deepEqual([d.sl.i, d.sl.au], [undefined, undefined]);
@@ -234,7 +235,11 @@ test('exam settings replace the ones left in iSpring, content stays untouched', 
 	assert.deepEqual([slide.s.a, slide.s.t.e, slide.s.F.gt], [1, false, 'none']);
 	assert.deepEqual([slide.C, slide.s.e, slide.s.sh], [{ chs: ['kunci'] }, { pt: 5, p: 1 }, true]);
 	assert.equal(quiz.seen.pageReady, true);
-	assert.equal(openQuiz({ root: exported({ next: 2 }) }).settings().d.s.q.st, 'oneByOne');
+	const sending = (branching) => openQuiz({ root: exported(branching) }).settings().d.s.q.st;
+	assert.equal(sending({ next: 2 }), 'oneByOne');
+	assert.equal(sending({ t: 'byAnswer' }), 'oneByOne');
+	assert.equal(sending({ t: 'byQuestion', pc: 'next' }), 'allAtOnce'); // partial credit, no branch
+	assert.equal(sending({ t: 'byQuestion', pc: 'soal-7' }), 'oneByOne');
 });
 
 test('a shared computer keeps the answers of each attempt apart', () => {

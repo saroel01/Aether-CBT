@@ -97,7 +97,7 @@ func RecordInfraction(c *fiber.Ctx) error {
 	}
 	_, err := db.DB.Exec(`
 		UPDATE cek_login
-		SET tab_switch_count = tab_switch_count + 1, last_activity = CURRENT_TIMESTAMP
+		SET tab_switch_count = tab_switch_count + 1, exit_total = exit_total + 1, last_activity = CURRENT_TIMESTAMP
 		WHERE tenant_id = ? AND peserta_id = ? AND mapel_id = ?
 	`, tenantID, req.PesertaID, req.MapelID)
 	if err != nil {

@@ -86,15 +86,10 @@
 	let iframeError = $state(false);
 	let reopenedPage = $state(false);
 
-	// Fullscreen & orientation
-	let viewportWidth = $state(0);
-	let viewportHeight = $state(0);
+	// Fullscreen
 	let canFullscreen = $state(false);
 	let isFullscreen = $state(false);
-	let dismissPortraitHint = $state(false);
 
-	// Use viewport height, which is unaffected by showing or hiding the hint.
-	const isNarrowPortrait = $derived(viewportWidth > 0 && viewportWidth < 560 && viewportHeight > viewportWidth * 1.15);
 	const timerTone = $derived(
 		remainingSeconds > 0 && remainingSeconds <= 60
 			? 'text-[var(--status-danger)]'
@@ -929,7 +924,6 @@
 	<title>{examLabel} | Aether CBT</title>
 </svelte:head>
 
-<svelte:window bind:innerWidth={viewportWidth} bind:innerHeight={viewportHeight} />
 
 <div
 	role="application"
@@ -986,11 +980,6 @@
 		<p role="alert" class="t-sm bg-[var(--status-warning-soft)] px-4 py-2 font-medium text-[var(--status-warning)]">
 			Jawaban belum pasti terkirim. Tekan Kirim di lembar soal atau panggil pengawas.
 		</p>
-	{:else if isNarrowPortrait && !dismissPortraitHint && isOnline}
-		<div class="t-sm flex items-center justify-between gap-3 bg-[var(--bg-surface)] px-4">
-			<p class="text-[var(--text-secondary)]">Putar ponsel agar soal lebih besar.</p>
-			<button type="button" onclick={() => (dismissPortraitHint = true)} class="min-h-11 shrink-0 px-2 font-medium text-[var(--accent)]">Tutup</button>
-		</div>
 	{/if}
 
 	<!-- Give the embedded player its actual viewport. An outer scale changes the

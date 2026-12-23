@@ -14,7 +14,7 @@ import (
 
 var errSize = errors.New("Kisi-kisi terlalu besar. Gunakan satu tabel berisi paling banyak 2.000 soal.")
 var errFormat = errors.New("Berkas tidak dapat dibaca. Gunakan tabel Excel (.xlsx) tanpa makro.")
-var errTemplate = errors.New("Berkas ini bukan template dari aplikasi, atau susunan kolomnya sudah berubah. Unduh template untuk soal ini, isi, lalu unggah kembali.")
+var errTemplate = errors.New("Berkas ini bukan lembar isian dari aplikasi, atau susunan kolomnya sudah berubah. Unduh lembar isian untuk soal ini, isi, lalu unggah kembali.")
 
 const maxColumns = 64
 
@@ -55,7 +55,7 @@ func Parse(filename string, data []byte) ([]Row, error) {
 		return nil, errTemplate
 	}
 	if len(doc.rows) == 0 {
-		return nil, errors.New("Template ini masih kosong. Isi materi, tujuan, level, atau indikator pada lembar Kisi-kisi.")
+		return nil, errors.New("Lembar isian ini masih kosong. Isi materi, tujuan, level, atau indikator pada lembar Kisi-kisi.")
 	}
 	return doc.rows, nil
 }
@@ -78,7 +78,7 @@ func label(s string) string {
 	switch key {
 	case "nosoal":
 		return "position"
-	case "cuplikansoal":
+	case "cuplikansoal", "pertanyaanotomatisdarisoal":
 		return "text"
 	case "grup":
 		return "group"
@@ -96,6 +96,8 @@ func label(s string) string {
 		return "id"
 	case "paketsoal":
 		return "package"
+	case "sidiksoal":
+		return "digest"
 	}
 	return ""
 }
@@ -145,7 +147,7 @@ func (d *document) add(t *table, n int, cells []string, formulas map[int]bool) e
 		}
 		return ""
 	}
-	r := Row{Number: n, Text: get("text"), Group: get("group"), Type: get("type"), ID: get("id"), Fingerprint: get("package"),
+	r := Row{Number: n, Text: get("text"), Group: get("group"), Type: get("type"), ID: get("id"), Fingerprint: get("package"), Digest: get("digest"),
 		Material: get("material"), TP: get("tp"), Indicator: get("indicator"), Level: get("level")}
 	r.Position, _ = strconv.Atoi(get("position"))
 	for _, k := range teacherColumns {
@@ -158,7 +160,7 @@ func (d *document) add(t *table, n int, cells []string, formulas map[int]bool) e
 		return nil
 	}
 	if r.Problem == "" && (r.ID == "" || r.Fingerprint == "") {
-		r.Problem = "Penanda soal di baris ini terhapus. Isi ulang baris ini di template baru."
+		r.Problem = "Penanda soal di baris ini terhapus. Isi ulang baris ini di lembar isian baru."
 	}
 	if len(d.rows) >= maxRows {
 		return errSize

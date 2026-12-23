@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { editsFor, preparePreview, suggestedChanges, tagLabel, type BankQuestion, type PreviewRow } from '../src/lib/utils/blueprint.ts';
+import { copiesQuestion, documentIssues, editsFor, numberRanges, preparePreview, suggestedChanges, tagLabel, type BankQuestion, type PreviewRow } from '../src/lib/utils/blueprint.ts';
 
 const original = {
 	question_id: 'q1', bank_position: 12, question_text: 'Pertanyaan', question_type: 'essayQuestion',
@@ -45,5 +45,20 @@ describe('Kisi-kisi', () => {
 		]);
 		assert.deepEqual(suggestedChanges([{ ...empty, ...suggestion, suggestion }]), []);
 		assert.equal(tagLabel('level', 'L2'), 'L2 Menerapkan');
+	});
+	it('names what to check before the kisi-kisi is shared', () => {
+		const text = 'Apa nama proses perubahan wujud dari gas menjadi cair pada siklus air?';
+		assert.ok(copiesQuestion(text, 'Siswa menjawab: apa nama proses PERUBAHAN wujud dari gas menjadi cair'));
+		assert.ok(!copiesQuestion(text, 'Menjelaskan perubahan wujud gas menjadi cair'));
+		assert.ok(copiesQuestion('Dalam molekul H₂O, terdapat dua atom hidrogen.', 'dalam molekul H2O terdapat dua atom hidrogen'));
+		assert.ok(copiesQuestion('Sebutkan tiga contoh isotop!', 'Sebutkan tiga contoh isotop'));
+		assert.ok(!copiesQuestion('Jelaskan isotop', 'Jelaskan isotop'), 'too short to tell');
+		const full = { ...original, level: 'L1' };
+		assert.deepEqual(documentIssues([
+			{ ...full, bank_position: 1 }, { ...full, bank_position: 2, level: '' },
+			{ ...full, bank_position: 3, question_text: text, indicator: text }
+		]), { incomplete: [2], copied: [3] });
+		assert.equal(numberRanges([1, 2, 3, 7, 9, 10]), '1–3, 7, 9, 10');
+		assert.equal(numberRanges([]), '');
 	});
 });

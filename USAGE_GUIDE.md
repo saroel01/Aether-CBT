@@ -104,12 +104,17 @@ Semua halaman cetak otomatis tampil hitam-putih kontras tinggi untuk kertas A4:
 - **Hasil ujian (`/admin/results`)**:
   - Saring data berdasarkan **Gelombang**, **Kelas**, **Ruang**, atau cari nama/nomor peserta.
   - Unduh **Rekap nilai** atau **Lembar jawaban esai** dalam format **Excel (XLSX)**, **PDF**, atau **CSV** sesuai filter yang aktif.
+  - Semua nilai memakai skala 0–100 dengan satu angka di belakang koma. **Tuntas** atau **Belum tuntas** ditentukan dari KKM ujian. Selama esai belum dikoreksi, nilainya tertulis **Menunggu koreksi**. Guru membuka nilai kelasnya sendiri lewat tab **Nilai** di panel guru.
   - Periksa panel **Pengiriman gagal** di bagian bawah halaman bila ada pengiriman yang melewati batas waktu toleransi (+5 menit) atau gagal masuk.
 - **Koreksi esai (`/admin/results/essays`)**:
   - Klik tautan esai dari baris peserta di **Hasil ujian** atau buka langsung menu **Koreksi esai**.
-  - Masukkan nilai setiap butir esai (kelipatan `0,5`) lalu simpan — skor total peserta langsung diperbarui otomatis.
+  - Masukkan nilai setiap butir esai (kelipatan `0,5`) lalu simpan — nilai peserta langsung diperbarui otomatis.
 - **Analisis butir soal (`/admin/results/analysis`)**:
   - Pilih paket soal untuk meninjau rata-rata ketepatan, soal kategori sukar, dan soal kategori mudah.
+
+### Kisi-kisi
+- **Unduh kisi-kisi** menghasilkan PDF tanpa pertanyaan, jadi aman dibagikan ke siswa. Aplikasi memberi tahu lebih dulu bila ada isian kosong atau kalimat soal yang ikut tersalin.
+- **Unduh lembar isian guru**, di dalam **Isi kisi-kisi**, menghasilkan Excel berawalan `RAHASIA`. Lembar ini memuat potongan soal dan hanya untuk guru. Isi, lalu pilih **Unggah lembar isian**.
 
 ### Manajemen Tenant (`/admin/tenants`, Khusus Superadmin)
 Jika satu server melayani beberapa sekolah, akun **Superadmin** dapat menambahkan sekolah/tenant baru dan membuat akun admin sekolah untuk masing-masing tenant melalui menu **Manajemen tenant**.
@@ -122,6 +127,8 @@ Jika satu server melayani beberapa sekolah, akun **Superadmin** dapat menambahka
 2. Di kokpit pengawas (`/supervisor`):
    - **Bagikan token ujian**: Lihat panel kanan (**Token ujian**). Klik **Mode proyektor** untuk menampilkan token dan QR login berukuran besar di layar kelas, atau klik **Salin token ujian**.
    - **Pantau ruang secara langsung**: Tabel peserta diperbarui otomatis setiap 4 detik. Gunakan filter status (`Semua`, `Mengerjakan`, `Terkunci`, `Selesai`, `Belum masuk`) dan kolom pencarian untuk menemukan peserta tertentu.
+   - **Tampilkan nilai**: Nilai disembunyikan setiap kali halaman dibuka. Tekan tombol ini bila perlu melihatnya.
+   - **Keluar layar**: Jumlahnya tetap terlihat setelah peserta selesai dan setelah kuncinya dibuka.
    - **Buka kunci**: Jika peserta berpindah tab/aplikasi mencapai batas (default 3 kali), statusnya menjadi **Terkunci**. Klik **Buka kunci** pada baris peserta tersebut agar ia dapat melanjutkan tanpa kehilangan jawaban.
    - **Kirim paksa**: Pilih salah satu dari dua mode sesuai kondisi di lapangan:
      1. **Kirim dari perangkat peserta yang masih terbuka**: Meminta layar peserta yang masih aktif untuk langsung mengirimkan jawabannya (berjalan dalam ≤ 15 detik).

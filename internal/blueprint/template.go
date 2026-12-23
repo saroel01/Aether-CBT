@@ -4,6 +4,8 @@
 package blueprint
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strconv"
@@ -22,8 +24,8 @@ type Item struct {
 // Row is one filled question row of a template. Problem explains a row that cannot be
 // used as it is; the other rows stay usable.
 type Row struct {
-	Number, Position                                                            int
-	ID, Fingerprint, Text, Group, Type, Material, TP, Indicator, Level, Problem string
+	Number, Position                                                                    int
+	ID, Fingerprint, Digest, Text, Group, Type, Material, TP, Indicator, Level, Problem string
 }
 
 // Levels are the cognitive levels a teacher chooses from. Only the code is stored.
@@ -47,7 +49,8 @@ func Level(text string) (string, bool) {
 	return "", false
 }
 
-func levelLabel(code string) string {
+// LevelLabel names a stored level code.
+func LevelLabel(code string) string {
 	for _, l := range levels {
 		if l.code == code {
 			return l.label
@@ -74,9 +77,64 @@ func Preview(text string) string {
 	return head + " … " + tail
 }
 
-// SamePreview compares a template's excerpt with the question it belongs to. Templates
-// downloaded before 2027 only held the first 95 characters.
-func SamePreview(excerpt, text string) bool {
+// Excerpt shows just enough of a question to recognise it. It never holds more than half
+// of the words, because the workbook may end up with a student. With ends, it also shows
+// how the question closes, for questions that open with the same words.
+func Excerpt(text string, ends bool) string {
+	words := strings.Fields(text)
+	if len(words) < 2 {
+		runes := []rune(strings.Join(words, ""))
+		if len(runes) == 0 {
+			return ""
+		}
+		return string(runes[:min(30, len(runes)/2)]) + "…"
+	}
+	n := min(8, len(words)/2)
+	if ends && n > 1 {
+		return clip(strings.Join(words[:n-n/2], " "), 40) + " … " + clip(strings.Join(words[len(words)-n/2:], " "), 40)
+	}
+	return clip(strings.Join(words[:n], " "), 60) + " …"
+}
+
+func clip(text string, limit int) string {
+	if runes := []rune(text); len(runes) > limit {
+		return string(runes[:limit])
+	}
+	return text
+}
+
+// excerpts lengthens nothing: questions with the same opening show their ending instead.
+func excerpts(items []Item) []string {
+	seen := map[string]int{}
+	for _, item := range items {
+		seen[Excerpt(item.Text, false)]++
+	}
+	out := make([]string, len(items))
+	for i, item := range items {
+		out[i] = Excerpt(item.Text, seen[Excerpt(item.Text, false)] > 1)
+	}
+	return out
+}
+
+// Digest identifies the full wording of a question without revealing it.
+func Digest(text string) string {
+	sum := sha256.Sum256([]byte(strings.Join(strings.Fields(text), " ")))
+	return hex.EncodeToString(sum[:12])
+}
+
+// Describes tells whether a row belongs to a question. The digest covers the full wording;
+// the visible excerpt still has to agree, in case cells were moved between rows.
+func (r Row) Describes(text string) bool {
+	if r.Digest == "" {
+		return samePreview(r.Text, text)
+	}
+	excerpt := strings.Join(strings.Fields(r.Text), " ")
+	return r.Digest == Digest(text) && (excerpt == Excerpt(text, false) || excerpt == Excerpt(text, true))
+}
+
+// samePreview reads templates from before 2027, which held a longer excerpt and no digest.
+// The oldest ones held the first 95 characters.
+func samePreview(excerpt, text string) bool {
 	excerpt = strings.Join(strings.Fields(excerpt), " ")
 	if excerpt == strings.Join(strings.Fields(Preview(text)), " ") {
 		return true
@@ -95,17 +153,22 @@ const (
 )
 
 const (
-	colorNight  = "101A33"
-	colorAccent = "26427F"
-	colorSoft   = "EAEFFA"
-	colorCanvas = "F4F6FA"
-	colorInk    = "121A2C"
-	colorInk2   = "3F4A60"
-	colorMuted  = "5C677D"
-	colorLine   = "D5DBE6"
+	colorNight     = "101A33"
+	colorAccent    = "26427F"
+	colorSoft      = "EAEFFA"
+	colorCanvas    = "F4F6FA"
+	colorInk       = "121A2C"
+	colorInk2      = "3F4A60"
+	colorMuted     = "5C677D"
+	colorLine      = "D5DBE6"
+	colorAlert     = "B3261E"
+	colorAlertSoft = "FCE8E6"
 )
 
-var tableHeaders = []string{"No. soal", "Cuplikan soal", "Bentuk soal", "Materi", "Tujuan pembelajaran", "Level kognitif", "Indikator soal", "Grup", "ID soal", "Paket soal"}
+// Warning is printed on every sheet, because each of them can be printed on its own.
+const Warning = "Memuat soal ujian. Jangan dibagikan ke siswa."
+
+var tableHeaders = []string{"No. soal", "Pertanyaan (otomatis dari soal)", "Bentuk soal", "Materi", "Tujuan pembelajaran", "Level kognitif", "Indikator soal", "Grup", "ID soal", "Paket soal", "Sidik soal"}
 
 // book collects the first error, so that a sheet can be described step by step.
 type book struct {
@@ -182,7 +245,11 @@ func (b *book) head(ws, name, sub, last string) {
 	b.do(b.f.SetCellStyle(ws, "A2", last+"2", b.style(under)))
 	b.do(b.f.SetRowHeight(ws, 1, 30))
 	b.do(b.f.SetRowHeight(ws, 2, 22))
-	b.do(b.f.SetRowHeight(ws, 3, 8))
+	warn := cellStyle{size: 10.5, bold: true, color: colorAlert, fill: colorAlertSoft, align: "left", indent: 1}
+	b.do(b.f.MergeCell(ws, "A3", last+"3"))
+	b.set(ws, "A3", Warning, warn)
+	b.do(b.f.SetCellStyle(ws, "A3", last+"3", b.style(warn)))
+	b.do(b.f.SetRowHeight(ws, 3, 24))
 }
 
 // finish hides grid lines, protects the cells teachers do not fill, and prints on A4.
@@ -192,7 +259,7 @@ func (b *book) finish(ws, titleRows string) {
 	b.do(b.f.SetSheetView(ws, 0, &excelize.ViewOptions{ShowGridLines: &hidden}))
 	b.do(b.f.SetSheetProps(ws, &excelize.SheetPropsOptions{FitToPage: &fit}))
 	b.do(b.f.SetPageLayout(ws, &excelize.PageLayoutOptions{Size: &paper, Orientation: &orientation, FitToWidth: &width, FitToHeight: &height}))
-	b.do(b.f.SetHeaderFooter(ws, &excelize.HeaderFooterOptions{OddFooter: "&CHalaman &P dari &N"}))
+	b.do(b.f.SetHeaderFooter(ws, &excelize.HeaderFooterOptions{OddFooter: "&L" + Warning + "&RHalaman &P dari &N"}))
 	b.do(b.f.ProtectSheet(ws, &excelize.SheetProtectionOptions{SelectLockedCells: true, SelectUnlockedCells: true, FormatColumns: true, FormatRows: true, AutoFilter: true}))
 	if titleRows != "" {
 		b.do(b.f.SetDefinedName(&excelize.DefinedName{Name: "_xlnm.Print_Titles", Scope: ws, RefersTo: "'" + ws + "'!" + titleRows}))
@@ -235,9 +302,10 @@ func (b *book) table(ws string, items []Item, fingerprint string, open bool) {
 	}
 	b.do(b.f.SetRowHeight(ws, 4, 20))
 	b.do(b.f.SetRowHeight(ws, headerRow, 28))
+	shown := excerpts(items)
 	for i, item := range items {
 		r := firstRow + i
-		values := []any{item.Position, Preview(item.Text), item.Type, item.Material, item.TP, levelLabel(item.Level), item.Indicator, item.Group, item.ID, fingerprint}
+		values := []any{item.Position, shown[i], item.Type, item.Material, item.TP, LevelLabel(item.Level), item.Indicator, item.Group, item.ID, fingerprint, Digest(item.Text)}
 		lines := 1
 		for j := 1; j <= columns; j++ {
 			text, _ := values[j-1].(string)
@@ -326,9 +394,9 @@ func Template(name, fingerprint string, items []Item) ([]byte, error) {
 	last := firstRow + len(items) - 1
 	sub := Preview(name)
 
-	b.head(sheet, "Kisi-kisi soal", sub, "G")
+	b.head(sheet, "Lembar isian guru", sub, "G")
 	b.table(sheet, items, fingerprint, true)
-	b.do(b.f.SetColVisible(sheet, "H:J", false))
+	b.do(b.f.SetColVisible(sheet, "H:K", false))
 	b.do(b.f.SetPanes(sheet, &excelize.Panes{Freeze: true, XSplit: 2, YSplit: headerRow, TopLeftCell: "C6", ActivePane: "bottomRight", Selection: []excelize.Selection{{Pane: "bottomRight", ActiveCell: "D6", SQRef: "D6"}}}))
 	b.do(b.f.AutoFilter(sheet, fmt.Sprintf("A%d:G%d", headerRow, last), nil))
 	area := func(col string) string { return fmt.Sprintf("%s%d:%s%d", col, firstRow, col, last) }
@@ -420,7 +488,7 @@ func (b *book) example() {
 
 func (b *book) guide(sub string, last int) {
 	const ws = "Petunjuk"
-	b.head(ws, "Cara mengisi kisi-kisi", sub, "C")
+	b.head(ws, "Cara mengisi lembar ini", sub, "C")
 	r := 4
 	at := func(col string) string { return col + strconv.Itoa(r) }
 	for i, step := range []struct {
@@ -429,7 +497,7 @@ func (b *book) guide(sub string, last int) {
 	}{
 		{"Buka lembar Daftar. Tulis semua materi dan tujuan pembelajaran yang diujikan, masing-masing satu kali.", 34},
 		{"Buka lembar Kisi-kisi. Untuk setiap soal, pilih materi, tujuan pembelajaran, dan level kognitif, lalu tulis indikatornya. Kolom biru muda adalah yang masih kosong.", 34},
-		{"Simpan berkas ini, lalu unggah di aplikasi pada soal yang sama.", 22},
+		{"Simpan berkas ini, lalu unggah di aplikasi pada soal yang sama. Kisi-kisi untuk dibagikan atau dicetak diunduh dari aplikasi, bukan dari berkas ini.", 34},
 	} {
 		b.set(ws, at("A"), i+1, cellStyle{size: 12, bold: true, color: colorAccent, align: "center", vertical: "top"})
 		b.do(b.f.MergeCell(ws, at("B"), at("C")))
@@ -458,13 +526,13 @@ func (b *book) guide(sub string, last int) {
 		b.do(b.f.SetCellFormula(ws, at("C"), fmt.Sprintf(`COUNTA('%s'!%s%d:%s%d)&" dari "&COUNT('%s'!A%d:A%d)&" soal"`, sheet, col, firstRow, col, last, sheet, firstRow, last)))
 		r++
 	}
-	section("Level kognitif")
+	section("Level kognitif: tingkat berpikir yang dibutuhkan untuk menjawab soal")
 	for _, l := range levels {
 		label(l.label, true)
 		b.set(ws, at("C"), l.meaning, cellStyle{size: 10, color: colorInk, align: "left"})
 		r++
 	}
-	section("Menulis indikator")
+	section("Indikator soal: kemampuan yang diuji oleh soal itu")
 	b.do(b.f.MergeCell(ws, at("A"), at("C")))
 	b.set(ws, at("A"), `Pola yang mudah: "Disajikan …, peserta didik dapat …". Lihat lembar Contoh.`, cellStyle{size: 10, color: colorInk, align: "left"})
 	b.do(b.f.SetRowHeight(ws, r, 22))

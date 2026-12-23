@@ -7,7 +7,7 @@
 	import { apiDownloadBlob, apiRequest } from '#lib/api/client.js';
 	import { authState } from '#lib/stores/auth.svelte.js';
 	import { draftEssayPoints, essayDraftKey, needsGradeReason, essayGradeLabel, isPendingEssayCount } from '#lib/utils/essay-grading.js';
-	import { formatDateTime } from '#lib/utils/format.js';
+	import { formatDateTime, formatScore } from '#lib/utils/format.js';
 	import { toastState } from '#lib/stores/toast.svelte.js';
 	import type { ClassRoom, EssayAnswer, GradeEssayResponse, ResultPagination, Subject } from '#lib/types/api.js';
 	import { ApiError, getErrorMessage } from '#lib/utils/errors.js';
@@ -217,7 +217,7 @@
 			}
 			toastState.success(isPendingEssayCount(res.data.pending_essay_count) ?
 				`Nilai disimpan. Masih ada ${res.data.pending_essay_count} esai peserta ini yang perlu dikoreksi.` :
-				`Nilai disimpan. Total skor peserta: ${res.data.new_total_skor.toFixed(1)}.`);
+				res.data.nilai == null ? 'Nilai disimpan.' : `Nilai disimpan. Nilai akhir siswa ini ${formatScore(res.data.nilai)}.`);
 			await fetchEssays(item.detail_id, resultPage?.page ?? 1, true);
 		} catch (err: unknown) {
 			conflict = err instanceof ApiError && err.status === 409;

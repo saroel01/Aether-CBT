@@ -286,13 +286,16 @@
     for (var i = 0; Array.isArray(list) && i < list.length; i++) { if (list[i]) { visit(list[i]); } }
   }
 
-  // Branching decides the next question from the answer just submitted.
+  // Branching decides the next question from the answer just submitted. "next" is no branch:
+  // iSpring writes it on every question with partial credit.
   function hasBranching(slides) {
     var found = false;
     each(slides.g, function (group) {
       each(group.S, function (slide) {
         var branching = slide.s && slide.s.B;
-        if (branching && Object.keys(branching).some(function (key) { return key !== "t"; })) { found = true; }
+        if (branching && Object.keys(branching).some(function (key) {
+          return key === "t" ? branching.t === "byAnswer" : branching[key] !== "next";
+        })) { found = true; }
       });
     });
     return found;
@@ -306,7 +309,10 @@
     quiz.t.e = false; // the schedule is the only clock
     if (!hasBranching(doc.sl)) { quiz.st = "allAtOnce"; }
     quiz.co = false;
-    if (doc.sk && doc.sk.s) { doc.sk.s.p = false; } // running score
+    if (doc.sk) {
+      doc.sk.um = true; // on a phone, use the player's own layout instead of a shrunken slide
+      if (doc.sk.s) { doc.sk.s.p = false; } // running score
+    }
     delete doc.sl.i; // cover page
     delete doc.sl.au; // name form: the student is already signed in
     each(doc.sl.g, function (group) {

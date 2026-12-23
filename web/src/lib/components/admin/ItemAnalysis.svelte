@@ -28,9 +28,9 @@
 	const endpoint = $derived(teacher ? '/teacher/teaching/item-analysis' : '/admin/results/item-analysis');
 
 	const views = {
-		item: { label: 'Per soal', title: 'Pertanyaan', unit: 'butir soal', search: 'Cari soal, jenis, atau grup' },
+		item: { label: 'Per soal', title: 'Pertanyaan', unit: 'soal', search: 'Cari soal, jenis, atau kelompok' },
 		type: { label: 'Jenis soal', title: 'Jenis soal', unit: 'jenis soal', search: 'Cari jenis soal' },
-		group: { label: 'Grup iSpring', title: 'Grup iSpring', unit: 'grup', search: 'Cari grup atau paket' },
+		group: { label: 'Kelompok soal', title: 'Kelompok soal', unit: 'kelompok', search: 'Cari kelompok atau paket' },
 		material: { label: 'Materi', title: 'Materi', unit: 'kelompok', search: 'Cari materi atau paket' },
 		tp: { label: 'Tujuan pembelajaran', title: 'Tujuan pembelajaran', unit: 'kelompok', search: 'Cari tujuan atau paket' }
 	};
@@ -53,7 +53,6 @@
 	let target = $state<Analysis['packages'][number]>();
 	const selectedPackage = $derived(data.packages.find(p => p.id === packageId) ??
 		(!packageId && data.packages.length === 1 ? data.packages[0] : undefined));
-	const mapped = $derived(data.items.some(q => hasTags(q) && q.soal_package_id === selectedPackage?.id));
 
 	function openBlueprint() {
 		if (selectedPackage) target = selectedPackage;
@@ -135,7 +134,7 @@
 				};
 				loadError = 'Data terlalu banyak. Pilih soal, jadwal, atau kelas untuk mempersempit hasil.';
 			} else {
-				loadError = getErrorMessage(err, 'Gagal memuat analisis butir soal.');
+				loadError = getErrorMessage(err, 'Gagal memuat analisis soal.');
 			}
 		} finally {
 			if (ticket === request) loading = false;
@@ -211,7 +210,7 @@
 			{#if essays}<LinkButton href={essays} variant="secondary"><Icon name="edit" size={16} />Koreksi esai</LinkButton>{/if}
 			{#if !teacher && !legacy && data.packages.length}
 				<Button variant="secondary" size="sm" disabled={loading} onclick={openBlueprint}>
-					<Icon name="book" size={16} /> {mapped || !selectedPackage ? 'Kelola kisi-kisi' : 'Hubungkan kisi-kisi'}
+					<Icon name="book" size={16} /> Isi kisi-kisi
 				</Button>
 			{/if}
 		</div>
@@ -336,7 +335,7 @@
 												<p class="meta">
 													{row.subtitle ? row.subtitle + ' · ' : ''}
 													{#if tp}
-														{tp.mapped_questions} soal terhubung · {tp.observed_questions} tampil · {tp.bank_complete ? 'Cakupan lengkap' : 'Cakupan sebagian'}
+														{tp.mapped_questions} soal punya kisi-kisi · {tp.observed_questions} sudah tampil · {tp.bank_complete ? 'Semua soal dihitung' : 'Soal yang belum tampil tidak dihitung'}
 													{:else if coverage}
 														{row.items.filter(q => q.total_attempts > 0).length} dari {row.items.length} soal tampil
 													{:else}
@@ -351,7 +350,7 @@
 												</div>
 											{/if}
 											{#if advice}
-												<p class="advice"><strong>{advice.label === 'Bukti belum cukup' ? '' : 'Saran: '}{advice.label}.</strong> {advice.reason}</p>
+												<p class="advice"><strong>{advice.label === 'Data belum cukup' ? '' : 'Saran: '}{advice.label}.</strong> {advice.reason}</p>
 											{/if}
 										</td>
 										<td class="present"><span>Tampil</span>{number.format(s.total_attempts)}</td>

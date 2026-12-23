@@ -324,6 +324,33 @@ func TestSharedPackageFromUploadToCorrection(t *testing.T) {
 		t.Fatalf("before correction: %v %v", a, b)
 	}
 
+	// Scores out of 100 against the passing grade, for the teacher's own classes only.
+	s.exec(`UPDATE exam SET kkm=3 WHERE id=7`)
+	var recap []ExamResultRow
+	s.want(200)(s.call(s.bu, "GET", "/teacher/teaching/results", nil, nil, "", &recap))
+	if len(recap) != 2 {
+		t.Fatalf("%+v", recap)
+	}
+	for _, r := range recap {
+		switch r.PesertaID {
+		case 12:
+			if r.AwaitingCorrection || r.Nilai == nil || *r.Nilai != *finalScore(sql.NullFloat64{Float64: 13, Valid: true}, sql.NullFloat64{Float64: r.SkorMaks, Valid: true}, false) || r.Tuntas == nil {
+				t.Fatalf("%+v", r)
+			}
+		case 13:
+			if !r.AwaitingCorrection || r.Nilai != nil || r.Tuntas != nil {
+				t.Fatalf("a provisional score was shown: %+v", r)
+			}
+		}
+	}
+	s.want(200)(s.call(s.pak, "GET", "/teacher/teaching/results", nil, nil, "", &recap))
+	if len(recap) != 0 {
+		t.Fatalf("Pak B sees Bu A's classes: %+v", recap)
+	}
+	if body := s.want(200)(s.call(s.bu, "GET", "/teacher/teaching/results/export/csv", nil, nil, "", nil)); strings.Count(body, "Menunggu koreksi") != 2 {
+		t.Fatal(body) // once as score, once as status
+	}
+
 	// The key of question 2 was wrong.
 	s.want(403)(s.call(s.pak, "GET", base+"/corrections/z2", nil, nil, "", nil))
 	s.want(404)(s.call(s.bu, "GET", base+"/corrections/z80", nil, nil, "", nil)) // essay

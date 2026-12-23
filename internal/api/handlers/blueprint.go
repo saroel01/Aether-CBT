@@ -26,6 +26,7 @@ func RegisterBlueprintRoutes(r fiber.Router, adminOnly fiber.Handler) {
 	r.Get(path, adminOnly, loadBlueprint, getBlueprint)
 	r.Put(path, adminOnly, saveBlueprint)
 	r.Get(path+"/template", adminOnly, loadBlueprint, templateBlueprint)
+	r.Get(path+"/document", adminOnly, loadBlueprint, documentBlueprint)
 	r.Post(path+"/preview", adminOnly, loadBlueprint, previewBlueprint)
 }
 

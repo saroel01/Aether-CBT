@@ -63,7 +63,7 @@ func TestTemplateRoundTrip(t *testing.T) {
 			t.Fatal("teacher cells must be open and keep literal codes", cell, style, err)
 		}
 	}
-	for _, c := range []string{"H", "I", "J"} {
+	for _, c := range []string{"H", "I", "J", "K"} {
 		if visible, err := f.GetColVisible(sheet, c); err != nil || visible {
 			t.Fatal(c, visible, err)
 		}
@@ -96,7 +96,7 @@ func TestTemplateRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(rows) != 2 || rows[0].Number != 6 || rows[0].ID != "002" || rows[0].Fingerprint != "sha-1" || rows[0].Material != "=1+1" || rows[0].Level != "L3 Menalar" ||
-		!SamePreview(rows[0].Text, strings.Repeat("Kelas XI  ", 40)) || rows[0].Problem != "" ||
+		!rows[0].Describes(strings.Repeat("Kelas XI  ", 40)) || rows[0].Problem != "" ||
 		rows[1].ID != "001" || rows[1].TP != "3.10" || rows[1].Indicator != "A & B < C" || rows[1].Position != 1 || rows[1].Level != "L2 Menerapkan" || rows[1].Problem != "" {
 		t.Fatalf("%+v", rows)
 	}
@@ -161,11 +161,11 @@ func TestLevel(t *testing.T) {
 func TestPreviewKeepsTheQuestion(t *testing.T) {
 	text := strings.Repeat("Cerita panjang tentang percobaan. ", 12) + "Berapakah pH larutan itu?"
 	short := Preview(text)
-	if len([]rune(short)) > 190 || !strings.HasPrefix(short, "Cerita") || !strings.HasSuffix(short, "Berapakah pH larutan itu?") || !SamePreview(short, text) {
+	if len([]rune(short)) > 190 || !strings.HasPrefix(short, "Cerita") || !strings.HasSuffix(short, "Berapakah pH larutan itu?") || !samePreview(short, text) {
 		t.Fatal(short)
 	}
 	old := string([]rune(text)[:95]) + "…"
-	if !SamePreview(old, text) || SamePreview("lain", text) {
+	if !samePreview(old, text) || samePreview("lain", text) {
 		t.Fatal("excerpt of an older template")
 	}
 }
@@ -225,5 +225,65 @@ func TestLongLabels(t *testing.T) {
 	}
 	if h, err := open(t, data).GetRowHeight(sheet, firstRow); err != nil || h < 130 {
 		t.Fatal(h, err)
+	}
+}
+
+func TestExcerptNeverHoldsTheWholeQuestion(t *testing.T) {
+	long := "Perhatikan gambar berikut dengan saksama lalu tentukan nama proses yang ditunjukkan oleh anak panah nomor dua"
+	for text, want := range map[string]string{
+		"": "", "Fotosintesis": "Fotosi…", "Perubahan wujud gas menjadi cair disebut apa?": "Perubahan wujud gas …",
+		long: "Perhatikan gambar berikut dengan saksama lalu tentukan nama …",
+	} {
+		if got := Excerpt(text, false); got != want {
+			t.Errorf("%q: %q", text, got)
+		}
+	}
+	if got := Excerpt(long, true); got != "Perhatikan gambar berikut dengan … anak panah nomor dua" {
+		t.Error(got)
+	}
+	shown := excerpts([]Item{{Text: long}, {Text: long + " belas"}, {Text: "Sebutkan tiga contoh perubahan kimia"}})
+	if shown[0] == shown[1] || shown[2] != "Sebutkan tiga …" {
+		t.Error(shown)
+	}
+}
+
+func TestRowFindsItsQuestion(t *testing.T) {
+	text := "Perubahan wujud gas menjadi cair disebut apa?"
+	row := Row{Text: Excerpt(text, false), Digest: Digest(text)}
+	if !row.Describes("  Perubahan wujud gas  menjadi cair disebut apa? ") {
+		t.Error("spacing must not matter")
+	}
+	if row.Describes("Perubahan wujud gas menjadi padat disebut apa?") {
+		t.Error("an edited question with the same opening is another question")
+	}
+	row.Text = "Soal lain …"
+	if row.Describes(text) {
+		t.Error("cells moved between rows must be noticed")
+	}
+	if old := (Row{Text: Preview(text)}); !old.Describes(text) || old.Describes("Lain") {
+		t.Error("templates from before must keep working")
+	}
+}
+
+func TestEverySheetWarnsAndHidesQuestions(t *testing.T) {
+	question := "Sebuah toko memberi potongan harga untuk sepatu olahraga anak"
+	data, err := Template("Kimia XI", "pkg", []Item{{ID: "id", Position: 1, Text: question, Type: "Esai"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := open(t, data)
+	for _, ws := range f.GetSheetList() {
+		if v, _ := f.GetCellValue(ws, "A3"); v != Warning {
+			t.Errorf("%s: %q", ws, v)
+		}
+		rows, err := f.GetRows(ws)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range rows {
+			if strings.Contains(strings.Join(row, " "), "sepatu olahraga") {
+				t.Errorf("%s holds the question: %v", ws, row)
+			}
+		}
 	}
 }

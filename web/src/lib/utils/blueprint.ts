@@ -20,10 +20,10 @@ export interface PreviewRow extends Change {
 export interface Preview extends Version { rows: PreviewRow[] }
 
 export const fields = [
-	{ key: 'material', label: 'Materi', limit: 200 },
-	{ key: 'tp', label: 'Tujuan pembelajaran', limit: 500 },
-	{ key: 'level', label: 'Level kognitif', limit: 20 },
-	{ key: 'indicator', label: 'Indikator', limit: 500 }
+	{ key: 'material', label: 'Materi', limit: 200, hint: '' },
+	{ key: 'tp', label: 'Tujuan pembelajaran', limit: 500, hint: '' },
+	{ key: 'level', label: 'Level kognitif', limit: 20, hint: 'Tingkat berpikir yang dibutuhkan untuk menjawab soal.' },
+	{ key: 'indicator', label: 'Indikator soal', limit: 500, hint: 'Kemampuan yang diuji oleh soal ini.' }
 ] as const;
 
 export const levels = [
@@ -34,6 +34,43 @@ export const levels = [
 
 export function tagLabel(key: keyof Tags, value: string | undefined): string {
 	return (key === 'level' && levels.find(l => l.value === value)?.label) || value || '';
+}
+
+const wordsOf = (text: string) => text.normalize('NFKC').toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+
+/** Whether a label repeats the question: eight words in a row, or all of a shorter question. */
+export function copiesQuestion(question: string, label: string): boolean {
+	const asked = wordsOf(question);
+	const size = Math.min(8, asked.length);
+	if (size < 4) return false;
+	const written = ` ${wordsOf(label).join(' ')} `;
+	for (let i = 0; i + size <= asked.length; i++) {
+		if (written.includes(` ${asked.slice(i, i + size).join(' ')} `)) return true;
+	}
+	return false;
+}
+
+/** What to look at before the kisi-kisi leaves the teacher's hands, by question number. */
+export function documentIssues(questions: BankQuestion[]): { incomplete: number[]; copied: number[] } {
+	const numbers = (list: BankQuestion[]) => list.map(q => q.bank_position);
+	return {
+		incomplete: numbers(questions.filter(q => fields.some(({ key }) => !q[key]?.trim()))),
+		copied: numbers(questions.filter(q => (['material', 'tp', 'indicator'] as const).some(key => copiesQuestion(q.question_text ?? '', q[key] ?? ''))))
+	};
+}
+
+/** 1, 2, 3, 7, 8 becomes "1–3, 7, 8". */
+export function numberRanges(list: number[]): string {
+	const parts: string[] = [];
+	for (let i = 0; i < list.length; i++) {
+		let end = i;
+		while (list[end + 1] === list[end]! + 1) end++;
+		if (end - i > 1) {
+			parts.push(`${list[i]}–${list[end]}`);
+			i = end;
+		} else parts.push(String(list[i]));
+	}
+	return parts.join(', ');
 }
 
 export function hasTags(item: Partial<Tags>): boolean {

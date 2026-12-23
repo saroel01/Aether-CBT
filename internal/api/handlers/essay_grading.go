@@ -66,7 +66,7 @@ func essaySelection(c *fiber.Ctx, tenant int, scope string, scopeArgs []any) (st
 func GetEssayAnswers(c *fiber.Ctx) error {
 	tenant, actor, role := teachingActor(c)
 	c.Set("Cache-Control", "private, no-store")
-	scope, scopeArgs, err := essayScope(c)
+	scope, scopeArgs, err := classResultScope(c)
 	if err != nil {
 		return utils.ErrorResponse(c, 403, "Akses koreksi esai tidak tersedia.")
 	}
@@ -159,7 +159,8 @@ type GradeEssayRequest struct {
 
 // Derive teacher access from the same historical class/year/subject grant as
 // item analysis, not from live class, invigilation or owning the question bank.
-func essayScope(c *fiber.Ctx) (string, []any, error) {
+// classResultScope limits a teacher to the results of their own classes and subjects.
+func classResultScope(c *fiber.Ctx) (string, []any, error) {
 	if c.Locals("role") != "teacher" {
 		return resultScope(c)
 	}
@@ -188,7 +189,7 @@ func GradeEssayAnswer(c *fiber.Ctx) error {
 		*req.Version < 0 || *req.Version >= math.MaxInt64 || req.AwardedPoints == nil || math.IsNaN(*req.AwardedPoints) || math.IsInf(*req.AwardedPoints, 0) || *req.AwardedPoints < 0 {
 		return utils.ErrorResponse(c, 400, "Isi nilai dan versi koreksi yang berlaku.")
 	}
-	scope, scopeArgs, err := essayScope(c)
+	scope, scopeArgs, err := classResultScope(c)
 	if err != nil {
 		return utils.ErrorResponse(c, 403, "Akses koreksi esai tidak tersedia.")
 	}
@@ -239,15 +240,17 @@ func GradeEssayAnswer(c *fiber.Ctx) error {
 	}
 	var pending int
 	var max float64
-	err = tx.QueryRowContext(ctx, `SELECT d.max_points,(SELECT count(*) FROM essay_grade_current v WHERE v.result_id=d.hasil_tes_id AND v.grading_state='pending')
- FROM hasil_tes_detail d WHERE d.id=?`, req.DetailID).Scan(&max, &pending)
+	var points, total sql.NullFloat64
+	var awaiting bool
+	err = tx.QueryRowContext(ctx, `SELECT ht.skor,ht.skor_maks,`+awaitingCorrection+`,d.max_points,(SELECT count(*) FROM essay_grade_current v WHERE v.result_id=d.hasil_tes_id AND v.grading_state='pending')
+ FROM hasil_tes_detail d JOIN hasil_tes ht ON ht.id=d.hasil_tes_id WHERE d.id=?`, req.DetailID).Scan(&points, &total, &awaiting, &max, &pending)
 	if err != nil {
 		return essayUpdateError(c, err)
 	}
 	if err := tx.Commit(); err != nil {
 		return essayUpdateError(c, err)
 	}
-	return utils.SuccessResponse(c, fiber.Map{"hasil_tes_id": result, "new_total_skor": score, "status": service.EssayGradeStatus(event.Points, max),
+	return utils.SuccessResponse(c, fiber.Map{"hasil_tes_id": result, "new_total_skor": score, "nilai": finalScore(points, total, awaiting), "status": service.EssayGradeStatus(event.Points, max),
 		"grading_state": "graded", "grade_version": event.Version, "pending_essay_count": pending, "last_grade": event}, "Koreksi esai disimpan.")
 }
 

@@ -8,6 +8,7 @@
 	import { formatDateTime } from '#lib/utils/format.js';
 	import { blueprintReminder, buildGroups, classChoices, detachedTeachingPackages, termLabel, type Assignment, type ClassChoice, type Group, type GroupPackage, type TeacherPackage } from '#lib/utils/teaching.js';
 	import BlueprintDialog from '#lib/components/admin/BlueprintDialog.svelte';
+	import BlueprintDownload from '#lib/components/admin/BlueprintDownload.svelte';
 	import LoadIssue from '#lib/components/admin/LoadIssue.svelte';
 	import PageWindow from '#lib/components/admin/PageWindow.svelte';
 	import Button from '#lib/components/ui/Button.svelte';
@@ -54,7 +55,6 @@
 	let replacing = $state.raw<TeacherPackage>();
 	let history = $state.raw<TeacherPackage>();
 	let extending = $state.raw<{ pkg: TeacherPackage; choices: ClassChoice[] }>();
-	let recent = $state(0);
 	let uploaded = $state(false);
 	let workspace: HTMLDivElement;
 	const pageSize = 8;
@@ -81,7 +81,6 @@
 	function closeBlueprint(changed: boolean) {
 		const id = blueprint?.id;
 		blueprint = undefined;
-		if (changed) recent = 0;
 		if (id) void returnToPackage(id);
 	}
 
@@ -132,7 +131,6 @@
 
 	function saved(pkg: UploadResult) {
 		upload = undefined;
-		recent = pkg.id;
 		// The result of the check also confirms that the package was stored.
 		inspecting = pkg;
 		uploaded = true;
@@ -235,8 +233,12 @@
 								<Button size="sm" variant="secondary" onclick={() => reading = pkg}><Icon name="eye" size={16} />Lihat soal</Button>
 								<Button size="sm" variant="secondary" data-package-id={pkg.id} onclick={() => blueprint = pkg}>
 									<Icon name={pkg.viewer ? 'book' : pkg.blueprint_locked ? 'lock' : 'edit'} size={16} />
-									{pkg.viewer || pkg.blueprint_locked ? 'Lihat kisi-kisi' : pkg.id === recent || !pkg.blueprint_count ? 'Isi kisi-kisi' : 'Kisi-kisi'}
+									{pkg.viewer || pkg.blueprint_locked ? 'Lihat kisi-kisi' : 'Isi kisi-kisi'}
 								</Button>
+								{#if pkg.blueprint_count}
+									<BlueprintDownload path={packageBase + '/' + pkg.id + '/blueprint'} name={pkg.nama} secondary
+										onfix={pkg.viewer || pkg.blueprint_locked ? undefined : () => (blueprint = pkg)} />
+								{/if}
 								{#if admin}
 									<LinkButton href={'/admin/exams?package_id=' + pkg.id + '&mapel_id=' + pkg.subject_id} variant="ghost" size="sm">Buat ujian<Icon name="arrow-right" size={14} /></LinkButton>
 								{:else}
@@ -303,7 +305,7 @@
 								</div>
 								<div class="actions">
 									<Button size="sm" variant="secondary" onclick={() => inspecting = pkg}>Periksa soal</Button>
-									<Button size="sm" variant="secondary" onclick={() => blueprint = pkg}>{pkg.blueprint_locked ? 'Lihat kisi-kisi' : 'Kelola kisi-kisi'}</Button>
+									<Button size="sm" variant="secondary" onclick={() => blueprint = pkg}>{pkg.blueprint_locked ? 'Lihat kisi-kisi' : 'Isi kisi-kisi'}</Button>
 								</div>
 							</article>
 						{/each}

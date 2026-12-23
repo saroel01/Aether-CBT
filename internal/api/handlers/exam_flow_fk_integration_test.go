@@ -296,7 +296,7 @@ func TestExamFlowSubmissionToExportUnderForeignKeys(t *testing.T) {
 		t.Fatalf("export status = %d, want 200", exportResp.StatusCode)
 	}
 	exportBody, _ := io.ReadAll(exportResp.Body)
-	for _, want := range []string{"NO_ID", "2026001", "Siswa Integrasi", "XII IPA 1", "Kimia", "10.00"} {
+	for _, want := range []string{"NO_ID", "2026001", "Siswa Integrasi", "XII IPA 1", "Kimia", "100.0", "10 dari 10"} {
 		if !strings.Contains(string(exportBody), want) {
 			t.Errorf("export CSV does not contain %q; got:\n%s", want, exportBody)
 		}
