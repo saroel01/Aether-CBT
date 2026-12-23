@@ -1,7 +1,6 @@
 package ispring
 
 import (
-	"bytes"
 	"fmt"
 	"regexp"
 	"sort"
@@ -35,11 +34,9 @@ type Finding struct {
 type CheckReport struct {
 	Readable       bool      `json:"readable"` // false when the question data could not be read
 	TotalQuestions int       `json:"total_questions"`
-	ImageQuestions int       `json:"image_questions"` // questions with a picture of their own
-	ResultSending  string    `json:"result_sending"`  // on, off, or unknown when the export does not say
+	ImageQuestions int       `json:"image_questions"` // questions that show a picture anywhere
 	ErrorCount     int       `json:"error_count"`
 	WarningCount   int       `json:"warning_count"`
-	Managed        bool      `json:"managed"`    // the app applies the exam settings itself
 	QuizTitle      string    `json:"quiz_title"` // title typed in iSpring; students see the exam's title
 	Findings       []Finding `json:"findings"`
 }
@@ -53,36 +50,15 @@ func (r *CheckReport) add(f Finding) {
 	r.Findings = append(r.Findings, f)
 }
 
-// The start call and the player functions that ispring-shim.js relies on.
-var startCallRe = regexp.MustCompile(`QuizPlayer\.start\("[^"]*", "[^"]+", \w+, [^)]*"(?:prompt|always|never)"`)
-
-var playerFunctions = []string{"initializationCompleteEvent", "currentSession", "slidePoolState", "persistState"}
-
-// manageable reports whether the shim recognises this export, so that sending results, the
-// time limit and the title no longer depend on what was set in iSpring.
-func manageable(indexHTML []byte, root map[string]any, playerJS []byte) bool {
-	settings := jObj(jObj(root, "d"), "s")
-	if !startCallRe.Match(indexHTML) || jObj(jObj(settings, "q"), "t") == nil || jObj(jObj(settings, "r"), "ss") == nil {
-		return false
-	}
-	for _, name := range playerFunctions {
-		if !bytes.Contains(playerJS, []byte(name)) {
-			return false
-		}
-	}
-	return true
-}
-
 var scriptSrcRe = regexp.MustCompile(`(?i)<script[^>]*\ssrc\s*=\s*["']([^"']+)["']`)
 
 // CheckPackage inspects an exported index.html. assetProblem reports what is wrong with a
 // package-relative file ("" when it is usable), which keeps this package free of disk access.
-// playerJS is the package's data/player.js.
 //
-// Only defects proven by the data are errors. Anything the known iSpring format does not
-// settle is a warning, so an unfamiliar but working export is not refused.
-func CheckPackage(indexHTML, playerJS []byte, assetProblem func(rel string) string) CheckReport {
-	r := CheckReport{ResultSending: "unknown", Findings: []Finding{}}
+// The application shows and grades every question itself. What it cannot show or grade is an
+// error with advice; what works but may surprise the teacher is a warning.
+func CheckPackage(indexHTML []byte, assetProblem func(rel string) string) CheckReport {
+	r := CheckReport{Findings: []Finding{}}
 	incomplete := false
 	for _, m := range scriptSrcRe.FindAllSubmatch(indexHTML, -1) {
 		src := string(m[1])
@@ -103,32 +79,18 @@ func CheckPackage(indexHTML, playerJS []byte, assetProblem func(rel string) stri
 	root, err := decodePlayerData(indexHTML)
 	groups := jArr(jObj(jObj(root, "d"), "sl"), "g")
 	if err != nil || groups == nil {
-		r.add(Finding{Severity: SeverityWarning, Code: "unreadable",
-			Message: "Isi soal tidak bisa dibaca, jadi kunci, nilai, dan gambarnya belum diperiksa.",
-			Fix:     "Pastikan ZIP ini hasil ekspor HTML5 dari iSpring QuizMaker. Coba dulu soalnya sebelum dipakai ujian."})
+		r.add(Finding{Severity: SeverityError, Code: "unreadable",
+			Message: "Isi soal tidak bisa dibaca, jadi soal ini tidak bisa ditampilkan ke siswa.",
+			Fix:     "Pastikan ZIP ini hasil ekspor HTML5 dari iSpring QuizMaker, lalu ekspor dan unggah lagi."})
 		return r
 	}
 	r.Readable = true
 	r.QuizTitle = shorten(clean(jStr(jObj(root, "d"), "T")), 120)
-	r.Managed = manageable(indexHTML, root, playerJS)
-	if !r.Managed && !incomplete {
-		r.add(Finding{Severity: SeverityWarning, Code: "settings_not_managed",
-			Message: "Versi iSpring soal ini belum dikenali, jadi waktu habis dan pengiriman nilai mengikuti pengaturan di iSpring.",
-			Fix:     "Coba dulu soalnya dari awal sampai nilai masuk sebelum dipakai ujian."})
+	reader := newDocumentReader(root)
+	for _, p := range reader.problems {
+		r.add(Finding{Severity: p.Severity, Code: p.Code, Message: p.Message, Fix: p.Fix})
 	}
-
-	report := jObj(jObj(jObj(jObj(root, "d"), "s"), "r"), "ss")
-	enabled, known := report["e"].(bool)
-	if known && enabled {
-		r.ResultSending = "on"
-	} else if known {
-		r.ResultSending = "off"
-		if !r.Managed {
-			r.add(Finding{Severity: SeverityError, Code: "result_sending_off",
-				Message: "Nilai siswa tidak akan terkirim setelah ujian selesai.",
-				Fix:     "Di iSpring, buka Properties, pilih Reporting, lalu centang \"Send quiz result to server\"."})
-		}
-	}
+	answerable, openEssays := 0, 0
 
 	assets := assetChecker{resources: jObj(root, "rs"), problem: assetProblem, cache: map[string]assetFinding{}, used: map[string]bool{}}
 	for _, g := range groups {
@@ -151,14 +113,29 @@ func CheckPackage(indexHTML, playerJS []byte, assetProblem func(rel string) stri
 			}
 			if scored {
 				checkQuestion(q, slide, known, add)
-				if jNum(jObj(jObj(slide, "s"), "e"), "p") > 0 {
+				if q.Penalty > 0 {
 					add(SeverityWarning, "penalty",
 						"Jawaban salah pada soal ini mengurangi nilai siswa.",
 						"Kalau tidak disengaja, ubah pengurangan nilainya menjadi 0 di iSpring.")
 				}
-				if jObj(jObj(slide, "at"), "i") != nil {
-					r.ImageQuestions++
+			} else if isEssay(q.Type) {
+				openEssays++
+				add(SeverityWarning, "essay_points",
+					"Soal esai ini belum punya nilai maksimal, jadi belum bisa dikoreksi.",
+					"Isi nilai maksimalnya di Lihat soal setelah soal tersimpan.")
+			} else if jObj(slide, "C") != nil {
+				answerable++
+			}
+			before := len(reader.problems)
+			shown, ok := reader.next(slide)
+			if ok && shown.HasImage() {
+				r.ImageQuestions++
+			}
+			for _, p := range reader.problems[before:] {
+				if incomplete && p.Code == "asset_unknown" {
+					continue
 				}
+				add(p.Severity, p.Code, p.Message, p.Fix)
 			}
 			// An incomplete ZIP loses its pictures too: one cause, one finding.
 			if incomplete {
@@ -176,9 +153,15 @@ func CheckPackage(indexHTML, playerJS []byte, assetProblem func(rel string) stri
 				Fix:     "Tambah soalnya atau kurangi jumlah yang ditampilkan. Kalau memang disengaja, abaikan catatan ini."})
 		}
 	}
-	if r.TotalQuestions == 0 {
+	switch {
+	case r.TotalQuestions > 0 || openEssays > 0:
+	case answerable > 0:
+		r.add(Finding{Severity: SeverityError, Code: "survey_only",
+			Message: "Paket ini berisi survei. Tidak ada soal yang diberi nilai, jadi belum bisa dipakai untuk ujian.",
+			Fix:     "Kalau ini seharusnya ujian, buat sebagai Graded Quiz di iSpring dan isi nilai tiap soal, lalu ekspor lagi."})
+	default:
 		r.add(Finding{Severity: SeverityError, Code: "no_questions",
-			Message: "Tidak ada soal yang bernilai di dalam paket ini.",
+			Message: "Tidak ada soal di dalam paket ini.",
 			Fix:     "Periksa lagi apakah kuis yang diekspor sudah benar."})
 	}
 	// Pictures outside the questions: covers, result pages and shared backgrounds.
@@ -217,9 +200,10 @@ func checkQuestion(q KeyQuestion, slide map[string]any, pointsKnown bool, add fu
 			"Nilai soal ini 0. Siswa yang menjawab benar tidak mendapat nilai.",
 			"Buka soal ini di iSpring, lalu isi nilainya.")
 	} else if !pointsKnown {
-		add(SeverityWarning, "points_per_answer",
-			"Nilai soal ini diatur untuk tiap pilihan jawaban, jadi sistem tidak bisa menghitung ulang nilainya.",
-			"Sebaiknya atur satu nilai untuk satu soal di iSpring.")
+		add(SeverityError, "points_per_answer",
+			"Nilai soal ini diatur dengan cara yang belum bisa dihitung aplikasi.",
+			"Di iSpring, atur satu nilai untuk satu soal.")
+		return
 	}
 
 	switch q.Type {
@@ -230,7 +214,7 @@ func checkQuestion(q KeyQuestion, slide map[string]any, pointsKnown bool, add fu
 				"Buka soal ini di iSpring, lalu tandai jawaban yang benar.")
 			return
 		}
-		checkOptions(q.Choices, add)
+		checkOptions(jArr(jObj(slide, "C"), "chs"), add)
 	case KeyTypeMatching:
 		if len(q.Pairs) == 0 {
 			add(SeverityError, "no_key",
@@ -238,19 +222,12 @@ func checkQuestion(q KeyQuestion, slide map[string]any, pointsKnown bool, add fu
 				"Buka soal ini di iSpring, lalu isi pasangan jawabannya.")
 			return
 		}
-		premises := make([]string, 0, len(q.Pairs))
-		for _, p := range q.Pairs {
-			premises = append(premises, p[0])
+		premises := []any{}
+		for _, p := range jArr(jObj(slide, "C"), "m") {
+			pm, _ := p.(map[string]any)
+			premises = append(premises, pm["p"])
 		}
 		checkOptions(premises, add)
-		for _, p := range q.Pairs {
-			if p[1] == "" {
-				add(SeverityWarning, "option_no_text",
-					"Ada pasangan jawaban yang tidak berisi tulisan.",
-					"Kalau isinya gambar, pastikan gambarnya muncul. Kalau memang kosong, lengkapi di iSpring.")
-				break
-			}
-		}
 	case KeyTypeSequence:
 		if len(q.Correct) == 0 {
 			add(SeverityError, "no_key",
@@ -258,37 +235,47 @@ func checkQuestion(q KeyQuestion, slide map[string]any, pointsKnown bool, add fu
 				"Buka soal ini di iSpring, lalu isi urutan yang benar.")
 			return
 		}
-		checkOptions(q.Correct, add)
-	default:
-		add(SeverityWarning, "type_not_checked",
-			"Sistem belum bisa memeriksa kunci untuk jenis soal ini.",
-			"Periksa sendiri kunci jawabannya di iSpring.")
+		checkOptions(jArr(jObj(slide, "C"), "chs"), add)
+	case KeyTypeNumeric:
+		if !q.Gradable {
+			add(SeverityError, "no_key",
+				"Angka jawaban yang benar belum diisi atau belum bisa dibaca aplikasi.",
+				"Buka soal ini di iSpring, lalu isi angka jawabannya.")
+		}
+	case KeyTypeTypeIn, KeyTypeBlanks, KeyTypeSelect, KeyTypeWordBank:
+		if !q.Gradable {
+			add(SeverityError, "no_key",
+				"Ada isian yang belum punya jawaban benar, jadi jawaban siswa tidak bisa dinilai.",
+				"Buka soal ini di iSpring, lalu lengkapi jawaban yang benar.")
+		}
+	case KeyTypeHotspot:
+		if !q.Gradable {
+			add(SeverityError, "no_key",
+				"Area jawaban pada gambar belum ditandai atau belum bisa dibaca aplikasi.",
+				"Buka soal ini di iSpring, lalu tandai area yang benar dengan kotak, lingkaran, atau bentuk bebas.")
+		}
 	}
 }
 
-// checkOptions flags what makes text matching ambiguous. A picture option has no text, so
-// an empty one cannot be called an error.
-func checkOptions(options []string, add func(severity, code, message, fix string)) {
+// checkOptions flags options a student cannot tell apart. Options that show a picture are
+// fine without words, and empty ones are reported while reading the question.
+func checkOptions(options []any, add func(severity, code, message, fix string)) {
 	seen := make(map[string]bool, len(options))
-	empty, repeated := false, false
 	for _, o := range options {
-		n := NormalizeText(o)
-		if n == "" {
-			empty = true
-		} else if seen[n] {
-			repeated = true
+		m, _ := o.(map[string]any)
+		refs := map[string]bool{}
+		collectRefs(m, refs)
+		text := NormalizeText(richText(jObj(m, "t")))
+		if text == "" || len(refs) > 0 {
+			continue
 		}
-		seen[n] = true
-	}
-	if empty {
-		add(SeverityWarning, "option_no_text",
-			"Ada pilihan jawaban yang tidak berisi tulisan.",
-			"Kalau isinya gambar, pastikan gambarnya muncul. Kalau memang kosong, lengkapi di iSpring.")
-	}
-	if repeated {
-		add(SeverityWarning, "option_repeated",
-			"Ada pilihan jawaban yang tulisannya sama persis.",
-			"Ubah salah satunya supaya nilai siswa bisa dihitung dengan tepat.")
+		if seen[text] {
+			add(SeverityWarning, "option_repeated",
+				"Ada pilihan jawaban yang tulisannya sama persis.",
+				"Ubah salah satunya di iSpring supaya siswa bisa membedakannya.")
+			return
+		}
+		seen[text] = true
 	}
 }
 

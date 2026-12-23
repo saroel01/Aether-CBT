@@ -3,6 +3,8 @@ package ispring
 import (
 	"fmt"
 	"math"
+	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -39,6 +41,10 @@ func Grade(key *AnswerKey, r *Report) GradeResult {
 	if key == nil {
 		score, max := DerivedScore(r)
 		return GradeResult{Score: score, MaxScore: max, Source: ScoreSourceClient, Questions: r.Questions}
+	}
+
+	if r.Native {
+		return gradeNative(key, r)
 	}
 
 	byID := make(map[string]*KeyQuestion, len(key.Questions))
@@ -125,7 +131,7 @@ func Grade(key *AnswerKey, r *Report) GradeResult {
 			q.AwardedPoints = 0
 			q.MaxPoints = math.Max(kq.Points, 0)
 			manual++
-		} else if kq.Gradable {
+		} else if kq.reportGradable() {
 			awarded := gradeQuestion(kq, q)
 			q.AwardedPoints = awarded
 			q.MaxPoints = kq.Points
@@ -167,16 +173,59 @@ func Grade(key *AnswerKey, r *Report) GradeResult {
 	return res
 }
 
-// gradeQuestion applies the D3 formula to one gradable key question.
+// gradeNative scores the application's own answer record. The server wrote it, so every
+// question a student received is present exactly once and carries the names of the key.
+func gradeNative(key *AnswerKey, r *Report) GradeResult {
+	res := GradeResult{Source: ScoreSourceServer}
+	matched := 0
+	for _, q := range r.Questions {
+		kq := key.byID(q.ID)
+		switch {
+		case kq.ID == "":
+			q.AwardedPoints, q.MaxPoints, q.EvaluationEnabled = 0, 0, false // a question without points
+		case isEssay(kq.Type):
+			matched++
+			q.AwardedPoints, q.MaxPoints = 0, math.Max(kq.Points, 0)
+			res.Source = ScoreSourceMixed
+		case kq.Gradable:
+			matched++
+			q.MaxPoints = kq.Points
+			q.AwardedPoints = gradeQuestion(&kq, q)
+			q.Status = gradeStatus(q.AwardedPoints, kq.Points)
+			q.CorrectAnswer = keyCorrectAnswer(&kq)
+		default:
+			matched++
+			q.AwardedPoints, q.MaxPoints = 0, math.Max(kq.Points, 0)
+			res.Source = ScoreSourceMixed
+		}
+		res.Score += q.AwardedPoints
+		res.MaxScore += q.MaxPoints
+		res.Questions = append(res.Questions, q)
+	}
+	if matched == 0 && len(r.Questions) > 0 {
+		res.Source = ScoreSourceUnmatched
+	}
+	res.MaxScore = round2(res.MaxScore)
+	res.Score = round2(math.Max(0, math.Min(res.Score, res.MaxScore)))
+	return res
+}
+
+// gradeQuestion scores one answer the way the iSpring player does (docs/penilaian-soal.md).
+// The result is negative when a wrong answer costs points.
 func gradeQuestion(kq *KeyQuestion, q Question) float64 {
-	pt := kq.Points
+	if q.AnswerState == AnswerStateEmpty {
+		return 0
+	}
 	switch kq.Type {
 	case KeyTypeMultipleChoice, KeyTypeTrueFalse:
-		if len(q.UserChoices) == 1 && containsNorm(kq.Correct, q.UserChoices[0]) {
-			return pt
+		if len(kq.Scores) > 0 {
+			return kq.sumScores(q.UserChoices)
 		}
-		return 0
+		return kq.credit(0, 0, len(q.UserChoices) == 1 && containsNorm(kq.Correct, q.UserChoices[0]))
 	case KeyTypeMultipleResponse:
+		if len(kq.Scores) > 0 {
+			return kq.sumScores(q.UserChoices)
+		}
 		picked := make(map[string]bool, len(q.UserChoices))
 		right, wrong := 0, 0
 		for _, c := range q.UserChoices {
@@ -191,14 +240,14 @@ func gradeQuestion(kq *KeyQuestion, q Question) float64 {
 				wrong++
 			}
 		}
-		return partialScore(kq, right-wrong, len(kq.Correct), right == len(kq.Correct) && wrong == 0)
-	case KeyTypeMatching:
+		return kq.credit(right, len(kq.Correct)+wrong, right == len(kq.Correct) && wrong == 0)
+	case KeyTypeMatching, KeyTypeDND:
 		want := make(map[string]string, len(kq.Pairs))
 		for _, p := range kq.Pairs {
 			want[NormalizeText(p[0])] = NormalizeText(p[1])
 		}
 		done := make(map[string]bool, len(q.UserPairs))
-		right := 0
+		right, wrong := 0, 0
 		for _, p := range q.UserPairs {
 			premise := NormalizeText(p[0])
 			if done[premise] {
@@ -207,9 +256,15 @@ func gradeQuestion(kq *KeyQuestion, q Question) float64 {
 			done[premise] = true
 			if r, ok := want[premise]; ok && r == NormalizeText(p[1]) {
 				right++
+			} else {
+				wrong++
 			}
 		}
-		return partialScore(kq, right, len(kq.Pairs), right == len(kq.Pairs))
+		points := kq.credit(right, len(kq.Pairs), right == len(kq.Pairs) && wrong == 0)
+		if points == 0-kq.Penalty && (kq.Type == KeyTypeDND || right+wrong < len(kq.Pairs)) {
+			return 0 // like the player: no penalty for an unfinished answer or drag and drop
+		}
+		return points
 	case KeyTypeSequence:
 		right := 0
 		for i, item := range kq.Correct {
@@ -217,27 +272,151 @@ func gradeQuestion(kq *KeyQuestion, q Question) float64 {
 				right++
 			}
 		}
-		return partialScore(kq, right, len(kq.Correct), right == len(kq.Correct) && len(q.UserOrder) == len(kq.Correct))
+		return kq.credit(right, len(kq.Correct), right == len(kq.Correct) && len(q.UserOrder) == len(kq.Correct))
+	case KeyTypeTypeIn:
+		return kq.credit(0, 0, kq.accepts(kq.Correct, q.UserAnswer))
+	case KeyTypeNumeric:
+		value, ok := typedNumber(q.UserAnswer)
+		return kq.credit(0, 0, ok && slices.ContainsFunc(kq.Numbers, func(r NumberRule) bool { return r.accepts(value) }))
+	case KeyTypeBlanks, KeyTypeSelect, KeyTypeWordBank:
+		right := 0
+		for i, accepted := range kq.Blanks {
+			if i < len(q.UserBlanks) && kq.accepts(accepted, q.UserBlanks[i]) {
+				right++
+			}
+		}
+		return kq.credit(right, len(kq.Blanks), right == len(kq.Blanks))
+	case KeyTypeHotspot:
+		return kq.gradeHotspot(q.UserPoints)
 	}
 	return 0
+}
+
+// accepts compares typed or chosen words. Spaces at the ends and double spaces never count.
+func (kq *KeyQuestion) accepts(accepted []string, answer string) bool {
+	if clean(answer) == "" {
+		return false
+	}
+	if kq.CaseSensitive {
+		return slices.Contains(accepted, clean(answer))
+	}
+	return containsNorm(accepted, answer)
+}
+
+func (kq *KeyQuestion) sumScores(choices []string) float64 {
+	total := 0.0
+	for i, name := range kq.Choices {
+		if i < len(kq.Scores) && containsNorm(choices, name) {
+			total += kq.Scores[i]
+		}
+	}
+	return round2(total)
+}
+
+// credit gives full points, a share when the question allows it, or takes the penalty.
+func (kq *KeyQuestion) credit(right, total int, allCorrect bool) float64 {
+	if allCorrect {
+		return kq.Points
+	}
+	if kq.Partial && total > 0 && right > 0 {
+		return round2(kq.Points * float64(right) / float64(total))
+	}
+	if kq.Partial && total > 0 {
+		return 0 // the player takes no points where a part could have earned some
+	}
+	return 0 - kq.Penalty
+}
+
+// typedNumber reads a number typed with a comma or a point as decimal mark.
+func typedNumber(s string) (float64, bool) {
+	s = strings.ReplaceAll(strings.ReplaceAll(clean(s), " ", ""), "−", "-")
+	if comma, point := strings.LastIndex(s, ","), strings.LastIndex(s, "."); comma >= 0 && point >= 0 {
+		// 1.234,5 or 1,234.5: the last mark is the decimal one.
+		if comma > point {
+			s = strings.ReplaceAll(s, ".", "")
+		} else {
+			s = strings.ReplaceAll(s, ",", "")
+		}
+	}
+	v, err := strconv.ParseFloat(strings.ReplaceAll(s, ",", "."), 64)
+	return v, err == nil && !math.IsInf(v, 0) && !math.IsNaN(v)
+}
+
+func (r NumberRule) accepts(v float64) bool {
+	same := func(a float64) bool { return math.Abs(v-a) <= 1e-9*math.Max(1, math.Abs(a)) }
+	switch r.Op {
+	case "equal":
+		return same(r.A)
+	case "notEqual":
+		return !same(r.A)
+	case "greaterThan":
+		return v > r.A && !same(r.A)
+	case "greaterThanOrEqual":
+		return v > r.A || same(r.A)
+	case "lessThan":
+		return v < r.A && !same(r.A)
+	case "lessThanOrEqual":
+		return v < r.A || same(r.A)
+	case "between":
+		return (v > r.A || same(r.A)) && (v < r.B || same(r.B))
+	}
+	return false
+}
+
+func (kq *KeyQuestion) gradeHotspot(points [][2]float64) float64 {
+	hit := make([]bool, len(kq.Areas))
+	wrong := 0
+	for _, p := range points {
+		found := false
+		for i, a := range kq.Areas {
+			if a.contains(p) {
+				found = true
+				if a.Correct {
+					hit[i] = true
+				} else {
+					wrong++
+				}
+			}
+		}
+		if !found {
+			wrong++
+		}
+	}
+	right, total := 0, 0
+	for i, a := range kq.Areas {
+		if a.Correct {
+			total++
+			if hit[i] {
+				right++
+			}
+		}
+	}
+	return kq.credit(right, total+wrong, right == total && wrong == 0)
+}
+
+func (a KeyArea) contains(p [2]float64) bool {
+	x, y := p[0]-a.Box[0], p[1]-a.Box[1]
+	switch a.Shape {
+	case "oval":
+		dx, dy := x/a.Box[2]-.5, y/a.Box[3]-.5
+		return dx*dx+dy*dy <= .25
+	case "freeform":
+		inside := false
+		for i, j := 0, len(a.Points)-1; i < len(a.Points); j, i = i, i+1 {
+			q, r := a.Points[i], a.Points[j]
+			if (q[1] > p[1]) != (r[1] > p[1]) && p[0] < (r[0]-q[0])*(p[1]-q[1])/(r[1]-q[1])+q[0] {
+				inside = !inside
+			}
+		}
+		return inside
+	}
+	return x >= 0 && y >= 0 && x <= a.Box[2] && y <= a.Box[3]
 }
 
 // GradeWithKey grades one stored answer again, for a key corrected after the exam.
 func GradeWithKey(kq KeyQuestion, q Question) (points float64, status, correct string) {
 	points = gradeQuestion(&kq, q)
 	return points, gradeStatus(points, kq.Points), keyCorrectAnswer(&kq)
-}
-
-// partialScore: proportional credit when the key allows it (ap=true), otherwise
-// all-or-nothing (D3).
-func partialScore(kq *KeyQuestion, right, total int, allCorrect bool) float64 {
-	if allCorrect {
-		return kq.Points
-	}
-	if !kq.Partial || total <= 0 || right <= 0 {
-		return 0
-	}
-	return round2(kq.Points * float64(right) / float64(total))
 }
 
 func gradeStatus(awarded, max float64) string {
@@ -254,7 +433,7 @@ func gradeStatus(awarded, max float64) string {
 // keyCorrectAnswer formats the key like the parser's CorrectAnswer display strings.
 func keyCorrectAnswer(kq *KeyQuestion) string {
 	switch kq.Type {
-	case KeyTypeMatching:
+	case KeyTypeMatching, KeyTypeDND:
 		out := make([]string, 0, len(kq.Pairs))
 		for _, p := range kq.Pairs {
 			out = append(out, p[0]+" - "+p[1])
@@ -266,9 +445,42 @@ func keyCorrectAnswer(kq *KeyQuestion) string {
 			out = append(out, fmt.Sprintf("%d. %s", i+1, item))
 		}
 		return strings.Join(out, "; ")
+	case KeyTypeNumeric:
+		out := make([]string, 0, len(kq.Numbers))
+		for _, r := range kq.Numbers {
+			out = append(out, r.words())
+		}
+		return strings.Join(out, " atau ")
+	case KeyTypeBlanks, KeyTypeSelect, KeyTypeWordBank:
+		out := make([]string, 0, len(kq.Blanks))
+		for _, accepted := range kq.Blanks {
+			out = append(out, strings.Join(accepted, " / "))
+		}
+		return strings.Join(out, "; ")
+	case KeyTypeHotspot:
+		return "Area yang ditandai pada gambar"
 	default:
 		return strings.Join(kq.Correct, "; ")
 	}
+}
+
+func (r NumberRule) words() string {
+	number := func(v float64) string { return strings.Replace(strconv.FormatFloat(v, 'f', -1, 64), ".", ",", 1) }
+	switch r.Op {
+	case "between":
+		return number(r.A) + " sampai " + number(r.B)
+	case "notEqual":
+		return "selain " + number(r.A)
+	case "greaterThan":
+		return "lebih dari " + number(r.A)
+	case "greaterThanOrEqual":
+		return number(r.A) + " atau lebih"
+	case "lessThan":
+		return "kurang dari " + number(r.A)
+	case "lessThanOrEqual":
+		return number(r.A) + " atau kurang"
+	}
+	return number(r.A)
 }
 
 func containsNorm(values []string, v string) bool {

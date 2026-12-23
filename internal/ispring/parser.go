@@ -14,6 +14,8 @@ type Report struct {
 	Summary        *Summary
 	PassingPercent *float64
 	Questions      []Question
+	// Native marks the application's own answer record, written by the server.
+	Native bool
 }
 
 type Summary struct {
@@ -46,9 +48,10 @@ type Question struct {
 	UserBlanks        []string // WordBank slots in report order; empty strings preserve unfilled slots
 	// Structured user answers for server-side grading (audit C1, D2), so the grader does not
 	// have to split the "a; b" display strings. Filled for MC/TF/MR, matching and sequence.
-	UserChoices []string    // selected option texts (MC/TF/MR)
-	UserPairs   [][2]string // premise -> response chosen by the student (matching)
-	UserOrder   []string    // item texts in the order the student arranged them (sequence)
+	UserChoices []string     // selected option texts (MC/TF/MR)
+	UserPairs   [][2]string  // premise -> response chosen by the student (matching)
+	UserOrder   []string     // item texts in the order the student arranged them (sequence)
+	UserPoints  [][2]float64 // places pressed on a picture, as fractions of it (hotspot)
 }
 
 type quizReportXML struct {
@@ -213,6 +216,9 @@ func ParseDetailedResults(detailXML string) (*Report, error) {
 	}
 	if len(detailXML) > maxParseBytes {
 		return nil, ErrTooLarge
+	}
+	if IsNative(detailXML) {
+		return parseNative(detailXML)
 	}
 
 	// Pre-scan the token stream to enforce a depth cap before the structural unmarshal, so a

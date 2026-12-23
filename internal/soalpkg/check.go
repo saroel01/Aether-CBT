@@ -20,9 +20,8 @@ func CheckPackage(packageDir string) (ispring.CheckReport, error) {
 	if err != nil {
 		return ispring.CheckReport{}, fmt.Errorf("soalpkg: read package entry: %w", err)
 	}
-	// Without a readable player the report says that the exam settings cannot be applied.
-	player, _ := os.ReadFile(filepath.Join(packageDir, "data", "player.js"))
-	return ispring.CheckPackage(html, player, func(rel string) string { return assetProblem(packageDir, rel) }), nil
+
+	return ispring.CheckPackage(html, func(rel string) string { return assetProblem(packageDir, rel) }), nil
 }
 
 // assetProblem uses the same lookup as content serving, so a file is only reported when a

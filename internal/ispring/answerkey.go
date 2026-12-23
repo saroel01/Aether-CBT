@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -32,6 +33,13 @@ const (
 	KeyTypeMatching         = "Matching"
 	KeyTypeSequence         = "Sequence"
 	KeyTypeEssay            = "Essay" // no automatic credit; the teacher grades it
+	KeyTypeTypeIn           = "TypeIn"
+	KeyTypeNumeric          = "Numeric"
+	KeyTypeBlanks           = "FillInTheBlank"
+	KeyTypeSelect           = "MultipleChoiceText"
+	KeyTypeWordBank         = "WordBank"
+	KeyTypeHotspot          = "Hotspot"
+	KeyTypeDND              = "DND"
 )
 
 // ErrNoAnswerKeyData is returned when index.html has no `var data = "<base64>"` blob.
@@ -60,6 +68,12 @@ type KeyGroup struct {
 //   - MultipleChoice/TrueFalse/MultipleResponse: Choices = all option texts, Correct = correct ones.
 //   - Matching: Pairs = premise -> response.
 //   - Sequence: Correct = items in the correct order.
+//   - TypeIn: Correct = accepted answers. Numeric: Numbers = accepted values.
+//   - FillInTheBlank, MultipleChoiceText, WordBank: Blanks = the accepted words of every gap.
+//   - Hotspot: Areas. DND: Pairs = object -> destination.
+//
+// The fields below Gradable are left out of the JSON when empty, so the stored key of a
+// package that does not need them stays the same.
 type KeyQuestion struct {
 	ID       string      `json:"id"`
 	Type     string      `json:"type"`
@@ -70,6 +84,44 @@ type KeyQuestion struct {
 	Choices  []string    `json:"choices,omitempty"`
 	Pairs    [][2]string `json:"pairs,omitempty"`
 	Gradable bool        `json:"gradable"`
+
+	Penalty       float64      `json:"penalty,omitempty"`        // subtracted for a wrong answer; an empty one costs nothing
+	CaseSensitive bool         `json:"case_sensitive,omitempty"` // capitals must match
+	Numbers       []NumberRule `json:"numbers,omitempty"`
+	Blanks        [][]string   `json:"blanks,omitempty"`
+	Extra         []string     `json:"extra,omitempty"` // options that belong nowhere (matching, words, drag and drop)
+	Areas         []KeyArea    `json:"areas,omitempty"`
+	Scores        []float64    `json:"scores,omitempty"` // points of every choice when each has its own
+	// NativeOnly marks options without a unique text of their own (pictures, repeated words).
+	// They are named by the application, so a report of the iSpring player cannot be matched.
+	NativeOnly bool `json:"native_only,omitempty"`
+	// TeacherPoints marks an essay whose maximum was entered in the application.
+	TeacherPoints bool `json:"teacher_points,omitempty"`
+}
+
+// NumberRule accepts a typed number. Op is an iSpring comparison; B is only used by between.
+type NumberRule struct {
+	Op string  `json:"op"`
+	A  float64 `json:"a"`
+	B  float64 `json:"b,omitempty"`
+}
+
+// KeyArea is a marked area of a hotspot picture, in fractions of the picture.
+type KeyArea struct {
+	Shape   string       `json:"shape"` // rectangle, oval or freeform
+	Box     [4]float64   `json:"box"`   // x, y, width, height
+	Points  [][2]float64 `json:"points,omitempty"`
+	Correct bool         `json:"correct"`
+}
+
+// reportGradable tells whether the answers in an iSpring player report can be matched with
+// this key. The other types rely on the application's own answer record.
+func (q *KeyQuestion) reportGradable() bool {
+	switch q.Type {
+	case KeyTypeMultipleChoice, KeyTypeTrueFalse, KeyTypeMultipleResponse, KeyTypeMatching, KeyTypeSequence:
+		return q.Gradable && !q.NativeOnly && len(q.Scores) == 0
+	}
+	return false
 }
 
 var playerDataRe = regexp.MustCompile(`var data = "([A-Za-z0-9+/=]+)"`)
@@ -95,6 +147,26 @@ func decodePlayerData(indexHTML []byte) (map[string]any, error) {
 // an exported index.html and builds the answer key. Question groups live at d.sl.g[], their
 // questions at g.S[] (audit C1, plan item 2).
 func ExtractAnswerKey(indexHTML []byte) (*AnswerKey, error) {
+	return ExtractAnswerKeyWith(indexHTML, nil)
+}
+
+// EssayPoints returns the maximum points teachers entered for essays that iSpring exported
+// without any, by question ID.
+func (k *AnswerKey) EssayPoints() map[string]float64 {
+	out := map[string]float64{}
+	if k != nil {
+		for _, q := range k.Questions {
+			if q.TeacherPoints {
+				out[q.ID] = q.Points
+			}
+		}
+	}
+	return out
+}
+
+// ExtractAnswerKeyWith also scores the essays in essayPoints that iSpring exported without
+// points.
+func ExtractAnswerKeyWith(indexHTML []byte, essayPoints map[string]float64) (*AnswerKey, error) {
 	root, err := decodePlayerData(indexHTML)
 	if err != nil {
 		return nil, err
@@ -118,6 +190,10 @@ func ExtractAnswerKey(indexHTML []byte) (*AnswerKey, error) {
 		for _, s := range jArr(gm, "S") {
 			sm, _ := s.(map[string]any)
 			q, scored, known := buildKeyQuestion(sm)
+			if !scored && isEssay(q.Type) && q.ID != "" && essayPoints[q.ID] > 0 {
+				q.Points, q.TeacherPoints = essayPoints[q.ID], true
+				scored, known = true, true
+			}
 			if !scored {
 				continue // info slides / surveys carry no points
 			}
@@ -181,7 +257,12 @@ func scoredEssayPackage(root map[string]any, groups []any, key *AnswerKey) bool 
 			settings := jObj(slide, "s")
 			id := g.QuestionIDs[j]
 			points := jNum(jObj(settings, "e"), "pt")
-			if jStr(slide, "tp") != KeyTypeEssay || !jBool(slide, "v") || !jBool(settings, "ee") ||
+			if key.byID(id).TeacherPoints {
+				points = key.byID(id).Points
+			} else if !jBool(settings, "ee") {
+				return false
+			}
+			if jStr(slide, "tp") != KeyTypeEssay || !jBool(slide, "v") ||
 				id == "" || id != jStr(slide, "i") || seen[id] || utf8.RuneCountInString(id) > 500 ||
 				strings.IndexFunc(id, unicode.IsControl) >= 0 || points <= 0 || round2(points) != points {
 				return false
@@ -195,6 +276,15 @@ func scoredEssayPackage(root map[string]any, groups []any, key *AnswerKey) bool 
 		}
 	}
 	return true
+}
+
+func (k *AnswerKey) byID(id string) KeyQuestion {
+	for _, q := range k.Questions {
+		if q.ID == id {
+			return q
+		}
+	}
+	return KeyQuestion{}
 }
 
 func isEssay(t string) bool {
@@ -220,59 +310,247 @@ func groupMaxScore(g KeyGroup, points []float64) float64 {
 }
 
 // buildKeyQuestion converts one g.S[] entry. scored is false for entries without an
-// evaluation block (s.e); known is false when points are not per-question.
+// evaluation block (s.e); known is false when the points cannot be read.
 func buildKeyQuestion(sm map[string]any) (q KeyQuestion, scored bool, known bool) {
 	settings := jObj(sm, "s")
 	eval := jObj(settings, "e")
-	if eval == nil {
-		return q, false, false
-	}
 	q = KeyQuestion{
 		ID:      strings.TrimSpace(jStr(sm, "i")),
 		Type:    jStr(sm, "tp"),
 		Text:    richText(jObj(sm, "D")),
 		Points:  jNum(eval, "pt"),
 		Partial: jBool(settings, "ap"),
+		Penalty: 0 - jNum(eval, "p"),
 	}
-	// Only per-question scoring has a known point value (`byAnswer` etc. would not).
-	known = jStr(eval, "t") == "byQuestion"
 	content := jObj(sm, "C")
+	if eval == nil {
+		return q, false, false
+	}
+	known = jStr(eval, "t") == "byQuestion"
 
 	switch q.Type {
 	case KeyTypeMultipleChoice, KeyTypeTrueFalse, KeyTypeMultipleResponse:
+		choices := jArr(content, "chs")
+		q.Choices, q.NativeOnly = itemLabels(choices, true)
+		for i, c := range choices {
+			cm, _ := c.(map[string]any)
+			if jBool(cm, "c") {
+				q.Correct = append(q.Correct, q.Choices[i])
+			}
+		}
+		q.Gradable = len(q.Correct) > 0
+		if !known && jStr(eval, "t") == "byAnswer" {
+			known = q.scoreByAnswer(choices)
+		}
+	case KeyTypeMatching:
+		var premises, responses []any
+		for _, p := range jArr(content, "m") {
+			pm, _ := p.(map[string]any)
+			premises = append(premises, pm["p"])
+			responses = append(responses, pm["r"])
+		}
+		extras := jArr(jObj(content, "d"), "chs")
+		left, renamedLeft := itemLabels(premises, true)
+		right, renamedRight := itemLabels(append(slices.Clone(responses), extras...), false)
+		for i := range left {
+			q.Pairs = append(q.Pairs, [2]string{left[i], right[i]})
+		}
+		q.Extra = right[len(left):]
+		if len(q.Extra) == 0 {
+			q.Extra = nil
+		}
+		q.NativeOnly = renamedLeft || renamedRight
+		q.Gradable = len(q.Pairs) > 0
+	case KeyTypeSequence:
+		q.Correct, q.NativeOnly = itemLabels(jArr(content, "chs"), false)
+		q.NativeOnly = q.NativeOnly || !distinctNonEmpty(q.Correct)
+		q.Gradable = len(q.Correct) > 0
+	case KeyTypeTypeIn:
+		q.CaseSensitive = jBool(settings, "cs")
 		for _, c := range jArr(content, "chs") {
 			cm, _ := c.(map[string]any)
-			text := richText(jObj(cm, "t"))
-			q.Choices = append(q.Choices, text)
-			if jBool(cm, "c") {
+			text := clean(jStr(cm, "t"))
+			if text == "" {
+				text = richText(jObj(cm, "t"))
+			}
+			if text != "" {
 				q.Correct = append(q.Correct, text)
 			}
 		}
-		q.Gradable = len(q.Correct) > 0 && distinctNonEmpty(q.Choices)
-	case KeyTypeMatching:
-		var premises []string
-		for _, p := range jArr(content, "m") {
-			pm, _ := p.(map[string]any)
-			premise := richText(jObj(jObj(pm, "p"), "t"))
-			response := richText(jObj(jObj(pm, "r"), "t"))
-			q.Pairs = append(q.Pairs, [2]string{premise, response})
-			premises = append(premises, premise)
-			if response == "" {
-				premises = append(premises, "") // force non-gradable
+		q.Gradable = len(q.Correct) > 0
+	case KeyTypeNumeric:
+		q.Gradable = true
+		for _, r := range jArr(content, "na") {
+			rule, ok := numberRule(r)
+			q.Gradable = q.Gradable && ok
+			q.Numbers = append(q.Numbers, rule)
+		}
+		q.Gradable = q.Gradable && len(q.Numbers) > 0
+	case KeyTypeBlanks, KeyTypeSelect, KeyTypeWordBank:
+		q.CaseSensitive = jBool(settings, "cs")
+		q.Gradable = true
+		for _, gap := range gapData(content) {
+			var accepted []string
+			switch v := gap["v"].(type) {
+			case string:
+				accepted = []string{clean(v)}
+			case []any:
+				for i, option := range v {
+					text, _ := option.(string)
+					if at, ok := gap["i"].(float64); q.Type != KeyTypeSelect || (ok && int(at) == i) {
+						accepted = append(accepted, clean(text))
+					}
+				}
+			}
+			accepted = cleanStrings(accepted)
+			q.Gradable = q.Gradable && len(accepted) > 0
+			q.Blanks = append(q.Blanks, accepted)
+		}
+		q.Gradable = q.Gradable && len(q.Blanks) > 0
+		for _, w := range jArr(content, "ew") {
+			if text, _ := w.(string); clean(text) != "" {
+				q.Extra = append(q.Extra, clean(text))
 			}
 		}
-		q.Gradable = len(q.Pairs) > 0 && distinctNonEmpty(premises)
-	case KeyTypeSequence:
-		for _, c := range jArr(content, "chs") {
-			cm, _ := c.(map[string]any)
-			q.Correct = append(q.Correct, richText(jObj(cm, "t")))
+	case KeyTypeHotspot:
+		q.Gradable = true
+		correct := false
+		for _, a := range jArr(content, "a") {
+			area, ok := hotspotArea(a)
+			q.Gradable = q.Gradable && ok
+			correct = correct || area.Correct
+			q.Areas = append(q.Areas, area)
 		}
-		q.Gradable = len(q.Correct) > 0 && distinctNonEmpty(q.Correct)
+		q.Gradable = q.Gradable && correct
+	case KeyTypeDND:
+		drag := readDrag(sm)
+		q.Pairs, q.Extra = drag.pairs, drag.extra
+		q.Gradable = len(q.Pairs) > 0 && drag.problem == ""
 	}
 	if !known || q.ID == "" {
 		q.Gradable = false
 	}
 	return q, true, known
+}
+
+// scoreByAnswer reads points that were set for every choice (`sc`).
+func (q *KeyQuestion) scoreByAnswer(choices []any) bool {
+	best, sum := 0.0, 0.0
+	for _, c := range choices {
+		cm, _ := c.(map[string]any)
+		score, ok := cm["sc"].(float64)
+		if !ok {
+			return false
+		}
+		q.Scores = append(q.Scores, score)
+		best = math.Max(best, score)
+		sum += math.Max(score, 0)
+	}
+	q.Points = best
+	if q.Type == KeyTypeMultipleResponse {
+		q.Points = sum
+	}
+	q.Gradable = q.Points > 0
+	return true
+}
+
+// itemLabels names options by their text. Pictures and repeated texts get a number. unique
+// asks for different names even when two options look the same; otherwise equal options are
+// interchangeable. renamed reports whether a name differs from the option's own text.
+func itemLabels(items []any, unique bool) (labels []string, renamed bool) {
+	seen := map[string]string{} // name -> pictures
+	pictures := 0
+	for i, item := range items {
+		m, _ := item.(map[string]any)
+		text := richText(jObj(m, "t"))
+		refs := map[string]bool{}
+		collectRefs(m, refs)
+		look := strings.Join(sortedKeys(refs), " ")
+		if len(refs) > 0 {
+			pictures++
+		}
+		name := text
+		if name == "" {
+			renamed = true
+			if len(refs) > 0 {
+				name = fmt.Sprintf("Gambar %d", pictures)
+			} else {
+				name = fmt.Sprintf("Pilihan %d", i+1)
+			}
+		}
+		base := name
+		for n := 2; ; n++ {
+			other, taken := seen[NormalizeText(name)]
+			if !taken || (!unique && other == look) {
+				break
+			}
+			renamed = true
+			name = fmt.Sprintf("%s (%d)", base, n)
+		}
+		seen[NormalizeText(name)] = look
+		labels = append(labels, name)
+	}
+	return labels, renamed
+}
+
+// gapData returns the data of every gap in the order of the text.
+func gapData(content map[string]any) []map[string]any {
+	text := jObj(content, "rt")
+	byID := map[string]map[string]any{}
+	for _, r := range jArr(text, "r") {
+		rm, _ := r.(map[string]any)
+		byID[jStr(rm, "id")] = jObj(rm, "data")
+	}
+	var out []map[string]any
+	for _, part := range jArr(text, "d") {
+		if pm, ok := part.(map[string]any); ok {
+			if data := byID[jStr(pm, "id")]; data != nil {
+				out = append(out, data)
+			}
+		}
+	}
+	return out
+}
+
+func numberRule(raw any) (NumberRule, bool) {
+	m, _ := raw.(map[string]any)
+	rule := NumberRule{Op: jStr(m, "co")}
+	if rule.Op == "between" {
+		lo, okLo := m["lo"].(float64)
+		hi, okHi := m["ro"].(float64)
+		rule.A, rule.B = math.Min(lo, hi), math.Max(lo, hi)
+		return rule, okLo && okHi
+	}
+	value, ok := m["op"].(float64)
+	rule.A = value
+	switch rule.Op {
+	case "equal", "notEqual", "greaterThan", "greaterThanOrEqual", "lessThan", "lessThanOrEqual":
+		return rule, ok
+	}
+	return rule, false
+}
+
+// hotspotScale is the size of the coordinate grid iSpring lays over a hotspot picture.
+const hotspotScale = 10000
+
+func hotspotArea(raw any) (KeyArea, bool) {
+	m, _ := raw.(map[string]any)
+	box := jObj(m, "r")
+	fraction := func(m map[string]any, k string) float64 { return math.Round(jNum(m, k)/hotspotScale*1e6) / 1e6 }
+	area := KeyArea{Shape: jStr(m, "t"), Correct: jBool(m, "c"),
+		Box: [4]float64{fraction(box, "x"), fraction(box, "y"), fraction(box, "w"), fraction(box, "h")}}
+	switch area.Shape {
+	case "rectangle", "oval":
+		return area, area.Box[2] > 0 && area.Box[3] > 0
+	case "freeform":
+		for _, p := range jArr(m, "p") {
+			pm, _ := p.(map[string]any)
+			// Corners are fractions of the box around the area.
+			area.Points = append(area.Points, [2]float64{area.Box[0] + jNum(pm, "x")*area.Box[2], area.Box[1] + jNum(pm, "y")*area.Box[3]})
+		}
+		return area, area.Box[2] > 0 && area.Box[3] > 0 && len(area.Points) > 2
+	}
+	return area, false
 }
 
 // KeySummary describes server-side grading coverage for a package, independent of whether
