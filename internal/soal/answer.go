@@ -49,19 +49,18 @@ type DetailQuestion struct {
 	Points   [][2]float64 `json:"points,omitempty"`
 }
 
-// ErrBadAnswer means that an answer does not fit the questions the student received.
-var ErrBadAnswer = errors.New("answer does not fit the question")
+// errBadAnswer means that an answer does not fit the questions the student received.
+var errBadAnswer = errors.New("answer does not fit the question")
 
 // Compose turns the answers of a paper into the record that is graded and stored. answers
-// follows the order of the paper; missing ones count as empty.
-func Compose(doc *Document, paper *Paper, answers []Answer) (string, error) {
-	if len(answers) > len(paper.Items) {
-		return "", fmt.Errorf("%w: %d answers for %d questions", ErrBadAnswer, len(answers), len(paper.Items))
-	}
+// follows the order of the paper; missing ones count as empty. An answer that does not fit
+// its question also counts as empty, so that one of them never costs a student the whole
+// exam; refused lists the numbers of those questions.
+func Compose(doc *Document, paper *Paper, answers []Answer) (detail string, refused []int, err error) {
 	d := Detail{Format: DetailFormat, Version: 1, Questions: []DetailQuestion{}}
 	for i, item := range paper.Items {
 		if item.Question < 0 || item.Question >= len(doc.Questions) {
-			return "", fmt.Errorf("paper does not fit the question set (question %d)", i+1)
+			return "", nil, fmt.Errorf("paper does not fit the question set (question %d)", i+1)
 		}
 		q := &doc.Questions[item.Question]
 		if q.Type == TypeInfo {
@@ -72,13 +71,17 @@ func Compose(doc *Document, paper *Paper, answers []Answer) (string, error) {
 			a = answers[i]
 		}
 		row, err := q.detail(a, item)
+		if errors.Is(err, errBadAnswer) {
+			refused = append(refused, i+1)
+			row, err = q.detail(Answer{}, item)
+		}
 		if err != nil {
-			return "", fmt.Errorf("question %d: %w", i+1, err)
+			return "", nil, fmt.Errorf("question %d: %w", i+1, err)
 		}
 		d.Questions = append(d.Questions, row)
 	}
 	raw, err := json.Marshal(d)
-	return string(raw), err
+	return string(raw), refused, err
 }
 
 func (q *Question) detail(a Answer, item PaperItem) (DetailQuestion, error) {
@@ -87,7 +90,7 @@ func (q *Question) detail(a Answer, item PaperItem) (DetailQuestion, error) {
 	option := func(shown int) (Item, error) {
 		at, ok := original(item.Options, len(q.Options), shown)
 		if !ok {
-			return Item{}, ErrBadAnswer
+			return Item{}, errBadAnswer
 		}
 		return q.Options[at], nil
 	}
@@ -104,7 +107,7 @@ func (q *Question) detail(a Answer, item PaperItem) (DetailQuestion, error) {
 	switch q.Type {
 	case TypeSingle, TypeTrueFalse, TypeMultiple:
 		if !distinct(a.Picks) || (q.Type != TypeMultiple && len(a.Picks) > 1) || (q.Limit > 0 && len(a.Picks) > q.Limit) {
-			return d, ErrBadAnswer
+			return d, errBadAnswer
 		}
 		for _, p := range a.Picks {
 			o, err := option(p)
@@ -116,7 +119,7 @@ func (q *Question) detail(a Answer, item PaperItem) (DetailQuestion, error) {
 		d.Answered = len(d.Choices) > 0
 	case TypeOrder:
 		if len(a.Order) > 0 && (len(a.Order) != len(q.Options) || !distinct(a.Order)) {
-			return d, ErrBadAnswer
+			return d, errBadAnswer
 		}
 		for _, p := range a.Order {
 			o, err := option(p)
@@ -132,7 +135,7 @@ func (q *Question) detail(a Answer, item PaperItem) (DetailQuestion, error) {
 			n = q.Gaps()
 		}
 		if len(a.Slots) > n || !distinct(a.Slots) {
-			return d, ErrBadAnswer
+			return d, errBadAnswer
 		}
 		if q.Type == TypeWords {
 			d.Blanks = make([]string, n)
@@ -154,7 +157,7 @@ func (q *Question) detail(a Answer, item PaperItem) (DetailQuestion, error) {
 		}
 	case TypePlace:
 		if len(a.Slots) > len(q.Options) {
-			return d, ErrBadAnswer
+			return d, errBadAnswer
 		}
 		for shown, target := range a.Slots {
 			if target < 0 {
@@ -162,14 +165,14 @@ func (q *Question) detail(a Answer, item PaperItem) (DetailQuestion, error) {
 			}
 			o, err := option(shown)
 			if err != nil || target >= len(q.Targets) {
-				return d, ErrBadAnswer
+				return d, errBadAnswer
 			}
 			d.Pairs = append(d.Pairs, [2]string{o.Label, q.Targets[target].Label})
 			d.Answered = true
 		}
 	case TypeSelect:
 		if len(a.Slots) > len(q.Lists) {
-			return d, ErrBadAnswer
+			return d, errBadAnswer
 		}
 		d.Blanks = make([]string, len(q.Lists))
 		for gap, p := range a.Slots {
@@ -182,7 +185,7 @@ func (q *Question) detail(a Answer, item PaperItem) (DetailQuestion, error) {
 			}
 			at, ok := original(order, len(q.Lists[gap]), p)
 			if !ok {
-				return d, ErrBadAnswer
+				return d, errBadAnswer
 			}
 			d.Blanks[gap] = q.Lists[gap][at]
 			d.Answered = true
@@ -190,7 +193,7 @@ func (q *Question) detail(a Answer, item PaperItem) (DetailQuestion, error) {
 	case TypeBlanks:
 		n := q.Gaps()
 		if len(a.Texts) > n {
-			return d, ErrBadAnswer
+			return d, errBadAnswer
 		}
 		d.Blanks = make([]string, n)
 		for gap, text := range a.Texts {
@@ -205,11 +208,11 @@ func (q *Question) detail(a Answer, item PaperItem) (DetailQuestion, error) {
 		d.Answered = d.Answer != ""
 	case TypeHotspot:
 		if q.Limit > 0 && len(a.Points) > q.Limit || len(a.Points) > 100 {
-			return d, ErrBadAnswer
+			return d, errBadAnswer
 		}
 		for _, p := range a.Points {
 			if !(p[0] >= 0 && p[0] <= 1 && p[1] >= 0 && p[1] <= 1) {
-				return d, ErrBadAnswer
+				return d, errBadAnswer
 			}
 			d.Points = append(d.Points, [2]float64{math.Round(p[0]*1e5) / 1e5, math.Round(p[1]*1e5) / 1e5})
 		}

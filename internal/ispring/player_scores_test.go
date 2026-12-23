@@ -59,9 +59,9 @@ func TestScoresMatchPlayer(t *testing.T) {
 		for i, a := range c.Answers {
 			answers[i] = a.Answer
 		}
-		detail, err := soal.Compose(doc, paper, answers)
-		if err != nil {
-			t.Fatalf("case %d: %v", n, err)
+		detail, refused, err := soal.Compose(doc, paper, answers)
+		if err != nil || len(refused) > 0 {
+			t.Fatalf("case %d: %v %v", n, refused, err)
 		}
 		report, err := ParseDetailedResults(detail)
 		if err != nil {

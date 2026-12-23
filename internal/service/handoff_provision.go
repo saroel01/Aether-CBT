@@ -64,9 +64,6 @@ func (p *WavePackage) checkedKey() (*ispring.AnswerKey, error) {
 		return nil, ErrHandoffConflict
 	}
 	s := p.Snapshot
-	if s.KeyPolicy != models.KeyExposurePolicyUnspecified && s.KeyPolicy != models.KeyExposurePolicyAllowLegacy {
-		return nil, fmt.Errorf("%w: kebijakan ujian tidak mengizinkan kunci tertanam di paket iSpring", ErrHandoffConflict)
-	}
 	if s.Version != snapshotVersion || s.Start >= s.End || s.Minutes <= 0 || !validHandoffDigest(s.PackageChecksum) ||
 		(len(s.Classes) == 0 || len(s.Classes) > 5000) || (len(s.Rooms) == 0 || len(s.Rooms) > 5000) || (len(s.Students) == 0 || len(s.Students) > 5000) {
 		return nil, ErrHandoffConflict
@@ -75,7 +72,8 @@ func (p *WavePackage) checkedKey() (*ispring.AnswerKey, error) {
 	if err != nil {
 		return nil, err
 	}
-	key, err := ispring.ExtractAnswerKey(html)
+	// Essay maxima entered by a teacher are part of the key but not of the package.
+	key, err := ispring.ExtractAnswerKeyWith(html, s.EssayPoints)
 	if err != nil {
 		return nil, err
 	}
@@ -86,7 +84,7 @@ func (p *WavePackage) checkedKey() (*ispring.AnswerKey, error) {
 	sum := sha256.Sum256(raw)
 	if s.KeyHash != hex.EncodeToString(sum[:]) || s.PackageAssurance != key.Status ||
 		(key.Status != ispring.AnswerKeyFull && key.Status != ispring.AnswerKeyPartial) ||
-		s.KeyExposure != "embedded_in_package" {
+		(s.KeyExposure != models.ClientKeyExposureEmbeddedInPackage && s.KeyExposure != models.ClientKeyExposureServerOnly) {
 		return nil, ErrHandoffConflict
 	}
 	labels, err := normalizeHandoffBlueprint(s.Blueprint, key)

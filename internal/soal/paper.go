@@ -132,3 +132,13 @@ func arrange[T any](list []T, order []int) ([]T, bool) {
 	}
 	return out, true
 }
+
+// Shows reports whether a file belongs to one of the paper's questions.
+func (p *Paper) Shows(doc *Document, file int) bool {
+	if file < 0 || file >= len(doc.Files) {
+		return false
+	}
+	return slices.ContainsFunc(p.Items, func(item PaperItem) bool {
+		return item.Question >= 0 && item.Question < len(doc.Questions) && slices.Contains(doc.Questions[item.Question].Files(), file)
+	})
+}

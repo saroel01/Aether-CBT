@@ -17,6 +17,7 @@ func TestCreateExamSession_HappyThenTokenConflict(t *testing.T) {
 	testutil.SeedTenant(t, database, 1, "default", "Default School")
 	testutil.SeedMapel(t, database, 1, 1, "Kimia", "KIM")
 	testutil.SeedSoalPackage(t, database, 10, 1, "Pkg", "u10")
+	useExamPackage(t, "u10")
 	testutil.SeedExam(t, database, 1, 1, 1, intPtr(10)) // exam has a package -> can be terjadwal
 
 	body := `{"exam_id":1,"waktu_mulai":"2026-06-01T08:00:00Z","waktu_selesai":"2026-06-01T10:00:00Z","token":"TOK","status":"terjadwal"}`
@@ -241,7 +242,9 @@ func TestListExams_DistinguishesTeacherClassScopeFromGeneralPackage(t *testing.T
 	testutil.SeedKelas(t, database, 1, 1, "XI-1")
 	testutil.SeedKelas(t, database, 2, 1, "XI-2")
 	testutil.SeedSoalPackage(t, database, 10, 1, "Paket guru", "u10")
+	useExamPackage(t, "u10")
 	testutil.SeedSoalPackage(t, database, 11, 1, "Paket umum", "u11")
+	useExamPackage(t, "u11")
 	for _, q := range []string{
 		"INSERT INTO teacher_account (id,tenant_id,name,username,password_hash) VALUES (1,1,'Guru','guru','unused')",
 		"INSERT INTO teaching_assignment (id,tenant_id,teacher_id,class_id,subject_id,academic_year,semester) VALUES (1,1,1,1,1,'2026/2027',1)",

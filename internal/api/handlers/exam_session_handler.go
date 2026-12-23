@@ -90,7 +90,7 @@ func buildSessionDetails(tenantID int, sessions []models.ExamSession) []examSess
 					clientKeyExposure = pkg.ClientKeyExposure
 					gradingSummary = pkg.GradingSummary
 					if pkg.ClientKeyExposure != models.ClientKeyExposureServerOnly {
-						warnings = append(warnings, "Paket iSpring legacy menyematkan kunci jawaban di berkas yang dikirim ke perangkat peserta (status kunci lengkap bukan bukti kunci rahasia).")
+						warnings = append(warnings, "Berkas soal ini belum bisa diperiksa ulang oleh aplikasi. Unggah lagi soalnya sebelum ujian.")
 					}
 					if pkg.CheckErrors != nil && *pkg.CheckErrors > 0 {
 						checkErrors = *pkg.CheckErrors
@@ -98,9 +98,9 @@ func buildSessionDetails(tenantID int, sessions []models.ExamSession) []examSess
 					}
 					switch pkg.AnswerKeyStatus {
 					case "partial":
-						warnings = append(warnings, "Penilaian server hanya mencakup sebagian soal; sisanya memakai skor laporan klien atau koreksi esai.")
+						warnings = append(warnings, "Soal esai perlu dikoreksi guru setelah ujian; soal lainnya dinilai otomatis.")
 					case "none", "":
-						warnings = append(warnings, "Server tidak memiliki kunci penilaian otomatis; nilai berasal dari laporan klien.")
+						warnings = append(warnings, "Soal ini belum punya nilai. Isi nilai maksimal soal esainya di Lihat soal sebelum ujian dimulai.")
 					}
 				}
 			}

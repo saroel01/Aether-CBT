@@ -17,6 +17,9 @@ var resultTypes = func() map[string]string {
 	return out
 }()
 
+// QuestionType is the name results use for a type of the application's own format.
+func QuestionType(kind string) string { return resultTypes[kind] }
+
 // IsNative reports whether a stored report is the application's own answer record.
 func IsNative(detail string) bool { return strings.HasPrefix(strings.TrimSpace(detail), "{") }
 

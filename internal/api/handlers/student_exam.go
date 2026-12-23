@@ -4,13 +4,18 @@ import (
 	"crypto/subtle"
 	"database/sql"
 	"errors"
+	"log"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
 
 	"github.com/saroel01/aether-cbt/internal/db"
+	"github.com/saroel01/aether-cbt/internal/ispring"
 	"github.com/saroel01/aether-cbt/internal/repository"
+	"github.com/saroel01/aether-cbt/internal/soalpkg"
+	"github.com/saroel01/aether-cbt/internal/submission"
 	"github.com/saroel01/aether-cbt/internal/utils"
 )
 
@@ -203,11 +208,27 @@ func StartExamSession(c *fiber.Ctx) error {
 		return utils.ErrorResponse(c, fiber.StatusUnprocessableEntity, "Exam content is not available")
 	}
 	pkgRepo := repository.NewSoalPackageRepository(db.DB)
-	if _, err := pkgRepo.GetByID(tenantID, *exam.SoalPackageID); err != nil {
+	pkg, err := pkgRepo.GetByID(tenantID, *exam.SoalPackageID)
+	if err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
 			return utils.ErrorResponse(c, fiber.StatusUnprocessableEntity, "Exam content is not available")
 		}
 		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to verify soal package")
+	}
+
+	if pkg.AnswerKeyStatus == ispring.AnswerKeyNone {
+		return utils.ErrorResponse(c, fiber.StatusUnprocessableEntity, "Soal ini belum punya nilai, jadi ujiannya belum bisa dimulai. Hubungi pengawas.")
+	}
+	slug, err := tenantSlug(tenantID)
+	if err != nil {
+		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Gagal menyiapkan akses soal.")
+	}
+	// Refuse before the attempt starts, so that the student's time does not run on
+	// questions that cannot be opened.
+	doc, err := soalpkg.LoadDocument(filepath.Join(soalStorageDir, slug, pkg.PackageUUID))
+	if err != nil {
+		log.Printf("[EXAM] package %s cannot be read: %v", pkg.PackageUUID, err)
+		return utils.ErrorResponse(c, fiber.StatusUnprocessableEntity, "Soal belum bisa dibuka. Hubungi pengawas.")
 	}
 
 	contentToken, err := utils.GenerateSecureToken(32)
@@ -232,6 +253,12 @@ func StartExamSession(c *fiber.Ctx) error {
 			return utils.ErrorResponse(c, fiber.StatusConflict, "You already have an active exam session; submit or have it reset first")
 		}
 		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to register exam session")
+	}
+
+	if _, err := submission.EnsurePaper(c.UserContext(), db.DB, submission.PaperOwner{
+		AttemptID: startRes.AttemptID, TenantID: tenantID, PesertaID: req.PesertaID, PackageID: pkg.ID}, doc); err != nil {
+		log.Printf("[EXAM] paper for student %d: %v", req.PesertaID, err)
+		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Soal belum bisa disiapkan. Tekan Mulai ujian sekali lagi.")
 	}
 
 	setContentCookie(c, contentToken)

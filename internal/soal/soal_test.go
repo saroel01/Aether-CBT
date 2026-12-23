@@ -2,7 +2,6 @@ package soal
 
 import (
 	"encoding/json"
-	"errors"
 	"math/rand/v2"
 	"strings"
 	"testing"
@@ -60,7 +59,7 @@ func TestAnswersFollowTheShownOrder(t *testing.T) {
 		}
 		place := []int{-1, -1}
 		place[find(4, "o2")] = 0
-		detail, err := Compose(doc, paper, []Answer{
+		detail, refused, err := Compose(doc, paper, []Answer{
 			{Picks: []int{find(0, "c")}},
 			{Order: []int{find(1, "dua"), find(1, "satu"), find(1, "empat"), find(1, "tiga")}},
 			{Slots: []int{find(2, "lebih"), find(2, "r2")}},
@@ -69,8 +68,8 @@ func TestAnswersFollowTheShownOrder(t *testing.T) {
 			{},
 			{Text: "  Uap   air "},
 		})
-		if err != nil {
-			t.Fatal(err)
+		if err != nil || len(refused) > 0 {
+			t.Fatal(refused, err)
 		}
 		var d Detail
 		if err := json.Unmarshal([]byte(detail), &d); err != nil {
@@ -128,7 +127,7 @@ func TestDrawTakesPartOfAGroup(t *testing.T) {
 	}
 }
 
-func TestComposeRefusesImpossibleAnswers(t *testing.T) {
+func TestImpossibleAnswersCountAsEmpty(t *testing.T) {
 	doc := sample()
 	doc.Questions = append(doc.Questions, Question{ID: "h", Type: TypeHotspot, Limit: 1})
 	paper := &Paper{Items: []PaperItem{{Question: 0}, {Question: 1}, {Question: 2}, {Question: 3}, {Question: 4}, {Question: 7}}}
@@ -143,13 +142,15 @@ func TestComposeRefusesImpossibleAnswers(t *testing.T) {
 		"unknown target":    {{}, {}, {}, {}, {Slots: []int{5}}},
 		"point outside":     {{}, {}, {}, {}, {}, {Points: [][2]float64{{1.2, 0}}}},
 		"too many points":   {{}, {}, {}, {}, {}, {Points: [][2]float64{{0, 0}, {.1, .1}}}},
-		"too many answers":  make([]Answer, 7),
 	} {
-		if _, err := Compose(doc, paper, answers); !errors.Is(err, ErrBadAnswer) {
-			t.Errorf("%s: err = %v", name, err)
+		detail, refused, err := Compose(doc, paper, answers)
+		if err != nil || len(refused) != 1 || refused[0] != len(answers) || strings.Contains(detail, `"answered":true`) {
+			t.Errorf("%s: refused %v, err %v, %s", name, refused, err, detail)
 		}
 	}
-	if _, err := Compose(doc, paper, nil); err != nil {
-		t.Errorf("an empty exam must be accepted: %v", err)
+	// One bad answer leaves the others alone, and too many answers do no harm.
+	detail, refused, err := Compose(doc, paper, append([]Answer{{Picks: []int{9}}, {Order: []int{3, 2, 1, 0}}}, make([]Answer, 9)...))
+	if err != nil || len(refused) != 1 || strings.Count(detail, `"answered":true`) != 1 {
+		t.Errorf("refused %v, err %v, %s", refused, err, detail)
 	}
 }

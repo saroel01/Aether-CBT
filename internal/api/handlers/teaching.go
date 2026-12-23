@@ -36,6 +36,8 @@ func RegisterTeachingRoutes(r fiber.Router, adminOnly fiber.Handler) {
 		r.Post(path, scope.role, func(c *fiber.Ctx) error { c.Locals("teaching_upload", true); return UploadSoalPackage(c) })
 		r.Post(path+"/:id/check", scope.role, teachingBlueprintAccess, checkStoredPackage)
 		r.Get(path+"/:id/questions", scope.role, teachingBlueprintAccess, getPackageQuestions)
+		r.Get(path+"/:id/files/:file", scope.role, teachingBlueprintAccess, getPackageFile)
+		r.Put(path+"/:id/essay-points", scope.role, teachingBlueprintAccess, setEssayPoints)
 		r.Get(path+"/:id/questions/image/:name", scope.role, teachingBlueprintAccess, getPackageImage)
 		r.Get(path+"/:id/history", scope.role, teachingBlueprintAccess, getPackageHistory)
 		r.Post(path+"/:id/classes", scope.role, teachingBlueprintAccess, addPackageClasses)

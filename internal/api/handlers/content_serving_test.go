@@ -1,7 +1,10 @@
 package handlers
 
 import (
+	"context"
 	"database/sql"
+	"encoding/json"
+	"fmt"
 	"io"
 	"io/fs"
 	"net/http"
@@ -14,9 +17,11 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 
+	"github.com/saroel01/aether-cbt/internal/db"
 	"github.com/saroel01/aether-cbt/internal/models"
 	"github.com/saroel01/aether-cbt/internal/repository"
 	"github.com/saroel01/aether-cbt/internal/soalpkg"
+	"github.com/saroel01/aether-cbt/internal/submission"
 	"github.com/saroel01/aether-cbt/internal/testutil"
 )
 
@@ -37,23 +42,23 @@ type contentSeed struct {
 // seedContentGraph inserts the full graph and an active cek_login bound to contentToken,
 // returning the created session id. It bypasses service-level validation so tests can
 // construct otherwise-rejected states (e.g. an active session on a package-less exam).
-func seedContentGraph(t *testing.T, db *sql.DB, s contentSeed) int {
+func seedContentGraph(t *testing.T, database *sql.DB, s contentSeed) int {
 	t.Helper()
-	testutil.SeedTenant(t, db, s.tenantID, s.slug, s.slug+" School")
-	testutil.SeedKelas(t, db, s.kelasID, s.tenantID, "Kelas "+s.slug)
-	testutil.SeedRuang(t, db, s.ruangID, s.tenantID, "Ruang "+s.slug)
-	testutil.SeedPeserta(t, db, s.pesertaID, s.tenantID, s.kelasID, s.ruangID, s.noID, s.nama)
-	testutil.SeedMapel(t, db, s.mapelID, s.tenantID, "Mapel "+s.slug, strings.ToUpper(s.slug))
-	testutil.SeedSoalPackage(t, db, s.packageID, s.tenantID, "Pkg "+s.slug, s.packageUUID)
-	testutil.SeedExam(t, db, s.examID, s.tenantID, s.mapelID, &s.packageID)
-	sess, err := repository.NewExamSessionRepository(db).Create(s.tenantID, repository.SessionInput{
+	testutil.SeedTenant(t, database, s.tenantID, s.slug, s.slug+" School")
+	testutil.SeedKelas(t, database, s.kelasID, s.tenantID, "Kelas "+s.slug)
+	testutil.SeedRuang(t, database, s.ruangID, s.tenantID, "Ruang "+s.slug)
+	testutil.SeedPeserta(t, database, s.pesertaID, s.tenantID, s.kelasID, s.ruangID, s.noID, s.nama)
+	testutil.SeedMapel(t, database, s.mapelID, s.tenantID, "Mapel "+s.slug, strings.ToUpper(s.slug))
+	testutil.SeedSoalPackage(t, database, s.packageID, s.tenantID, "Pkg "+s.slug, s.packageUUID)
+	testutil.SeedExam(t, database, s.examID, s.tenantID, s.mapelID, &s.packageID)
+	sess, err := repository.NewExamSessionRepository(database).Create(s.tenantID, repository.SessionInput{
 		ExamID: s.examID, WaktuMulai: s.mulai, WaktuSelesai: s.selesai,
 		Token: s.token, Status: s.status,
 	})
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	cek := repository.NewCekLoginRepository(db)
+	cek := repository.NewCekLoginRepository(database)
 	if err := cek.Start(s.tenantID, s.pesertaID, sess.ID, s.attemptToken); err != nil {
 		t.Fatalf("start cek_login: %v", err)
 	}
@@ -63,21 +68,65 @@ func seedContentGraph(t *testing.T, db *sql.DB, s contentSeed) int {
 	return sess.ID
 }
 
-// writePackage writes an index.html (with the given visible marker) and a data/player.js
-// asset under {storageDir}/{slug}/{uuid}/ so the handler has real files to serve.
+// writePackage stores a readable package whose first question is marker.
 func writePackage(t *testing.T, storageDir, slug, uuid, marker string) {
 	t.Helper()
-	pkgDir := filepath.Join(storageDir, slug, uuid)
-	if err := os.MkdirAll(filepath.Join(pkgDir, "data"), 0o755); err != nil {
-		t.Fatalf("mkdir pkg: %v", err)
+	testutil.WriteExamPackage(t, storageDir, slug, uuid, marker)
+}
+
+// useExamPackage stores the contents of packages of the default school for this test.
+func useExamPackage(t *testing.T, uuids ...string) {
+	t.Helper()
+	last := soalStorageDir
+	SetSoalStorageDir(t.TempDir())
+	t.Cleanup(func() { SetSoalStorageDir(last) })
+	for _, uuid := range uuids {
+		writePackage(t, soalStorageDir, "default", uuid, "Ibu kota Indonesia?")
 	}
-	indexHTML := "<html><head><title>x</title></head><body>" + marker + "</body></html>"
-	if err := os.WriteFile(filepath.Join(pkgDir, "index.html"), []byte(indexHTML), 0o644); err != nil {
-		t.Fatalf("write index: %v", err)
+}
+
+// answersRequest submits a finished exam whose first question is answered with option.
+func answersRequest(t *testing.T, noID, attemptToken, option string) *http.Request {
+	t.Helper()
+	picks := 0
+	if found, err := submission.PaperByToken(context.Background(), db.DB, attemptToken); err == nil {
+		doc, err := soalpkg.LoadDocument(filepath.Join(soalStorageDir, found.TenantSlug, found.PackageUUID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		sheet, _ := found.Paper.Sheet(doc)
+		for i, o := range sheet.Questions[0].Options {
+			if strings.Contains(o.HTML, option) {
+				picks = i
+			}
+		}
 	}
-	if err := os.WriteFile(filepath.Join(pkgDir, "data", "player.js"), []byte("// player code "+marker), 0o644); err != nil {
-		t.Fatalf("write asset: %v", err)
+	body := fmt.Sprintf(`{"attempt_token":%q,"no_id":%q,"answers":[{"picks":[%d]},{}]}`, attemptToken, noID, picks)
+	req := httptest.NewRequest(http.MethodPost, "/api/exam/submit", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	return req
+}
+
+// getContent requests one of the exam content routes with a content cookie.
+func getContent(t *testing.T, app *fiber.App, path, token string, header ...string) (*http.Response, string) {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, "/api/exam/content/"+path, nil)
+	if token != "" {
+		req.Header.Set("Cookie", "aether_exam="+token)
 	}
+	for i := 0; i+1 < len(header); i += 2 {
+		req.Header.Set(header[i], header[i+1])
+	}
+	resp, err := app.Test(req, -1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp, string(body)
 }
 
 // newContentTestAppReal wires the content route over a migrated DB and a temp storage dir,
@@ -88,7 +137,8 @@ func newContentTestAppReal(t *testing.T) (*fiber.App, *sql.DB, string, func()) {
 	app, _, database, cleanup := newAdminTestApp(t, "student")
 	dir := t.TempDir()
 	SetSoalStorageDir(dir)
-	app.Get("/api/exam/content/*", ServeExamContent)
+	app.Get("/api/exam/content/questions", GetExamQuestions)
+	app.Get("/api/exam/content/files/:file", GetExamFile)
 	return app, database, dir, func() { SetSoalStorageDir("data/soal"); cleanup() }
 }
 
@@ -102,211 +152,99 @@ func defaultTenant1Seed(token string) contentSeed {
 	}
 }
 
-func TestServeExamContent_OwnerGetsIndexWithShim(t *testing.T) {
-	app, database, dir, cleanup := newContentTestAppReal(t)
-	defer cleanup()
-	sid := seedContentGraph(t, database, defaultTenant1Seed("ct-1"))
-	_ = sid
-	writePackage(t, dir, "default", "uuid-10", "QUIZMARKER")
-
-	req := httptest.NewRequest("GET", "/api/exam/content/index.html", nil)
-	req.Header.Set("Cookie", "aether_exam=ct-1")
-	resp, err := app.Test(req, -1)
-	if err != nil {
-		t.Fatalf("app.Test: %v", err)
-	}
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("status = %d, want 200", resp.StatusCode)
-	}
-	body, _ := io.ReadAll(resp.Body)
-	bs := string(body)
-	if !strings.Contains(bs, "window.__AETHER__") {
-		t.Errorf("shim not injected; body head: %q", snippet(bs))
-	}
-	if !strings.Contains(bs, `"attemptToken":"att-1"`) {
-		t.Errorf("attempt token not embedded in shim context")
-	}
-	if !strings.Contains(bs, "QUIZMARKER") {
-		t.Errorf("served body does not contain the package marker; got: %q", snippet(bs))
-	}
-	if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
-		t.Errorf("Content-Type = %q, want text/html", ct)
-	}
-}
-
-func TestServeExamContent_AssetServedWithoutShim(t *testing.T) {
+func TestGetExamQuestions(t *testing.T) {
 	app, database, dir, cleanup := newContentTestAppReal(t)
 	defer cleanup()
 	seedContentGraph(t, database, defaultTenant1Seed("ct-1"))
-	writePackage(t, dir, "default", "uuid-10", "QUIZMARKER")
+	writePackage(t, dir, "default", "uuid-10", "Ibu kota Indonesia?")
 
-	req := httptest.NewRequest("GET", "/api/exam/content/data/player.js", nil)
-	req.Header.Set("Cookie", "aether_exam=ct-1")
-	resp, err := app.Test(req, -1)
-	if err != nil {
-		t.Fatalf("app.Test: %v", err)
+	resp, body := getContent(t, app, "questions", "ct-1")
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("Cache-Control") != "no-store" {
+		t.Fatalf("status = %d, cache = %q: %s", resp.StatusCode, resp.Header.Get("Cache-Control"), body)
 	}
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	var out struct {
+		Data struct {
+			AttemptKey string `json:"attempt_key"`
+			Sheet      struct {
+				Questions []struct {
+					Type    string           `json:"type"`
+					HTML    string           `json:"html"`
+					Options []map[string]any `json:"options"`
+				} `json:"questions"`
+				Files []int `json:"files"`
+			} `json:"sheet"`
+		} `json:"data"`
 	}
-	body, _ := io.ReadAll(resp.Body)
-	bs := string(body)
-	if strings.Contains(bs, "window.__AETHER__") {
-		t.Errorf("shim must NOT be injected on non-entry assets")
+	if err := json.Unmarshal([]byte(body), &out); err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(bs, "player code") {
-		t.Errorf("asset body mismatch; got: %q", snippet(bs))
+	questions := out.Data.Sheet.Questions
+	if len(questions) != 2 || !strings.Contains(questions[0].HTML, "Ibu kota Indonesia?") || len(questions[0].Options) != 2 || len(out.Data.Sheet.Files) != 1 || out.Data.AttemptKey == "" {
+		t.Fatalf("questions = %s", body)
 	}
-	if ct := resp.Header.Get("Content-Type"); !strings.Contains(ct, "javascript") {
-		t.Errorf("Content-Type = %q, want javascript", ct)
-	}
-}
-
-func TestServeExamContent_MissingCookie(t *testing.T) {
-	app, database, _, cleanup := newContentTestAppReal(t)
-	defer cleanup()
-	seedContentGraph(t, database, defaultTenant1Seed("ct-1"))
-
-	req := httptest.NewRequest("GET", "/api/exam/content/index.html", nil)
-	resp, err := app.Test(req, -1)
-	if err != nil {
-		t.Fatalf("app.Test: %v", err)
-	}
-	if resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("status = %d, want 401 (missing cookie)", resp.StatusCode)
-	}
-}
-
-func TestServeExamContent_BogusToken(t *testing.T) {
-	app, database, _, cleanup := newContentTestAppReal(t)
-	defer cleanup()
-	seedContentGraph(t, database, defaultTenant1Seed("ct-1"))
-
-	req := httptest.NewRequest("GET", "/api/exam/content/index.html", nil)
-	req.Header.Set("Cookie", "aether_exam=not-a-real-token")
-	resp, err := app.Test(req, -1)
-	if err != nil {
-		t.Fatalf("app.Test: %v", err)
-	}
-	if resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("status = %d, want 401 (bogus token)", resp.StatusCode)
-	}
-}
-
-func TestServeExamContent_Locked(t *testing.T) {
-	app, database, dir, cleanup := newContentTestAppReal(t)
-	defer cleanup()
-	sid := seedContentGraph(t, database, defaultTenant1Seed("ct-lock"))
-	writePackage(t, dir, "default", "uuid-10", "QUIZMARKER")
-	if err := repository.NewCekLoginRepository(database).Lock(1, 1, sid); err != nil {
-		t.Fatalf("lock: %v", err)
-	}
-	req := httptest.NewRequest("GET", "/api/exam/content/index.html", nil)
-	req.Header.Set("Cookie", "aether_exam=ct-lock")
-	resp, err := app.Test(req, -1)
-	if err != nil {
-		t.Fatalf("app.Test: %v", err)
-	}
-	if resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("status = %d, want 403 (locked)", resp.StatusCode)
-	}
-}
-
-func TestServeExamContent_WindowEnded(t *testing.T) {
-	app, database, dir, cleanup := newContentTestAppReal(t)
-	defer cleanup()
-	now := time.Now()
-	s := defaultTenant1Seed("ct-ended")
-	s.mulai = now.Add(-2 * time.Hour)
-	s.selesai = now.Add(-1 * time.Hour) // ended
-	seedContentGraph(t, database, s)
-	writePackage(t, dir, "default", "uuid-10", "QUIZMARKER")
-
-	req := httptest.NewRequest("GET", "/api/exam/content/index.html", nil)
-	req.Header.Set("Cookie", "aether_exam=ct-ended")
-	resp, err := app.Test(req, -1)
-	if err != nil {
-		t.Fatalf("app.Test: %v", err)
-	}
-	if resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("status = %d, want 403 (window ended)", resp.StatusCode)
-	}
-}
-
-func TestServeExamContent_NoPackage(t *testing.T) {
-	app, database, _, cleanup := newContentTestAppReal(t)
-	defer cleanup()
-	// Exam 1 with NO linked package, but an active session (bypasses service validation).
-	testutil.SeedTenant(t, database, 1, "default", "Default School")
-	testutil.SeedKelas(t, database, 1, 1, "XII IPA 1")
-	testutil.SeedRuang(t, database, 1, 1, "Ruang A")
-	testutil.SeedPeserta(t, database, 1, 1, 1, 1, "2026001", "Siswa")
-	testutil.SeedMapel(t, database, 1, 1, "Kimia", "KIM")
-	testutil.SeedExam(t, database, 1, 1, 1, nil)
-	mulai, selesai := enterableWindow()
-	sess, _ := repository.NewExamSessionRepository(database).Create(1, repository.SessionInput{
-		ExamID: 1, WaktuMulai: mulai, WaktuSelesai: selesai, Token: "TOK", Status: models.SessionStatusAktif,
-	})
-	cek := repository.NewCekLoginRepository(database)
-	_ = cek.Start(1, 1, sess.ID, "att-1")
-	_ = cek.SetContentToken(1, 1, sess.ID, "ct-nopkg")
-
-	req := httptest.NewRequest("GET", "/api/exam/content/index.html", nil)
-	req.Header.Set("Cookie", "aether_exam=ct-nopkg")
-	resp, err := app.Test(req, -1)
-	if err != nil {
-		t.Fatalf("app.Test: %v", err)
-	}
-	if resp.StatusCode != http.StatusNotFound {
-		t.Fatalf("status = %d, want 404 (no package)", resp.StatusCode)
-	}
-}
-
-func TestServeExamContent_MissingAsset(t *testing.T) {
-	app, database, dir, cleanup := newContentTestAppReal(t)
-	defer cleanup()
-	seedContentGraph(t, database, defaultTenant1Seed("ct-1"))
-	writePackage(t, dir, "default", "uuid-10", "QUIZMARKER")
-
-	req := httptest.NewRequest("GET", "/api/exam/content/data/does-not-exist.js", nil)
-	req.Header.Set("Cookie", "aether_exam=ct-1")
-	resp, err := app.Test(req, -1)
-	if err != nil {
-		t.Fatalf("app.Test: %v", err)
-	}
-	if resp.StatusCode != http.StatusNotFound {
-		t.Fatalf("status = %d, want 404 (missing asset)", resp.StatusCode)
-	}
-}
-
-func TestServeExamContent_TraversalDoesNotLeak(t *testing.T) {
-	app, database, dir, cleanup := newContentTestAppReal(t)
-	defer cleanup()
-	seedContentGraph(t, database, defaultTenant1Seed("ct-1"))
-	writePackage(t, dir, "default", "uuid-10", "QUIZMARKER")
-	// Plant a sensitive file outside the package dir to prove it is NOT served.
-	if err := os.WriteFile(filepath.Join(dir, "secret.txt"), []byte("TOPSECRET"), 0o644); err != nil {
-		t.Fatalf("write secret: %v", err)
-	}
-
-	// A traversal attempt must not leak the out-of-package file. Fasthttp normalizes ".."
-	// (and "%2e%2e") in the URL before routing, so such requests are rejected at the
-	// framework layer (404); the handler's ResolvePath is defense-in-depth (-> 400). The
-	// spec accepts either status (HANDOFF 8.3); the hard property is "no leakage".
-	for _, p := range []string{"/api/exam/content/%2e%2e/secret.txt", "/api/exam/content/../secret.txt"} {
-		req := httptest.NewRequest("GET", p, nil)
-		req.Header.Set("Cookie", "aether_exam=ct-1")
-		resp, err := app.Test(req, -1)
-		if err != nil {
-			t.Fatalf("app.Test %s: %v", p, err)
+	// The answer key and the names iSpring gives to things stay on the server.
+	for _, secret := range []string{`"q1"`, `"key"`, "correct", "accepted", `"c":`, "listening.mp3", "att-1"} {
+		if strings.Contains(body, secret) {
+			t.Errorf("student receives %q: %s", secret, body)
 		}
-		if resp.StatusCode != http.StatusBadRequest && resp.StatusCode != http.StatusNotFound {
-			t.Fatalf("%s: status = %d, want 400 or 404", p, resp.StatusCode)
+	}
+	// Reloading shows the same order, whatever the exam settings become.
+	if _, err := database.Exec("UPDATE exam SET shuffle_questions=TRUE,shuffle_answers=TRUE WHERE id=1"); err != nil {
+		t.Fatal(err)
+	}
+	for range 5 {
+		if _, again := getContent(t, app, "questions", "ct-1"); again != body {
+			t.Fatalf("paper changed on reload:\n%s\n%s", body, again)
 		}
-		body, _ := io.ReadAll(resp.Body)
-		if strings.Contains(string(body), "TOPSECRET") {
-			t.Errorf("%s: traversal leaked a file outside the package dir", p)
+	}
+	// Nothing else of the package can be reached.
+	for _, path := range []string{"index.html", "data/player.js", "files/index.html", "files/1", "files/-1", "files/%2e%2e", "%2e%2e/secret.txt"} {
+		if resp, body := getContent(t, app, path, "ct-1"); resp.StatusCode != http.StatusNotFound {
+			t.Errorf("%s: status = %d: %s", path, resp.StatusCode, body)
 		}
+	}
+}
+
+func TestExamContentRefusals(t *testing.T) {
+	past := func(s *contentSeed) {
+		s.mulai, s.selesai = time.Now().Add(-2*time.Hour), time.Now().Add(-time.Hour)
+	}
+	for _, tt := range []struct {
+		name, token string
+		edit        func(*contentSeed)
+		after       string // run once the attempt exists
+		noFiles     bool
+		want        int
+	}{
+		{name: "missing cookie", want: http.StatusUnauthorized},
+		{name: "unknown token", token: "not-a-real-token", want: http.StatusUnauthorized},
+		{name: "locked", token: "ct-1", after: "UPDATE cek_login SET locked=1", want: http.StatusForbidden},
+		{name: "window ended", token: "ct-1", edit: past, want: http.StatusForbidden},
+		{name: "exam without package", token: "ct-1", after: "UPDATE exam SET soal_package_id=NULL", want: http.StatusNotFound},
+		{name: "package files gone", token: "ct-1", noFiles: true, want: http.StatusNotFound},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			app, database, dir, cleanup := newContentTestAppReal(t)
+			defer cleanup()
+			seed := defaultTenant1Seed("ct-1")
+			if tt.edit != nil {
+				tt.edit(&seed)
+			}
+			seedContentGraph(t, database, seed)
+			if !tt.noFiles {
+				writePackage(t, dir, "default", "uuid-10", "Soal")
+			}
+			if tt.after != "" {
+				if _, err := database.Exec(tt.after); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, path := range []string{"questions", "files/0"} {
+				if resp, body := getContent(t, app, path, tt.token, "Range", "bytes=0-9"); resp.StatusCode != tt.want {
+					t.Errorf("%s: status = %d, want %d: %s", path, resp.StatusCode, tt.want, body)
+				}
+			}
+		})
 	}
 }
 
@@ -342,189 +280,70 @@ func TestMapServeError_NotExistMapsTo404(t *testing.T) {
 	}
 }
 
-func TestServeExamContent_CrossTenantIsolation(t *testing.T) {
+func TestExamContentCrossTenantIsolation(t *testing.T) {
 	app, database, dir, cleanup := newContentTestAppReal(t)
 	defer cleanup()
-	// Tenant 1 (default) and tenant 2 (tenant2), each with their own package + content token.
 	seedContentGraph(t, database, defaultTenant1Seed("ct-1"))
-	t2Mulai, t2Selesai := enterableWindow()
+	mulai, selesai := enterableWindow()
 	seedContentGraph(t, database, contentSeed{
 		tenantID: 2, kelasID: 2, ruangID: 2, pesertaID: 2, mapelID: 2, packageID: 20, examID: 2,
 		slug: "tenant2", noID: "2026002", nama: "Siswa2", packageUUID: "uuid-20",
 		attemptToken: "att-2", contentToken: "ct-2", token: "TOK2", status: models.SessionStatusAktif,
-		mulai: t2Mulai, selesai: t2Selesai,
+		mulai: mulai, selesai: selesai,
 	})
 	writePackage(t, dir, "default", "uuid-10", "TENANT1-MARKER")
 	writePackage(t, dir, "tenant2", "uuid-20", "TENANT2-MARKER")
-
-	// Tenant 1's token must serve tenant 1's index, never tenant 2's.
-	req := httptest.NewRequest("GET", "/api/exam/content/index.html", nil)
-	req.Header.Set("Cookie", "aether_exam=ct-1")
-	resp, err := app.Test(req, -1)
-	if err != nil {
-		t.Fatalf("app.Test: %v", err)
-	}
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("status = %d, want 200", resp.StatusCode)
-	}
-	body, _ := io.ReadAll(resp.Body)
-	bs := string(body)
-	if !strings.Contains(bs, "TENANT1-MARKER") {
-		t.Errorf("expected tenant-1 content; got: %q", snippet(bs))
-	}
-	if strings.Contains(bs, "TENANT2-MARKER") {
-		t.Errorf("tenant-1 token leaked tenant-2 content (isolation broken)")
+	resp, body := getContent(t, app, "questions", "ct-1")
+	if resp.StatusCode != http.StatusOK || !strings.Contains(body, "TENANT1-MARKER") || strings.Contains(body, "TENANT2-MARKER") {
+		t.Fatalf("tenant 1 receives %d: %s", resp.StatusCode, body)
 	}
 }
 
-func snippet(s string) string {
-	if len(s) > 120 {
-		return s[:120] + "..."
-	}
-	return s
-}
-
-func TestServeExamContent_MediaHTTPRange(t *testing.T) {
+func TestExamFileRanges(t *testing.T) {
 	app, database, dir, cleanup := newContentTestAppReal(t)
 	defer cleanup()
-	seedContentGraph(t, database, defaultTenant1Seed("ct-range"))
-	writePackage(t, dir, "default", "uuid-10", "INDEX-HTML")
-
-	mediaPayload := []byte("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ") // 36 bytes
-	mediaDir := filepath.Join(dir, "default", "uuid-10", "data")
-	if err := os.MkdirAll(mediaDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(mediaDir, "listening.mp3"), mediaPayload, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(mediaDir, "empty.mp3"), nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(mediaDir, "script.js"), []byte("console.log('hi');"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	// 1. Normal 200 without Range header -> Accept-Ranges: bytes, Cache-Control: no-store, full body.
-	req200 := httptest.NewRequest("GET", "/api/exam/content/data/listening.mp3", nil)
-	req200.Header.Set("Cookie", "aether_exam=ct-range")
-	resp200, err := app.Test(req200, -1)
-	if err != nil {
-		t.Fatalf("200 request: %v", err)
-	}
-	body200, _ := io.ReadAll(resp200.Body)
-	if resp200.StatusCode != http.StatusOK || string(body200) != string(mediaPayload) {
-		t.Fatalf("200 got status=%d body=%q", resp200.StatusCode, string(body200))
-	}
-	if resp200.Header.Get("Accept-Ranges") != "bytes" || resp200.Header.Get("Cache-Control") != "no-store" {
-		t.Fatalf("expected Accept-Ranges=bytes and Cache-Control=no-store, got %q / %q",
-			resp200.Header.Get("Accept-Ranges"), resp200.Header.Get("Cache-Control"))
-	}
-
-	// 2. 206 Partial Content for explicit, open-ended, and suffix byte ranges.
-	rangeCases := []struct {
-		name      string
-		rangeHdr  string
-		wantRange string
-		wantBody  string
+	seedContentGraph(t, database, defaultTenant1Seed("ct-1"))
+	writePackage(t, dir, "default", "uuid-10", "Soal")
+	const media = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+	for _, tt := range []struct {
+		name, rangeHeader, contentRange, body string
+		code                                  int
 	}{
-		{"bounded prefix", "bytes=0-9", "bytes 0-9/36", "0123456789"},
-		{"open-ended tail", "bytes=30-", "bytes 30-35/36", "UVWXYZ"},
-		{"suffix range", "bytes=-6", "bytes 30-35/36", "UVWXYZ"},
-		{"clamped end past EOF", "bytes=32-999", "bytes 32-35/36", "WXYZ"},
-	}
-	for _, tc := range rangeCases {
-		t.Run(tc.name, func(t *testing.T) {
-			req := httptest.NewRequest("GET", "/api/exam/content/data/listening.mp3", nil)
-			req.Header.Set("Cookie", "aether_exam=ct-range")
-			req.Header.Set("Range", tc.rangeHdr)
-			resp, err := app.Test(req, -1)
-			if err != nil {
-				t.Fatalf("app.Test: %v", err)
+		{"whole file", "", "", media, http.StatusOK},
+		{"bounded prefix", "bytes=0-9", "bytes 0-9/36", "0123456789", http.StatusPartialContent},
+		{"open-ended tail", "bytes=30-", "bytes 30-35/36", "UVWXYZ", http.StatusPartialContent},
+		{"suffix range", "bytes=-6", "bytes 30-35/36", "UVWXYZ", http.StatusPartialContent},
+		{"clamped end past EOF", "bytes=32-999", "bytes 32-35/36", "WXYZ", http.StatusPartialContent},
+		{"start past EOF", "bytes=36-40", "bytes */36", "", http.StatusRequestedRangeNotSatisfiable},
+		{"inverted", "bytes=20-10", "bytes */36", "", http.StatusRequestedRangeNotSatisfiable},
+		{"malformed", "bytes=abc-def", "bytes */36", "", http.StatusRequestedRangeNotSatisfiable},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			resp, body := getContent(t, app, "files/0", "ct-1", "Range", tt.rangeHeader)
+			if resp.StatusCode != tt.code || resp.Header.Get("Content-Range") != tt.contentRange || resp.Header.Get("Cache-Control") != "no-store" || resp.Header.Get("Accept-Ranges") != "bytes" {
+				t.Fatalf("status = %d, headers = %v", resp.StatusCode, resp.Header)
 			}
-			gotBody, _ := io.ReadAll(resp.Body)
-			if resp.StatusCode != http.StatusPartialContent {
-				t.Fatalf("status=%d, want 206", resp.StatusCode)
-			}
-			if got := resp.Header.Get("Content-Range"); got != tc.wantRange {
-				t.Fatalf("Content-Range=%q, want %q", got, tc.wantRange)
-			}
-			if resp.Header.Get("Cache-Control") != "no-store" {
-				t.Fatalf("Cache-Control=%q, want no-store", resp.Header.Get("Cache-Control"))
-			}
-			if string(gotBody) != tc.wantBody {
-				t.Fatalf("body=%q, want %q", string(gotBody), tc.wantBody)
+			if tt.code < 400 && body != tt.body {
+				t.Fatalf("body = %q", body)
 			}
 		})
 	}
-
-	// 3. 416 Range Not Satisfiable for out-of-bounds, inverted, malformed, and empty file.
-	badRanges := []struct {
-		name      string
-		path      string
-		rangeHdr  string
-		wantRange string
-	}{
-		{"start past EOF", "/api/exam/content/data/listening.mp3", "bytes=36-40", "bytes */36"},
-		{"inverted", "/api/exam/content/data/listening.mp3", "bytes=20-10", "bytes */36"},
-		{"malformed", "/api/exam/content/data/listening.mp3", "bytes=abc-def", "bytes */36"},
-		{"empty media", "/api/exam/content/data/empty.mp3", "bytes=0-0", "bytes */0"},
+	if err := os.WriteFile(filepath.Join(dir, "default", "uuid-10", "data", "listening.mp3"), nil, 0o644); err != nil {
+		t.Fatal(err)
 	}
-	for _, tc := range badRanges {
-		t.Run("416_"+tc.name, func(t *testing.T) {
-			req := httptest.NewRequest("GET", tc.path, nil)
-			req.Header.Set("Cookie", "aether_exam=ct-range")
-			req.Header.Set("Range", tc.rangeHdr)
-			resp, err := app.Test(req, -1)
-			if err != nil {
-				t.Fatalf("app.Test: %v", err)
-			}
-			if resp.StatusCode != http.StatusRequestedRangeNotSatisfiable {
-				t.Fatalf("status=%d, want 416", resp.StatusCode)
-			}
-			if got := resp.Header.Get("Content-Range"); got != tc.wantRange {
-				t.Fatalf("Content-Range=%q, want %q", got, tc.wantRange)
-			}
-		})
-	}
-
-	// 4. Unauthorized request with Range header MUST still be rejected with 401.
-	reqUnauth := httptest.NewRequest("GET", "/api/exam/content/data/listening.mp3", nil)
-	reqUnauth.Header.Set("Range", "bytes=0-9")
-	respUnauth, _ := app.Test(reqUnauth, -1)
-	if respUnauth.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("unauthorized media range status=%d, want 401", respUnauth.StatusCode)
-	}
-
-	// 5. Non-media asset ignores Range (remains 200) and entry HTML still injects shim untouched.
-	reqJS := httptest.NewRequest("GET", "/api/exam/content/data/script.js", nil)
-	reqJS.Header.Set("Cookie", "aether_exam=ct-range")
-	reqJS.Header.Set("Range", "bytes=0-5")
-	respJS, _ := app.Test(reqJS, -1)
-	if respJS.StatusCode != http.StatusOK {
-		t.Fatalf("non-media asset with Range status=%d, want 200", respJS.StatusCode)
-	}
-
-	reqHTML := httptest.NewRequest("GET", "/api/exam/content/index.html", nil)
-	reqHTML.Header.Set("Cookie", "aether_exam=ct-range")
-	reqHTML.Header.Set("Range", "bytes=0-10")
-	respHTML, _ := app.Test(reqHTML, -1)
-	htmlBody, _ := io.ReadAll(respHTML.Body)
-	if respHTML.StatusCode != http.StatusOK || !strings.Contains(string(htmlBody), "__AETHER__") {
-		t.Fatalf("entry HTML with Range status=%d or missing shim", respHTML.StatusCode)
+	if resp, _ := getContent(t, app, "files/0", "ct-1", "Range", "bytes=0-0"); resp.StatusCode != http.StatusRequestedRangeNotSatisfiable || resp.Header.Get("Content-Range") != "bytes */0" {
+		t.Fatalf("empty media: %d %q", resp.StatusCode, resp.Header.Get("Content-Range"))
 	}
 }
 
-func TestAuthorizedPackageAssetStreamsAndPreservesExactBytes(t *testing.T) {
+func TestExamFileStreamsExactBytes(t *testing.T) {
 	app, database, dir, cleanup := newContentTestAppReal(t)
 	defer cleanup()
 	seedContentGraph(t, database, defaultTenant1Seed("ct-stream"))
 	writePackage(t, dir, "default", "uuid-10", "STREAM")
 	content := strings.Repeat("0123456789", (1<<20)/10)
-	for _, name := range []string{"data/audio.mp3", "data/player.wasm"} {
-		if err := os.WriteFile(filepath.Join(dir, "default", "uuid-10", name), []byte(content), 0o644); err != nil {
-			t.Fatal(err)
-		}
+	if err := os.WriteFile(filepath.Join(dir, "default", "uuid-10", "data", "listening.mp3"), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
 	}
 	// Check the response before the transport consumes it: io.Copy to Fiber's
 	// BodyWriter would buffer every file per client prior to sending it.
@@ -534,16 +353,12 @@ func TestAuthorizedPackageAssetStreamsAndPreservesExactBytes(t *testing.T) {
 		observedStream <- c.Response().IsBodyStream()
 		return err
 	})
-	app.Get("/stream-check/*", ServeExamContent)
+	app.Get("/stream-check/:file", GetExamFile)
 	for _, tc := range []struct {
-		asset, rangeHeader, want string
-		code                     int
-	}{
-		{"audio.mp3", "", content, http.StatusOK},
-		{"audio.mp3", "bytes=12-14", content[12:15], http.StatusPartialContent},
-		{"player.wasm", "", content, http.StatusOK},
-	} {
-		req := httptest.NewRequest("GET", "/stream-check/data/"+tc.asset, nil)
+		rangeHeader, want string
+		code              int
+	}{{"", content, http.StatusOK}, {"bytes=12-14", content[12:15], http.StatusPartialContent}} {
+		req := httptest.NewRequest("GET", "/stream-check/0", nil)
 		req.Header.Set("Cookie", "aether_exam=ct-stream")
 		req.Header.Set("Range", tc.rangeHeader)
 		resp, err := app.Test(req, -1)
@@ -552,47 +367,11 @@ func TestAuthorizedPackageAssetStreamsAndPreservesExactBytes(t *testing.T) {
 		}
 		body, err := io.ReadAll(resp.Body)
 		resp.Body.Close()
-		if resp.StatusCode != tc.code || string(body) != tc.want || err != nil ||
-			resp.ContentLength != int64(len(tc.want)) || resp.Header.Get("Cache-Control") != "no-store" {
-			t.Fatalf("%s %q: status=%d bytes=%d content-length=%d cache=%q err=%v",
-				tc.asset, tc.rangeHeader, resp.StatusCode, len(body), resp.ContentLength, resp.Header.Get("Cache-Control"), err)
+		if resp.StatusCode != tc.code || string(body) != tc.want || err != nil || resp.ContentLength != int64(len(tc.want)) {
+			t.Fatalf("%q: status=%d bytes=%d content-length=%d err=%v", tc.rangeHeader, resp.StatusCode, len(body), resp.ContentLength, err)
 		}
 		if !<-observedStream {
-			t.Errorf("%s %q: file was buffered before transmission", tc.asset, tc.rangeHeader)
+			t.Errorf("%q: file was buffered before transmission", tc.rangeHeader)
 		}
-	}
-}
-
-func TestServeExamContent_PackageOwnsQuestionAndChoiceOrder(t *testing.T) {
-	app, database, dir, cleanup := newContentTestAppReal(t)
-	defer cleanup()
-	fixture := defaultTenant1Seed("ordered-fixture")
-	seedContentGraph(t, database, fixture)
-	const ordered = `<ol><li>First question<ol><li>Choice Z</li><li>Choice A</li></ol></li><li>Second question</li></ol>`
-	writePackage(t, dir, fixture.slug, fixture.packageUUID, ordered)
-	get := func() string {
-		t.Helper()
-		req := httptest.NewRequest(http.MethodGet, "/api/exam/content/index.html", nil)
-		req.AddCookie(&http.Cookie{Name: "aether_exam", Value: fixture.contentToken})
-		resp, err := app.Test(req, -1)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer resp.Body.Close()
-		body, err := io.ReadAll(resp.Body)
-		if err != nil || resp.StatusCode != http.StatusOK {
-			t.Fatalf("reading package: %d, %v", resp.StatusCode, err)
-		}
-		return string(body)
-	}
-	before := get()
-	if !strings.Contains(before, ordered) {
-		t.Fatal("fixture order did not reach browser response")
-	}
-	if _, err := database.Exec("UPDATE exam SET shuffle_questions=TRUE,shuffle_answers=TRUE WHERE id=?", fixture.examID); err != nil {
-		t.Fatal(err)
-	}
-	if after := get(); before != after {
-		t.Fatal("legacy flags changed the published iSpring entry bytes")
 	}
 }

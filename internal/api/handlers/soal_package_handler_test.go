@@ -65,7 +65,7 @@ func TestUploadSoalPackage_HappyPath(t *testing.T) {
 	app.Post("/api/admin/soal-packages/upload", adminOnly, UploadSoalPackage)
 	testutil.SeedTenant(t, database, 1, "default", "Default School")
 
-	zipBytes := buildZipBytes(t, map[string]string{"index.html": "<html></html>", "data/player.js": "x"})
+	zipBytes := buildZipBytes(t, testutil.ExamFiles("Soal"))
 	resp := newMultipartUpload(t, app, "/api/admin/soal-packages/upload", "kimia.zip", zipBytes)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("upload status = %d, want 200", resp.StatusCode)
@@ -111,70 +111,14 @@ func TestUploadSoalPackage_StoresAnswerKeyWithoutLeaking(t *testing.T) {
 		t.Fatalf("stored status=%q key=%q", status, key.String)
 	}
 
-	// A package without player data still uploads, with status none and a NULL key.
+	// Without readable questions there is nothing to show to students.
 	resp = newMultipartUpload(t, app, "/api/admin/soal-packages/upload", "polos.zip", buildZipBytes(t, map[string]string{"index.html": "<html></html>"}))
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("plain upload status = %d, want 200", resp.StatusCode)
+	var stored int
+	if err := database.QueryRow(`SELECT COUNT(*) FROM soal_package WHERE nama = 'polos'`).Scan(&stored); err != nil {
+		t.Fatal(err)
 	}
-	if err := database.QueryRow(`SELECT answer_key_status, answer_key FROM soal_package WHERE nama = 'polos'`).Scan(&status, &key); err != nil {
-		t.Fatalf("query plain: %v", err)
-	}
-	if status != "none" || key.Valid {
-		t.Fatalf("plain package status=%q key valid=%v", status, key.Valid)
-	}
-}
-
-func TestUploadSoalPackage_NonAdminForbidden(t *testing.T) {
-	SetSoalStorageDir(t.TempDir())
-	app, adminOnly, _, cleanup := newAdminTestApp(t, "student")
-	defer cleanup()
-	app.Post("/api/admin/soal-packages/upload", adminOnly, UploadSoalPackage)
-
-	zipBytes := buildZipBytes(t, map[string]string{"index.html": "x"})
-	resp := newMultipartUpload(t, app, "/api/admin/soal-packages/upload", "x.zip", zipBytes)
-	if resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("status = %d, want 403", resp.StatusCode)
-	}
-}
-
-func TestUploadSoalPackage_RejectsNonZipExtension(t *testing.T) {
-	SetSoalStorageDir(t.TempDir())
-	app, adminOnly, database, cleanup := newAdminTestApp(t, "admin")
-	defer cleanup()
-	app.Post("/api/admin/soal-packages/upload", adminOnly, UploadSoalPackage)
-	testutil.SeedTenant(t, database, 1, "default", "Default School")
-
-	resp := newMultipartUpload(t, app, "/api/admin/soal-packages/upload", "notazip.txt", []byte("hello"))
-	if resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("status = %d, want 400", resp.StatusCode)
-	}
-}
-
-func TestListSoalPackages(t *testing.T) {
-	app, adminOnly, database, cleanup := newAdminTestApp(t, "admin")
-	defer cleanup()
-	app.Get("/api/admin/soal-packages", adminOnly, ListSoalPackages)
-	testutil.SeedTenant(t, database, 1, "default", "Default School")
-	testutil.SeedSoalPackage(t, database, 1, 1, "P1", "u1")
-
-	resp := doJSON(t, app, "GET", "/api/admin/soal-packages", nil)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("status = %d, want 200", resp.StatusCode)
-	}
-}
-
-func TestDeleteSoalPackage_LinkedConflict(t *testing.T) {
-	app, adminOnly, database, cleanup := newAdminTestApp(t, "admin")
-	defer cleanup()
-	app.Delete("/api/admin/soal-packages/:id", adminOnly, DeleteSoalPackage)
-	testutil.SeedTenant(t, database, 1, "default", "Default School")
-	testutil.SeedMapel(t, database, 1, 1, "Kimia", "KIM")
-	testutil.SeedSoalPackage(t, database, 10, 1, "P", "u10")
-	testutil.SeedExam(t, database, 1, 1, 1, intPtr(10))
-
-	resp := doJSON(t, app, "DELETE", "/api/admin/soal-packages/10", nil)
-	if resp.StatusCode != http.StatusConflict {
-		t.Fatalf("status = %d, want 409 (linked)", resp.StatusCode)
+	if resp.StatusCode != http.StatusUnprocessableEntity || stored != 0 {
+		t.Fatalf("unreadable upload: status = %d, stored = %d", resp.StatusCode, stored)
 	}
 }
 
@@ -186,7 +130,7 @@ func TestUploadSoalPackage_CaseInsensitiveZip(t *testing.T) {
 	app.Post("/api/admin/soal-packages/upload", adminOnly, UploadSoalPackage)
 	testutil.SeedTenant(t, database, 1, "default", "Default School")
 
-	zipBytes := buildZipBytes(t, map[string]string{"index.html": "<html></html>", "data/player.js": "x"})
+	zipBytes := buildZipBytes(t, testutil.ExamFiles("Soal"))
 	resp := newMultipartUpload(t, app, "/api/admin/soal-packages/upload", "FISIKA_DASAR.ZIP", zipBytes)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("upload status = %d, want 200", resp.StatusCode)

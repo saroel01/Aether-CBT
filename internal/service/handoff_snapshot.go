@@ -29,9 +29,11 @@ type WaveSnapshot struct {
 	Minimum                                                            float64
 	ShuffleQuestions, ShuffleAnswers                                   bool
 	KeyPolicy, PackageChecksum, KeyHash, KeyExposure, PackageAssurance string
-	Classes                                                            []HandoffNamedClass
-	Rooms                                                              []string
-	Students                                                           []HandoffStudent
+	// Maximum points a teacher entered for essays, by question ID.
+	EssayPoints map[string]float64 `json:",omitempty"`
+	Classes     []HandoffNamedClass
+	Rooms       []string
+	Students    []HandoffStudent
 }
 
 type HandoffNamedClass struct{ Name, Level string }
@@ -111,6 +113,9 @@ func ReadWaveSnapshot(ctx context.Context, tx *sql.Tx, tenantID, sessionID int64
 		if essayType(q.Type) && (q.ID == "" || itemIDs[q.ID] != 1 || q.Points <= 0 || q.Gradable) {
 			return s, ids, fmt.Errorf("%w: identitas atau batas nilai esai tidak dapat dipastikan", ErrHandoffConflict)
 		}
+	}
+	if points := key.EssayPoints(); len(points) > 0 {
+		s.EssayPoints = points
 	}
 	keyHash := sha256.Sum256([]byte(answerKey))
 	s.KeyHash = hex.EncodeToString(keyHash[:])

@@ -85,6 +85,8 @@ func setupAttemptLifecycleEnv(t *testing.T) (*fiber.App, *submission.IntakeServi
 		return ForceSubmitStudentSession(c)
 	})
 	app.Post("/api/ispring/webhook", ISpringWebhook)
+	app.Post("/api/exam/submit", SubmitExamAnswers)
+	useExamPackage(t, "pkg-kimia")
 
 	now := time.Now().UTC()
 	startWindow := now.Add(-15 * time.Minute).Format("2006-01-02 15:04:05")
@@ -204,14 +206,7 @@ func TestAttemptLifecycle_SameDeviceResume_SecondDeviceRejected_ExplicitTransfer
 		t.Fatalf("old device remaining-time status=%d, want 409", rtResp.StatusCode)
 	}
 
-	form := url.Values{}
-	form.Set("sid", "2026101")
-	form.Set("sp", "10")
-	form.Set("tp", "30")
-	form.Set("dr", defaultTestMockXML)
-	form.Set("attempt_token", tokA)
-	wReq := httptest.NewRequest(http.MethodPost, "/api/ispring/webhook", strings.NewReader(form.Encode()))
-	wReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	wReq := answersRequest(t, "2026101", tokA, "Jakarta")
 	wResp, _ := app.Test(wReq, -1)
 	if wResp.StatusCode != http.StatusForbidden {
 		t.Fatalf("old device webhook status=%d, want 403", wResp.StatusCode)
@@ -275,14 +270,7 @@ func TestAttemptLifecycle_ForceCloseHonestAndConcurrentWithFinalSubmit(t *testin
 		}
 
 		// Submission arriving AFTER force-close must NOT reopen cek_login and must route to quarantine (202 for v2).
-		form := url.Values{}
-		form.Set("sid", "2026101")
-		form.Set("sp", "10")
-		form.Set("tp", "30")
-		form.Set("dr", defaultTestMockXML)
-		form.Set("attempt_token", startParsed.Data.AttemptToken)
-		wReq := httptest.NewRequest(http.MethodPost, "/api/ispring/webhook", strings.NewReader(form.Encode()))
-		wReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		wReq := answersRequest(t, "2026101", startParsed.Data.AttemptToken, "Jakarta")
 		wReq.Header.Set("X-Aether-Client-Protocol", "2")
 		wResp, _ := app.Test(wReq, -1)
 		if wResp.StatusCode != http.StatusAccepted {
@@ -318,14 +306,7 @@ func TestAttemptLifecycle_ForceCloseHonestAndConcurrentWithFinalSubmit(t *testin
 		wg.Add(2)
 		go func() {
 			defer wg.Done()
-			form := url.Values{}
-			form.Set("sid", "2026101")
-			form.Set("sp", "10")
-			form.Set("tp", "30")
-			form.Set("dr", defaultTestMockXML)
-			form.Set("attempt_token", startParsed.Data.AttemptToken)
-			wReq := httptest.NewRequest(http.MethodPost, "/api/ispring/webhook", strings.NewReader(form.Encode()))
-			wReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			wReq := answersRequest(t, "2026101", startParsed.Data.AttemptToken, "Jakarta")
 			wReq.Header.Set("X-Aether-Client-Protocol", "2")
 			wResp, err := app.Test(wReq, -1)
 			if err == nil {
@@ -379,14 +360,7 @@ func TestAttemptLifecycle_ForceCloseHonestAndConcurrentWithFinalSubmit(t *testin
 		_ = json.Unmarshal(rawS, &startParsed)
 
 		// 1. Student submits on time -> 200 OK (accepted), receipt R.
-		form := url.Values{}
-		form.Set("sid", "2026101")
-		form.Set("sp", "10")
-		form.Set("tp", "30")
-		form.Set("dr", defaultTestMockXML)
-		form.Set("attempt_token", startParsed.Data.AttemptToken)
-		wReq := httptest.NewRequest(http.MethodPost, "/api/ispring/webhook", strings.NewReader(form.Encode()))
-		wReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		wReq := answersRequest(t, "2026101", startParsed.Data.AttemptToken, "Jakarta")
 		wReq.Header.Set("X-Aether-Client-Protocol", "2")
 		wResp, err := app.Test(wReq, -1)
 		if err != nil || wResp.StatusCode != http.StatusOK {
@@ -443,22 +417,14 @@ func TestAttemptLifecycle_ForceCloseHonestAndConcurrentWithFinalSubmit(t *testin
 		}
 
 		// 4. Identical retry after force-close + grading returns exact same receipt (200); different payload returns 409.
-		retryReq := httptest.NewRequest(http.MethodPost, "/api/ispring/webhook", strings.NewReader(form.Encode()))
-		retryReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		retryReq := answersRequest(t, "2026101", startParsed.Data.AttemptToken, "Jakarta")
 		retryReq.Header.Set("X-Aether-Client-Protocol", "2")
 		retryResp, _ := app.Test(retryReq, -1)
 		if retryResp.StatusCode != http.StatusOK || retryResp.Header.Get("X-Aether-Receipt-Id") != receiptID {
 			t.Fatalf("identical retry got status=%d receipt=%s, want 200/%s", retryResp.StatusCode, retryResp.Header.Get("X-Aether-Receipt-Id"), receiptID)
 		}
 
-		conflictForm := url.Values{}
-		conflictForm.Set("sid", "2026101")
-		conflictForm.Set("sp", "0")
-		conflictForm.Set("tp", "30")
-		conflictForm.Set("dr", strings.Replace(defaultTestMockXML, `awardedPoints="10"`, `awardedPoints="0"`, 1))
-		conflictForm.Set("attempt_token", startParsed.Data.AttemptToken)
-		conflictReq := httptest.NewRequest(http.MethodPost, "/api/ispring/webhook", strings.NewReader(conflictForm.Encode()))
-		conflictReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		conflictReq := answersRequest(t, "2026101", startParsed.Data.AttemptToken, "Bandung")
 		conflictReq.Header.Set("X-Aether-Client-Protocol", "2")
 		conflictResp, _ := app.Test(conflictReq, -1)
 		if conflictResp.StatusCode != http.StatusConflict {
@@ -492,16 +458,8 @@ func TestAttemptLifecycle_ForceCloseHonestAndConcurrentWithFinalSubmit(t *testin
 			t.Fatalf("unexpected force-close response: status=%d body=%s", fcResp.StatusCode, string(rawFC))
 		}
 
-		form := url.Values{}
-		form.Set("sid", "2026101")
-		form.Set("sp", "10")
-		form.Set("tp", "30")
-		form.Set("dr", defaultTestMockXML)
-		form.Set("attempt_token", startParsed.Data.AttemptToken)
-
 		// Legacy client (no v2 header) gets 409 while payload is quarantined.
-		legacyReq := httptest.NewRequest(http.MethodPost, "/api/ispring/webhook", strings.NewReader(form.Encode()))
-		legacyReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		legacyReq := answersRequest(t, "2026101", startParsed.Data.AttemptToken, "Jakarta")
 		legacyResp, _ := app.Test(legacyReq, -1)
 		if legacyResp.StatusCode != http.StatusConflict {
 			t.Fatalf("legacy post-close submit status=%d, want 409", legacyResp.StatusCode)
@@ -512,8 +470,7 @@ func TestAttemptLifecycle_ForceCloseHonestAndConcurrentWithFinalSubmit(t *testin
 		}
 
 		// V2 client retry gets 202 Accepted with the exact same quarantine receipt.
-		v2Req := httptest.NewRequest(http.MethodPost, "/api/ispring/webhook", strings.NewReader(form.Encode()))
-		v2Req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		v2Req := answersRequest(t, "2026101", startParsed.Data.AttemptToken, "Jakarta")
 		v2Req.Header.Set("X-Aether-Client-Protocol", "2")
 		v2Resp, _ := app.Test(v2Req, -1)
 		if v2Resp.StatusCode != http.StatusAccepted || v2Resp.Header.Get("X-Aether-Receipt-Id") != qReceipt {
@@ -685,9 +642,7 @@ func TestReceiptProtectsAttemptUntilGradingCompletes(t *testing.T) {
 	data := decodeJSON(t, resp)["data"].(map[string]any)
 	token := data["attempt_token"].(string)
 	submit := func() string {
-		form := url.Values{"sid": {"2026101"}, "sp": {"10"}, "tp": {"30"}, "dr": {defaultTestMockXML}, "attempt_token": {token}}
-		req := httptest.NewRequest("POST", "/api/ispring/webhook", strings.NewReader(form.Encode()))
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req := answersRequest(t, "2026101", token, "Jakarta")
 		got, err := app.Test(req, -1)
 		if err != nil {
 			t.Fatal(err)

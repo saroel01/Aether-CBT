@@ -315,6 +315,7 @@ func TestGetSupervisorCockpit_UnlinkedVsLinkedRoom(t *testing.T) {
 	testutil.SeedPeserta(t, database, 2, 1, 2, 1, "2026002", "Siswa XI")
 	testutil.SeedMapel(t, database, 1, 1, "Matematika", "MTK")
 	testutil.SeedSoalPackage(t, database, 10, 1, "Pkg MTK", "u10")
+	useExamPackage(t, "u10")
 	testutil.SeedExam(t, database, 1, 1, 1, intPtr(10))
 	testutil.SeedExamSession(t, database, 1, 1, 1, fmtTime(now.Add(-time.Hour)), fmtTime(now.Add(time.Hour)), "MTK789", "aktif")
 

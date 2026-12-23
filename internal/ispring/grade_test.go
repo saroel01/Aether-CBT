@@ -63,8 +63,8 @@ func TestGradeCorrectAnswersAndTextMatch(t *testing.T) {
 		t.Fatalf("sq awarded = %v, want 10", got.Questions[1].AwardedPoints)
 	}
 	// Dropping mr/mt from dr does not lower the max score.
-	if got.Score != 21.67 || got.MaxScore != 40 || got.Source != ScoreSourceServer {
-		t.Fatalf("got %v/%v %s, want 21.67/40 server", got.Score, got.MaxScore, got.Source)
+	if got.Score != 20 || got.MaxScore != 40 || got.Source != ScoreSourceServer {
+		t.Fatalf("got %v/%v %s, want 20/40 server", got.Score, got.MaxScore, got.Source)
 	}
 }
 
@@ -97,8 +97,8 @@ func TestGradeUnknownQuestionIsMixedAndClamped(t *testing.T) {
 	if got.Source != ScoreSourceMixed {
 		t.Fatalf("source = %q, want mixed", got.Source)
 	}
-	if got.Score != 21.67 || got.MaxScore != 40 {
-		t.Fatalf("score = %v/%v, want 21.67/40", got.Score, got.MaxScore)
+	if got.Score != 20 || got.MaxScore != 40 {
+		t.Fatalf("score = %v/%v, want 20/40", got.Score, got.MaxScore)
 	}
 	if len(got.Questions) != 3 {
 		t.Fatalf("questions = %d, want 3 (unknown row kept)", len(got.Questions))
@@ -156,7 +156,7 @@ func TestGradeRandomPoolCountsAtMostRandomCount(t *testing.T) {
 		{ID: "sq", UserOrder: []string{"Satu", "Dua", "Tiga", "Empat"}},
 	}}
 	got := Grade(key, r)
-	if got.Score != 21.67 || got.MaxScore != 20 {
+	if got.Score != 20 || got.MaxScore != 20 {
 		t.Fatalf("score = %v/%v, want 20/20", got.Score, got.MaxScore)
 	}
 	if got.Score > got.MaxScore {

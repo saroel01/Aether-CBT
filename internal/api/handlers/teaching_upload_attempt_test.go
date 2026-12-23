@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/saroel01/aether-cbt/internal/testutil"
 )
 
 func TestTeachingUploadLostResponseReconcilesWithoutDuplicate(t *testing.T) {
@@ -28,7 +29,7 @@ func TestTeachingUploadLostResponseReconcilesWithoutDuplicate(t *testing.T) {
 		}
 	}
 	key := strings.Repeat("a", 32)
-	data := buildZipBytes(t, map[string]string{"index.html": "<html>Latihan</html>"})
+	data := buildZipBytes(t, testutil.ExamFiles("Latihan"))
 	const path = "/teacher/teaching/packages"
 	type result struct {
 		Data struct {

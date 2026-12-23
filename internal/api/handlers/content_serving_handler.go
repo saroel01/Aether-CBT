@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"mime"
 	"os"
 	"path/filepath"
@@ -15,7 +16,9 @@ import (
 
 	"github.com/saroel01/aether-cbt/internal/db"
 	"github.com/saroel01/aether-cbt/internal/service"
+	"github.com/saroel01/aether-cbt/internal/soal"
 	"github.com/saroel01/aether-cbt/internal/soalpkg"
+	"github.com/saroel01/aether-cbt/internal/submission"
 	"github.com/saroel01/aether-cbt/internal/utils"
 )
 
@@ -25,78 +28,80 @@ func newContentSessionService() *service.ContentSessionService {
 	return service.NewContentSessionService(db.DB)
 }
 
-// ServeExamContent serves an authorized iSpring package: it validates the content-session
-// cookie, resolves the exam's package directory (scoped to the token's tenant), and streams
-// the entry HTML with the result-submission shim injected, or a sub-asset verbatim
-// (Requirements 8.1-8.6; AD-2, AD-3).
-//
-// The tenant is derived from the cookie token (not the request header): the iSpring player
-// loads sub-assets via plain HTML tags that carry no Authorization or tenant header, so the
-// token is the sole authority. It is an unguessable per-session capability, held 1:1 to a
-// cek_login row by a unique index (migration 026), and the downstream session/exam/package
-// lookups are all scoped to that row's tenant - so a holder of only their own token can
-// never resolve another tenant's content. This route is therefore registered outside the
-// Bearer AuthMiddleware group and exempted from TenantMiddleware's production header
-// requirement.
-func ServeExamContent(c *fiber.Ctx) error {
+// Exam content is authorized by the content-session cookie alone: pictures are loaded
+// without an Authorization or tenant header, so the token is the sole authority. It is an
+// unguessable per-session capability, held 1:1 to a cek_login row by a unique index
+// (migration 026), and every lookup below is scoped to that row's tenant. The routes are
+// therefore registered outside the Bearer group and exempted from the tenant header rule.
+
+// examPaper authorizes the request and returns the attempt's questions.
+func examPaper(c *fiber.Ctx) (*service.ContentContext, string, *soal.Document, *soal.Paper, error) {
 	contentToken := c.Cookies("aether_exam")
 	if contentToken == "" {
-		return utils.ErrorResponse(c, fiber.StatusUnauthorized, "Missing exam content session")
+		return nil, "", nil, nil, service.ErrContentUnauthorized
 	}
-
 	ctx, err := newContentSessionService().Authorize(contentToken)
+	if err != nil {
+		return nil, "", nil, nil, err
+	}
+	slug, err := tenantSlug(ctx.TenantID)
+	if err != nil {
+		return nil, "", nil, nil, err
+	}
+	dir := filepath.Join(soalStorageDir, slug, ctx.PackageUUID)
+	doc, err := soalpkg.LoadDocument(dir)
+	if err != nil {
+		log.Printf("[EXAM] package %s cannot be read: %v", ctx.PackageUUID, err)
+		return nil, "", nil, nil, service.ErrContentPackageMissing
+	}
+	// Attempts that were open during an update get their paper here.
+	paper, err := submission.EnsurePaper(c.UserContext(), db.DB, submission.PaperOwner{
+		AttemptID: ctx.AttemptID, TenantID: ctx.TenantID, PesertaID: ctx.PesertaID, PackageID: ctx.PackageID}, doc)
+	return ctx, dir, doc, paper, err
+}
+
+// GetExamQuestions returns the questions of the student's own attempt, in the order drawn
+// for it. The key stays on the server.
+func GetExamQuestions(c *fiber.Ctx) error {
+	c.Set("Cache-Control", "no-store")
+	ctx, _, doc, paper, err := examPaper(c)
 	if err != nil {
 		return mapContentError(c, err)
 	}
-
-	slug, err := tenantSlug(ctx.TenantID)
-	if err != nil {
-		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to resolve tenant")
+	sheet, ok := paper.Sheet(doc)
+	if !ok || len(sheet.Questions) == 0 {
+		return utils.ErrorResponse(c, fiber.StatusUnprocessableEntity, "Soal ini tidak bisa ditampilkan. Hubungi pengawas.")
 	}
-	packageDir := filepath.Join(soalStorageDir, slug, ctx.PackageUUID)
+	sheet.Title = ctx.Title
+	return utils.SuccessResponse(c, fiber.Map{"attempt_key": ctx.AttemptKey, "sheet": sheet}, "Soal ujian")
+}
 
-	// Normalize the requested sub-path and decide entry vs. asset. Clean collapses any
-	// "./" so the entry is detected regardless of how the player references it.
-	relPath := c.Params("*")
-	if relPath == "" {
-		relPath = ctx.EntryPath
-	}
-	relPath = strings.TrimPrefix(relPath, "/")
-	rel := filepath.Clean(relPath)
-	entry := filepath.Clean(ctx.EntryPath)
-	isEntry := rel == entry
-
-	// Content is session-bound and must never be cached across students/attempts.
+// GetExamFile serves a picture, sound or video of the student's own questions by number.
+// Other files of the package, and those of questions not drawn, do not exist for them.
+func GetExamFile(c *fiber.Ctx) error {
 	c.Set("Cache-Control", "no-store")
-
-	if isEntry {
-		shimCtx := soalpkg.ShimContext{
-			Webhook:      "/api/ispring/webhook",
-			AttemptToken: ctx.AttemptToken,
-			AttemptKey:   ctx.AttemptKey,
-			Title:        ctx.Title,
-			TenantID:     strconv.Itoa(ctx.TenantID),
-			SID:          ctx.SID,
-		}
-		// Resolve + read the entry first so a missing/traversal error is reported before any
-		// byte is written (ServeIndexWithShim reads the whole file then writes once).
-		c.Set("Content-Type", "text/html; charset=utf-8")
-		if err := soalpkg.ServeIndexWithShim(c.Context().Response.BodyWriter(), packageDir, ctx.EntryPath, shimCtx); err != nil {
-			return mapServeError(c, err)
-		}
-		return nil
+	_, dir, doc, paper, err := examPaper(c)
+	if err != nil {
+		return mapContentError(c, err)
 	}
+	n, err := c.ParamsInt("file")
+	if err != nil || !paper.Shows(doc, n) {
+		return utils.ErrorResponse(c, fiber.StatusNotFound, "Content not found")
+	}
+	return servePackageFile(c, dir, filepath.FromSlash(doc.Files[n]))
+}
 
+func servePackageFile(c *fiber.Ctx, dir, rel string) error {
+	c.Set("X-Content-Type-Options", "nosniff")
 	// Media asset: support RFC 9110 HTTP Range (200/206/416) after full authorization and
 	// path containment checks while keeping Cache-Control: no-store intact (P1-B).
 	if isRangeMediaAsset(rel) {
-		return serveAuthorizedMediaWithRange(c, packageDir, rel)
+		return serveAuthorizedMediaWithRange(c, dir, rel)
 	}
-
 	// Open the contained file once and give the transport ownership. Fiber's
 	// BodyWriter accumulates bytes in memory; using it would buffer one full
 	// asset for each simultaneous participant.
-	f, info, err := soalpkg.OpenAsset(packageDir, rel)
+	f, info, err := soalpkg.OpenAsset(dir, rel)
 	if err != nil {
 		return mapServeError(c, err)
 	}
@@ -121,7 +126,6 @@ func serveAuthorizedMediaWithRange(c *fiber.Ctx, packageDir, rel string) error {
 	size := info.Size()
 	c.Set("Content-Type", contentTypeFor(rel))
 	c.Set("Accept-Ranges", "bytes")
-	c.Set("Cache-Control", "no-store")
 
 	rangeHeader := strings.TrimSpace(c.Get("Range"))
 	if rangeHeader == "" {
