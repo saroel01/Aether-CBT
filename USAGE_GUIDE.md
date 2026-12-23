@@ -146,23 +146,21 @@ Jika satu server melayani beberapa sekolah, akun **Superadmin** dapat menambahka
 4. Pilih gelombang ujian yang muncul, lalu klik **Mulai ujian**.
 5. Selama mengerjakan:
    - Tetap berada di tab ujian dan hindari membuka aplikasi lain agar akun tidak terkunci.
-   - Perhatikan sisa waktu di bilah atas dan klik tombol **Selesai / Submit** setelah menjawab seluruh soal.
+   - Perhatikan sisa waktu di bilah atas dan tekan **Selesai**, lalu **Kumpulkan**, setelah menjawab seluruh soal. **Daftar soal** menunjukkan nomor yang belum dijawab.
+   - Jawaban tersimpan sendiri di perangkat. Kalau perangkat mati atau halaman dimuat ulang, masuk lagi di perangkat yang sama dan lanjutkan.
    - Jika Wi-Fi sempat terputus saat menekan kirim, tetap tunggu di halaman tersebut — aplikasi menyimpan jawaban sementara di browser dan mengirim ulang otomatis saat koneksi tersambung kembali.
 
 ---
 
 ## 6. Menyiapkan Paket Soal di iSpring QuizMaker
 
-Ikuti tiga langkah berikut sebelum mengunggah paket soal ke Aether CBT:
+iSpring dipakai untuk menulis soal. Siswa mengerjakannya di layar ujian Aether CBT.
 
-1. **Tambahkan field Nomor Peserta (`sid`)**:
-   - Di iSpring QuizMaker, buka **Introduction** → **User Info**.
-   - Tambahkan satu kolom wajib dengan **Variable Name** = `sid` (Anda boleh menyembunyikan pop-up form karena Aether CBT mengisi nomor peserta otomatis).
-2. **Pengaturan ujian tidak perlu disentuh**:
+1. **Pengaturan ujian tidak perlu disentuh**:
    - Pengiriman nilai, batas waktu, judul, halaman sampul, isian nama, jumlah percobaan, dan pesan benar/salah diatur Aether CBT sendiri saat ujian. Lama ujian dipilih di jadwal.
    - Yang tetap diatur di iSpring: isi soal, kunci, nilai tiap soal, pengurangan nilai, dan pengacakan soal atau pilihan jawaban.
-   - Pengaturan otomatis ini teruji dengan ekspor iSpring 11. Kalau versinya belum dikenali, hasil pemeriksaan memberi tahu, dan paket dengan **Send quiz result to server** yang mati ditolak.
-3. **Publikasikan sebagai HTML5 & kompres ke ZIP**:
+   - Soal esai boleh diekspor tanpa nilai maksimal. Isi nilainya di Aether CBT lewat **Lihat soal** sebelum ujian dimulai.
+2. **Publikasikan sebagai HTML5 & kompres ke ZIP**:
    - Pilih **Publish** → **My Computer** → format **HTML5**.
    - Kompres folder hasil publikasi menjadi berkas `.zip` (pastikan `index.html` berada di akar atau satu folder di dalam ZIP), lalu unggah melalui menu **Paket soal** di Portal Admin.
 
@@ -170,9 +168,9 @@ Ikuti tiga langkah berikut sebelum mengunggah paket soal ke Aether CBT:
 
 Setiap paket yang diunggah guru atau admin langsung diperiksa, lalu **Hasil pemeriksaan** terbuka dengan daftar yang sudah diperiksa. Tombol **Salin daftar perbaikan** menyalin semua catatan untuk dibawa ke komputer yang memiliki iSpring.
 
-- **Perlu diperbaiki**: jawaban benar belum ditentukan, nilai 0, gambar atau berkas pemutar hilang, kosong, atau rusak. Paket tidak disimpan. Perbaiki di iSpring QuizMaker, ekspor ulang, lalu unggah lagi.
+- **Perlu diperbaiki**: jawaban benar belum ditentukan, nilai 0, gambar atau berkas lain hilang, kosong, atau rusak, atau paketnya survei tanpa nilai. Paket tidak disimpan. Perbaiki di iSpring QuizMaker, ekspor ulang, lalu unggah lagi.
 - **Perlu dilihat**: paket tetap tersimpan. Contohnya pilihan dengan teks yang sama, jawaban salah yang mengurangi nilai, judul iSpring yang masih menyebut tingkat lain, atau grup yang diatur mengambil lebih banyak soal acak daripada isinya. Mengambil sebagian soal dari sebuah grup adalah hal yang wajar dan tidak dicatat.
 
 Gunakan tombol **Periksa** atau **Periksa paket** untuk memeriksa ulang paket yang sudah tersimpan, termasuk paket lama berstatus **Belum diperiksa**. Pemeriksaan ulang tidak pernah menghapus paket. Sistem memastikan kunci sudah diisi, bukan bahwa kuncinya benar.
 
-Untuk rincian teknis format XML dan tipe soal yang didukung, lihat [docs/ISPRING_RESULT_INTEGRATION.md](docs/ISPRING_RESULT_INTEGRATION.md).
+Cara tiap jenis soal dinilai dijelaskan di [docs/penilaian-soal.md](docs/penilaian-soal.md).

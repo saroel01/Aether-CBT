@@ -167,7 +167,7 @@ export function layout(q: Question): string {
 	const seen = pictures(q.media).length > 0;
 	if (q.type === 'hotspot' || (q.type === 'place' && q.targets?.some(t => t.area))) return 'split wide';
 	if (q.type === 'info') return '';
-	if (seen) return isLong(q) ? 'split' : 'split foto';
+	if (seen) return isLong(q) || hasTray(q) ? 'split' : 'split foto';
 	if (isLong(q)) return 'split';
 	return isChoice(q) && q.options?.some(o => pictures(o.media).length) ? 'roomy' : '';
 }

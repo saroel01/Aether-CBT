@@ -322,12 +322,8 @@ func GetRemainingTime(c *fiber.Ctx) error {
 			"remaining_seconds": remaining,
 			"is_active":         remaining > 0 && !cek.Locked,
 			"locked":            cek.Locked,
-			// P2: when the server-authoritative clock hits 0, signal the shim to force-submit the
-			// quiz (player.submitQuiz) so answers are captured even if the student never clicked
-			// Submit in iSpring. The shim treats this as idempotent (guards with a flag) so a manual
-			// submit followed by time-up does not double-submit. Polled by the shim every few seconds,
-			// which is more reliable than a single push (a dropped WS/SSE at the moment of expiry
-			// would otherwise lose the signal).
+			// At zero on the server's clock the exam page submits by itself. It polls this, so a
+			// lost message at the moment of expiry cannot lose the signal, and it submits only once.
 			"force_submit": remaining <= 0 || cek.ForceSubmit,
 		}, "Remaining time calculated successfully")
 	}

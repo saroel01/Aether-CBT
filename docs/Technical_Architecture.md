@@ -48,7 +48,8 @@ Dokumen ini memaparkan arsitektur aktual backend Go, frontend web SvelteKit/Svel
   - `api/handlers/` & `api/middleware/`: Controller HTTP, JWT + `token_version` auth, resolusi multi-tenant, rate limiter 2 lapis, `SecurityHeaders`, dan guard opsional Safe Exam Browser (`SEB_REQUIRED_CONFIG_KEY_HASH`).
   - `config/`: Pemuat dan validator env vars (`JWT_SECRET`, `CORS_ALLOWED_ORIGINS`, `HOST`, `PORT`, `DATA_DIR`, `SOAL_DIR`, `QUEUE_DIR`, pool DB, rate limit, SEB).
   - `db/`: SQLite WAL + `VerifyPragmas`, `NullableFK`, perbaikan FK `peserta`, dan migrasi tertanam (`001`–`055`).
-  - `ispring/` & `soalpkg/`: Ekstraksi ZIP aman (anti zip-slip & zip-bomb), injeksi shim pelaporan ke `index.html`, ekstraksi kunci jawaban, dan parser XML `quizReport` (13 tipe soal).
+  - `soal/`: bentuk soal Aether, pengacakan per siswa, dan pembacaan jawaban.
+  - `ispring/` & `soalpkg/`: Ekstraksi ZIP aman (anti zip-slip & zip-bomb), pengubah paket iSpring ke bentuk soal Aether, penilaian, ekstraksi kunci jawaban, dan parser XML `quizReport` (13 tipe soal).
   - `submission/`: `FilesystemQueue` atomik (`tmp/` → `pending/` → `processing/` → `done/`|`failed/`) dengan backoff `-due<unix_nano>`, startup recovery, `MigrateLegacyTable`, dan batch `Worker`/`Processor`.
   - `service/` & `repository/`: Validasi jadwal/bentrok gelombang (`SchedulingService`), `LegacyMigrator`, dan query repository.
   - `ops/`: `BackupDatabase` (`VACUUM INTO` + integrity/FK check), `RestoreDatabase` (backup keamanan pra-restore), arsip `.tar.gz` DB+soal, `RunDoctor`, `GetExamReadiness`, manajemen akun admin.
@@ -98,11 +99,13 @@ Dokumen ini memaparkan arsitektur aktual backend Go, frontend web SvelteKit/Svel
 
 Prefix seluruh endpoint API: `/api`. Route non-`/api` dilayani oleh SPA fallback SvelteKit (`index.html`).
 
-### A. Publik, Kesehatan, & Konten iSpring (4)
+### A. Publik, Kesehatan, & Konten Ujian (6)
 - `GET /api/health` — Pemeriksaan liveness HTTP server (`{"status": "ok"}`).
 - `GET /api/qrcode?text=<str>` — Generator PNG QR Code (maks. 256 karakter).
-- `POST /api/ispring/webhook` — Penerima hasil iSpring (rate-limited, validasi `attempt_token` & grace period +5 menit, tulis ke `data/queue/`).
-- `GET /api/exam/content/*` — Penyajian berkas paket soal HTML5 iSpring (cookie `aether_exam`, injeksi shim pada `index.html`, opsional SEB).
+- `POST /api/ispring/webhook` — Jalur lama untuk laporan pemutar iSpring (rate-limited, validasi `attempt_token` & grace period +5 menit, tulis ke `data/queue/`).
+- `GET /api/exam/content/questions` — Soal untuk satu siswa, tanpa kunci (cookie `aether_exam`, opsional SEB).
+- `GET /api/exam/content/files/:file` — Gambar, suara, dan video soal itu.
+- `POST /api/exam/submit` — Penerima jawaban siswa.
 
 ### B. Autentikasi & Profil (5)
 - `POST /api/auth/login` — Login `admin` / `superadmin`.

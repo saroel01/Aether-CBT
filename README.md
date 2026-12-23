@@ -43,7 +43,7 @@ Lihat [panduan verifikasi Atlas](docs/atlas-review.md) untuk cara menjalankan te
 - **Kokpit Pengawas & Kirim Paksa 2 Mode**:
   - Pemantauan ruang real-time (refresh 4 detik di pengawas, sinkronisasi 15 detik di peserta) dengan **Mode proyektor**, **Buka kunci**, **Reset**, dan **Kirim paksa** 2 mode (*kirim dari perangkat peserta yang masih terbuka* atau *tutup sesi saat perangkat mati/hang*).
 - **Integrasi iSpring QuizMaker & Penilaian Server**:
-  - Unggah arsip ZIP HTML5 iSpring di `/admin/soal-packages`; server mengekstrak kunci jawaban otomatis untuk penilaian di sisi server (`score_source`: `server`, `mixed`, `client`, `unmatched`) serta menyuntikkan shim pengiriman ke `POST /api/ispring/webhook` dengan validasi `attempt_token` dan jendela toleransi (+5 menit).
+  - Unggah arsip ZIP HTML5 iSpring di `/admin/soal-packages`; server membaca soal, gambar, dan kunci jawabannya. Siswa mengerjakan di layar ujian Aether, bukan di pemutar iSpring, dan kunci jawaban tidak pernah dikirim ke perangkat siswa. Jawaban dikirim ke `POST /api/exam/submit` dengan validasi `attempt_token` dan jendela toleransi (+5 menit), lalu [dinilai server](docs/penilaian-soal.md).
   - Kiriman baru yang diterima tersimpan di SQLite sebelum diproses. Penerimaan server dan nilai akhir adalah dua status berbeda. Antrean berkas `data/queue/` tetap didukung untuk kompatibilitas dengan data lama dan tetap perlu dicadangkan.
 - **Halaman Hasil Terpadu (`/admin/results`)**:
   - Filter berdasarkan gelombang, kelas, ruang, atau pencarian peserta; ekspor **Rekap nilai** dan **Lembar jawaban esai** dalam format **Excel (XLSX)**, **PDF**, dan **CSV**; panel pengiriman gagal; serta subhalaman **Koreksi esai** (`/admin/results/essays`) dan **Analisis butir soal** (`/admin/results/analysis`).
@@ -159,7 +159,8 @@ npm run dev                    # Backend :3000 + Frontend :5173
 - **[docs/Technical_Architecture.md](docs/Technical_Architecture.md)** — Arsitektur backend, 77 rute API, keamanan, dan Wails v2.
 - **[docs/Database_Schema.md](docs/Database_Schema.md)** — Skema lengkap SQLite 3 dan seluruh migrasi `001`–`055`.
 - **[docs/UI_Component_Library.md](docs/UI_Component_Library.md)** — Inventaris token desain dan komponen Svelte 5 (Web & Desktop).
-- **[docs/ISPRING_RESULT_INTEGRATION.md](docs/ISPRING_RESULT_INTEGRATION.md)** — Kontrak webhook XML iSpring dan pengujian dengan data sintetis.
+- **[docs/ISPRING_RESULT_INTEGRATION.md](docs/ISPRING_RESULT_INTEGRATION.md)** — Jalur lama untuk laporan XML iSpring.
+- **[docs/penilaian-soal.md](docs/penilaian-soal.md)** — Aturan nilai tiap jenis soal.
 - **[docs/PRD.md](docs/PRD.md)** — Product Requirements Document.
 
 ## Lisensi
