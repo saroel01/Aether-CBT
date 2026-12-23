@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { contents, isUsed, layout, mark, optionHtml, pick, progress, put, takeOut, withFiles, type Question } from '../src/lib/exam/sheet.ts';
+import { contents, isUsed, layout, mark, optionHtml, pick, pickedText, progress, put, takeOut, takesSeveral, withFiles, type Question } from '../src/lib/exam/sheet.ts';
 import { answersBody, clearAnswers, dropOldAnswers, loadAnswers, loadByToken, saveAnswers } from '../src/lib/exam/savedAnswers.ts';
 import { normalizeSubmissionPayload, submissionTarget } from '../src/lib/exam/pendingSubmission.ts';
 
@@ -16,6 +16,15 @@ test('a single choice is replaced, several choices are switched and stop at the 
 	assert.deepEqual(pick(many, { picks: [0] }, 2), { picks: [0, 2] });
 	assert.deepEqual(pick(many, { picks: [0, 2] }, 1), { picks: [0, 2] });
 	assert.deepEqual(pick(many, { picks: [0, 2] }, 0), { picks: [2] });
+});
+
+test('several choices say how many are ticked, never how many are right', () => {
+	const many: Question = { type: 'multiple', html: '', options: two };
+	assert.equal(pickedText(many, undefined), '0 dipilih');
+	assert.equal(pickedText(many, { picks: [0, 2] }), '2 dipilih');
+	const spots: Question = { type: 'hotspot', html: '' };
+	assert.equal(pickedText(spots, { points: [[0.1, 0.2]] }), '1 ditandai');
+	assert.deepEqual([many, spots, { ...spots, limit: 1 }, { ...many, type: 'single' as const }].map(takesSeveral), [true, true, false, false]);
 });
 
 test('an option lies in one place at a time and can be taken out again', () => {

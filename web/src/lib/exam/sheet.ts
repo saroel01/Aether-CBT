@@ -111,6 +111,14 @@ export function pick(q: Question, a: Answer | undefined, option: number): Answer
 export const isFull = (q: Question, a: Answer | undefined): boolean =>
 	q.type === 'multiple' && !!q.limit && (a?.picks?.length ?? 0) >= q.limit;
 
+/** Questions that take several answers look different from those that take one. */
+export const takesSeveral = (q: Question): boolean => q.type === 'multiple' || (q.type === 'hotspot' && q.limit !== 1);
+
+/** How many options are ticked. Never says how many are right. */
+export function pickedText(q: Question, a: Answer | undefined): string {
+	return q.type === 'hotspot' ? `${a?.points?.length ?? 0} ditandai` : `${a?.picks?.length ?? 0} dipilih`;
+}
+
 /** Marks a point on the picture; pressing an existing mark removes it. */
 export function mark(q: Question, a: Answer | undefined, point: [number, number], width: number, height: number): Answer {
 	const points = a?.points ?? [];
@@ -129,7 +137,7 @@ export function howTo(q: Question): string {
 	switch (q.type) {
 		case 'single': return 'Pilih satu jawaban yang benar.';
 		case 'trueFalse': return 'Pernyataan ini benar atau salah?';
-		case 'multiple': return q.limit ? `Pilih paling banyak ${q.limit} jawaban.` : 'Jawabannya bisa lebih dari satu. Pilih semua yang benar.';
+		case 'multiple': return q.limit ? `Boleh pilih lebih dari satu, paling banyak ${q.limit}` : 'Boleh pilih lebih dari satu';
 		case 'text': return 'Tulis jawabanmu di kotak ini.';
 		case 'number': return 'Tulis jawabanmu dengan angka.';
 		case 'order': return 'Tekan tanda panah untuk memindahkan baris sampai urutannya benar.';
@@ -138,10 +146,10 @@ export function howTo(q: Question): string {
 		case 'select': return 'Tekan kotak di dalam kalimat, lalu pilih kata yang tepat.';
 		case 'words': return 'Tekan sebuah kotak, lalu tekan katanya. Bisa juga digeser ke kotaknya.';
 		case 'place': return q.options?.some(o => o.media?.length)
-			? 'Tekan sebuah kotak, lalu tekan gambarnya. Bisa juga digeser ke kotaknya.'
-			: 'Tekan sebuah kotak, lalu tekan pilihannya. Bisa juga digeser ke kotaknya.';
-		case 'hotspot': return !q.limit || q.limit > 1
-			? 'Tekan bagian gambar yang menjadi jawabanmu. Boleh lebih dari satu.'
+			? 'Tekan sebuah kotak, lalu tekan gambarnya. Bisa juga digeser. Satu kotak boleh berisi lebih dari satu.'
+			: 'Tekan sebuah kotak, lalu tekan pilihannya. Bisa juga digeser. Satu kotak boleh berisi lebih dari satu.';
+		case 'hotspot': return takesSeveral(q)
+			? `Boleh tandai lebih dari satu bagian gambar${q.limit ? `, paling banyak ${q.limit}` : ''}`
 			: 'Tekan bagian gambar yang menjadi jawabanmu.';
 		case 'essay': return 'Tulis jawabanmu dengan kalimat sendiri.';
 		case 'info': return '';

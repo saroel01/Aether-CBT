@@ -104,7 +104,7 @@ Semua halaman cetak otomatis tampil hitam-putih kontras tinggi untuk kertas A4:
 - **Hasil ujian (`/admin/results`)**:
   - Saring data berdasarkan **Gelombang**, **Kelas**, **Ruang**, atau cari nama/nomor peserta.
   - Unduh **Rekap nilai** atau **Lembar jawaban esai** dalam format **Excel (XLSX)**, **PDF**, atau **CSV** sesuai filter yang aktif.
-  - Semua nilai memakai skala 0–100 dengan satu angka di belakang koma. **Tuntas** atau **Belum tuntas** ditentukan dari KKM ujian. Selama esai belum dikoreksi, nilainya tertulis **Menunggu koreksi**. Guru membuka nilai kelasnya sendiri lewat tab **Nilai** di panel guru.
+  - Semua nilai memakai skala 0–100 dengan satu angka di belakang koma. **Tuntas** atau **Belum tuntas** ditentukan dari KKM ujian. Selama esai belum dikoreksi, yang tampil adalah **Nilai sementara** dari soal selain esai, tanpa Tuntas atau Belum tuntas. Di berkas unduhan nilai itu bertanda "(sementara)". Setelah semua esai dinilai, nilainya berganti menjadi nilai akhir. Kalau semua soalnya esai, nilainya tertulis **Menunggu koreksi**. Guru membuka nilai kelasnya sendiri lewat tab **Nilai** di panel guru.
   - Periksa panel **Pengiriman gagal** di bagian bawah halaman bila ada pengiriman yang melewati batas waktu toleransi (+5 menit) atau gagal masuk.
 - **Koreksi esai (`/admin/results/essays`)**:
   - Klik tautan esai dari baris peserta di **Hasil ujian** atau buka langsung menu **Koreksi esai**.

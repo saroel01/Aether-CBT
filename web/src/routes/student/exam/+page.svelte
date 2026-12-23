@@ -71,9 +71,8 @@
 	let submissionReceiptId = $state('');
 	let submissionErrorDetail = $state('');
 	let receiptDisposition = $state<'rejected' | 'failed' | null>(null);
-	let checkingReceipt = $state(false);
+	let checkingReceipt = false;
 	let destroyed = false;
-	let receiptCheckError = $state('');
 	let localSaveFailed = $state(false);
 	let localSaveError = $state('');
 	let retryCount = $state(0);
@@ -308,20 +307,16 @@
 
 	// A receipt can change after the first response or survive a lost response.
 	// Query it before resending a saved payload, on open/reconnect, and on demand.
-	async function checkSubmissionReceipt(showError = false): Promise<boolean> {
+	async function checkSubmissionReceipt(): Promise<boolean> {
 		if (!attemptToken || (submitted && submissionState === 'graded') || checkingReceipt) return false;
 		checkingReceipt = true;
-		receiptCheckError = '';
 		try {
 			const query = new URLSearchParams({ attempt_token: attemptToken, session_id: String(sessionId) });
 			if (submissionReceiptId) query.set('receipt_id', submissionReceiptId);
 			const res = await apiRequest<unknown>(`/student/submission-status?${query}`, { timeoutMs: 4000 });
 			if (destroyed || (submitted && submissionState === 'graded')) return false;
 			const record = readStudentReceipt(res.data, submissionReceiptId);
-			if (!record) {
-				if (showError) receiptCheckError = 'Status jawaban belum dapat dipastikan.';
-				return false;
-			}
+			if (!record) return false;
 			if (record.state === 'accepted' || record.state === 'graded') {
 				markAcceptedOrGraded(record.state, record.id);
 			} else if (record.state === 'pending_review') {
@@ -347,7 +342,6 @@
 			}
 			return true;
 		} catch {
-			if (showError) receiptCheckError = 'Status belum dapat diperiksa. Coba lagi setelah jaringan tersambung.';
 			return false;
 		} finally {
 			checkingReceipt = false;
@@ -820,6 +814,13 @@
 		};
 	});
 
+	// An answer that is in, but not graded or not decided yet, is looked up again by itself.
+	$effect(() => {
+		if (!(showResultModal && submissionState === 'accepted') && !(quarantinedReview && !submitted)) return;
+		const timer = setInterval(() => { if (!document.hidden) void checkSubmissionReceipt(); }, 10_000);
+		return () => clearInterval(timer);
+	});
+
 	onDestroy(() => {
 		destroyed = true;
 		clearAllTimers();
@@ -967,7 +968,6 @@
 			Jawaban sudah sampai, tetapi belum dinilai. Pengawas harus memeriksanya lebih dulu.
 		</p>
 		{@render receiptCode()}
-		{#if receiptCheckError}<p role="status" class="t-sm text-[var(--status-warning)]">{receiptCheckError}</p>{/if}
 		{#if pendingPayload || submissionErrorDetail || localSaveError}
 			<details class="t-sm text-[var(--text-secondary)]">
 				{@render staffSummary()}
@@ -980,7 +980,6 @@
 		{/if}
 	</div>
 	{#snippet footer()}
-		<Button variant="secondary" loading={checkingReceipt} onclick={() => void checkSubmissionReceipt(true)}>Cek status</Button>
 		<Button onclick={handleFinishAndExit}>Kembali ke daftar ujian</Button>
 	{/snippet}
 </Modal>
@@ -1026,10 +1025,9 @@
 		<div class="flex items-start gap-3">
 			<Icon name="check" size={22} class="mt-0.5 shrink-0 text-[var(--status-success)]" />
 			<p class="t-body text-[var(--text-secondary)]">
-				{submissionState === 'graded' ? 'Jawabanmu sudah diterima dan dinilai.' : 'Jawabanmu sudah diterima.'} Kamu boleh keluar.
+				Jawabanmu sudah diterima. Kamu boleh keluar.
 			</p>
 		</div>
-		{#if receiptCheckError}<p role="status" class="t-sm text-[var(--status-warning)]">{receiptCheckError}</p>{/if}
 		{#if submissionReceiptId}
 			<details class="t-sm text-[var(--text-secondary)]">
 				{@render staffSummary()}
@@ -1038,9 +1036,6 @@
 		{/if}
 	</div>
 	{#snippet footer()}
-		{#if submissionState === 'accepted'}
-			<Button variant="secondary" loading={checkingReceipt} onclick={() => void checkSubmissionReceipt(true)}>Cek status</Button>
-		{/if}
 		<Button onclick={handleFinishAndExit}>Kembali ke daftar ujian</Button>
 	{/snippet}
 </Modal>

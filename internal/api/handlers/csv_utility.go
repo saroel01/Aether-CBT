@@ -463,7 +463,9 @@ type ExamResultRow struct {
 	Skor          float64 `json:"skor"`
 	SkorMaks      float64 `json:"skor_maks"`
 	// Nilai is the final score out of 100; absent while an essay waits for correction.
-	Nilai              *float64 `json:"nilai,omitempty"`
+	Nilai *float64 `json:"nilai,omitempty"`
+	// NilaiSementara is the score without the essays, only while one waits for correction.
+	NilaiSementara     *float64 `json:"nilai_sementara,omitempty"`
 	KKM                float64  `json:"kkm,omitempty"`
 	Tuntas             *bool    `json:"tuntas,omitempty"`
 	AwaitingCorrection bool     `json:"awaiting_correction"`
@@ -584,8 +586,7 @@ func ListExamResults(c *fiber.Ctx) error {
 		           SELECT 1 FROM hasil_tes_detail htd
 		           WHERE htd.hasil_tes_id = ht.id AND htd.question_type = 'essayQuestion'
 		       ) AS has_essays,
-       (SELECT count(*) FROM essay_grade_current v WHERE v.result_id=ht.id AND v.grading_state='pending') AS pending_essay_count,
-       COALESCE(e.kkm, 0), `+awaitingCorrection+`,
+       COALESCE(e.kkm, 0), `+essayColumns+`,
 		       COALESCE(ht.waktu_selesai, ht.created_at, '')`+from+`
 		ORDER BY COALESCE(ht.waktu_selesai, ht.created_at) DESC, k.nama_kelas ASC, p.no_id ASC, ht.id DESC
 		LIMIT ? OFFSET ?
@@ -606,6 +607,7 @@ func ListExamResults(c *fiber.Ctx) error {
 		var sessionID sql.NullInt64
 		var hasEssaysInt int
 		var points, max sql.NullFloat64
+		var essays essayShare
 		if err := rows.Scan(
 			&r.ID, &r.PesertaID, &r.NoID, &r.NamaPeserta,
 			&r.KelasID, &r.NamaKelas,
@@ -614,7 +616,7 @@ func ListExamResults(c *fiber.Ctx) error {
 			&r.SessionNama, &r.ExamNama, &r.NamaMapel,
 			&points, &max,
 			&r.Status, &r.ScoreSource,
-			&hasEssaysInt, &r.PendingEssayCount, &r.KKM, &r.AwaitingCorrection,
+			&hasEssaysInt, &r.KKM, &essays.pending, &essays.points, &essays.max,
 			&r.WaktuSelesai,
 		); err != nil {
 			return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to read exam result")
@@ -625,7 +627,9 @@ func ListExamResults(c *fiber.Ctx) error {
 		}
 		r.HasEssays = hasEssaysInt != 0
 		r.Skor, r.SkorMaks = points.Float64, max.Float64
+		r.PendingEssayCount, r.AwaitingCorrection = essays.pending, essays.pending > 0
 		r.Nilai = finalScore(points, max, r.AwaitingCorrection)
+		r.NilaiSementara = provisionalScore(points, max, essays)
 		r.Tuntas = passed(r.Nilai, r.KKM)
 		list = append(list, r)
 	}

@@ -77,12 +77,19 @@
 	.opt+.opt{border-top:1px solid var(--border-default)}
 	.opt input,.tile input{position:absolute;opacity:0;pointer-events:none}
 	.mk{flex:none;width:30px;height:30px;border-radius:50%;display:grid;place-items:center;font-size:14px;font-weight:600;line-height:1;color:var(--text-secondary);box-shadow:inset 0 0 0 1.5px var(--border-control);background:var(--bg-surface)}
-	.multi .mk{border-radius:9px}
+	.multi .mk{width:26px;height:26px;border-radius:7px;box-shadow:inset 0 0 0 2px var(--border-control)}
+	.hrf{flex:none;min-width:14px;font-weight:600;color:var(--text-secondary)}
+	.opts.multi{display:grid;gap:10px;border:0;border-radius:0;overflow:visible;background:none}
+	.multi .opt{border:0;border-radius:12px;background:var(--bg-surface);box-shadow:inset 0 0 0 1px var(--border-strong)}
+	.multi .opt:has(input:checked){background:var(--accent-soft);box-shadow:inset 0 0 0 2px var(--accent)}
+	.banyakan{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 14px;margin-bottom:12px;font-size:calc(15px*var(--fs,1));line-height:1.4}
+	.banyakan p{display:flex;align-items:center;gap:8px;padding:6px 12px 6px 10px;border-radius:9px;background:var(--accent);color:var(--accent-fg);font-weight:600}
+	.banyakan svg{flex:none;width:18px;height:18px}
+	.banyakan span{color:var(--text-secondary);font-weight:500}
 	.mk svg{width:17px;height:17px;stroke-width:2.75;display:none}
 	.tx{flex:1;overflow-wrap:break-word}
 	:has(>input:checked)>.mk,:has(>input:checked) .mk{background:var(--accent);box-shadow:none;color:var(--accent-fg)}
 	.multi :has(>input:checked) .mk svg{display:block}
-	.multi :has(>input:checked) .mk span{display:none}
 	.opt:has(input:checked){background:var(--accent-soft)}
 	.opt:has(input:checked) .tx{font-weight:500}
 	.opt:has(:focus-visible),.tile:has(:focus-visible){outline:2px solid var(--accent-vivid);outline-offset:-2px}
@@ -193,10 +200,11 @@
 	.guru .ans input:not(.x),.guru .slot,.guru .row,.guru .piece{cursor:default}
 	.kunci .opt:has(input:checked){background:none}
 	.kunci .opt:has(input:checked) .tx{font-weight:600}
+	.kunci .multi .opt:has(input:checked){background:var(--bg-surface);box-shadow:inset 0 0 0 2px var(--status-success-vivid)}
 	.kunci .tile:has(input:checked){background:none;box-shadow:inset 0 0 0 2px var(--status-success-vivid)}
 	.kunci :has(>input:checked) .mk{background:var(--status-success);color:var(--bg-surface)}
-	.kunci .opt:has(input:checked)::after,.kunci .tile:has(input:checked) .cap>span:nth-child(2)::after{content:"Kunci";color:var(--status-success);font-weight:600;font-size:14px;margin-left:auto}
-	.kunci .tile .cap>span:nth-child(2)::after{display:block}
+	.kunci .opt:has(input:checked)::after,.kunci .tile:has(input:checked) .tx::after{content:"Kunci";color:var(--status-success);font-weight:600;font-size:14px;margin-left:auto}
+	.kunci .tile .tx::after{display:block}
 	.kunci .slot.on{background:none;box-shadow:inset 0 0 0 1.5px var(--status-success-vivid);color:var(--text-primary)}
 	.kunci .slot svg{display:none}
 	.kunci .row .nn{color:var(--status-success)}
@@ -375,6 +383,8 @@
 		.piece{min-height:44px;padding-block:6px}
 		.piece.im img{height:48px}
 		.how{margin-bottom:8px}
+		.banyakan{margin-bottom:8px}
+		.opts.multi{gap:8px}
 	}
 	/* HP diputar: satu bilah di atas, soal di kiri dan jawaban di kanan */
 	@container exam (max-height:500px) and (min-width:560px){

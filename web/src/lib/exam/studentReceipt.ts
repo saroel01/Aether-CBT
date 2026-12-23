@@ -30,8 +30,9 @@ export function readStudentReceipt(value: unknown, expectedReceiptId = ''): Stud
 
 export function receiptLabel(state: StudentReceiptState): string {
 	return {
-		accepted: 'Jawaban diterima',
-		graded: 'Jawaban sudah dinilai',
+		accepted: 'Jawaban sudah diterima',
+		// An essay may still wait for its teacher, so this never says that everything is graded.
+		graded: 'Jawaban sudah diterima',
 		pending_review: 'Menunggu pemeriksaan pengawas',
 		rejected: 'Kiriman ditolak',
 		failed: 'Jawaban diterima, belum dapat dinilai'

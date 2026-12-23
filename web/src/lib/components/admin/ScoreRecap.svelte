@@ -314,7 +314,12 @@
 									</td>
 									<td data-label="Nilai" class="py-2.5 lg:text-right">
 										<div>
-											<strong class="tabular text-[1.0625rem] font-semibold">{formatScore(row.nilai) || '–'}</strong>
+											{#if formatScore(row.nilai_sementara)}
+												<span class="tabular text-[1.0625rem] text-[var(--text-secondary)]">{formatScore(row.nilai_sementara)}</span>
+												<span class="t-dense block text-[var(--text-muted)]">Nilai sementara, {row.pending_essay_count} esai belum dinilai</span>
+											{:else}
+												<strong class="tabular text-[1.0625rem] font-semibold">{formatScore(row.nilai) || '–'}</strong>
+											{/if}
 											{#if source}<span class="t-dense block text-[var(--status-warning)]">{source}</span>{/if}
 										</div>
 									</td>

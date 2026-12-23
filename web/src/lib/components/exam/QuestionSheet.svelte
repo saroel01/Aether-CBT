@@ -15,8 +15,8 @@
 <script lang="ts">
 	import { onDestroy, tick, type Snippet } from 'svelte';
 	import {
-		contents, currentOrder, hasTray, howTo, isChoice, isFull, isLong, isUsed, layout, letter, mark, optionHtml, pick, pictures, plain, put,
-		slotCount, takeOut, withFiles, wordCount, type Answer, type Item, type Media, type Question
+		contents, currentOrder, hasTray, howTo, isChoice, isFull, isLong, isUsed, layout, letter, mark, optionHtml, pick, pickedText, pictures, plain, put,
+		slotCount, takeOut, takesSeveral, withFiles, wordCount, type Answer, type Item, type Media, type Question
 	} from '#lib/exam/sheet.js';
 	import type { QuestionFiles } from '#lib/exam/files.svelte.js';
 	import Glyph from './Glyph.svelte';
@@ -363,7 +363,8 @@
 					<span class="pic">{#if pic}{@render image(pic, plain(o.html) || 'Pilihan ' + letter(i))}{/if}</span>
 				{/if}
 				<span class={tiles ? 'cap' : 'baris'}>
-					<span class="mk">{#if several}<span>{letter(i)}</span><Glyph name="check" />{:else}{letter(i)}{/if}</span>
+					<span class="mk">{#if several}<Glyph name="check" />{:else}{letter(i)}{/if}</span>
+					{#if several}<b class="hrf">{letter(i)}</b>{/if}
 					<span class="tx">{@render rich(optionHtml(q, o))}{@render sounds(o)}</span>
 					{#if teacher && solution?.scores?.length}<span class="poin num">{points.format(solution.scores[i] ?? 0)}</span>{/if}
 					{#if pic}<button type="button" class="zoom" aria-label="Perbesar gambar {letter(i)}" onclick={e => { e.preventDefault(); enlarge(pic.file); }}><Glyph name="big" /></button>{/if}
@@ -440,7 +441,12 @@
 		{#if !teacher && !trayBeside}{@render options()}{/if}
 	</div>
 	<div class="ans">
-		{#if !teacher && howTo(q)}<p class="how">{howTo(q)}</p>{/if}
+		{#if takesSeveral(q)}
+			<div class="banyakan">
+				<p><Glyph name="checks" />{howTo(q)}</p>
+				{#if !teacher}<span class="num" aria-live="polite">{pickedText(q, answer)}</span>{/if}
+			</div>
+		{:else if !teacher && howTo(q)}<p class="how">{howTo(q)}</p>{/if}
 		{#if isChoice(q)}
 			{@render choices()}
 		{:else if q.type === 'text' || q.type === 'number'}

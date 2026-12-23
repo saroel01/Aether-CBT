@@ -21,6 +21,8 @@ Aturannya mengikuti iSpring QuizMaker 11.9. Hitungan server sudah dibandingkan d
 | Menandai gambar | Semua area benar ditandai, tanpa tanda di luar | nilai × area yang tepat ÷ (jumlah area benar + tanda yang salah) |
 | Esai | Dikoreksi guru | Nilai dari guru |
 
+Selama masih ada esai yang belum dinilai, nilai yang tampil adalah nilai sementara: poin soal selain esai dibagi nilai maksimalnya. Esai yang sudah dinilai baru ikut dihitung setelah semuanya selesai.
+
 Soal esai yang diekspor iSpring tanpa nilai maksimal tetap ditampilkan. Guru mengisi nilai maksimalnya lewat **Lihat soal** sebelum ujian dimulai.
 
 ## Yang sengaja berbeda dari iSpring

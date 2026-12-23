@@ -228,6 +228,8 @@ export interface ExamResultRow {
 	skor_maks: number;
 	/** Final score out of 100; absent while an essay waits for correction. */
 	nilai?: number | null;
+	/** Score without the essays, only while one waits for correction. */
+	nilai_sementara?: number | null;
 	kkm?: number;
 	tuntas?: boolean | null;
 	awaiting_correction?: boolean;
@@ -255,6 +257,9 @@ export interface LiveStudentStatus {
 	skor?: number | null;
 	skor_maks?: number | null;
 	nilai?: number | null;
+	/** Score without the essays, only while one waits for correction. */
+	nilai_sementara?: number | null;
+	pending_essay_count?: number;
 	awaiting_correction?: boolean;
 	hasil_status?: string | null;
 	score_source?: ScoreSource | null;
