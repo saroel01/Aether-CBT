@@ -74,7 +74,17 @@ export function scopedPendingKey(scope: SubmissionScope): string {
 	return `${PENDING_SUBMISSION_PREFIX}:${scope.tenantId}:${scope.pesertaId}:${scope.sessionId}:${scope.attemptToken.trim()}`;
 }
 
+const isAnswersBody = (body: string): boolean => body.startsWith('{');
+
+/** Reports of the former iSpring player, still waiting on a device during an update, go to their own address. */
+export function submissionTarget(body: string): { path: string; contentType: string } {
+	return isAnswersBody(body)
+		? { path: '/exam/submit', contentType: 'application/json' }
+		: { path: '/ispring/webhook', contentType: 'application/x-www-form-urlencoded' };
+}
+
 export function normalizeSubmissionPayload(rawPayload: string, scope: SubmissionScope): string {
+	if (isAnswersBody(rawPayload)) return rawPayload;
 	const params = new URLSearchParams(rawPayload);
 	if (scope.attemptToken.trim() && !params.get('attempt_token')) {
 		params.set('attempt_token', scope.attemptToken.trim());
@@ -272,6 +282,7 @@ type WebhookDecline = 'locked' | 'rejected_permanent';
 
 const permanentWebhookResponses: Record<number, readonly string[]> = {
 	400: [
+		'Invalid answers',
 		'Missing student identifier (sid / USER_NAME)',
 		'Invalid or missing score (sp)',
 		'Invalid or missing max score (tp)',

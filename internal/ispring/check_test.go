@@ -78,7 +78,7 @@ func TestCheckPackage(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			r := CheckPackage(checkFixtureHTML(t, tt.edits...), missing(tt.missing...))
+			r := CheckPackage(checkFixtureHTML(t, tt.edits...), nil, missing(tt.missing...))
 			raw, err := json.Marshal(r)
 			if err != nil {
 				t.Fatal(err)
@@ -113,7 +113,7 @@ func TestCheckPackage(t *testing.T) {
 }
 
 func TestCheckPackageRefusesUnreadable(t *testing.T) {
-	r := CheckPackage([]byte("<html></html>"), missing())
+	r := CheckPackage([]byte("<html></html>"), nil, missing())
 	if r.Readable || r.ErrorCount != 1 || r.Findings[0].Code != "unreadable" {
 		t.Fatalf("report = %+v", r)
 	}
@@ -121,13 +121,13 @@ func TestCheckPackageRefusesUnreadable(t *testing.T) {
 
 func TestCheckPackageSurveyAndOpenEssays(t *testing.T) {
 	unscored := []string{`"ee":true,"e":{"t":"byQuestion","pt":5}`, `"ee":false`, `"ee":true,"e":{"t":"byQuestion","pt":5}`, `"ee":false`}
-	r := CheckPackage(checkFixtureHTML(t, unscored...), missing())
+	r := CheckPackage(checkFixtureHTML(t, unscored...), nil, missing())
 	if r.ErrorCount != 1 || r.Findings[0].Code != "survey_only" {
 		t.Fatalf("survey = %+v", r)
 	}
 	// An essay without points can still be used: the teacher enters the maximum later.
 	html := checkFixtureHTML(t, append([]string{"MultipleChoice", "Essay", `"tp":"Matching"`, `"tp":"Essay"`}, unscored...)...)
-	r = CheckPackage(html, missing())
+	r = CheckPackage(html, nil, missing())
 	if r.ErrorCount != 0 || r.WarningCount != 2 || r.Findings[0].Code != "essay_points" {
 		t.Fatalf("essays = %+v", r)
 	}

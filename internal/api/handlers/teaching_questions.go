@@ -7,10 +7,8 @@ import (
 	"errors"
 	"log"
 	"math"
-	"mime"
 	"os"
 	"path/filepath"
-	"regexp"
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/saroel01/aether-cbt/internal/db"
@@ -24,8 +22,6 @@ import (
 // colleaguesSeeKey decides whether a teacher who shares a package, but did not make it,
 // sees the answer key next to the questions. The maker and admin always do.
 const colleaguesSeeKey = true
-
-var packageImageName = regexp.MustCompile(`^[A-Za-z0-9_-]+\.[A-Za-z0-9]{2,5}$`)
 
 // packageDir resolves a package the caller may see to its folder on disk.
 func packageDir(c *fiber.Ctx) (string, packageAccess, error) {
@@ -191,37 +187,19 @@ func setEssayPoints(c *fiber.Ctx) error {
 		log.Printf("[SOAL] essay points of package %d: %v", id, err)
 		return teachingError(c)
 	}
+	// The note about missing maxima disappears with the last one.
+	report, err := soalpkg.CheckPackage(dir, saved)
+	if err != nil {
+		return teachingError(c)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE soal_package SET check_errors=?,check_warnings=? WHERE id=? AND tenant_id=?`,
+		report.ErrorCount, report.WarningCount, id, tenant); err != nil {
+		return teachingError(c)
+	}
 	if tx.Commit() != nil {
 		return teachingError(c)
 	}
 	return utils.SuccessResponse(c, nil, "Nilai maksimal tersimpan.")
-}
-
-// getPackageImage serves one picture of a package. Only names inside the package's own
-// picture folder are possible.
-func getPackageImage(c *fiber.Ctx) error {
-	name := c.Params("name")
-	if !packageImageName.MatchString(name) {
-		return utils.ErrorResponse(c, 404, "Gambar tidak ditemukan.")
-	}
-	kind := mime.TypeByExtension(filepath.Ext(name))
-	switch kind {
-	case "image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp":
-	default:
-		return utils.ErrorResponse(c, 404, "Gambar tidak ditemukan.")
-	}
-	dir, _, err := packageDir(c)
-	if err != nil {
-		return utils.ErrorResponse(c, 404, "Gambar tidak ditemukan.")
-	}
-	f, info, err := soalpkg.OpenAsset(dir, filepath.Join("data", "images", name))
-	if err != nil {
-		return utils.ErrorResponse(c, 404, "Gambar tidak ditemukan.")
-	}
-	c.Set("Content-Type", kind)
-	c.Set("Cache-Control", "private, max-age=3600")
-	c.Set("X-Content-Type-Options", "nosniff")
-	return c.SendStream(f, int(info.Size())) // fasthttp closes the file
 }
 
 type packageEvent struct {

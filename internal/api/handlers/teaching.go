@@ -38,7 +38,6 @@ func RegisterTeachingRoutes(r fiber.Router, adminOnly fiber.Handler) {
 		r.Get(path+"/:id/questions", scope.role, teachingBlueprintAccess, getPackageQuestions)
 		r.Get(path+"/:id/files/:file", scope.role, teachingBlueprintAccess, getPackageFile)
 		r.Put(path+"/:id/essay-points", scope.role, teachingBlueprintAccess, setEssayPoints)
-		r.Get(path+"/:id/questions/image/:name", scope.role, teachingBlueprintAccess, getPackageImage)
 		r.Get(path+"/:id/history", scope.role, teachingBlueprintAccess, getPackageHistory)
 		r.Post(path+"/:id/classes", scope.role, teachingBlueprintAccess, addPackageClasses)
 		r.Post(path+"/:id/replace", scope.role, teachingBlueprintAccess, stagePackageReplacement)

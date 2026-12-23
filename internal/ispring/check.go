@@ -57,7 +57,7 @@ var scriptSrcRe = regexp.MustCompile(`(?i)<script[^>]*\ssrc\s*=\s*["']([^"']+)["
 //
 // The application shows and grades every question itself. What it cannot show or grade is an
 // error with advice; what works but may surprise the teacher is a warning.
-func CheckPackage(indexHTML []byte, assetProblem func(rel string) string) CheckReport {
+func CheckPackage(indexHTML []byte, essayPoints map[string]float64, assetProblem func(rel string) string) CheckReport {
 	r := CheckReport{Findings: []Finding{}}
 	incomplete := false
 	for _, m := range scriptSrcRe.FindAllSubmatch(indexHTML, -1) {
@@ -118,6 +118,8 @@ func CheckPackage(indexHTML []byte, assetProblem func(rel string) string) CheckR
 						"Jawaban salah pada soal ini mengurangi nilai siswa.",
 						"Kalau tidak disengaja, ubah pengurangan nilainya menjadi 0 di iSpring.")
 				}
+			} else if isEssay(q.Type) && essayPoints[q.ID] > 0 {
+				answerable++
 			} else if isEssay(q.Type) {
 				openEssays++
 				add(SeverityWarning, "essay_points",

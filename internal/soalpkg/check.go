@@ -15,13 +15,14 @@ import (
 
 // CheckPackage inspects an extracted package for defects that would disturb an exam:
 // questions without a key or points and files that are missing, empty or damaged.
-func CheckPackage(packageDir string) (ispring.CheckReport, error) {
+// essayPoints are the maxima teachers entered in the application, by question ID.
+func CheckPackage(packageDir string, essayPoints map[string]float64) (ispring.CheckReport, error) {
 	html, err := os.ReadFile(filepath.Join(packageDir, "index.html"))
 	if err != nil {
 		return ispring.CheckReport{}, fmt.Errorf("soalpkg: read package entry: %w", err)
 	}
 
-	return ispring.CheckPackage(html, func(rel string) string { return assetProblem(packageDir, rel) }), nil
+	return ispring.CheckPackage(html, essayPoints, func(rel string) string { return assetProblem(packageDir, rel) }), nil
 }
 
 // assetProblem uses the same lookup as content serving, so a file is only reported when a

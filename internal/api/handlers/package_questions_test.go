@@ -96,6 +96,9 @@ func TestEssayPointsAndKeyRefresh(t *testing.T) {
 	s.want(400)(s.call(s.bu, "PUT", base+"/essay-points", map[string]any{"points": map[string]float64{"q1": 3}}, nil, "", nil))
 	s.want(403)(s.call(s.pak, "PUT", base+"/essay-points", points(10), nil, "", nil))
 	s.want(200)(s.call(s.bu, "PUT", base+"/essay-points", points(10), nil, "", nil))
+	if n := s.count(`SELECT check_warnings FROM soal_package WHERE id=?`, pkg.ID); n != 0 {
+		t.Fatalf("%d notes left", n)
+	}
 	shown = shownPackage{}
 	s.want(200)(s.call(s.bu, "GET", base+"/questions", nil, nil, "", &shown))
 	if q := shown.Questions[1]; q.NeedsPoints || !q.OwnPoints || q.Points != 10 || q.Number != 2 {

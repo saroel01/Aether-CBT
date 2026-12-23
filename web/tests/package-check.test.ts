@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { checkAspects, checkStatus, checkVerdict, findingPlace, isPackageCheck, repairList, titleOfOtherGrade, zipIssue, type PackageCheck } from '../src/lib/utils/packageCheck.ts';
 
 test('package status separates unchecked, broken, noted and ready packages', () => {
@@ -33,7 +34,7 @@ test('refused ZIP files are explained without server wording', () => {
 	assert.equal(zipIssue(403, 'Pilih kelas aktif.'), undefined);
 });
 
-const clean: PackageCheck = { readable: true, total_questions: 3, image_questions: 2, result_sending: 'on', error_count: 0, warning_count: 0, findings: [] };
+const clean: PackageCheck = { readable: true, total_questions: 3, image_questions: 2, error_count: 0, warning_count: 0, findings: [] };
 const states = (r: PackageCheck) => Object.fromEntries(checkAspects(r).map(a => [a.key, a.state]));
 
 test('checklist groups the same problem once and puts it first', () => {
@@ -49,10 +50,9 @@ test('checklist groups the same problem once and puts it first', () => {
 
 test('checklist never marks an unchecked aspect as fine', () => {
 	assert.ok(Object.values(states(clean)).every(s => s === 'ok'));
-	assert.equal(states({ ...clean, result_sending: 'unknown' }).sending, 'unknown');
 	const incomplete = states({ ...clean, error_count: 1, findings: [{ severity: 'error', code: 'player_file', message: 'x' }] });
 	assert.deepEqual([incomplete.content, incomplete.media, incomplete.key], ['error', 'unknown', 'ok']);
-	const unreadable = { ...clean, readable: false, result_sending: 'unknown' as const, warning_count: 1, findings: [{ severity: 'warning' as const, code: 'unreadable', message: 'x' }] };
+	const unreadable = { ...clean, readable: false, warning_count: 1, findings: [{ severity: 'warning' as const, code: 'unreadable', message: 'x' }] };
 	assert.deepEqual([states(unreadable).key, states(unreadable).points, states(unreadable).media], ['unknown', 'unknown', 'unknown']);
 	assert.equal(checkVerdict(unreadable, false).state, 'unknown');
 	assert.equal(states({ ...clean, error_count: 5, findings: [{ severity: 'error', code: 'no_key', message: 'x' }] }).points, 'unknown');
@@ -65,12 +65,15 @@ test('verdict tells a refused upload from a stored package', () => {
 	assert.equal(checkVerdict(clean, false).state, 'ok');
 });
 
-test('settings the app applies itself never depend on the export', () => {
-	const sending = (r: PackageCheck) => checkAspects(r).find(a => a.key === 'sending')!;
-	assert.equal(sending({ ...clean, managed: true, result_sending: 'off' }).summary, 'Diatur aplikasi');
-	assert.equal(sending({ ...clean, managed: true, result_sending: 'unknown' }).state, 'ok');
-	const unknown = { ...clean, managed: false, warning_count: 1, findings: [{ severity: 'warning' as const, code: 'settings_not_managed', message: 'x' }] };
-	assert.equal(sending(unknown).state, 'warning');
+test('every kind of problem the server reports has a place in the checklist', () => {
+	const dir = new URL('../../internal/ispring/', import.meta.url);
+	const source = ['check.go', 'document.go'].map(f => readFileSync(new URL(f, dir), 'utf8')).join('\n');
+	const codes = new Set([...source.matchAll(/(?:Severity(?:Error|Warning), *|Code: *)"([a-z_]+)"/g)].map(m => m[1]!));
+	assert.ok(codes.size > 15);
+	for (const code of codes) {
+		const shown = checkAspects({ ...clean, error_count: 1, findings: [{ severity: 'error', code, message: 'x' }] });
+		assert.ok(shown.some(a => a.groups.length), code);
+	}
 });
 
 test('a leftover title is only reported when it names another grade', () => {
