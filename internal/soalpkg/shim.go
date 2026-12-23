@@ -17,6 +17,8 @@ var shimScript []byte
 type ShimContext struct {
 	Webhook      string // relative same-origin URL, e.g. "/api/ispring/webhook"
 	AttemptToken string
+	AttemptKey   string // keeps the answers saved in a shared browser apart; not a credential
+	Title        string // replaces the quiz title, which is often left over from another quiz
 	TenantID     string
 	SID          string // student no_id
 }
@@ -33,6 +35,8 @@ func aetherJSON(ctx ShimContext) string {
 	b, err := json.Marshal(map[string]string{
 		"webhook":      ctx.Webhook,
 		"attemptToken": ctx.AttemptToken,
+		"attemptKey":   ctx.AttemptKey,
+		"title":        ctx.Title,
 		"tenantId":     ctx.TenantID,
 		"sid":          ctx.SID,
 	})

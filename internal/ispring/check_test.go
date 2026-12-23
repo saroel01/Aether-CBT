@@ -16,8 +16,10 @@ const checkFixture = `{"d":{
    "C":{"chs":[{"c":true,"t":{"d":["RahasiaBenar"]}},{"c":false,"t":{"d":["Salah"]}}]}},
   {"i":"q2","tp":"Matching","D":{"d":["Jodohkan"]},"s":{"ee":true,"e":{"t":"byQuestion","pt":5}},
    "C":{"m":[{"p":{"t":{"d":["A"]}},"r":{"t":{"d":["1"]}}},{"p":{"t":{"d":["B"]}},"r":{"t":{"d":["2"]}}}]}}]}]},
- "s":{"r":{"ss":{"e":true}}}},
+ "T":"Kimia kelas 11","s":{"q":{"t":{"e":false}},"r":{"ss":{"e":true}}}},
  "rs":{"i":{"storage://images/a.png":{"s":"data\\images\\a.jpg"},"storage://images/cover.jpg":{"s":"data\\images\\cover.jpg"}},"a":{},"v":{}}}`
+
+const checkPlayer = "initializationCompleteEvent currentSession slidePoolState persistState"
 
 func checkFixtureHTML(t *testing.T, edits ...string) []byte {
 	t.Helper()
@@ -29,7 +31,8 @@ func checkFixtureHTML(t *testing.T, edits ...string) []byte {
 		data = strings.Replace(data, edits[i], edits[i+1], 1)
 	}
 	return []byte(`<html><script src="data/player.js?s=1"></script><script>var data = "` +
-		base64.StdEncoding.EncodeToString([]byte(data)) + `";</script></html>`)
+		base64.StdEncoding.EncodeToString([]byte(data)) + `";
+		QuizPlayer.start("content", "abc-1", data, 1, "https://example.test", false, false, "prompt", function(player) {});</script></html>`)
 }
 
 func missing(names ...string) func(string) string {
@@ -48,6 +51,7 @@ func TestCheckPackage(t *testing.T) {
 	tests := []struct {
 		name     string
 		edits    []string
+		player   string // replaces the known player when set
 		missing  []string
 		code     string // the only expected finding; "" for a clean package
 		severity string
@@ -62,7 +66,9 @@ func TestCheckPackage(t *testing.T) {
 		{name: "cover picture", missing: []string{"data/images/cover.jpg"}, code: "asset", severity: SeverityError},
 		{name: "player", missing: []string{"data/player.js"}, code: "player_file", severity: SeverityError},
 		{name: "incomplete ZIP is one finding", missing: []string{"data/player.js", "data/images/a.jpg", "data/images/cover.jpg"}, code: "player_file", severity: SeverityError},
-		{name: "result sending off", edits: []string{`"ss":{"e":true}`, `"ss":{"e":false}`}, code: "result_sending_off", severity: SeverityError},
+		{name: "result sending off", edits: []string{`"ss":{"e":true}`, `"ss":{"e":false}`}},
+		{name: "unknown player", player: "other", code: "settings_not_managed", severity: SeverityWarning},
+		{name: "penalty", edits: []string{`"pt":5`, `"pt":5,"p":2`}, code: "penalty", severity: SeverityWarning, question: 1},
 		{name: "result sending unknown", edits: []string{`"ss":{"e":true}`, `"ss":{}`}},
 		{name: "draw exceeds pool", edits: []string{`"rs":1`, `"rs":10`}, code: "draw_exceeds_pool", severity: SeverityWarning},
 		{name: "all questions ignores draw count", edits: []string{`"st":"randomSelection","rs":1`, `"st":"allQuestions","rs":10`}},
@@ -75,12 +81,16 @@ func TestCheckPackage(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			r := CheckPackage(checkFixtureHTML(t, tt.edits...), missing(tt.missing...))
+			player := checkPlayer
+			if tt.player != "" {
+				player = tt.player
+			}
+			r := CheckPackage(checkFixtureHTML(t, tt.edits...), []byte(player), missing(tt.missing...))
 			raw, err := json.Marshal(r)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !r.Readable || r.TotalQuestions != 2 || r.ImageQuestions != 1 {
+			if !r.Readable || r.QuizTitle != "Kimia kelas 11" || r.Managed != (tt.player == "") || r.TotalQuestions != 2 || r.ImageQuestions != 1 {
 				t.Fatalf("summary = %s", raw)
 			}
 			if strings.Contains(string(raw), "RahasiaBenar") {
@@ -110,8 +120,17 @@ func TestCheckPackage(t *testing.T) {
 }
 
 func TestCheckPackageUnreadableIsNotRefused(t *testing.T) {
-	r := CheckPackage([]byte("<html></html>"), missing())
+	r := CheckPackage([]byte("<html></html>"), nil, missing())
 	if r.Readable || r.ErrorCount != 0 || r.WarningCount != 1 || r.Findings[0].Code != "unreadable" {
+		t.Fatalf("report = %+v", r)
+	}
+}
+
+// Only an export the app cannot steer still depends on the reporting option in iSpring.
+func TestCheckPackageRefusesSendingOffForUnknownPlayer(t *testing.T) {
+	html := checkFixtureHTML(t, `"ss":{"e":true}`, `"ss":{"e":false}`)
+	r := CheckPackage(html, []byte("other"), missing())
+	if r.Managed || r.ErrorCount != 1 || r.Findings[0].Code != "result_sending_off" {
 		t.Fatalf("report = %+v", r)
 	}
 }

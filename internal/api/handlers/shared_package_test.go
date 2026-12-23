@@ -263,7 +263,7 @@ func TestSharedPackageFromUploadToCorrection(t *testing.T) {
 	s.want(403)(s.call(s.pak, "POST", base+"/replace", nil, fixed, "MTK.zip", nil))
 	var staged packageReplacement
 	s.want(200)(s.call(s.bu, "POST", base+"/replace", nil, fixed, "MTK-perbaikan.zip", &staged))
-	if staged.Name != "MTK" {
+	if staged.Name != "Matematika XI" { // the first upload was named after its classes
 		t.Fatalf("renamed to %q", staged.Name)
 	}
 	if want := (replacementSummary{Same: 79, Changed: 1, Carried: 79, Suggested: 1, Exams: 2}); staged.Summary != want {

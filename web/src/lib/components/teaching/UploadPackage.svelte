@@ -51,6 +51,7 @@
 	}
 
 	const chosen = $derived(choices.filter(c => selected.includes(c.id)));
+	const defaultName = $derived([group.scope.subject_name, chosen[0]?.grade].filter(Boolean).join(' '));
 	const ids = $derived(chosen.map(c => c.id));
 	const covering = $derived(coveringPackages(packages, group.scope, chosen));
 	const invalid = $derived(zip && (!/\.zip$/i.test(zip.name) || !zip.size) ? 'Pilih berkas ZIP iSpring yang tidak kosong.'
@@ -141,7 +142,7 @@
 				{#each covering as c (c.pkg.id)}<p>{c.classNames} sudah punya soal <strong>{c.pkg.nama}</strong> dari {c.pkg.teacher_name}.</p>{/each}
 			</div>
 		{/if}
-		<Input label="Nama soal (opsional)" bind:value={name} placeholder="Contoh: Ujian akhir semester" disabled={busy} />
+		<Input label="Nama soal (opsional)" bind:value={name} placeholder={defaultName ? 'Kosongkan untuk memakai: ' + defaultName : 'Contoh: Ujian akhir semester'} disabled={busy} />
 		<label class="file">Soal iSpring (.zip)
 			<span class="pick"><span>Pilih ZIP</span><span class:truncate={admin}>{zip?.name || 'Belum dipilih'}</span></span>
 			<input class="sr-only" aria-label="Soal iSpring (.zip)" type="file" accept=".zip" required disabled={busy} onchange={e => { zip = e.currentTarget.files?.[0]; issue = ''; }} />

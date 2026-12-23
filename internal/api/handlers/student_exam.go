@@ -223,7 +223,7 @@ func StartExamSession(c *fiber.Ctx) error {
 			return utils.ErrorResponse(c, fiber.StatusForbidden, "Jawaban untuk sesi ini sudah diterima.")
 		}
 		if errors.Is(err, repository.ErrDeviceConflict) {
-			return utils.ErrorResponse(c, fiber.StatusConflict, "Sesi ujian sedang aktif di perangkat lain. Hubungi pengawas ruang untuk transfer perangkat.")
+			return utils.ErrorResponse(c, fiber.StatusConflict, "Ujian Anda sudah dibuka di perangkat lain. Minta pengawas memilih Pindah perangkat, lalu tekan Mulai ujian lagi.")
 		}
 		if errors.Is(err, repository.ErrAttemptSuperseded) {
 			return utils.ErrorResponse(c, fiber.StatusForbidden, "Sesi ujian ini sudah ditutup atau digantikan.")

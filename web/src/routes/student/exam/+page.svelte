@@ -104,6 +104,8 @@
 	);
 
 	const resultVisible = $derived(submitted || submissionPending || lateRejected || quarantinedReview || receiptDisposition !== null || sessionSuperseded);
+	// The result page of the quiz shows the score and a review with the correct answers.
+	const sheetClosed = $derived(submitted || quarantinedReview);
 	const allowFinish = $derived(iframeLoaded && !iframeError && !locked && !resultVisible && !forceSubmitSent);
 
 	// Timer handles cleaned up strictly onDestroy
@@ -165,6 +167,8 @@
 		} catch {
 			iframeError = false;
 		}
+		// Time can run out before the questions have loaded; the first request got lost then.
+		if (forceSubmitSent) requestFinalAnswers();
 	}
 
 	function currentScope(): SubmissionScope {
@@ -626,10 +630,7 @@
 	}
 
 	// ---- Server Time Sync & Force Submit ----
-	function triggerForceSubmit(): void {
-		if (forceSubmitSent || resultVisible || checkingReceipt || locked) return;
-		forceSubmitSent = true;
-		showConfirmExit = false;
+	function requestFinalAnswers(): void {
 		try {
 			iframeEl?.contentWindow?.postMessage(
 				{ type: 'aether_force_submit', aether: true },
@@ -638,6 +639,13 @@
 		} catch {
 			// Ignore postMessage failure.
 		}
+	}
+
+	function triggerForceSubmit(): void {
+		if (forceSubmitSent || resultVisible || checkingReceipt || locked) return;
+		forceSubmitSent = true;
+		showConfirmExit = false;
+		requestFinalAnswers();
 		if (forceFallbackTimer) clearTimeout(forceFallbackTimer);
 		forceFallbackTimer = setTimeout(() => {
 			if (!resultVisible) {
@@ -752,10 +760,13 @@
 			error?: string;
 			errorContentType?: string;
 			payload?: string;
+			restored?: boolean;
 		} | null;
 		if (!data || data.aether !== true) return;
 
-		if (data.type === 'aether_submission_started') {
+		if (data.type === 'aether_quiz_opened') {
+			if (data.restored) reopenedPage = false;
+		} else if (data.type === 'aether_submission_started') {
 			if (!data.payload || resultVisible || locked) return;
 			// Preserve a complete final report before relying on the reply.
 			// This does not capture answers while the student is still working.
@@ -1001,9 +1012,11 @@
 					</Button>
 				</div>
 			</div>
-		{:else}
+		{:else if !sheetClosed}
 			{#if !iframeLoaded}
 				<p class="absolute inset-0 z-10 grid place-items-center bg-[var(--bg-exam-stage)] text-[var(--text-secondary)]" role="status">Memuat soal…</p>
+			{:else if resultVisible}
+				<div class="absolute inset-0 z-10 bg-[var(--bg-exam-stage)]"></div>
 			{/if}
 			<iframe
 				bind:this={iframeEl}

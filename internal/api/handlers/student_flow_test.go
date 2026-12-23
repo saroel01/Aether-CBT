@@ -198,7 +198,10 @@ func TestMySessions(t *testing.T) {
 	body := decodeJSON(t, resp)
 	data, _ := body["data"].([]interface{})
 	if len(data) != 1 {
-		t.Errorf("expected 1 session in data, got %d (%v)", len(data), body)
+		t.Fatalf("expected 1 session in data, got %d (%v)", len(data), body)
+	}
+	if got := data[0].(map[string]interface{})["durasi_menit"]; got != float64(90) {
+		t.Errorf("durasi_menit = %v, want the exam's 90", got)
 	}
 }
 

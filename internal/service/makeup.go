@@ -103,10 +103,13 @@ func (s *MakeupService) missing(ctx context.Context, q makeupReader, tenantID in
 		examStudent
 		session int
 		start   int64
+		minutes int
 		student MakeupStudent
 	}
 	rows, err := q.QueryContext(ctx, `WITH base AS (`+regularSessions+`)
- SELECT b.id, b.exam_id, b.start_at, b.end_at, b.ended, p.id, p.no_id, p.nama_peserta, k.nama_kelas
+ SELECT b.id, b.exam_id, b.start_at, b.end_at, b.ended,
+  COALESCE((SELECT durasi_menit FROM exam_session WHERE id=b.id),(SELECT durasi_menit FROM exam WHERE id=b.exam_id)),
+  p.id, p.no_id, p.nama_peserta, k.nama_kelas
  FROM base b JOIN exam_session_kelas sk ON sk.session_id=b.id
  JOIN kelas k ON k.id=sk.kelas_id AND k.deleted_at IS NULL
  JOIN peserta p ON p.kelas_id=k.id AND p.tenant_id=? AND p.deleted_at IS NULL
@@ -124,7 +127,7 @@ func (s *MakeupService) missing(ctx context.Context, q makeupReader, tenantID in
 		var end int64
 		var over bool
 		student := &item.student
-		if err := rows.Scan(&item.session, &item.exam, &item.start, &end, &over,
+		if err := rows.Scan(&item.session, &item.exam, &item.start, &end, &over, &item.minutes,
 			&student.ID, &student.Number, &student.Name, &student.Class); err != nil {
 			return nil, nil, fmt.Errorf("scan exam roster: %w", err)
 		}
@@ -159,6 +162,7 @@ func (s *MakeupService) missing(ctx context.Context, q makeupReader, tenantID in
 			byExam[key.exam] = exam
 			order = append(order, key.exam)
 		}
+		exam.Minutes = max(exam.Minutes, item.minutes)
 		if waiting[key] {
 			exam.Waiting++
 			continue
@@ -173,10 +177,10 @@ func (s *MakeupService) missing(ctx context.Context, q makeupReader, tenantID in
 	out := make([]MakeupExam, 0, len(order))
 	for _, id := range order {
 		exam := byExam[id]
-		err := q.QueryRowContext(ctx, `SELECT COALESCE(NULLIF(trim(e.nama),''),m.nama_mapel), m.nama_mapel, e.durasi_menit
+		err := q.QueryRowContext(ctx, `SELECT COALESCE(NULLIF(trim(e.nama),''),m.nama_mapel), m.nama_mapel
   FROM exam e JOIN mapel m ON m.id=e.mapel_id AND m.tenant_id=e.tenant_id
   JOIN soal_package p ON p.id=e.soal_package_id AND p.tenant_id=e.tenant_id AND p.deleted_at IS NULL
-  WHERE e.id=? AND e.tenant_id=? AND e.deleted_at IS NULL`, id, tenantID).Scan(&exam.Name, &exam.Subject, &exam.Minutes)
+  WHERE e.id=? AND e.tenant_id=? AND e.deleted_at IS NULL`, id, tenantID).Scan(&exam.Name, &exam.Subject)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		}
@@ -429,9 +433,9 @@ func insertMakeupRound(ctx context.Context, tx *sql.Tx, tenantID int, name strin
 	var lead int64
 	for _, exam := range round.Exams {
 		res, err := tx.ExecContext(ctx, `INSERT INTO exam_session
-  (tenant_id,exam_id,nama,waktu_mulai,waktu_selesai,token,status,key_exposure_policy)
-  SELECT ?,?,?,?,?,?,'terjadwal',key_exposure_policy FROM exam_session WHERE id=?`,
-			tenantID, exam.ExamID, name, start, end, token, exam.Seats[0].Source)
+  (tenant_id,exam_id,nama,waktu_mulai,waktu_selesai,token,status,key_exposure_policy,durasi_menit)
+  SELECT ?,?,?,?,?,?,'terjadwal',key_exposure_policy,? FROM exam_session WHERE id=?`,
+			tenantID, exam.ExamID, name, start, end, token, exam.Minutes, exam.Seats[0].Source)
 		if err != nil {
 			return fmt.Errorf("insert makeup session: %w", err)
 		}

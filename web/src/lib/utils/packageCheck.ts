@@ -14,6 +14,9 @@ export interface PackageCheck {
 	total_questions: number;
 	image_questions: number;
 	result_sending: 'on' | 'off' | 'unknown';
+	/** The app applies sending, the time limit and the title itself. */
+	managed?: boolean;
+	quiz_title?: string;
 	error_count: number;
 	warning_count: number;
 	findings: PackageFinding[];
@@ -49,6 +52,22 @@ export function zipIssue(status: number, message: string): string | undefined {
 	return undefined;
 }
 
+const ROMAN: Record<string, number> = { VII: 7, VIII: 8, IX: 9, X: 10, XI: 11, XII: 12 };
+
+function grades(text: string): number[] {
+	const roman = [...text.matchAll(/(?<![\p{L}\d])(?:XII|XI|X|IX|VIII|VII)(?![\p{L}\d])/gu)].map(m => ROMAN[m[0]] ?? 0);
+	const digits = [...text.matchAll(/(?<![\p{L}\d])1[0-2](?![\p{L}\d])/gu)].map(m => Number(m[0]));
+	return [...roman, ...digits];
+}
+
+// Teachers often start from a colleague's file and forget its title. Students see the
+// exam's own title, but another grade in the old one may mean that the wrong file was chosen.
+export function titleOfOtherGrade(report: PackageCheck, name: string): boolean {
+	const title = grades(report.quiz_title ?? '');
+	const expected = grades(name);
+	return title.length > 0 && expected.length > 0 && !title.some(g => expected.includes(g));
+}
+
 export type AspectState = 'error' | 'warning' | 'ok' | 'unknown';
 export interface FindingGroup { severity: PackageFinding['severity']; message: string; fix?: string; places: PackageFinding[] }
 export interface CheckAspect { key: string; label: string; state: AspectState; summary: string; groups: FindingGroup[] }
@@ -56,9 +75,9 @@ export interface CheckAspect { key: string; label: string; state: AspectState; s
 const ASPECTS = [
 	{ key: 'content', label: 'Isi ZIP', codes: ['player_file', 'unreadable', 'no_questions'] },
 	{ key: 'key', label: 'Kunci jawaban', codes: ['no_key', 'type_not_checked', 'option_no_text', 'option_repeated'] },
-	{ key: 'points', label: 'Nilai soal', codes: ['no_points', 'points_per_answer', 'essay_points', 'not_scored'] },
+	{ key: 'points', label: 'Nilai soal', codes: ['no_points', 'points_per_answer', 'essay_points', 'not_scored', 'penalty'] },
 	{ key: 'media', label: 'Gambar, audio, dan video', codes: ['asset'] },
-	{ key: 'sending', label: 'Pengiriman nilai siswa', codes: ['result_sending_off'] },
+	{ key: 'sending', label: 'Waktu dan pengiriman nilai', codes: ['result_sending_off', 'settings_not_managed'] },
 	{ key: 'draw', label: 'Jumlah soal acak', codes: ['draw_exceeds_pool'] }
 ];
 
@@ -71,7 +90,7 @@ export function checkAspects(report: PackageCheck): CheckAspect[] {
 	const incomplete = report.findings.some(f => f.code === 'player_file');
 	const notChecked = (key: string) => (!report.readable && key !== 'content')
 		|| (key === 'media' && incomplete)
-		|| (key === 'sending' && report.result_sending === 'unknown');
+		|| (key === 'sending' && !report.managed && report.result_sending === 'unknown');
 
 	return ASPECTS.map(({ key, label, codes }): CheckAspect => {
 		const found = report.findings.filter(f => codes.includes(f.code));
@@ -91,7 +110,7 @@ export function checkAspects(report: PackageCheck): CheckAspect[] {
 			: state === 'warning' ? amount + 'sebaiknya dilihat'
 			: state === 'unknown' ? 'belum bisa diperiksa'
 			: key === 'media' ? (report.image_questions ? report.image_questions + ' soal bergambar, lengkap' : 'tidak ada masalah')
-			: key === 'sending' ? 'sudah aktif' : 'tidak ada masalah';
+			: key === 'sending' ? (report.managed ? 'diatur aplikasi' : 'sudah aktif') : 'tidak ada masalah';
 		return { key, label, state, summary: summary.charAt(0).toUpperCase() + summary.slice(1), groups: [...groups.values()] };
 	}).sort((a, b) => RANK[a.state] - RANK[b.state]);
 }

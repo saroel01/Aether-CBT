@@ -146,6 +146,8 @@ func MySessions(c *fiber.Ctx) error {
 		hasPackage := false
 		if ex, exErr := examRepo.GetByID(tenantID, sessions[i].ExamID); exErr == nil && ex != nil {
 			hasPackage = ex.SoalPackageID != nil
+			minutes := sessions[i].Minutes(ex)
+			sessions[i].DurasiMenit = &minutes
 			if ex.Nama != nil && strings.TrimSpace(*ex.Nama) != "" {
 				examNama = strings.TrimSpace(*ex.Nama)
 			} else {

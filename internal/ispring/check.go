@@ -1,6 +1,7 @@
 package ispring
 
 import (
+	"bytes"
 	"fmt"
 	"regexp"
 	"sort"
@@ -38,6 +39,8 @@ type CheckReport struct {
 	ResultSending  string    `json:"result_sending"`  // on, off, or unknown when the export does not say
 	ErrorCount     int       `json:"error_count"`
 	WarningCount   int       `json:"warning_count"`
+	Managed        bool      `json:"managed"`    // the app applies the exam settings itself
+	QuizTitle      string    `json:"quiz_title"` // title typed in iSpring; students see the exam's title
 	Findings       []Finding `json:"findings"`
 }
 
@@ -50,14 +53,35 @@ func (r *CheckReport) add(f Finding) {
 	r.Findings = append(r.Findings, f)
 }
 
+// The start call and the player functions that ispring-shim.js relies on.
+var startCallRe = regexp.MustCompile(`QuizPlayer\.start\("[^"]*", "[^"]+", \w+, [^)]*"(?:prompt|always|never)"`)
+
+var playerFunctions = []string{"initializationCompleteEvent", "currentSession", "slidePoolState", "persistState"}
+
+// manageable reports whether the shim recognises this export, so that sending results, the
+// time limit and the title no longer depend on what was set in iSpring.
+func manageable(indexHTML []byte, root map[string]any, playerJS []byte) bool {
+	settings := jObj(jObj(root, "d"), "s")
+	if !startCallRe.Match(indexHTML) || jObj(jObj(settings, "q"), "t") == nil || jObj(jObj(settings, "r"), "ss") == nil {
+		return false
+	}
+	for _, name := range playerFunctions {
+		if !bytes.Contains(playerJS, []byte(name)) {
+			return false
+		}
+	}
+	return true
+}
+
 var scriptSrcRe = regexp.MustCompile(`(?i)<script[^>]*\ssrc\s*=\s*["']([^"']+)["']`)
 
 // CheckPackage inspects an exported index.html. assetProblem reports what is wrong with a
 // package-relative file ("" when it is usable), which keeps this package free of disk access.
+// playerJS is the package's data/player.js.
 //
 // Only defects proven by the data are errors. Anything the known iSpring format does not
 // settle is a warning, so an unfamiliar but working export is not refused.
-func CheckPackage(indexHTML []byte, assetProblem func(rel string) string) CheckReport {
+func CheckPackage(indexHTML, playerJS []byte, assetProblem func(rel string) string) CheckReport {
 	r := CheckReport{ResultSending: "unknown", Findings: []Finding{}}
 	incomplete := false
 	for _, m := range scriptSrcRe.FindAllSubmatch(indexHTML, -1) {
@@ -85,6 +109,13 @@ func CheckPackage(indexHTML []byte, assetProblem func(rel string) string) CheckR
 		return r
 	}
 	r.Readable = true
+	r.QuizTitle = shorten(clean(jStr(jObj(root, "d"), "T")), 120)
+	r.Managed = manageable(indexHTML, root, playerJS)
+	if !r.Managed && !incomplete {
+		r.add(Finding{Severity: SeverityWarning, Code: "settings_not_managed",
+			Message: "Versi iSpring soal ini belum dikenali, jadi waktu habis dan pengiriman nilai mengikuti pengaturan di iSpring.",
+			Fix:     "Coba dulu soalnya dari awal sampai nilai masuk sebelum dipakai ujian."})
+	}
 
 	report := jObj(jObj(jObj(jObj(root, "d"), "s"), "r"), "ss")
 	enabled, known := report["e"].(bool)
@@ -92,9 +123,11 @@ func CheckPackage(indexHTML []byte, assetProblem func(rel string) string) CheckR
 		r.ResultSending = "on"
 	} else if known {
 		r.ResultSending = "off"
-		r.add(Finding{Severity: SeverityError, Code: "result_sending_off",
-			Message: "Nilai siswa tidak akan terkirim setelah ujian selesai.",
-			Fix:     "Di iSpring, buka Properties, pilih Reporting, lalu centang \"Send quiz result to server\"."})
+		if !r.Managed {
+			r.add(Finding{Severity: SeverityError, Code: "result_sending_off",
+				Message: "Nilai siswa tidak akan terkirim setelah ujian selesai.",
+				Fix:     "Di iSpring, buka Properties, pilih Reporting, lalu centang \"Send quiz result to server\"."})
+		}
 	}
 
 	assets := assetChecker{resources: jObj(root, "rs"), problem: assetProblem, cache: map[string]assetFinding{}, used: map[string]bool{}}
@@ -118,6 +151,11 @@ func CheckPackage(indexHTML []byte, assetProblem func(rel string) string) CheckR
 			}
 			if scored {
 				checkQuestion(q, slide, known, add)
+				if jNum(jObj(jObj(slide, "s"), "e"), "p") > 0 {
+					add(SeverityWarning, "penalty",
+						"Jawaban salah pada soal ini mengurangi nilai siswa.",
+						"Kalau tidak disengaja, ubah pengurangan nilainya menjadi 0 di iSpring.")
+				}
 				if jObj(jObj(slide, "at"), "i") != nil {
 					r.ImageQuestions++
 				}

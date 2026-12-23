@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkAspects, checkStatus, checkVerdict, findingPlace, isPackageCheck, repairList, zipIssue, type PackageCheck } from '../src/lib/utils/packageCheck.ts';
+import { checkAspects, checkStatus, checkVerdict, findingPlace, isPackageCheck, repairList, titleOfOtherGrade, zipIssue, type PackageCheck } from '../src/lib/utils/packageCheck.ts';
 
 test('package status separates unchecked, broken, noted and ready packages', () => {
 	assert.equal(checkStatus({}).label, 'Belum diperiksa');
@@ -63,4 +63,23 @@ test('verdict tells a refused upload from a stored package', () => {
 	assert.match(checkVerdict(broken, true).advice, /tidak disimpan/);
 	assert.match(checkVerdict(broken, false).advice, /paket baru/);
 	assert.equal(checkVerdict(clean, false).state, 'ok');
+});
+
+test('settings the app applies itself never depend on the export', () => {
+	const sending = (r: PackageCheck) => checkAspects(r).find(a => a.key === 'sending')!;
+	assert.equal(sending({ ...clean, managed: true, result_sending: 'off' }).summary, 'Diatur aplikasi');
+	assert.equal(sending({ ...clean, managed: true, result_sending: 'unknown' }).state, 'ok');
+	const unknown = { ...clean, managed: false, warning_count: 1, findings: [{ severity: 'warning' as const, code: 'settings_not_managed', message: 'x' }] };
+	assert.equal(sending(unknown).state, 'warning');
+});
+
+test('a leftover title is only reported when it names another grade', () => {
+	const other = (quiz_title: string, name: string) => titleOfOtherGrade({ ...clean, quiz_title }, name);
+	assert.equal(other('Kimia kelas 11', 'Kimia XII'), true);
+	assert.equal(other('KIMIA XI IPA', 'Kimia XII'), true);
+	assert.equal(other('KIMIA XII UAS', 'Kimia XII'), false);
+	assert.equal(other('Ulangan 10 XII', 'Kimia XII'), false);
+	assert.equal(other('Kuis Saya', 'Kimia XII'), false);
+	assert.equal(other('Kimia XI', 'Ujian akhir'), false);
+	assert.equal(other('MAXIMA', 'Kimia XII'), false);
 });

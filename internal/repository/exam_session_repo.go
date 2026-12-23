@@ -30,6 +30,9 @@ type SessionInput struct {
 	Token             string
 	Status            string
 	KeyExposurePolicy string
+	// DurasiMenit is the working time in this schedule. Nil means the exam's duration on
+	// create and the stored value on update.
+	DurasiMenit *int
 }
 
 func normalizeKeyExposurePolicy(policy string) string {
@@ -54,16 +57,16 @@ func NewExamSessionRepository(db *sql.DB) *ExamSessionRepository {
 	return &ExamSessionRepository{db: db}
 }
 
-const examSessionColumns = `id, tenant_id, exam_id, nama, waktu_mulai, waktu_selesai, token, status, COALESCE(key_exposure_policy, 'unspecified'), susulan_id, created_at, updated_at, deleted_at`
+const examSessionColumns = `id, tenant_id, exam_id, nama, waktu_mulai, waktu_selesai, token, status, COALESCE(key_exposure_policy, 'unspecified'), susulan_id, durasi_menit, created_at, updated_at, deleted_at`
 
 func scanExamSession(s scanner) (*models.ExamSession, error) {
 	ss := &models.ExamSession{}
 	var nama sql.NullString
-	var susulan sql.NullInt64
+	var susulan, durasi sql.NullInt64
 	var deletedAt sql.NullTime
 	if err := s.Scan(
 		&ss.ID, &ss.TenantID, &ss.ExamID, &nama, &ss.WaktuMulai, &ss.WaktuSelesai, &ss.Token, &ss.Status,
-		&ss.KeyExposurePolicy, &susulan, &ss.CreatedAt, &ss.UpdatedAt, &deletedAt,
+		&ss.KeyExposurePolicy, &susulan, &durasi, &ss.CreatedAt, &ss.UpdatedAt, &deletedAt,
 	); err != nil {
 		return nil, err
 	}
@@ -71,6 +74,10 @@ func scanExamSession(s scanner) (*models.ExamSession, error) {
 	if susulan.Valid {
 		id := int(susulan.Int64)
 		ss.SusulanID = &id
+	}
+	if durasi.Valid {
+		minutes := int(durasi.Int64)
+		ss.DurasiMenit = &minutes
 	}
 	ss.DeletedAt = nullTime(deletedAt)
 	return ss, nil
@@ -170,9 +177,9 @@ func (r *ExamSessionRepository) Create(tenantID int, in SessionInput) (*models.E
 
 	policy := normalizeKeyExposurePolicy(in.KeyExposurePolicy)
 	res, err := tx.Exec(`
-		INSERT INTO exam_session (tenant_id, exam_id, nama, waktu_mulai, waktu_selesai, token, status, key_exposure_policy)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-	`, tenantID, in.ExamID, in.Nama, sqlDatetime(in.WaktuMulai), sqlDatetime(in.WaktuSelesai), in.Token, status, policy)
+		INSERT INTO exam_session (tenant_id, exam_id, nama, waktu_mulai, waktu_selesai, token, status, key_exposure_policy, durasi_menit)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, tenantID, in.ExamID, in.Nama, sqlDatetime(in.WaktuMulai), sqlDatetime(in.WaktuSelesai), in.Token, status, policy, in.DurasiMenit)
 	if err != nil {
 		return nil, err
 	}
@@ -299,9 +306,9 @@ func (r *ExamSessionRepository) updateSession(tenantID, id, examID int, in *Sess
 		}
 		if _, err := tx.Exec(`
 		UPDATE exam_session SET exam_id = ?, nama = ?, waktu_mulai = ?, waktu_selesai = ?,
-			token = ?, status = ?, key_exposure_policy = ?, updated_at = CURRENT_TIMESTAMP
+			token = ?, status = ?, key_exposure_policy = ?, durasi_menit = COALESCE(?, durasi_menit), updated_at = CURRENT_TIMESTAMP
 		WHERE id = ? AND tenant_id = ? AND deleted_at IS NULL
-	`, in.ExamID, in.Nama, sqlDatetime(in.WaktuMulai), sqlDatetime(in.WaktuSelesai), in.Token, status, policy, id, tenantID); err != nil {
+	`, in.ExamID, in.Nama, sqlDatetime(in.WaktuMulai), sqlDatetime(in.WaktuSelesai), in.Token, status, policy, in.DurasiMenit, id, tenantID); err != nil {
 			return nil, err
 		}
 	}
@@ -461,9 +468,9 @@ func (r *ExamSessionRepository) CreateWithLinks(
 
 	policy := normalizeKeyExposurePolicy(in.KeyExposurePolicy)
 	res, err := tx.Exec(`
-		INSERT INTO exam_session (tenant_id, exam_id, nama, waktu_mulai, waktu_selesai, token, status, key_exposure_policy)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-	`, tenantID, in.ExamID, in.Nama, sqlDatetime(in.WaktuMulai), sqlDatetime(in.WaktuSelesai), in.Token, status, policy)
+		INSERT INTO exam_session (tenant_id, exam_id, nama, waktu_mulai, waktu_selesai, token, status, key_exposure_policy, durasi_menit)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, tenantID, in.ExamID, in.Nama, sqlDatetime(in.WaktuMulai), sqlDatetime(in.WaktuSelesai), in.Token, status, policy, in.DurasiMenit)
 	if err != nil {
 		return nil, err
 	}
@@ -773,7 +780,7 @@ func (r *ExamSessionRepository) TokenOverlaps(tenantID int, token string, mulai,
 // also expose id/tenant_id.
 func (r *ExamSessionRepository) SessionsForPeserta(tenantID, pesertaID int) ([]models.ExamSession, error) {
 	rows, err := r.db.Query(`
-		SELECT DISTINCT es.id, es.tenant_id, es.exam_id, es.nama, es.waktu_mulai, es.waktu_selesai, es.token, es.status, COALESCE(es.key_exposure_policy, 'unspecified'), es.susulan_id, es.created_at, es.updated_at, es.deleted_at
+		SELECT DISTINCT es.id, es.tenant_id, es.exam_id, es.nama, es.waktu_mulai, es.waktu_selesai, es.token, es.status, COALESCE(es.key_exposure_policy, 'unspecified'), es.susulan_id, es.durasi_menit, es.created_at, es.updated_at, es.deleted_at
 		FROM exam_session es
 		JOIN peserta p ON p.tenant_id = es.tenant_id
 		WHERE es.tenant_id = ? AND p.id = ? AND p.tenant_id = ? AND p.deleted_at IS NULL

@@ -99,7 +99,7 @@ func setupTestDB(t *testing.T) func() {
 		);`,
 		// Minimal tables for the processor's answer-key lookup (audit C1); session 7 has no
 		// row, so these tests keep the client-score path.
-		`CREATE TABLE IF NOT EXISTS exam_session (id INTEGER PRIMARY KEY, tenant_id INTEGER NOT NULL, exam_id INTEGER NOT NULL);`,
+		`CREATE TABLE IF NOT EXISTS exam_session (id INTEGER PRIMARY KEY, tenant_id INTEGER NOT NULL, exam_id INTEGER NOT NULL, durasi_menit INTEGER);`,
 		`CREATE TABLE IF NOT EXISTS exam (id INTEGER PRIMARY KEY, tenant_id INTEGER NOT NULL, durasi_menit INTEGER, soal_package_id INTEGER);`,
 		`CREATE TABLE IF NOT EXISTS soal_package (id INTEGER PRIMARY KEY, tenant_id INTEGER NOT NULL, answer_key TEXT);`,
 		"CREATE TABLE IF NOT EXISTS item_correction (package_id INTEGER, question_id TEXT, version INTEGER, mode TEXT, correct TEXT)",

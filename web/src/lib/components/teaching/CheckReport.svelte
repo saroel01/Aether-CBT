@@ -3,7 +3,7 @@
 	import Icon, { type IconName } from '#lib/components/ui/Icon.svelte';
 	import { toastState } from '#lib/stores/toast.svelte.js';
 	import { copyText } from '#lib/utils/clipboard.js';
-	import { checkAspects, checkVerdict, findingPlace, repairList, type AspectState, type FindingGroup, type PackageCheck } from '#lib/utils/packageCheck.js';
+	import { checkAspects, checkVerdict, findingPlace, repairList, titleOfOtherGrade, type AspectState, type FindingGroup, type PackageCheck } from '#lib/utils/packageCheck.js';
 
 	const { report, name, refused = false }: { report: PackageCheck; name: string; refused?: boolean } = $props();
 	const verdict = $derived(checkVerdict(report, refused));
@@ -44,6 +44,13 @@
 			<p class="t-sm text-[var(--text-muted)]">{name}{report.readable ? ' · ' + report.total_questions + ' soal' : ''}</p>
 		</div>
 	</div>
+
+	{#if !refused && report.quiz_title && titleOfOtherGrade(report, name)}
+		<div role="status" class="t-sm grid gap-label rounded-lg bg-[var(--status-warning-soft)] px-4 py-3 text-[var(--status-warning)]">
+			<p class="font-semibold">Judul di iSpring masih “{report.quiz_title}”.</p>
+			<p>{report.managed ? 'Siswa tetap melihat judul yang benar. ' : ''}Pastikan berkas yang dipilih memang soal untuk {name}.</p>
+		</div>
+	{/if}
 
 	<section class="grid min-w-0 grid-cols-1 gap-related">
 		<div class="flex min-h-9 flex-wrap items-center justify-between gap-x-4">

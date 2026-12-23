@@ -107,6 +107,25 @@ func TestExamSessionRepository_Update(t *testing.T) {
 	if !updated.WaktuSelesai.Equal(atTime(1, 12)) {
 		t.Errorf("WaktuSelesai = %v, want 12:00", updated.WaktuSelesai)
 	}
+	if updated.DurasiMenit != nil {
+		t.Errorf("DurasiMenit = %d, want the exam's duration", *updated.DurasiMenit)
+	}
+
+	in := SessionInput{ExamID: 1, WaktuMulai: atTime(1, 9), WaktuSelesai: atTime(1, 12), Token: "TOK2", Status: "terjadwal"}
+	minutes := 120
+	in.DurasiMenit = &minutes
+	if _, err := repo.Update(1, s.ID, in); err != nil {
+		t.Fatal(err)
+	}
+	// Changing only the status must not lose the chosen duration.
+	in.DurasiMenit = nil
+	in.Status = "aktif"
+	if updated, err = repo.Update(1, s.ID, in); err != nil {
+		t.Fatal(err)
+	}
+	if updated.DurasiMenit == nil || *updated.DurasiMenit != 120 {
+		t.Errorf("DurasiMenit = %v, want 120", updated.DurasiMenit)
+	}
 }
 
 func TestExamSessionRepository_DeleteSoftDeletes(t *testing.T) {

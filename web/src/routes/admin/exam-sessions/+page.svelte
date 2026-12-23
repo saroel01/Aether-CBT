@@ -75,6 +75,8 @@
 	let formNama = $state('');
 	let formStart = $state('');
 	let formEnd = $state('');
+	let formDuration = $state<DurationChoice>(90);
+	let formOtherDuration = $state('');
 	let formToken = $state('');
 	let formStatus = $state<SessionStatus>('terjadwal');
 	let formKeyPolicy = $state<KeyExposurePolicy>('unspecified');
@@ -180,8 +182,33 @@
 
 	function selectFormExam(examId: number): void {
 		formExamId = examId;
+		setDuration(examMap.get(examId)?.durasi_menit);
 		formClassIds = keepAvailable(formClassIds, classesForExam(examId));
 	}
+
+	type DurationChoice = 0 | 60 | 90 | 120;
+	const durationOptions: ReadonlyArray<SelectOption<DurationChoice>> = [
+		{ value: 60, label: '60 menit' },
+		{ value: 90, label: '90 menit' },
+		{ value: 120, label: '120 menit' },
+		{ value: 0, label: 'Lainnya' }
+	];
+	const formMinutes = $derived.by(() => {
+		const minutes = formDuration || Number(formOtherDuration);
+		return Number.isInteger(minutes) && minutes >= 1 && minutes <= 1440 ? minutes : 0;
+	});
+	const windowMinutes = $derived(zone
+		? (Date.parse(localInputToRFC3339(formEnd, zone)) - Date.parse(localInputToRFC3339(formStart, zone))) / 60_000 : 0);
+
+	function sessionMinutes(s: ExamSession): number | undefined {
+		return s.durasi_menit ?? examMap.get(s.exam_id)?.durasi_menit;
+	}
+
+	function setDuration(minutes = 90): void {
+		formDuration = durationOptions.find((o) => o.value === minutes)?.value ?? 0;
+		formOtherDuration = formDuration ? '' : String(minutes);
+	}
+
 	const selectedPackage = $derived(
 		selectedExam?.soal_package_id ? (packageMap.get(selectedExam.soal_package_id) ?? null) : null
 	);
@@ -279,6 +306,7 @@
 		const later = new Date(now.getTime() + 2 * 3600 * 1000);
 		formStart = toLocalDateTimeInput(now.toISOString(), zone);
 		formEnd = toLocalDateTimeInput(later.toISOString(), zone);
+		setDuration(readyExam?.durasi_menit);
 		formToken = generateSessionToken();
 		formStatus = 'terjadwal';
 		formKeyPolicy = 'unspecified';
@@ -294,6 +322,7 @@
 		formNama = s.nama ?? '';
 		formStart = toLocalDateTimeInput(s.waktu_mulai, zone);
 		formEnd = toLocalDateTimeInput(s.waktu_selesai, zone);
+		setDuration(sessionMinutes(s));
 		formToken = s.token;
 		formStatus = s.status;
 		formKeyPolicy = s.key_exposure_policy ?? 'unspecified';
@@ -317,6 +346,10 @@
 		}
 		if (!(zone && Date.parse(localInputToRFC3339(formEnd, zone)) > Date.parse(localInputToRFC3339(formStart, zone)))) {
 			toastState.error('Waktu selesai harus setelah waktu mulai.');
+			return;
+		}
+		if (!formMinutes) {
+			toastState.error('Isi lama ujian antara 1 sampai 1440 menit.');
 			return;
 		}
 		if (!editingId && formClassIds.size === 0) {
@@ -344,6 +377,7 @@
 				nama: formNama.trim() || fallbackName,
 				waktu_mulai: localInputToRFC3339(formStart, zone ?? undefined),
 				waktu_selesai: localInputToRFC3339(formEnd, zone ?? undefined),
+				durasi_menit: formMinutes,
 				token: formToken.trim().toUpperCase(),
 				status: targetStatus,
 				key_exposure_policy: formKeyPolicy,
@@ -656,6 +690,15 @@
 		<div class="grid grid-cols-1 gap-field sm:grid-cols-2">
 			<Input label={'Waktu mulai ('+zoneLabel+')'} type="datetime-local" bind:value={formStart} required />
 			<Input label={'Waktu selesai ('+zoneLabel+')'} type="datetime-local" bind:value={formEnd} required />
+			<Select label="Lama ujian" options={durationOptions} bind:value={formDuration} required />
+			{#if formDuration === 0}
+				<Input label="Lama ujian (menit)" type="number" min="1" max="1440" bind:value={formOtherDuration} required />
+			{/if}
+			{#if formMinutes > windowMinutes && windowMinutes > 0}
+				<p class="t-sm text-[var(--status-warning)] sm:col-span-2">Jadwal ini hanya terbuka {windowMinutes} menit. Jawaban terkirim otomatis saat waktu selesai, jadi siswa tidak mendapat {formMinutes} menit penuh.</p>
+			{:else}
+				<p class="t-sm text-[var(--text-muted)] sm:col-span-2">Dihitung sejak siswa mulai. Saat waktunya habis, jawaban terkirim otomatis.</p>
+			{/if}
 		</div>
 
 		<TokenField label="Token ujian" bind:value={formToken} required />

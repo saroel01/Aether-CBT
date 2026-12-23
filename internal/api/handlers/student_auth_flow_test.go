@@ -99,7 +99,7 @@ func setupStudentAuthFlowDB(t *testing.T) {
 			token TEXT NOT NULL,
 			status TEXT NOT NULL DEFAULT 'draft',
 			key_exposure_policy TEXT NOT NULL DEFAULT 'unspecified',
-			susulan_id INTEGER,
+			susulan_id INTEGER, durasi_menit INTEGER,
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 			updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 			deleted_at DATETIME

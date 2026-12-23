@@ -73,6 +73,8 @@ func ServeExamContent(c *fiber.Ctx) error {
 		shimCtx := soalpkg.ShimContext{
 			Webhook:      "/api/ispring/webhook",
 			AttemptToken: ctx.AttemptToken,
+			AttemptKey:   ctx.AttemptKey,
+			Title:        ctx.Title,
 			TenantID:     strconv.Itoa(ctx.TenantID),
 			SID:          ctx.SID,
 		}

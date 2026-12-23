@@ -271,7 +271,7 @@
 		{/if}
 
 		<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-			<Input label="Durasi (menit)" type="number" min="1" bind:value={formDurasi} required />
+			<Input label="Lama ujian (menit)" type="number" min="1" max="1440" hint="Bisa diubah lagi di setiap jadwal." bind:value={formDurasi} required />
 			<Input label="Nilai ketuntasan / KKM (opsional)" type="number" min="0" max="100" placeholder="Kosongkan jika belum diatur" bind:value={formKkm} />
 		</div>
 

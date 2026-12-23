@@ -61,7 +61,7 @@ func UploadSoalPackage(c *fiber.Ctx) error {
 
 	var ids []int
 	var maker int
-	var attempt string
+	var attempt, defaultName string
 	if delegated {
 		attempt = c.FormValue("attempt")
 		if attempt != "" && !validTeachingUploadAttempt(attempt) {
@@ -86,8 +86,10 @@ func UploadSoalPackage(c *fiber.Ctx) error {
 			}
 			return teachingError(c)
 		}
+		// A copied quiz file often keeps a colleague's file name; the assignment is certain.
+		defaultName = strings.TrimSpace(grants[0].SubjectName + " " + grants[0].Grade)
 	}
-	received, slug, handled := receiveSoalPackage(c, file)
+	received, slug, handled := receiveSoalPackage(c, file, defaultName)
 	if received == nil {
 		return handled
 	}
@@ -123,7 +125,7 @@ func UploadSoalPackage(c *fiber.Ctx) error {
 
 // receiveSoalPackage extracts and checks an uploaded ZIP. When it returns nil, the
 // response is already written and nothing is left on disk.
-func receiveSoalPackage(c *fiber.Ctx, file *multipart.FileHeader) (*repository.SoalPackageInput, string, error) {
+func receiveSoalPackage(c *fiber.Ctx, file *multipart.FileHeader, defaultName string) (*repository.SoalPackageInput, string, error) {
 	fail := func(err error) (*repository.SoalPackageInput, string, error) { return nil, "", err }
 	slug, err := tenantSlug(c.Locals("tenant_id").(int))
 	if err != nil {
@@ -166,6 +168,9 @@ func receiveSoalPackage(c *fiber.Ctx, file *multipart.FileHeader) (*repository.S
 	}
 
 	nama := strings.TrimSpace(c.FormValue("nama"))
+	if nama == "" {
+		nama = defaultName
+	}
 	if nama == "" {
 		ext := filepath.Ext(file.Filename)
 		nama = file.Filename

@@ -130,7 +130,7 @@ func stagePackageReplacement(c *fiber.Ctx) error {
 	if soalUploadLimits.MaxBytes > 0 && file.Size > soalUploadLimits.MaxBytes {
 		return utils.ErrorResponse(c, fiber.StatusRequestEntityTooLarge, "Ukuran berkas terlalu besar.")
 	}
-	in, slug, handled := receiveSoalPackage(c, file)
+	in, slug, handled := receiveSoalPackage(c, file, "")
 	if in == nil {
 		return handled
 	}

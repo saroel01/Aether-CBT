@@ -81,7 +81,7 @@ Buka `http://<IP-SERVER>:3000/admin` dan masuk menggunakan akun Admin. Dasbor ak
    - Unggah file `.zip` hasil publikasi HTML5 dari iSpring QuizMaker.
    - Pastikan status kunci jawaban terdeteksi agar penilaian otomatis berjalan di server. Jika muncul keterangan *"Tanpa kunci — unggah ulang"*, publikasikan ulang paket HTML5 iSpring lalu unggah kembali.
 6. **Daftar ujian** (`/admin/exams`)
-   - Buat definisi ujian dengan memilih **Mata pelajaran**, **Paket soal**, durasi pengerjaan (menit), nilai KKM, serta pengaturan acak soal/jawaban.
+   - Buat definisi ujian dengan memilih **Mata pelajaran**, **Paket soal**, lama ujian (bisa diubah lagi di setiap jadwal), nilai KKM, serta pengaturan acak soal/jawaban.
 7. **Jadwal dan gelombang** (`/admin/exam-sessions`)
    - Klik **Buat gelombang**, pilih **Ujian**, isi nama gelombang serta waktu mulai–selesai, pilih **Kelas** peserta (dan filter **Ruang** bila perlu), lalu tentukan **Token ujian**.
    - Atur panjang token (**6** atau **7 karakter**) dan mode (**Campuran**, **Huruf saja**, atau **Angka saja**). Sistem otomatis menghindari karakter yang mudah tertukar (`O`, `0`, `I`, `1`).
@@ -151,9 +151,10 @@ Ikuti tiga langkah berikut sebelum mengunggah paket soal ke Aether CBT:
 1. **Tambahkan field Nomor Peserta (`sid`)**:
    - Di iSpring QuizMaker, buka **Introduction** → **User Info**.
    - Tambahkan satu kolom wajib dengan **Variable Name** = `sid` (Anda boleh menyembunyikan pop-up form karena Aether CBT mengisi nomor peserta otomatis).
-2. **Aktifkan pengiriman hasil ke server**:
-   - Buka **Properties** → **Reporting**, lalu centang **Send quiz result to server**.
-   - Isi kolom URL dengan alamat placeholder apa saja (misalnya `http://localhost/submit`). Saat soal dijalankan di Aether CBT, pengiriman otomatis diarahkan ke server ujian beserta identitas sesi peserta.
+2. **Pengaturan ujian tidak perlu disentuh**:
+   - Pengiriman nilai, batas waktu, judul, halaman sampul, isian nama, jumlah percobaan, dan pesan benar/salah diatur Aether CBT sendiri saat ujian. Lama ujian dipilih di jadwal.
+   - Yang tetap diatur di iSpring: isi soal, kunci, nilai tiap soal, pengurangan nilai, dan pengacakan soal atau pilihan jawaban.
+   - Pengaturan otomatis ini teruji dengan ekspor iSpring 11. Kalau versinya belum dikenali, hasil pemeriksaan memberi tahu, dan paket dengan **Send quiz result to server** yang mati ditolak.
 3. **Publikasikan sebagai HTML5 & kompres ke ZIP**:
    - Pilih **Publish** → **My Computer** → format **HTML5**.
    - Kompres folder hasil publikasi menjadi berkas `.zip` (pastikan `index.html` berada di akar atau satu folder di dalam ZIP), lalu unggah melalui menu **Paket soal** di Portal Admin.
@@ -162,8 +163,8 @@ Ikuti tiga langkah berikut sebelum mengunggah paket soal ke Aether CBT:
 
 Setiap paket yang diunggah guru atau admin langsung diperiksa, lalu **Hasil pemeriksaan** terbuka dengan daftar yang sudah diperiksa. Tombol **Salin daftar perbaikan** menyalin semua catatan untuk dibawa ke komputer yang memiliki iSpring.
 
-- **Perlu diperbaiki**: jawaban benar belum ditentukan, nilai 0, gambar atau berkas pemutar hilang, kosong, atau rusak, dan pengiriman hasil ke server belum aktif. Paket tidak disimpan. Perbaiki di iSpring QuizMaker, ekspor ulang, lalu unggah lagi.
-- **Perlu dilihat**: paket tetap tersimpan. Contohnya pilihan dengan teks yang sama, atau grup yang diatur mengambil lebih banyak soal acak daripada isinya. Mengambil sebagian soal dari sebuah grup adalah hal yang wajar dan tidak dicatat.
+- **Perlu diperbaiki**: jawaban benar belum ditentukan, nilai 0, gambar atau berkas pemutar hilang, kosong, atau rusak. Paket tidak disimpan. Perbaiki di iSpring QuizMaker, ekspor ulang, lalu unggah lagi.
+- **Perlu dilihat**: paket tetap tersimpan. Contohnya pilihan dengan teks yang sama, jawaban salah yang mengurangi nilai, judul iSpring yang masih menyebut tingkat lain, atau grup yang diatur mengambil lebih banyak soal acak daripada isinya. Mengambil sebagian soal dari sebuah grup adalah hal yang wajar dan tidak dicatat.
 
 Gunakan tombol **Periksa** atau **Periksa paket** untuk memeriksa ulang paket yang sudah tersimpan, termasuk paket lama berstatus **Belum diperiksa**. Pemeriksaan ulang tidak pernah menghapus paket. Sistem memastikan kunci sudah diisi, bukan bahwa kuncinya benar.
 

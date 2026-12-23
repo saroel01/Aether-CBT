@@ -326,7 +326,7 @@ func TestProcessorGradesFromAnswerKey(t *testing.T) {
 	db := setupProcessorDB(t)
 	defer db.Close()
 	for _, s := range []string{
-		`CREATE TABLE exam_session (id INTEGER PRIMARY KEY, tenant_id INTEGER NOT NULL, exam_id INTEGER NOT NULL);`,
+		`CREATE TABLE exam_session (id INTEGER PRIMARY KEY, tenant_id INTEGER NOT NULL, exam_id INTEGER NOT NULL, durasi_menit INTEGER);`,
 		`CREATE TABLE exam (id INTEGER PRIMARY KEY, tenant_id INTEGER NOT NULL, mapel_id INTEGER, durasi_menit INTEGER, soal_package_id INTEGER);`,
 		`CREATE TABLE soal_package (id INTEGER PRIMARY KEY, tenant_id INTEGER NOT NULL, answer_key TEXT);`,
 		`INSERT INTO exam_session (id, tenant_id, exam_id) VALUES (3, 1, 4);`,
@@ -377,7 +377,7 @@ func TestProcessorStoresUnmatchedScoreSource(t *testing.T) {
 	db := setupProcessorDB(t)
 	defer db.Close()
 	for _, s := range []string{
-		`CREATE TABLE exam_session (id INTEGER PRIMARY KEY, tenant_id INTEGER NOT NULL, exam_id INTEGER NOT NULL);`,
+		`CREATE TABLE exam_session (id INTEGER PRIMARY KEY, tenant_id INTEGER NOT NULL, exam_id INTEGER NOT NULL, durasi_menit INTEGER);`,
 		`CREATE TABLE exam (id INTEGER PRIMARY KEY, tenant_id INTEGER NOT NULL, mapel_id INTEGER, durasi_menit INTEGER, soal_package_id INTEGER);`,
 		`CREATE TABLE soal_package (id INTEGER PRIMARY KEY, tenant_id INTEGER NOT NULL, answer_key TEXT);`,
 		`INSERT INTO exam_session (id, tenant_id, exam_id) VALUES (3, 1, 4);`,

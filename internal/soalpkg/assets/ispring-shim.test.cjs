@@ -161,3 +161,130 @@ test('untrusted iSpring markup does not publish a question count', () => {
 	});
 	assert.equal(messages.some((message) => message.type === 'aether_progress'), false);
 });
+
+// A QuizMaker 11.9 page as the shim sees it: the page starts the player on DOMContentLoaded.
+function openQuiz({ root, storage = new Map(), sessionStorage = new Map(), context = {}, started = true, args = {} }) {
+	const listeners = {}, ticks = [], messages = [], seen = { reloads: 0, submitted: [], finished: 0 };
+	const store = (map) => ({
+		getItem: (key) => map.get(key) ?? null, setItem: (key, value) => map.set(key, value), removeItem: (key) => map.delete(key)
+	});
+	const on = (type, handler) => { (listeners[type] ??= []).push(handler); };
+	const location = { origin: 'http://example.test', reload: () => { seen.reloads++; } };
+	const window = {
+		location, addEventListener: on, localStorage: store(storage), sessionStorage: store(sessionStorage),
+		__AETHER__: { webhook: '/api/ispring/webhook', attemptToken: 'token', attemptKey: 'siswa-a', title: 'Kimia XII', ...context },
+		postMessage: (message) => messages.push(message),
+		fetch: async () => new Response(JSON.stringify({ status: 'success', data: { receipt_id: 'r', submission_status: 'accepted', payload_sha256: 'a'.repeat(64) } })),
+		QuizPlayer: {
+			start(...given) {
+				seen.args = given;
+				const question = (id, done) => ({ submitted: () => done, submit: () => seen.submitted.push(id) });
+				given[8]({
+					initializationCompleteEvent: () => ({ addHandler: (ready) => ready() }),
+					persistState: () => ({ answer: 'B' }),
+					currentSession: () => started ? {
+						slidePoolState: () => ({ questions: () => [question(1, true), question(2, false)] }),
+						finish: () => { seen.finished++; }
+					} : null
+				});
+			}
+		}
+	};
+	const document = { addEventListener: on, forms: [], title: 'Judul lama' };
+	vm.runInNewContext(shimSource, {
+		window, document, navigator: {}, Headers, URLSearchParams, TextDecoder, TextEncoder, Uint8Array, setTimeout,
+		atob, btoa, setInterval: (tick) => ticks.push(tick)
+	});
+	const data = Buffer.from(JSON.stringify(root)).toString('base64');
+	listeners.DOMContentLoaded.forEach((run) => run());
+	const call = ['content', 'quiz-1', data, 1, 'https://example.test', false, false, 'prompt', () => { seen.pageReady = true; }];
+	for (const [i, value] of Object.entries(args)) call[i] = value;
+	window.QuizPlayer.start(...call);
+	return {
+		seen, messages, storage, sessionStorage, window, document, data,
+		settings: () => JSON.parse(Buffer.from(seen.args[2], 'base64').toString('utf8')),
+		save: () => ticks.forEach((tick) => tick()),
+		handIn: () => listeners.message.forEach((run) => run({ origin: location.origin, data: { type: 'aether_force_submit', aether: true } }))
+	};
+}
+
+const exported = (branching = {}) => ({ d: {
+	T: 'Kimia kelas 11 – soal Bu Ani',
+	s: { q: { t: { e: true, t: 60 }, st: 'oneByOne', co: true }, r: { ss: { e: false }, ads: { e: true }, sts: { e: true } } },
+	sk: { s: { p: true } },
+	sl: { i: { cover: 1 }, au: { form: 1 }, in: [{ rules: 1 }], r: { result: 1 }, g: [{ S: [
+		{ C: { chs: ['kunci'] }, s: { a: 3, t: { e: true }, F: { gt: 'byResult', st: 'x' }, e: { pt: 5, p: 1 }, B: { t: 'x', ...branching }, sh: true } }
+	] }] }
+} });
+
+test('exam settings replace the ones left in iSpring, content stays untouched', () => {
+	const quiz = openQuiz({ root: exported() });
+	const { d } = quiz.settings();
+	assert.equal(d.s.r.ss.e, true);
+	assert.equal(d.s.r.ads.e, false);
+	assert.equal(d.s.q.t.e, false);
+	assert.equal(d.s.q.st, 'allAtOnce');
+	assert.equal(d.s.q.co, false);
+	assert.equal(d.sk.s.p, false);
+	assert.equal(d.T, 'Kimia XII');
+	assert.equal(quiz.document.title, 'Kimia XII');
+	assert.deepEqual([d.sl.i, d.sl.au], [undefined, undefined]);
+	assert.deepEqual(d.sl.in, [{ rules: 1 }]);
+	const slide = d.sl.g[0].S[0];
+	assert.deepEqual([slide.s.a, slide.s.t.e, slide.s.F.gt], [1, false, 'none']);
+	assert.deepEqual([slide.C, slide.s.e, slide.s.sh], [{ chs: ['kunci'] }, { pt: 5, p: 1 }, true]);
+	assert.equal(quiz.seen.pageReady, true);
+	assert.equal(openQuiz({ root: exported({ next: 2 }) }).settings().d.s.q.st, 'oneByOne');
+});
+
+test('a shared computer keeps the answers of each attempt apart', () => {
+	const storage = new Map();
+	const first = openQuiz({ root: exported(), storage });
+	first.save();
+	assert.deepEqual([...storage], [['ispring::quiz-1-siswa-a', '{"answer":"B"}']]);
+	const opened = (quiz) => quiz.messages.find((m) => m.type === 'aether_quiz_opened').restored;
+	assert.equal(opened(first), false);
+	const second = openQuiz({ root: exported(), storage, context: { attemptKey: 'siswa-b' } });
+	assert.equal(second.seen.args[1], 'quiz-1-siswa-b');
+	assert.equal(opened(second), false);
+	const back = openQuiz({ root: exported(), storage });
+	assert.equal(back.seen.args[7], 'always');
+	assert.equal(opened(back), true);
+});
+
+test('the saved answers leave the computer once the server has them', async () => {
+	const quiz = openQuiz({ root: exported() });
+	quiz.save();
+	assert.equal(quiz.storage.size, 1);
+	await quiz.window.fetch('/x', { body: 'dr=sample-result' });
+	await new Promise((resolve) => setTimeout(resolve, 20));
+	quiz.save();
+	assert.equal(quiz.storage.size, 0);
+});
+
+test('handing in submits what is left and finishes once', () => {
+	const quiz = openQuiz({ root: exported() });
+	quiz.handIn();
+	quiz.handIn();
+	assert.deepEqual(quiz.seen.submitted, [2]);
+	assert.equal(quiz.seen.finished, 1);
+});
+
+test('handing in from the instructions reopens the quiz without them, once', () => {
+	const sessionStorage = new Map();
+	const quiz = openQuiz({ root: exported(), sessionStorage, started: false });
+	quiz.handIn();
+	assert.equal(quiz.seen.reloads, 1);
+	const reopened = openQuiz({ root: exported(), sessionStorage });
+	assert.equal(reopened.settings().d.sl.in, undefined);
+	const other = openQuiz({ root: exported(), sessionStorage, context: { attemptKey: 'siswa-b' } });
+	assert.deepEqual(other.settings().d.sl.in, [{ rules: 1 }]);
+});
+
+test('an unknown export runs exactly as it was made', () => {
+	const odd = openQuiz({ root: { other: true } });
+	assert.equal(odd.seen.args[2], odd.data);
+	const quiz = openQuiz({ root: exported(), args: { 7: 'something-new' } });
+	assert.equal(quiz.seen.args[1], 'quiz-1');
+	assert.equal(quiz.seen.args[2], quiz.data);
+});

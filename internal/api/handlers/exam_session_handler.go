@@ -474,8 +474,12 @@ func readSessionPayload(c *fiber.Ctx) (sessionRequestPayload, bool) {
 		KeyExposurePolicy string  `json:"key_exposure_policy"`
 		KelasIDs          *[]int  `json:"kelas_ids"`
 		RuangIDs          *[]int  `json:"ruang_ids"`
+		DurasiMenit       *int    `json:"durasi_menit"`
 	}
 	if err := c.BodyParser(&req); err != nil {
+		return sessionRequestPayload{}, false
+	}
+	if req.DurasiMenit != nil && (*req.DurasiMenit < 1 || *req.DurasiMenit > 1440) {
 		return sessionRequestPayload{}, false
 	}
 	mulai, err := time.Parse(time.RFC3339, req.WaktuMulai)
@@ -495,6 +499,7 @@ func readSessionPayload(c *fiber.Ctx) (sessionRequestPayload, bool) {
 			Token:             strings.ToUpper(strings.TrimSpace(req.Token)),
 			Status:            req.Status,
 			KeyExposurePolicy: req.KeyExposurePolicy,
+			DurasiMenit:       req.DurasiMenit,
 		},
 	}
 	if req.KelasIDs != nil {
