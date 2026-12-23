@@ -888,7 +888,7 @@ func mountWebFrontend(app *fiber.App, customBuildDir string) {
 				return c.Status(fiber.StatusNotFound).SendString("Embedded frontend build not found")
 			}
 			c.Set("Content-Type", "text/html; charset=utf-8")
-			return c.Send(indexHTML)
+			return c.Status(fiber.StatusOK).Send(indexHTML)
 		})
 		return
 	}
