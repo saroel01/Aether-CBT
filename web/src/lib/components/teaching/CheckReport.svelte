@@ -48,7 +48,7 @@
 	{#if !refused && report.quiz_title && titleOfOtherGrade(report, name)}
 		<div role="status" class="t-sm grid gap-label rounded-lg bg-[var(--status-warning-soft)] px-4 py-3 text-[var(--status-warning)]">
 			<p class="font-semibold">Judul di iSpring masih “{report.quiz_title}”.</p>
-			<p>{report.managed ? 'Siswa tetap melihat judul yang benar. ' : ''}Pastikan berkas yang dipilih memang soal untuk {name}.</p>
+			<p>Siswa tetap melihat judul yang benar. Pastikan berkas yang dipilih memang soal untuk {name}.</p>
 		</div>
 	{/if}
 

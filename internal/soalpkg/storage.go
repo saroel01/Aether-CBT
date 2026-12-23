@@ -37,7 +37,7 @@ type StoreResult struct {
 	// none); AnswerKeyStatus is full|partial|none (audit C1, D1). Server-only data.
 	AnswerKeyJSON      string
 	AnswerKeyStatus    string
-	ClientKeyExposure  string // embedded_in_package for HTML5 iSpring packages
+	ClientKeyExposure  string // server_only: students receive questions without the key
 	GradingSummaryJSON string
 }
 
@@ -140,7 +140,7 @@ func Store(r io.Reader, baseDir string, opts StoreOptions) (*StoreResult, error)
 		Checksum:           checksum,
 		AnswerKeyJSON:      keyJSON,
 		AnswerKeyStatus:    keyStatus,
-		ClientKeyExposure:  "embedded_in_package",
+		ClientKeyExposure:  "server_only",
 		GradingSummaryJSON: summaryJSON,
 	}, nil
 }

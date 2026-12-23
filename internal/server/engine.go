@@ -249,6 +249,12 @@ func (e *Engine) Start(ctx context.Context, opts Options) error {
 		return failStart(fmt.Errorf("run legacy data migration: %w", err))
 	}
 
+	if changed, err := service.RefreshPackageKeys(context.Background(), db.DB, cfg.SoalDir); err != nil {
+		e.emitLog("warn", "soal", fmt.Sprintf("Kunci jawaban soal lama belum bisa diperbarui: %v", err))
+	} else if changed > 0 {
+		e.emitLog("info", "soal", fmt.Sprintf("Kunci jawaban %d soal diperbarui", changed))
+	}
+
 	queueCfg := submission.FilesystemQueueConfig{
 		MaxRetries:     getEnvInt("QUEUE_MAX_RETRIES", 5),
 		StuckThreshold: time.Duration(getEnvInt("QUEUE_STUCK_THRESHOLD_MIN", 5)) * time.Minute,
@@ -663,7 +669,7 @@ func buildFiberApp(
 	})
 
 	app.Use(compress.New(compress.Config{Next: func(c *fiber.Ctx) bool {
-		return strings.HasPrefix(c.Path(), "/api/exam/content/")
+		return strings.HasPrefix(c.Path(), "/api/exam/content/files/")
 	}}))
 
 	app.Use(BodyLimitGuard(cfg.SoalUploadMaxBytes))
@@ -739,9 +745,12 @@ func buildFiberApp(
 			return c.Status(fiber.StatusTooManyRequests).SendString("Too many submissions. Please try again later.")
 		},
 	})
+	api.Post("/exam/submit", webhookLimiter, handlers.SubmitExamAnswers)
+	// Results of attempts that were open in the iSpring player during an update.
 	api.Post("/ispring/webhook", webhookLimiter, handlers.ISpringWebhook)
 
-	api.Get("/exam/content/*", sebGuard, handlers.ServeExamContent)
+	api.Get("/exam/content/questions", sebGuard, handlers.GetExamQuestions)
+	api.Get("/exam/content/files/:file", sebGuard, handlers.GetExamFile)
 
 	protected := api.Group("", middleware.AuthMiddleware())
 

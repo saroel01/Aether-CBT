@@ -23,7 +23,7 @@ var (
 )
 
 // ContentContext is the authorized view of an active content session: everything the serving
-// handler needs to locate the package on disk and to populate the iSpring shim context.
+// handler needs to locate the package on disk and to tell whose exam it is.
 type ContentContext struct {
 	TenantID     int
 	PesertaID    int
@@ -33,9 +33,10 @@ type ContentContext struct {
 	PackageUUID  string
 	EntryPath    string
 	AttemptToken string
+	AttemptID    string // stable for one attempt, also after a device transfer
 	AttemptKey   string // stable for one attempt, also after a device transfer; safe to store in a browser
 	Title        string // subject and level of the exam
-	SID          string // peserta.no_id; the shim appends it so the webhook can rebuild validasi
+	SID          string // peserta.no_id
 }
 
 // ContentSessionService authorizes content serving from the content-session cookie token. It
@@ -163,6 +164,7 @@ func (s *ContentSessionService) Authorize(contentToken string) (*ContentContext,
 		PackageUUID:  pkg.PackageUUID,
 		EntryPath:    pkg.EntryPath,
 		AttemptToken: attemptToken,
+		AttemptID:    attempt,
 		AttemptKey:   attemptKey(attempt),
 		Title:        title,
 		SID:          noID,

@@ -33,6 +33,30 @@ func TestFinalScore(t *testing.T) {
 	}
 }
 
+func TestProvisionalScore(t *testing.T) {
+	n := func(v float64) sql.NullFloat64 { return sql.NullFloat64{Float64: v, Valid: true} }
+	for _, tc := range []struct {
+		points, max float64
+		essays      essayShare
+		want        float64 // below zero: no provisional score
+	}{
+		{100, 130, essayShare{1, 0, 10}, 83.3},
+		{105, 130, essayShare{1, 5, 20}, 90.9}, // an essay that has been graded does not count yet
+		{0, 130, essayShare{1, 0, 10}, 0},
+		{105, 130, essayShare{0, 5, 10}, -1}, // everything graded: there is a final score
+		{0, 10, essayShare{1, 0, 10}, -1},    // nothing but essays
+	} {
+		got := provisionalScore(n(tc.points), n(tc.max), tc.essays)
+		if (got == nil) != (tc.want < 0) || got != nil && *got != tc.want {
+			t.Errorf("%+v: got %v", tc, got)
+		}
+	}
+	r := recapRow{skor: n(100), skorMaks: n(130), kkm: 75, essays: essayShare{1, 0, 10}}
+	if r.scoreCell() != "83,3 (sementara)" || r.csvScore() != "83.3 (sementara)" || r.score() != nil || passedLabel(passed(r.score(), r.kkm)) != "—" || r.points() != "—" {
+		t.Errorf("%q %q", r.scoreCell(), r.csvScore())
+	}
+}
+
 func TestSchoolClock(t *testing.T) {
 	for stored, want := range map[string]string{
 		"2026-12-23 04:31:57.958091024 +0000 UTC": "2026-12-23 11:31 WIB",

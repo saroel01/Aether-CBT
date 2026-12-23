@@ -37,7 +37,11 @@ func checkStoredPackage(c *fiber.Ctx) error {
 	if err != nil {
 		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Paket belum dapat diperiksa. Coba lagi.")
 	}
-	report, err := soalpkg.CheckPackage(filepath.Join(soalStorageDir, slug, uuid))
+	key, err := storedKey(c.UserContext(), db.DB, id)
+	if err != nil {
+		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Paket belum dapat diperiksa. Coba lagi.")
+	}
+	report, err := soalpkg.CheckPackage(filepath.Join(soalStorageDir, slug, uuid), key.EssayPoints())
 	if errors.Is(err, os.ErrNotExist) {
 		return utils.ErrorResponse(c, fiber.StatusNotFound, "Berkas paket tidak ada di server. Unggah ulang paket ini.")
 	}

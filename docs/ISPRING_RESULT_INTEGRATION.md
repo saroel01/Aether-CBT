@@ -1,6 +1,6 @@
 # iSpring Result Integration
 
-Dokumen ini adalah rujukan final untuk penerimaan hasil iSpring di Aether CBT.
+> Jalur lama. Siswa sekarang mengerjakan di layar ujian Aether dan jawabannya dikirim ke `POST /api/exam/submit`. Aturan nilainya ada di [penilaian-soal.md](penilaian-soal.md). Webhook ini tetap ada supaya laporan yang masih tersimpan di perangkat siswa dari versi sebelumnya bisa masuk.
 
 ## Status Implementasi
 
@@ -83,20 +83,9 @@ Semua isi `sp`/`tp`/`dr` dikirim browser siswa, jadi dianggap data tak tepercaya
 
 **Paket lama wajib diunggah ulang**: paket yang diunggah sebelum ekstraksi kunci berstatus `none` (tampil "Tanpa kunci — unggah ulang" di daftar paket) dan skornya hanya "dilaporkan klien" sampai diunggah ulang.
 
-Batasan: kunci jawaban tetap ada di file paket yang dimuat browser (player iSpring menilai di klien), sehingga siswa yang teknis dapat membacanya. Penilaian server mencegah manipulasi skor, bukan kebocoran kunci.
-
 ## Batas Waktu (Grace)
 
 Webhook menolak hasil yang tiba lebih dari durasi ujian + 5 menit setelah login sesi dengan HTTP `409 grace period exceeded`, tanpa memasukkannya ke antrean. Penolakan dicatat sekali per `attempt_token` di tabel `submission_failure` (pesan `grace period exceeded`) sehingga tampil pada komponen `SubmissionFailuresBanner` di kokpit pengawas (`/supervisor`), dasbor admin (`/admin`), dan secara permanen di halaman hasil terpadu (`/admin/results`). Halaman ujian siswa berhenti mencoba ulang, menghapus payload tertunda, dan menampilkan pesan agar siswa menghubungi pengawas.
-
-## Konfigurasi Export iSpring (wajib sebelum hari-H)
-
-Di iSpring QuizMaker → **Reporting**, aktifkan **"Send quiz result to server"** saat export.
-**Kolom alamat server boleh berupa placeholder apa pun** — shim yang disuntikkan server pada
-`index.html` saat disajikan meng-override tujuan ke `/api/ispring/webhook` same-origin dan
-menambahkan `attempt_token`/`tenant_id`/`sid` otomatis. Tanpa setting ini, player tidak
-mengirim POST dan shim tidak ada yang diintercept. Lihat `tests/load/SHIM_VERIFICATION.md`
-untuk checklist verifikasi manual end-to-end.
 
 ## Pengujian dengan data sintetis
 
@@ -112,13 +101,10 @@ ambang kelulusan 25%. Tes memeriksa urutan dan identitas soal, pilihan,
 kunci, dan ringkasan dari XML. Contoh untuk jenis soal lain tersedia di
 `internal/ispring/parser_test.go`.
 
-Untuk menguji versi QuizMaker yang dipakai sekolah, buat kuis contoh dengan
-soal rekaan dan akun uji di lingkungan lokal terpisah. Ikuti
-[pemeriksaan alur pengiriman](../tests/load/SHIM_VERIFICATION.md).
 Jangan sertakan paket ujian sekolah, hasil peserta, XML mentah, atau data
 sesi dalam commit, log publik, maupun lampiran laporan masalah. Jika ada
 perbedaan format, tambahkan contoh sintetis minimal di tes parser.
 
 ## Batasan Saat Ini
 
-Aether CBT belum melakukan validasi XSD penuh seperti sample PHP iSpring. Parser memakai kontrak struktur XML yang diuji otomatis, dan XML invalid ditolak dengan HTTP `400`. Uji kuis contoh dengan versi QuizMaker sekolah sebelum hari ujian. Tes parser saja tidak membuktikan bahwa pengiriman dari pemutar kuis berfungsi.
+Aether CBT belum melakukan validasi XSD penuh seperti sample PHP iSpring. Parser memakai kontrak struktur XML yang diuji otomatis, dan XML invalid ditolak dengan HTTP `400`.

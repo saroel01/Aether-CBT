@@ -343,7 +343,8 @@
 	<PackageInspection path={packageBase + '/' + inspecting.id} name={inspecting.nama} onchecked={() => void load()} onclose={closeInspection}
 		onblueprint={uploaded ? fillBlueprint : undefined} />
 {:else if reading}
-	<PackageQuestions path={packageBase + '/' + reading.id} name={reading.nama} onclose={() => reading = undefined} />
+	<PackageQuestions path={packageBase + '/' + reading.id} name={reading.nama} classes={(reading.classes ?? []).map(c => c.class_name).join(', ')}
+		onclose={changed => { reading = undefined; if (changed) void load(); }} />
 {:else if replacing}
 	<ReplacePackage path={packageBase + '/' + replacing.id} name={replacing.nama} onclose={closeReplacement} />
 {:else if history}

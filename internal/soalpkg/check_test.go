@@ -45,7 +45,7 @@ func TestCheckPackagePictures(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(dir, "data", "player.js"), []byte("initializationCompleteEvent currentSession slidePoolState persistState"), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			r, err := CheckPackage(dir)
+			r, err := CheckPackage(dir, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

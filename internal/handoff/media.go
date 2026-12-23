@@ -110,7 +110,7 @@ func openTenant(root, slug string, create bool) (*os.Root, error) {
 }
 
 // CaptureMedia scopes reads to the local, tenant-owned package selected by
-// the DB. No uploaded archive, session token or runtime shim is copied.
+// the DB. No uploaded archive or session token is copied.
 func CaptureMedia(root, slug, packageUUID string) (*Media, error) {
 	if !validID(packageUUID) {
 		return nil, ErrInvalidMedia

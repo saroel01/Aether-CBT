@@ -24,6 +24,7 @@ func seedTwoSessions(t *testing.T, database *sql.DB) {
 	testutil.SeedMapel(t, database, 1, 1, "Kimia", "KIM")
 	testutil.SeedMapel(t, database, 2, 1, "Fisika", "FIS")
 	testutil.SeedSoalPackage(t, database, 10, 1, "Pkg", "u10")
+	useExamPackage(t, "u10")
 	testutil.SeedExam(t, database, 1, 1, 1, intPtr(10))
 	testutil.SeedExam(t, database, 2, 1, 2, intPtr(10))
 	testutil.SeedExamSession(t, database, 1, 1, 1, fmtTime(now.Add(-time.Hour)), fmtTime(now.Add(time.Hour)), "TOKA", "aktif")

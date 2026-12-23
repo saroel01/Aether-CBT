@@ -178,7 +178,8 @@
 	let showScores = $state(false);
 	const hasScores = $derived(students.some((s) => scoreText(s)));
 	function scoreText(s: LiveStudentStatus): string {
-		return s.awaiting_correction ? 'Menunggu koreksi' : formatScore(s.nilai);
+		if (!s.awaiting_correction) return formatScore(s.nilai);
+		return formatScore(s.nilai_sementara) || 'Menunggu koreksi';
 	}
 
 	// Keep one consistent selection, roster and token even when a poll finishes late.
@@ -593,7 +594,7 @@
 									{#if s.tab_switches > 0}
 										<span class="exits t-sm tabular text-[var(--status-warning)]">{s.tab_switches} kali<span class="phone-only">&nbsp;keluar layar</span></span>
 									{/if}
-									{#if showScores && scoreText(s)}<span class="score t-sm tabular {s.awaiting_correction ? 'text-[var(--text-muted)]' : 'font-semibold'}">{#if !s.awaiting_correction}<span class="phone-only font-normal text-[var(--text-muted)]">Nilai&nbsp;</span>{/if}{scoreText(s)}</span>{/if}
+									{#if showScores && scoreText(s)}<span class="score t-sm tabular {s.awaiting_correction ? 'text-[var(--text-muted)]' : 'font-semibold'}">{#if !s.awaiting_correction || formatScore(s.nilai_sementara)}<span class="phone-only font-normal text-[var(--text-muted)]">Nilai&nbsp;</span>{/if}{scoreText(s)}{#if formatScore(s.nilai_sementara)}<span class="t-dense block">Sementara, {s.pending_essay_count} esai belum dinilai</span>{/if}</span>{/if}
 								{/snippet}
 								<li>
 									{#if actionable(s)}
@@ -833,7 +834,7 @@
 	.class { grid-area: class; min-width: 0; align-self: start; padding-left: 3rem; }
 	.state { grid-area: state; justify-self: end; text-align: right; }
 	.exits { grid-area: exits; justify-self: end; }
-	.score { grid-area: score; justify-self: end; }
+	.score { grid-area: score; justify-self: end; max-width: 8.5rem; text-align: right; }
 	.row :global(.chevron) { grid-area: chevron; }
 	.head { display: none; }
 	@media (min-width: 48rem) {

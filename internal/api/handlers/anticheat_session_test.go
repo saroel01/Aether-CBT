@@ -170,6 +170,7 @@ func TestStartExamSession_LockedRejected(t *testing.T) {
 	testutil.SeedPeserta(t, database, 1, 1, 1, 1, "2026001", "Siswa")
 	testutil.SeedMapel(t, database, 1, 1, "Kimia", "KIM")
 	testutil.SeedSoalPackage(t, database, 10, 1, "Pkg", "u10")
+	useExamPackage(t, "u10")
 	testutil.SeedExam(t, database, 1, 1, 1, intPtr(10))
 	testutil.SeedExamSession(t, database, 1, 1, 1, fmtTime(now.Add(-time.Hour)), fmtTime(now.Add(time.Hour)), "TOK", "aktif")
 	if _, err := database.Exec(`INSERT INTO exam_session_kelas (session_id, kelas_id) VALUES (1, 1)`); err != nil {
@@ -230,6 +231,7 @@ func TestStartSessionRejectsAlreadySubmitted(t *testing.T) {
 	testutil.SeedPeserta(t, database, 1, 1, 1, 1, "2026001", "Siswa")
 	testutil.SeedMapel(t, database, 1, 1, "Kimia", "KIM")
 	testutil.SeedSoalPackage(t, database, 10, 1, "Pkg", "u10")
+	useExamPackage(t, "u10")
 	testutil.SeedExam(t, database, 1, 1, 1, intPtr(10))
 	testutil.SeedExamSession(t, database, 1, 1, 1, fmtTime(now.Add(-time.Hour)), fmtTime(now.Add(time.Hour)), "TOK", "aktif")
 	if _, err := database.Exec(`INSERT INTO exam_session_kelas (session_id, kelas_id) VALUES (1, 1)`); err != nil {

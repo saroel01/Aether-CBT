@@ -25,7 +25,7 @@ func TestGradeIgnoresClientPoints(t *testing.T) {
 	r := &Report{Questions: []Question{
 		// Options are shuffled and the client claims full points for a wrong answer.
 		{ID: "mc", Text: "Perangkat input?", UserChoices: []string{"printer"}, AwardedPoints: 10, MaxPoints: 10},
-		// Partial MR with ap=true: 2 right - 1 wrong over 2 correct -> 50%.
+		// Partial MR with ap=true: 2 right over 2 correct and 1 wrong, as in iSpring -> 2/3.
 		{ID: "mr", UserChoices: []string{"2", "4", "1"}, AwardedPoints: 999, MaxPoints: 999},
 		{ID: "mt", UserPairs: [][2]string{{"RAM", "memori"}, {"CPU", "Proses"}}},
 		// Sequence with 2 of 4 positions right, ap=true -> 50%.
@@ -35,14 +35,14 @@ func TestGradeIgnoresClientPoints(t *testing.T) {
 	if got.Source != ScoreSourceServer {
 		t.Fatalf("source = %q, want server", got.Source)
 	}
-	want := []float64{0, 5, 10, 5}
+	want := []float64{0, 6.67, 10, 5}
 	for i, q := range got.Questions {
 		if q.AwardedPoints != want[i] {
 			t.Errorf("q %s awarded = %v, want %v", q.ID, q.AwardedPoints, want[i])
 		}
 	}
-	if got.Score != 20 || got.MaxScore != 40 {
-		t.Fatalf("score = %v/%v, want 20/40", got.Score, got.MaxScore)
+	if got.Score != 21.67 || got.MaxScore != 40 {
+		t.Fatalf("score = %v/%v, want 21.67/40", got.Score, got.MaxScore)
 	}
 	if got.Questions[0].Status != "incorrect" || got.Questions[0].CorrectAnswer != "Keyboard dan mouse" {
 		t.Fatalf("mc status/correct = %q/%q", got.Questions[0].Status, got.Questions[0].CorrectAnswer)
@@ -168,5 +168,20 @@ func TestGradeNilKeyIsClient(t *testing.T) {
 	got := Grade(nil, &Report{Questions: []Question{{ID: "x", AwardedPoints: 3, MaxPoints: 5}}})
 	if got.Source != ScoreSourceClient || got.Score != 3 || got.MaxScore != 5 {
 		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestTypedNumbers(t *testing.T) {
+	between := NumberRule{Op: "between", A: -2, B: 3.5}
+	for text, want := range map[string]bool{"3,5": true, "3.5": true, " -2 ": true, "−1": true, "3,51": false, "": false, "tiga": false, "NaN": false} {
+		v, ok := typedNumber(text)
+		if got := ok && between.accepts(v); got != want {
+			t.Errorf("%q accepted = %v, want %v", text, got, want)
+		}
+	}
+	for text, want := range map[string]float64{"1.234,5": 1234.5, "1,234.5": 1234.5, "1 000": 1000} {
+		if v, ok := typedNumber(text); !ok || v != want {
+			t.Errorf("%q = %v, want %v", text, v, want)
+		}
 	}
 }

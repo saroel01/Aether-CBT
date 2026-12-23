@@ -19,7 +19,7 @@ func TestTenantMiddleware_ExemptsContentPath(t *testing.T) {
 	app.Get("/api/exam/content/*", func(c *fiber.Ctx) error { return c.SendStatus(fiber.StatusOK) })
 	app.Get("/api/other", func(c *fiber.Ctx) error { return c.SendStatus(fiber.StatusOK) })
 
-	resp, err := app.Test(httptest.NewRequest("GET", "/api/exam/content/index.html", nil))
+	resp, err := app.Test(httptest.NewRequest("GET", "/api/exam/content/questions", nil))
 	if err != nil {
 		t.Fatalf("content request: %v", err)
 	}

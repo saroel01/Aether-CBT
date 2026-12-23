@@ -98,6 +98,7 @@ func seedExamFlowMasterData(t *testing.T, database *sql.DB) {
 	testutil.SeedPeserta(t, database, 1, 1, 1, 1, "2026001", "Siswa Integrasi")
 	testutil.SeedMapel(t, database, 1, 1, "Kimia", "KIM")
 	testutil.SeedSoalPackage(t, database, 10, 1, "Kimia XII UAS", "uuid-flow")
+	useExamPackage(t, "uuid-flow")
 	testutil.SeedExam(t, database, 1, 1, 1, intPtr(10))
 	testutil.SeedExamSession(t, database, 1, 1, 1,
 		fmtTime(now.Add(-time.Hour)), fmtTime(now.Add(time.Hour)), "TOKENFLOW", "aktif")

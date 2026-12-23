@@ -42,8 +42,8 @@ Aether CBT adalah platform Computer-Based Testing (CBT) mandiri, ringan, dan mul
   - Daftar Hadir dan Berita Acara per ruang (Berita Acara mengisi gelombang & jadwal otomatis jika tepat 1 gelombang aktif/terjadwal cocok dengan ruang).
 
 ### C. Pelaksanaan Ujian, Anti-Cheat, & Integrasi iSpring
-- Penyajian paket soal HTML5 iSpring via iframe same-origin terproteksi cookie `aether_exam` + injeksi shim otomatis ke `POST /api/ispring/webhook`.
-- Penilaian di sisi server berdasarkan kunci jawaban yang diekstrak saat unggah paket (`score_source`: `server`, `mixed`, `client`, `unmatched`), ditambah dukungan koreksi esai manual di `/admin/results/essays`.
+- Layar ujian buatan sendiri untuk semua jenis soal. Paket iSpring hanya sumber soal; siswa menerima soal tanpa kunci lewat `GET /api/exam/content/questions` (cookie `aether_exam`) dan mengirim jawaban ke `POST /api/exam/submit`.
+- Penilaian di sisi server berdasarkan kunci jawaban yang diekstrak saat unggah paket ([aturannya](penilaian-soal.md)), ditambah dukungan koreksi esai manual di `/admin/results/essays`.
 - Anti-cheat pindah tab dengan ambang penguncian server-side (`ANTICHEAT_LOCK_THRESHOLD`, default 3), 1 sesi aktif per peserta (`idx_cek_login_one_active_session`), batas grace period +5 menit, serta dukungan opsional Safe Exam Browser (`SEB_REQUIRED_CONFIG_KEY_HASH`).
 - Ketahanan offline sisi klien memakai antrean retry `localStorage` dan antrean disk sisi server (`data/queue/`) dengan batch worker SQLite WAL.
 

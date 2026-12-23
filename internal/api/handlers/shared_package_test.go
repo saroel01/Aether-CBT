@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -334,12 +335,12 @@ func TestSharedPackageFromUploadToCorrection(t *testing.T) {
 	for _, r := range recap {
 		switch r.PesertaID {
 		case 12:
-			if r.AwaitingCorrection || r.Nilai == nil || *r.Nilai != *finalScore(sql.NullFloat64{Float64: 13, Valid: true}, sql.NullFloat64{Float64: r.SkorMaks, Valid: true}, false) || r.Tuntas == nil {
+			if r.AwaitingCorrection || r.Nilai == nil || *r.Nilai != *finalScore(sql.NullFloat64{Float64: 13, Valid: true}, sql.NullFloat64{Float64: r.SkorMaks, Valid: true}, false) || r.Tuntas == nil || r.NilaiSementara != nil {
 				t.Fatalf("%+v", r)
 			}
 		case 13:
-			if !r.AwaitingCorrection || r.Nilai != nil || r.Tuntas != nil {
-				t.Fatalf("a provisional score was shown: %+v", r)
+			if !r.AwaitingCorrection || r.Nilai != nil || r.Tuntas != nil || r.NilaiSementara == nil {
+				t.Fatalf("a score that is not final needs its own field: %+v", r)
 			}
 		}
 	}
@@ -347,8 +348,8 @@ func TestSharedPackageFromUploadToCorrection(t *testing.T) {
 	if len(recap) != 0 {
 		t.Fatalf("Pak B sees Bu A's classes: %+v", recap)
 	}
-	if body := s.want(200)(s.call(s.bu, "GET", "/teacher/teaching/results/export/csv", nil, nil, "", nil)); strings.Count(body, "Menunggu koreksi") != 2 {
-		t.Fatal(body) // once as score, once as status
+	if body := s.want(200)(s.call(s.bu, "GET", "/teacher/teaching/results/export/csv", nil, nil, "", nil)); strings.Count(body, "Menunggu koreksi") != 1 || strings.Count(body, " (sementara)") != 1 {
+		t.Fatal(body)
 	}
 
 	// The key of question 2 was wrong.
@@ -406,6 +407,42 @@ func TestSharedPackageFromUploadToCorrection(t *testing.T) {
 		if can := slices.ContainsFunc(report.Items, func(i *responseItem) bool { return i.CanCorrect }); can != (app == s.bu) {
 			t.Fatalf("%v may correct: %v", want, can)
 		}
+	}
+
+	// A provisional score becomes final by itself with the last essay, and follows later changes.
+	student := func(id int) (row ExamResultRow, live LiveStudentStatus) {
+		t.Helper()
+		var rows []ExamResultRow
+		s.want(200)(s.call(s.bu, "GET", "/teacher/teaching/results", nil, nil, "", &rows))
+		i := slices.IndexFunc(rows, func(r ExamResultRow) bool {
+			return r.PesertaID == id && r.ExamSessionID != nil && *r.ExamSessionID == 7
+		})
+		room, err := fetchRoomStatus(1, int(s.count(`SELECT COALESCE(ruang_id,0) FROM peserta WHERE id=`+strconv.Itoa(id))), 7)
+		if err != nil {
+			t.Fatal(err)
+		}
+		j := slices.IndexFunc(room, func(l LiveStudentStatus) bool { return l.ID == id })
+		if i < 0 || j < 0 {
+			t.Fatalf("student %d is missing: %d %d", id, i, j)
+		}
+		return rows[i], room[j]
+	}
+	valid := func(v float64) sql.NullFloat64 { return sql.NullFloat64{Float64: v, Valid: true} }
+	row, live := student(13)
+	if row.NilaiSementara == nil || live.NilaiSementara == nil || *live.NilaiSementara != *row.NilaiSementara || live.Nilai != nil || row.Tuntas != nil || live.PendingEssayCount != 1 || row.PendingEssayCount != 1 {
+		t.Fatalf("before grading: %+v %+v", row, live)
+	}
+	essay := s.count(`SELECT d.id FROM hasil_tes_detail d JOIN hasil_tes h ON h.id=d.hasil_tes_id WHERE h.peserta_id=13 AND h.exam_session_id=7 AND d.question_type='essayQuestion'`)
+	for version, points := range []float64{6, 2} {
+		s.want(200)(s.call(s.bu, "POST", "/teacher/teaching/essays/grade", map[string]any{"detail_id": essay, "awarded_points": points, "version": version, "reason": "Dibaca"}, nil, "", nil))
+		row, live = student(13)
+		want := finalScore(valid(5+points), valid(row.SkorMaks), false)
+		if row.NilaiSementara != nil || live.NilaiSementara != nil || row.Nilai == nil || *row.Nilai != *want || live.Nilai == nil || *live.Nilai != *want || row.Tuntas == nil || live.PendingEssayCount != 0 {
+			t.Fatalf("after grading with %v: %+v %+v", points, row, live)
+		}
+	}
+	if body := s.want(200)(s.call(s.bu, "GET", "/teacher/teaching/results/export/csv", nil, nil, "", nil)); strings.Contains(body, "sementara") || strings.Contains(body, "Menunggu") {
+		t.Fatal(body)
 	}
 }
 

@@ -43,8 +43,11 @@ def smoke(browser, db):
     print("Teacher opened assigned room.")
     student = login(browser, "/student/login", "LT0001", "siswa123", "LAN357")
     student.get_by_role("button", name="Mulai ujian").click()
-    frame = student.frame_locator("#exam-iframe")
-    frame.get_by_role("button", name="Kirim jawaban contoh").click()
+    student.get_by_text("Jakarta", exact=True).click()
+    student.reload()  # as after a power cut
+    student.get_by_role("radio", name="Jakarta", checked=True).wait_for()
+    student.get_by_role("button", name="Selesai").click()
+    student.get_by_role("dialog").get_by_role("button", name="Kumpulkan").click()
     dialog = student.get_by_role("dialog")
     code = dialog.get_by_text("Kode tanda terima:")
     code.wait_for(state="attached")  # folded away until somebody needs it

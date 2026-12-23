@@ -4,31 +4,34 @@
 	import { apiRequest, apiUrl } from '#lib/api/client.js';
 	import {
 		clearPendingSubmission,
-		classifyWebhookDecline,
-		confirmedSubmissionState,
 		isSupersededExamLease,
 		loadPendingSubmission,
 		parseWebhookResponseMeta,
 		savePendingSubmission,
 		shouldAutoRetry,
 		shouldClearPendingOnExit,
+		submissionTarget,
 		updatePendingSubmissionState,
 		type ClientSubmissionState,
 		type SubmissionScope
 	} from '#lib/exam/pendingSubmission.js';
+	import { QuestionFiles } from '#lib/exam/files.svelte.js';
+	import { answersBody, clearAnswers, dropOldAnswers, loadAnswers, loadByToken, saveAnswers } from '#lib/exam/savedAnswers.js';
+	import type { Answer, Sheet } from '#lib/exam/sheet.js';
 	import { readStudentReceipt } from '#lib/exam/studentReceipt.js';
 	import { authState } from '#lib/stores/auth.svelte.js';
 	import { toastState } from '#lib/stores/toast.svelte.js';
-	import { deadlineFromServerRemaining, formatHMS, makeCountdown, type Countdown } from '#lib/timer.js';
+	import { deadlineFromServerRemaining, makeCountdown, type Countdown } from '#lib/timer.js';
 	import type { InfractionData, RemainingTimeData } from '#lib/types/api.js';
-	import { isMacOS, supportsFullscreen, toggleFullscreen } from '#lib/utils/platform.js';
+	import { isMacOS } from '#lib/utils/platform.js';
 	import Button from '#lib/components/ui/Button.svelte';
 	import Icon from '#lib/components/ui/Icon.svelte';
 	import Modal from '#lib/components/ui/Modal.svelte';
+	import StudentExam from '#lib/components/exam/StudentExam.svelte';
 
 	const OFFLINE_INFRACTIONS_PREFIX = 'aether_offline_infractions_v3';
 	const INFRACTION_DEBOUNCE_MS = 1800;
-	const IFRAME_LOAD_TIMEOUT_MS = 10_000;
+	const LOAD_TIMEOUT_MS = 20_000;
 
 	let tenantId = $state(1);
 	let pesertaId = $state(0);
@@ -41,10 +44,7 @@
 	let remainingSeconds = $state(0);
 	let countdown: Countdown | null = null;
 	let warned10 = false;
-	let warned5 = false;
-	let warned1 = false;
 	let forceSubmitSent = $state(false);
-	let needsManualSubmit = $state(false);
 	let timerReady = $state(false);
 	let syncDelayed = $state(false);
 
@@ -53,7 +53,6 @@
 	let showCheatModal = $state(false);
 	let locked = $state(false);
 	let submitted = $state(false);
-	let showConfirmExit = $state(false);
 	let showResultModal = $state(false);
 	let lateRejected = $state(false);
 	let quarantinedReview = $state(false);
@@ -72,36 +71,28 @@
 	let submissionReceiptId = $state('');
 	let submissionErrorDetail = $state('');
 	let receiptDisposition = $state<'rejected' | 'failed' | null>(null);
-	let checkingReceipt = $state(false);
+	let checkingReceipt = false;
 	let destroyed = false;
-	let receiptCheckError = $state('');
 	let localSaveFailed = $state(false);
 	let localSaveError = $state('');
 	let retryCount = $state(0);
 	let isSubmitting = $state(false);
 
-	// Iframe
-	let iframeEl = $state<HTMLIFrameElement | null>(null);
-	let iframeLoaded = $state(false);
-	let iframeError = $state(false);
-	let reopenedPage = $state(false);
-
-	// Fullscreen
-	let canFullscreen = $state(false);
-	let isFullscreen = $state(false);
-
-	const timerTone = $derived(
-		remainingSeconds > 0 && remainingSeconds <= 60
-			? 'text-[var(--status-danger)]'
-			: remainingSeconds > 0 && remainingSeconds <= 300
-				? 'text-[var(--status-warning)]'
-				: 'text-[var(--text-primary)]'
-	);
+	// The questions, and the answers given so far
+	let sheet = $state.raw<Sheet>();
+	let files = $state.raw<QuestionFiles>();
+	let attemptKey = '';
+	let answers = $state.raw<Answer[]>([]);
+	let unsure = $state.raw<boolean[]>([]);
+	let index = $state(0);
+	let answersSaved = $state(true);
+	let loadError = $state('');
+	let loadingSheet = $state(false);
 
 	const resultVisible = $derived(submitted || submissionPending || lateRejected || quarantinedReview || receiptDisposition !== null || sessionSuperseded);
-	// The result page of the quiz shows the score and a review with the correct answers.
 	const sheetClosed = $derived(submitted || quarantinedReview);
-	const allowFinish = $derived(iframeLoaded && !iframeError && !locked && !resultVisible && !forceSubmitSent);
+	const allowFinish = $derived(!!sheet && !locked && !resultVisible && !forceSubmitSent);
+	const scope = $derived({ tenantId, pesertaId, sessionId, attemptToken });
 
 	// Timer handles cleaned up strictly onDestroy
 	let tickTimer: ReturnType<typeof setInterval> | null = null;
@@ -109,9 +100,7 @@
 	let healthTimer: ReturnType<typeof setInterval> | null = null;
 	let lockPollTimer: ReturnType<typeof setInterval> | null = null;
 	let retryTimer: ReturnType<typeof setTimeout> | null = null;
-	let iframeLoadTimer: ReturnType<typeof setTimeout> | null = null;
 	let reconnectBannerTimer: ReturnType<typeof setTimeout> | null = null;
-	let forceFallbackTimer: ReturnType<typeof setTimeout> | null = null;
 
 	function clearAllTimers(): void {
 		if (tickTimer) clearInterval(tickTimer);
@@ -119,51 +108,68 @@
 		if (healthTimer) clearInterval(healthTimer);
 		if (lockPollTimer) clearInterval(lockPollTimer);
 		if (retryTimer) clearTimeout(retryTimer);
-		if (iframeLoadTimer) clearTimeout(iframeLoadTimer);
 		if (reconnectBannerTimer) clearTimeout(reconnectBannerTimer);
-		if (forceFallbackTimer) clearTimeout(forceFallbackTimer);
 	}
 
-	function armIframeTimeout(): void {
-		if (iframeLoadTimer) clearTimeout(iframeLoadTimer);
-		iframeLoadTimer = setTimeout(() => {
-			if (!iframeLoaded) iframeError = true;
-		}, IFRAME_LOAD_TIMEOUT_MS);
+	/** Reads a part of the exam with the cookie of this attempt. */
+	async function examContent(path: string, signal: AbortSignal): Promise<Response> {
+		const res = await fetch(apiUrl('/exam/content/' + path), { cache: 'no-store', redirect: 'error', signal });
+		if (!res.ok) throw new Error(String(res.status));
+		return res;
 	}
 
-	function reloadIframe(): void {
-		iframeError = false;
-		iframeLoaded = false;
-		reopenedPage = true;
-		armIframeTimeout();
-	}
-
-	function onIframeLoad(): void {
-		iframeLoaded = true;
-		if (iframeLoadTimer) clearTimeout(iframeLoadTimer);
+	async function loadSheet(): Promise<void> {
+		if (loadingSheet || sheet || !attemptToken) return;
+		loadingSheet = true;
+		loadError = '';
 		try {
-			const doc = iframeEl?.contentDocument;
-			if (!doc) return;
-			const contentType = (doc.contentType || '').toLowerCase();
-			if (contentType && !contentType.includes('html')) {
-				iframeError = true;
-				return;
+			const res = await examContent('questions', AbortSignal.timeout(LOAD_TIMEOUT_MS));
+			const { data } = (await res.json()) as { data: { attempt_key: string; sheet: Sheet } };
+			if (destroyed) return;
+			const total = data.sheet.questions.length;
+			const known = loadAnswers(submissionStorage(), scope, data.attempt_key, total);
+			attemptKey = data.attempt_key;
+			answers = known?.answers ?? Array.from({ length: total }, () => ({}));
+			unsure = known?.unsure ?? [];
+			index = Math.min(Math.max(known?.index ?? 0, 0), total - 1);
+			// Videos are read while they play; everything else is on the device before it is needed.
+			const videos = new Set<number>();
+			for (const q of data.sheet.questions) {
+				for (const m of [q.media, ...(q.options ?? []).map(o => o.media), ...(q.targets ?? []).map(t => t.media)].flatMap(l => l ?? [])) {
+					if (m.kind === 'video') videos.add(m.file);
+				}
 			}
-			const rawText = (doc.body?.textContent ?? '').trim();
-			const looksLikeJsonError =
-				rawText.includes('Exam content is not available') ||
-				(rawText.startsWith('{') && rawText.includes('"success":false')) ||
-				Boolean(doc.querySelector('.json-formatter-container'));
-			if (looksLikeJsonError || (doc.body && doc.body.innerHTML.replace(/\s/g, '').length < 80)) {
-				iframeError = true;
-				return;
-			}
-			iframeError = false;
+			files?.close();
+			files = new QuestionFiles(async file => videos.has(file)
+				? apiUrl('/exam/content/files/' + file)
+				: URL.createObjectURL(await (await examContent('files/' + file, AbortSignal.timeout(60_000))).blob()));
+			sheet = data.sheet;
+			storeAnswers();
+			void files.loadAll(data.sheet.files);
+			// Time can run out before the questions have loaded.
+			if (timerReady && remainingSeconds <= 0) triggerForceSubmit();
 		} catch {
-			iframeError = false;
+			if (!destroyed) loadError = isOnline ? 'Muat ulang soal. Kalau masih kosong, panggil pengawas.' : 'Sambungan terputus. Soal dimuat lagi setelah tersambung.';
+		} finally {
+			loadingSheet = false;
 		}
-		// Time can run out before the questions have loaded; the first request got lost then.
-		if (forceSubmitSent) requestFinalAnswers();
+	}
+
+	function storeAnswers(): void {
+		answersSaved = saveAnswers(submissionStorage(), scope, { attemptKey, answers, unsure, index });
+	}
+	function setAnswer(i: number, answer: Answer): void {
+		if (resultVisible || locked || forceSubmitSent) return;
+		answers = answers.map((a, n) => (n === i ? answer : a));
+		storeAnswers();
+	}
+	function toggleUnsure(i: number): void {
+		unsure = answers.map((_, n) => (n === i ? !unsure[n] : !!unsure[n]));
+		storeAnswers();
+	}
+	function moveTo(i: number): void {
+		index = i;
+		storeAnswers();
 	}
 
 	function currentScope(): SubmissionScope {
@@ -284,6 +290,7 @@
 		}
 		const storage = submissionStorage();
 		clearPendingSubmission(storage, currentScope());
+		clearAnswers(storage, scope);
 		pendingPayload = null;
 		submissionPending = false;
 		isSubmitting = false;
@@ -295,26 +302,21 @@
 		if (receiptId) submissionReceiptId = receiptId;
 		submitted = true;
 		receiptDisposition = null;
-		showConfirmExit = false;
 		showResultModal = true;
 	}
 
 	// A receipt can change after the first response or survive a lost response.
 	// Query it before resending a saved payload, on open/reconnect, and on demand.
-	async function checkSubmissionReceipt(showError = false): Promise<boolean> {
+	async function checkSubmissionReceipt(): Promise<boolean> {
 		if (!attemptToken || (submitted && submissionState === 'graded') || checkingReceipt) return false;
 		checkingReceipt = true;
-		receiptCheckError = '';
 		try {
 			const query = new URLSearchParams({ attempt_token: attemptToken, session_id: String(sessionId) });
 			if (submissionReceiptId) query.set('receipt_id', submissionReceiptId);
 			const res = await apiRequest<unknown>(`/student/submission-status?${query}`, { timeoutMs: 4000 });
 			if (destroyed || (submitted && submissionState === 'graded')) return false;
 			const record = readStudentReceipt(res.data, submissionReceiptId);
-			if (!record) {
-				if (showError) receiptCheckError = 'Status jawaban belum dapat dipastikan.';
-				return false;
-			}
+			if (!record) return false;
 			if (record.state === 'accepted' || record.state === 'graded') {
 				markAcceptedOrGraded(record.state, record.id);
 			} else if (record.state === 'pending_review') {
@@ -340,7 +342,6 @@
 			}
 			return true;
 		} catch {
-			if (showError) receiptCheckError = 'Status belum dapat diperiksa. Coba lagi setelah jaringan tersambung.';
 			return false;
 		} finally {
 			checkingReceipt = false;
@@ -382,12 +383,13 @@
 		const deadline = setTimeout(() => controller.abort(), 12_000);
 
 		try {
-			const res = await fetch(apiUrl('/ispring/webhook'), {
+			const target = submissionTarget(pendingPayload);
+			const res = await fetch(apiUrl(target.path), {
 				method: 'POST',
 				redirect: 'error',
 				signal: controller.signal,
 				headers: {
-					'Content-Type': 'application/x-www-form-urlencoded',
+					'Content-Type': target.contentType,
 					'X-Aether-Client-Protocol': '2'
 				},
 				body: pendingPayload
@@ -592,11 +594,9 @@
 	}
 
 	function handleWindowBlur(): void {
-		// Ignore focus moving inside the same-origin iSpring iframe; only flag genuine
-		// split-screen / dual-monitor / external application switches.
+		// Only flag genuine split-screen, second monitor or other application switches.
 		setTimeout(() => {
 			if (leavingPage || document.visibilityState === 'hidden') return;
-			if (document.activeElement && document.activeElement === iframeEl) return;
 			if (!document.hasFocus()) {
 				recordInfraction();
 			}
@@ -606,6 +606,8 @@
 	function handleExamKeydown(e: KeyboardEvent): void {
 		const mod = isMacOS() ? e.metaKey : e.ctrlKey;
 		const key = e.key.toLowerCase();
+		// Students may move their own words around while writing an answer.
+		if (mod && !e.shiftKey && ['c', 'v', 'x'].includes(key) && isTextField(e.target)) return;
 		if (
 			e.key === 'F12' ||
 			e.key === 'F5' ||
@@ -618,35 +620,24 @@
 		}
 	}
 
+	const isTextField = (target: EventTarget | null): boolean => target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement;
+
 	function blockClipboardEvent(e: Event): void {
-		const target = e.target as HTMLElement | null;
-		if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+		if (isTextField(e.target)) return;
 		e.preventDefault();
 	}
 
 	// ---- Server Time Sync & Force Submit ----
-	function requestFinalAnswers(): void {
-		try {
-			iframeEl?.contentWindow?.postMessage(
-				{ type: 'aether_force_submit', aether: true },
-				window.location.origin
-			);
-		} catch {
-			// Ignore postMessage failure.
-		}
-	}
-
+	/** Hands in the answers on the screen, or those kept on this device if the questions cannot be loaded. */
 	function triggerForceSubmit(): void {
 		if (forceSubmitSent || resultVisible || checkingReceipt || locked) return;
+		const final = sheet ? answers : loadByToken(submissionStorage(), scope)?.answers;
+		if (!final) return;
 		forceSubmitSent = true;
-		showConfirmExit = false;
-		requestFinalAnswers();
-		if (forceFallbackTimer) clearTimeout(forceFallbackTimer);
-		forceFallbackTimer = setTimeout(() => {
-			if (!resultVisible) {
-				needsManualSubmit = true;
-			}
-		}, 6000);
+		retryCount = 0;
+		savePendingPayload(answersBody(scope, pesertaNoId, final));
+		submissionPending = true;
+		void retrySubmission();
 	}
 
 	async function syncRemainingTime(): Promise<void> {
@@ -676,9 +667,6 @@
 					submissionPending = true;
 					void retrySubmission();
 				}
-				// Keep the already-open iSpring document. Replacing it discards in-progress
-				// answers in packages without resume support. The existing load-error
-				// screen offers a manual retry if the player really isn't available.
 			}
 
 			if (data.force_submit || data.remaining_seconds <= 0) {
@@ -724,6 +712,8 @@
 						showReconnectedBanner = false;
 					}, 4000);
 					void flushOfflineInfractions();
+					if (sheet) void files?.loadAll(sheet.files);
+					else if (loadError) void loadSheet();
 					if (submissionPending && pendingPayload && shouldAutoRetry(submissionState)) {
 						void retrySubmission();
 					} else {
@@ -741,76 +731,6 @@
 		wasOffline = true;
 	}
 
-	function handleShimMessage(e: MessageEvent): void {
-		if (e.origin !== window.location.origin || e.source !== iframeEl?.contentWindow) return;
-		const data = e.data as {
-			aether?: boolean;
-			type?: string;
-			ok?: boolean;
-			quarantined?: boolean;
-			status?: number;
-			receiptId?: string;
-			submissionStatus?: string;
-			payloadHash?: string;
-			error?: string;
-			errorContentType?: string;
-			payload?: string;
-			restored?: boolean;
-		} | null;
-		if (!data || data.aether !== true) return;
-
-		if (data.type === 'aether_quiz_opened') {
-			if (data.restored) reopenedPage = false;
-		} else if (data.type === 'aether_submission_started') {
-			if (!data.payload || resultVisible || locked) return;
-			// Preserve a complete final report before relying on the reply.
-			// This does not capture answers while the student is still working.
-			savePendingPayload(data.payload);
-			submissionPending = true;
-			scheduleNextRetry(12_000);
-		} else if (data.type === 'aether_result') {
-			if (submitted) return;
-			const confirmed = confirmedSubmissionState(data.status ?? 0, data.submissionStatus, data.receiptId, data.payloadHash);
-			if (confirmed === 'pending_review') {
-				markQuarantinedForReview(
-					data.receiptId ?? '',
-					data.payloadHash,
-					data.payload,
-					data.error
-				);
-				return;
-			}
-			if (confirmed === 'accepted' || confirmed === 'graded') {
-				markAcceptedOrGraded(confirmed, data.receiptId);
-				return;
-			}
-			const decline = classifyWebhookDecline(data.status ?? 0, data.error, data.errorContentType);
-			if (decline === 'rejected_permanent') {
-				markPermanentRejected(data.error, data.payload, data.status);
-				return;
-			}
-			if (decline === 'locked') {
-				pauseSubmissionForLock(data.payload, data.error);
-				return;
-			}
-			if (data.payload) {
-				savePendingPayload(data.payload, 'local_only', {
-					lastHttpStatus: data.status,
-					lastError: data.error
-				});
-				submissionPending = true;
-				void retrySubmission();
-			} else {
-				needsManualSubmit = true;
-			}
-		}
-	}
-
-	function handleEndExamConfirm(): void {
-		showConfirmExit = false;
-		triggerForceSubmit();
-	}
-
 	async function handleFinishAndExit(): Promise<void> {
 		const storage = submissionStorage();
 		if (shouldClearPendingOnExit(submissionState)) {
@@ -825,10 +745,6 @@
 		await goto('/student/select-subject', { replaceState: true });
 	}
 
-	async function handleFullscreenToggle(): Promise<void> {
-		isFullscreen = await toggleFullscreen();
-	}
-
 	onMount(() => {
 		if (!authState.isAuthenticated || authState.role !== 'student' || !authState.attempt) {
 			void goto('/student/select-subject', { replaceState: true });
@@ -841,17 +757,13 @@
 		attemptToken = authState.attempt.attemptToken;
 		examLabel = authState.attempt.examLabel?.trim() || 'Ruang ujian';
 
-		reopenedPage = Boolean(authState.attempt.resumed) || performance.getEntriesByType('navigation').some((entry) => (entry as PerformanceNavigationTiming).type === 'reload');
-		canFullscreen = supportsFullscreen();
-		armIframeTimeout();
+		dropOldAnswers(submissionStorage() as Storage | null);
 		restorePendingSubmission();
 		if (submissionPending) void retrySubmission();
 		else void checkSubmissionReceipt();
 		void syncRemainingTime();
+		void loadSheet();
 
-		const onFsChange = () => {
-			isFullscreen = Boolean(document.fullscreenElement);
-		};
 		const onOnline = () => {
 			void pingHealth();
 		};
@@ -866,24 +778,16 @@
 		document.addEventListener('visibilitychange', handleVisibilityChange);
 		window.addEventListener('blur', handleWindowBlur);
 		window.addEventListener('keydown', handleExamKeydown);
-		window.addEventListener('message', handleShimMessage);
-		document.addEventListener('fullscreenchange', onFsChange);
 		window.addEventListener('online', onOnline);
 		window.addEventListener('offline', onOffline);
 
 		tickTimer = setInterval(() => {
-			if (!countdown || submitted || locked || iframeError) return;
+			if (!countdown || submitted || locked) return;
 			const next = countdown.remaining();
 			remainingSeconds = next;
 			if (next > 300 && next <= 600 && !warned10) {
 				warned10 = true;
 				toastState.info('Waktu tinggal kurang dari 10 menit.');
-			} else if (next > 60 && next <= 300 && !warned5) {
-				warned5 = true;
-				toastState.warning('Waktu tinggal kurang dari 5 menit. Periksa kembali jawaban Anda.');
-			} else if (next > 0 && next <= 60 && !warned1) {
-				warned1 = true;
-				toastState.error('Waktu tinggal kurang dari 1 menit. Jawaban akan dikumpulkan otomatis.');
 			}
 			if (next <= 0) {
 				triggerForceSubmit();
@@ -891,9 +795,7 @@
 		}, 1000);
 
 		resyncTimer = setInterval(() => {
-			if (!iframeError) {
-				void syncRemainingTime();
-			}
+			void syncRemainingTime();
 		}, 15_000);
 
 
@@ -907,16 +809,22 @@
 			document.removeEventListener('visibilitychange', handleVisibilityChange);
 			window.removeEventListener('blur', handleWindowBlur);
 			window.removeEventListener('keydown', handleExamKeydown);
-			window.removeEventListener('message', handleShimMessage);
-			document.removeEventListener('fullscreenchange', onFsChange);
 			window.removeEventListener('online', onOnline);
 			window.removeEventListener('offline', onOffline);
 		};
 	});
 
+	// An answer that is in, but not graded or not decided yet, is looked up again by itself.
+	$effect(() => {
+		if (!(showResultModal && submissionState === 'accepted') && !(quarantinedReview && !submitted)) return;
+		const timer = setInterval(() => { if (!document.hidden) void checkSubmissionReceipt(); }, 10_000);
+		return () => clearInterval(timer);
+	});
+
 	onDestroy(() => {
 		destroyed = true;
 		clearAllTimers();
+		files?.close();
 	});
 </script>
 
@@ -932,93 +840,30 @@
 	oncopy={blockClipboardEvent}
 	oncut={blockClipboardEvent}
 	onpaste={blockClipboardEvent}
-	class="flex h-dvh flex-col overflow-hidden bg-[var(--bg-exam-stage)] text-[var(--text-primary)] select-none"
+	class="h-dvh overflow-hidden bg-[var(--bg-exam-stage)] text-[var(--text-primary)] select-none"
 >
-	<header class="flex min-h-14 shrink-0 items-center gap-2 border-b border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-1 sm:gap-4 sm:px-5">
-		<div class="min-w-0 flex-1 max-[359px]:sr-only">
-			<h1 class="t-body truncate font-semibold" title={examLabel}>{examLabel}</h1>
-		</div>
-		<div role="timer" aria-label="Sisa waktu ujian" class="tabular flex shrink-0 items-center gap-2 font-semibold max-[359px]:flex-1 {timerTone}">
-			<Icon name="clock" size={17} />
-			<span class="t-sm hidden font-medium lg:inline">Sisa waktu</span>
-			<span class="text-xl">{timerReady ? formatHMS(remainingSeconds) : '--:--'}</span>
-		</div>
-		<div class="flex shrink-0 items-center gap-2">
-			{#if canFullscreen}
-				<div class="hidden sm:block">
-					<Button variant="ghost" size="sm" onclick={handleFullscreenToggle} aria-label={isFullscreen ? 'Keluar layar penuh' : 'Mode layar penuh'}>
-						<Icon name={isFullscreen ? 'minimize' : 'maximize'} size={18} />
-					</Button>
-				</div>
-			{/if}
-			<Button size="sm" onclick={() => (showConfirmExit = true)} disabled={!allowFinish}>
-				{forceSubmitSent ? 'Mengirim…' : 'Selesai'}
-			</Button>
-		</div>
-	</header>
-
-	{#if !isOnline}
-		<div role="alert" class="t-sm flex items-center gap-2 bg-[var(--status-warning-soft)] px-4 py-2 font-medium text-[var(--status-warning)]">
-			<Icon name="wifi-off" size={16} class="shrink-0" />
-			Jaringan terputus. Jangan tutup halaman ini dan panggil pengawas.
-		</div>
-	{:else if syncDelayed}
-		<p role="status" class="t-sm bg-[var(--status-warning-soft)] px-4 py-2 text-[var(--status-warning)]">
-			Waktu belum diperbarui. Jika terus begini, panggil pengawas.
-		</p>
-	{:else if showReconnectedBanner}
-		<p role="status" class="t-sm bg-[var(--status-success-soft)] px-4 py-2 text-[var(--status-success)]">
-			Jaringan tersambung lagi.
-		</p>
-	{/if}
-	{#if reopenedPage && iframeLoaded && !iframeError && !resultVisible && !locked}
-		<p role="status" class="t-sm bg-[var(--status-warning-soft)] px-4 py-2 text-[var(--status-warning)]">
-			Periksa jawaban sebelum melanjutkan. Jawaban yang belum dikumpulkan bisa jadi tidak kembali.
-		</p>
-	{/if}
-	{#if needsManualSubmit && !resultVisible}
-		<p role="alert" class="t-sm bg-[var(--status-warning-soft)] px-4 py-2 font-medium text-[var(--status-warning)]">
-			Jawaban belum pasti terkirim. Tekan Kirim di lembar soal atau panggil pengawas.
-		</p>
-	{/if}
-
-	<!-- Give the embedded player its actual viewport. An outer scale changes the
-	     relationship between its pointer coordinates and drag targets. -->
-	<main class="relative min-h-0 flex-1 overflow-hidden">
-		{#if iframeError}
-			<div role="alert" class="h-full overflow-y-auto px-4 py-6 text-center">
-				<h2 class="t-section text-[var(--text-primary)]">Soal belum dapat ditampilkan</h2>
-				<p class="t-body prose-measure mx-auto mt-2 text-[var(--text-secondary)]">
-					Muat ulang soal. Jika masih kosong, panggil pengawas.
-				</p>
-				<div class="mt-6 flex flex-wrap items-center justify-center gap-3">
-					<Button variant="primary" onclick={reloadIframe}>
-						<Icon name="refresh" size={16} />
-						<span>Muat ulang soal</span>
-					</Button>
-					<Button variant="secondary" onclick={handleFinishAndExit}>
-						<span>Kembali ke daftar ujian</span>
-					</Button>
-				</div>
+	{#if sheet && files && !sheetClosed}
+		<StudentExam {sheet} {files} label={examLabel} student={authState.user?.full_name?.trim() ?? ''} {answers} {unsure} {index}
+			onanswer={setAnswer} onunsure={toggleUnsure} onmove={moveTo} remaining={timerReady ? remainingSeconds : undefined}
+			online={isOnline} reconnected={showReconnectedBanner} timeDelayed={syncDelayed} saved={answersSaved}
+			blocked={locked || showCheatModal || resultVisible} canFinish={allowFinish} onfinish={triggerForceSubmit} />
+	{:else if !sheetClosed && loadError}
+		<div role="alert" class="grid h-full place-content-center overflow-y-auto px-4 py-6 text-center">
+			<h1 class="t-section text-[var(--text-primary)]">Soal belum bisa ditampilkan</h1>
+			<p class="t-body prose-measure mx-auto mt-2 text-[var(--text-secondary)]">{loadError}</p>
+			<div class="mt-6 flex flex-wrap items-center justify-center gap-3">
+				<Button variant="primary" loading={loadingSheet} onclick={() => void loadSheet()}>
+					<Icon name="refresh" size={16} />
+					<span>Muat ulang soal</span>
+				</Button>
+				<Button variant="secondary" onclick={handleFinishAndExit}>
+					<span>Kembali ke daftar ujian</span>
+				</Button>
 			</div>
-		{:else if !sheetClosed}
-			{#if !iframeLoaded}
-				<p class="absolute inset-0 z-10 grid place-items-center bg-[var(--bg-exam-stage)] text-[var(--text-secondary)]" role="status">Memuat soal…</p>
-			{:else if resultVisible}
-				<div class="absolute inset-0 z-10 bg-[var(--bg-exam-stage)]"></div>
-			{/if}
-			<iframe
-				bind:this={iframeEl}
-				id="exam-iframe"
-				title="Lembar soal ujian"
-				src={apiUrl('/exam/content/index.html')}
-				sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
-				allow="fullscreen; autoplay"
-				onload={onIframeLoad}
-				class="block h-full w-full border-0 bg-white"
-			></iframe>
-		{/if}
-	</main>
+		</div>
+	{:else if !sheetClosed}
+		<p class="grid h-full place-items-center text-[var(--text-secondary)]" role="status">Memuat soal…</p>
+	{/if}
 </div>
 
 <!-- Three messages for disruptions: sent, still sending, call the supervisor. Details for staff stay closed. -->
@@ -1046,18 +891,7 @@
 	{/if}
 {/snippet}
 
-<Modal open={showConfirmExit && allowFinish && !showCheatModal} onclose={() => (showConfirmExit = false)} title="Kumpulkan jawaban sekarang?" size="sm">
-	<p class="t-body text-[var(--text-secondary)]">
-		<strong>{examLabel}</strong><br />
-		Jawaban yang sudah dikumpulkan tidak dapat diubah. Tunggu sampai muncul tanda terkirim sebelum keluar.
-	</p>
-	{#snippet footer()}
-		<Button variant="secondary" onclick={() => (showConfirmExit = false)}>Periksa lagi</Button>
-		<Button onclick={handleEndExamConfirm}>Kumpulkan</Button>
-	{/snippet}
-</Modal>
-
-<Modal open={showCheatModal && !locked && !resultVisible} title="Anda keluar dari layar ujian" size="sm" closeOnBackdrop={false}>
+<Modal open={showCheatModal && !locked && !resultVisible} title="Kamu keluar dari layar ujian" size="sm" closeOnBackdrop={false}>
 	<p class="t-body text-[var(--text-secondary)]">
 		Tetap di layar ujian. Jika terus terulang, ujian akan dikunci. Tercatat <strong class="tabular text-[var(--status-warning)]">{tabSwitchCount} kali</strong>.
 	</p>
@@ -1070,7 +904,7 @@
 	<div class="flex items-start gap-3">
 		<Icon name="lock" size={22} class="mt-0.5 shrink-0 text-[var(--status-warning)]" />
 		<p class="t-body text-[var(--text-secondary)]">
-			Ujian Anda dikunci. Minta pengawas membuka kunci. Halaman ini akan terbuka kembali sendiri.
+			Ujianmu dikunci. Minta pengawas membuka kunci. Halaman ini akan terbuka kembali sendiri.
 		</p>
 	</div>
 </Modal>
@@ -1083,7 +917,7 @@
 			</p>
 		{:else}
 			<p class="t-body text-[var(--text-secondary)]">
-				Jawaban Anda belum pasti diterima. Tunggu di halaman ini, pengiriman diulang otomatis. Jika lama, panggil pengawas.
+				Jawabanmu belum pasti diterima. Tunggu di halaman ini, pengiriman diulang otomatis. Jika lama, panggil pengawas.
 			</p>
 		{/if}
 		<details class="t-sm text-[var(--text-secondary)]">
@@ -1134,7 +968,6 @@
 			Jawaban sudah sampai, tetapi belum dinilai. Pengawas harus memeriksanya lebih dulu.
 		</p>
 		{@render receiptCode()}
-		{#if receiptCheckError}<p role="status" class="t-sm text-[var(--status-warning)]">{receiptCheckError}</p>{/if}
 		{#if pendingPayload || submissionErrorDetail || localSaveError}
 			<details class="t-sm text-[var(--text-secondary)]">
 				{@render staffSummary()}
@@ -1147,7 +980,6 @@
 		{/if}
 	</div>
 	{#snippet footer()}
-		<Button variant="secondary" loading={checkingReceipt} onclick={() => void checkSubmissionReceipt(true)}>Cek status</Button>
 		<Button onclick={handleFinishAndExit}>Kembali ke daftar ujian</Button>
 	{/snippet}
 </Modal>
@@ -1156,7 +988,7 @@
 	<Modal open={!submitted} title="Angkat tangan, panggil pengawas" size="sm" closeOnBackdrop={false}>
 		<div class="flex flex-col gap-3">
 			<p class="t-body rounded-xl bg-[var(--status-danger-soft)] px-4 py-3 font-semibold text-[var(--status-danger)]">
-				{receiptDisposition === 'rejected' ? 'Jawaban Anda ditolak.' : 'Jawaban sudah sampai, tetapi belum dapat dinilai.'}
+				{receiptDisposition === 'rejected' ? 'Jawabanmu ditolak.' : 'Jawaban sudah sampai, tetapi belum dapat dinilai.'}
 			</p>
 			<p class="t-body text-[var(--text-secondary)]">Tunjukkan kode ini kepada pengawas.</p>
 			{@render receiptCode()}
@@ -1175,7 +1007,7 @@
 
 <Modal open={sessionSuperseded && !submitted && !quarantinedReview && !receiptDisposition} title="Angkat tangan, panggil pengawas" size="sm" closeOnBackdrop={false}>
 	<p class="t-body text-[var(--text-secondary)]">
-		Ujian Anda tidak lagi aktif di perangkat ini. Jawaban di perangkat ini tidak dapat diperbarui lagi.
+		Ujianmu tidak lagi aktif di perangkat ini. Jawaban di perangkat ini tidak dapat diperbarui lagi.
 	</p>
 	{#if supersededMessage}
 		<details class="t-sm mt-2 text-[var(--text-secondary)]">
@@ -1193,10 +1025,9 @@
 		<div class="flex items-start gap-3">
 			<Icon name="check" size={22} class="mt-0.5 shrink-0 text-[var(--status-success)]" />
 			<p class="t-body text-[var(--text-secondary)]">
-				{submissionState === 'graded' ? 'Jawaban Anda sudah diterima dan dinilai.' : 'Jawaban Anda sudah diterima.'} Anda boleh keluar.
+				Jawabanmu sudah diterima. Kamu boleh keluar.
 			</p>
 		</div>
-		{#if receiptCheckError}<p role="status" class="t-sm text-[var(--status-warning)]">{receiptCheckError}</p>{/if}
 		{#if submissionReceiptId}
 			<details class="t-sm text-[var(--text-secondary)]">
 				{@render staffSummary()}
@@ -1205,9 +1036,6 @@
 		{/if}
 	</div>
 	{#snippet footer()}
-		{#if submissionState === 'accepted'}
-			<Button variant="secondary" loading={checkingReceipt} onclick={() => void checkSubmissionReceipt(true)}>Cek status</Button>
-		{/if}
 		<Button onclick={handleFinishAndExit}>Kembali ke daftar ujian</Button>
 	{/snippet}
 </Modal>

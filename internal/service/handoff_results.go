@@ -163,7 +163,7 @@ func (s *WaveSubmission) verify(key *ispring.AnswerKey) ([]submission.DetailRow,
 		return nil, nil, "", ErrHandoffConflict
 	}
 	report, err := ispring.ParseDetailedResults(s.DetailXML)
-	if err != nil || len(report.Questions) == 0 || len(report.Questions) > len(key.Questions) {
+	if err != nil || len(report.Questions) == 0 || (!report.Native && len(report.Questions) > len(key.Questions)) {
 		return nil, nil, "", ErrHandoffConflict
 	}
 	grade := ispring.Grade(key, report)
@@ -185,7 +185,9 @@ func (s *WaveSubmission) verify(key *ispring.AnswerKey) ([]submission.DetailRow,
 	}
 	for i, q := range grade.Questions {
 		k, isEssay := essayKeys[q.ID]
-		if isEssay != essayType(q.Type) {
+		if !isEssay && essayType(q.Type) && report.Native && q.MaxPoints == 0 {
+			// Kept for the teacher to read; it was never part of the score.
+		} else if isEssay != essayType(q.Type) {
 			return nil, nil, "", ErrHandoffConflict
 		}
 		if isEssay {

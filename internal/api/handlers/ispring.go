@@ -2,10 +2,12 @@ package handlers
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
 	"math"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -14,6 +16,8 @@ import (
 
 	"github.com/saroel01/aether-cbt/internal/db"
 	ispringparser "github.com/saroel01/aether-cbt/internal/ispring"
+	"github.com/saroel01/aether-cbt/internal/soal"
+	"github.com/saroel01/aether-cbt/internal/soalpkg"
 	"github.com/saroel01/aether-cbt/internal/submission"
 	"github.com/saroel01/aether-cbt/internal/utils"
 )
@@ -77,6 +81,10 @@ func ISpringWebhook(c *fiber.Ctx) error {
 	if strings.TrimSpace(detailXML) == "" {
 		return c.Status(fiber.StatusBadRequest).SendString("Missing iSpring detailed results XML (dr is required)")
 	}
+	// Only the server writes its own answer record; a client cannot hand one in.
+	if ispringparser.IsNative(detailXML) {
+		return c.Status(fiber.StatusBadRequest).SendString("Invalid iSpring detailed results XML")
+	}
 	if _, err := ispringparser.ParseDetailedResults(detailXML); err != nil {
 		return c.Status(fiber.StatusBadRequest).SendString("Invalid iSpring detailed results XML")
 	}
@@ -89,82 +97,15 @@ func ISpringWebhook(c *fiber.Ctx) error {
 	// ONE SQLite BEGIN IMMEDIATE transaction so concurrent ForceClose and webhook submissions
 	// strictly serialize without TOCTOU drift.
 	if SubmissionIntake != nil {
-		res, intakeErr := SubmissionIntake.RecordWebhookSubmission(c.Context(), submission.WebhookIntakeRequest{
-			AttemptToken:  attemptToken,
-			NoID:          noID,
-			SanitizedNoID: sanitizedNoID,
-			ScoreRaw:      score,
-			MaxScoreRaw:   maxScore,
-			DetailXML:     detailXML,
-			SubmittedAt:   submittedAt,
+		// An attempt with a paper is answered on the application's own screen. A report made
+		// up for the player would bring its own points for some question types.
+		if _, err := submission.PaperByToken(c.Context(), db.DB, attemptToken); err == nil {
+			return c.Status(fiber.StatusForbidden).SendString("attempt token superseded or reset")
+		}
+		return recordSubmission(c, submission.WebhookIntakeRequest{
+			AttemptToken: attemptToken, NoID: noID, SanitizedNoID: sanitizedNoID,
+			ScoreRaw: score, MaxScoreRaw: maxScore, DetailXML: detailXML, SubmittedAt: submittedAt,
 		})
-		if intakeErr != nil {
-			switch {
-			case errors.Is(intakeErr, submission.ErrAttemptNotFound):
-				return c.Status(fiber.StatusForbidden).SendString("active session not found")
-			case errors.Is(intakeErr, submission.ErrAttemptLocked):
-				return c.Status(fiber.StatusForbidden).SendString("session is locked")
-			case errors.Is(intakeErr, submission.ErrAttemptSuperseded):
-				return c.Status(fiber.StatusForbidden).SendString("attempt token superseded or reset")
-			case errors.Is(intakeErr, submission.ErrOverwriteRejected):
-				return c.Status(fiber.StatusConflict).SendString("final submission already recorded; overwrite rejected")
-			case errors.Is(intakeErr, submission.ErrQuarantineCapReached):
-				return c.Status(fiber.StatusTooManyRequests).SendString("quarantine submission limit reached for this attempt")
-			default:
-				log.Printf("[WEBHOOK] durable intake error (no_id=%s): %v", noID, intakeErr)
-				return c.Status(fiber.StatusInternalServerError).SendString("Failed to store submission")
-			}
-		}
-
-		c.Locals("tenant_id", res.TenantID)
-		c.Set("X-Aether-Receipt-Id", res.ReceiptID)
-		c.Set("X-Aether-Submission-Status", res.Status)
-		c.Set("X-Aether-Payload-Hash", res.PayloadSHA256)
-
-		if res.Quarantined {
-			// Only emit 202 to protocol v2 clients that understand quarantine semantics; legacy
-			// clients treat any 2xx (res.ok) as final success, so they continue receiving 409
-			// while the server still preserves the quarantined payload for supervisor review.
-			if isClientProtocolV2(c) {
-				return c.Status(fiber.StatusAccepted).JSON(fiber.Map{
-					"status":  "success",
-					"message": "Kiriman terlambat disimpan di antrean pemeriksaan pengawas",
-					"data": fiber.Map{
-						"receipt_id":        res.ReceiptID,
-						"payload_sha256":    res.PayloadSHA256,
-						"submission_status": res.Status,
-						"quarantine_reason": res.QuarantineReason,
-						"deduplicated":      res.Deduplicated,
-					},
-				})
-			}
-			return c.Status(fiber.StatusConflict).SendString(res.QuarantineReason)
-		}
-
-		if SubmissionIntakeNotify != nil && !res.Deduplicated {
-			SubmissionIntakeNotify()
-		}
-
-		if isClientProtocolV2(c) {
-			msg := "Result received successfully"
-			if res.Deduplicated {
-				msg = "Result already submitted successfully"
-			}
-			return c.Status(fiber.StatusOK).JSON(fiber.Map{
-				"status":  "success",
-				"message": msg,
-				"data": fiber.Map{
-					"receipt_id":        res.ReceiptID,
-					"payload_sha256":    res.PayloadSHA256,
-					"submission_status": res.Status,
-					"deduplicated":      res.Deduplicated,
-				},
-			})
-		}
-		if res.Deduplicated {
-			return c.SendString("Result already submitted successfully")
-		}
-		return c.SendString("Result received successfully")
 	}
 
 	// Legacy filesystem queue fallback path (preserved for unit tests injecting bare SubmissionQueue).
@@ -237,6 +178,123 @@ func ISpringWebhook(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusInternalServerError).SendString("Failed to queue result")
 	}
 	return c.SendString("Result received successfully")
+}
+
+// recordSubmission stores a final submission and answers with its receipt.
+func recordSubmission(c *fiber.Ctx, req submission.WebhookIntakeRequest) error {
+	res, intakeErr := SubmissionIntake.RecordWebhookSubmission(c.Context(), req)
+	if intakeErr != nil {
+		switch {
+		case errors.Is(intakeErr, submission.ErrAttemptNotFound):
+			return c.Status(fiber.StatusForbidden).SendString("active session not found")
+		case errors.Is(intakeErr, submission.ErrAttemptLocked):
+			return c.Status(fiber.StatusForbidden).SendString("session is locked")
+		case errors.Is(intakeErr, submission.ErrAttemptSuperseded):
+			return c.Status(fiber.StatusForbidden).SendString("attempt token superseded or reset")
+		case errors.Is(intakeErr, submission.ErrOverwriteRejected):
+			return c.Status(fiber.StatusConflict).SendString("final submission already recorded; overwrite rejected")
+		case errors.Is(intakeErr, submission.ErrQuarantineCapReached):
+			return c.Status(fiber.StatusTooManyRequests).SendString("quarantine submission limit reached for this attempt")
+		default:
+			log.Printf("[WEBHOOK] durable intake error (no_id=%s): %v", req.NoID, intakeErr)
+			return c.Status(fiber.StatusInternalServerError).SendString("Failed to store submission")
+		}
+	}
+
+	c.Locals("tenant_id", res.TenantID)
+	c.Set("X-Aether-Receipt-Id", res.ReceiptID)
+	c.Set("X-Aether-Submission-Status", res.Status)
+	c.Set("X-Aether-Payload-Hash", res.PayloadSHA256)
+
+	if res.Quarantined {
+		// Only emit 202 to protocol v2 clients that understand quarantine semantics; legacy
+		// clients treat any 2xx (res.ok) as final success, so they continue receiving 409
+		// while the server still preserves the quarantined payload for supervisor review.
+		if isClientProtocolV2(c) {
+			return c.Status(fiber.StatusAccepted).JSON(fiber.Map{
+				"status":  "success",
+				"message": "Kiriman terlambat disimpan di antrean pemeriksaan pengawas",
+				"data": fiber.Map{
+					"receipt_id":        res.ReceiptID,
+					"payload_sha256":    res.PayloadSHA256,
+					"submission_status": res.Status,
+					"quarantine_reason": res.QuarantineReason,
+					"deduplicated":      res.Deduplicated,
+				},
+			})
+		}
+		return c.Status(fiber.StatusConflict).SendString(res.QuarantineReason)
+	}
+
+	if SubmissionIntakeNotify != nil && !res.Deduplicated {
+		SubmissionIntakeNotify()
+	}
+
+	if isClientProtocolV2(c) {
+		msg := "Result received successfully"
+		if res.Deduplicated {
+			msg = "Result already submitted successfully"
+		}
+		return c.Status(fiber.StatusOK).JSON(fiber.Map{
+			"status":  "success",
+			"message": msg,
+			"data": fiber.Map{
+				"receipt_id":        res.ReceiptID,
+				"payload_sha256":    res.PayloadSHA256,
+				"submission_status": res.Status,
+				"deduplicated":      res.Deduplicated,
+			},
+		})
+	}
+	if res.Deduplicated {
+		return c.SendString("Result already submitted successfully")
+	}
+	return c.SendString("Result received successfully")
+}
+
+// SubmitExamAnswers receives the answers of an attempt. The positions refer to the paper the
+// server drew; it writes them out in words and grades them itself.
+func SubmitExamAnswers(c *fiber.Ctx) error {
+	var in struct {
+		AttemptToken string        `json:"attempt_token"`
+		NoID         string        `json:"no_id"`
+		Answers      []soal.Answer `json:"answers"`
+	}
+	if err := json.Unmarshal(c.Body(), &in); err != nil {
+		return c.Status(fiber.StatusBadRequest).SendString("Invalid answers")
+	}
+	in.AttemptToken, in.NoID = strings.TrimSpace(in.AttemptToken), strings.TrimSpace(in.NoID)
+	if in.NoID == "" {
+		return c.Status(fiber.StatusBadRequest).SendString("Missing student identifier (sid / USER_NAME)")
+	}
+	if in.AttemptToken == "" {
+		return c.Status(fiber.StatusForbidden).SendString("invalid attempt token")
+	}
+	found, err := submission.PaperByToken(c.Context(), db.DB, in.AttemptToken)
+	if errors.Is(err, submission.ErrAttemptNotFound) || errors.Is(err, submission.ErrNoPaper) {
+		return c.Status(fiber.StatusForbidden).SendString("active session not found")
+	}
+	if err != nil {
+		log.Printf("[EXAM] paper of a submission (no_id=%s): %v", in.NoID, err)
+		return c.Status(fiber.StatusInternalServerError).SendString("Failed to store submission")
+	}
+	doc, err := soalpkg.LoadDocument(filepath.Join(soalStorageDir, found.TenantSlug, found.PackageUUID))
+	if err != nil {
+		log.Printf("[EXAM] package %s cannot be read: %v", found.PackageUUID, err)
+		return c.Status(fiber.StatusInternalServerError).SendString("Failed to store submission")
+	}
+	detail, refused, err := soal.Compose(doc, found.Paper, in.Answers)
+	if len(refused) > 0 {
+		log.Printf("[EXAM] answers (no_id=%s) that do not fit questions %v count as empty", in.NoID, refused)
+	}
+	if err != nil {
+		log.Printf("[EXAM] answers (no_id=%s): %v", in.NoID, err)
+		return c.Status(fiber.StatusInternalServerError).SendString("Failed to store submission")
+	}
+	return recordSubmission(c, submission.WebhookIntakeRequest{
+		AttemptToken: in.AttemptToken, NoID: in.NoID, SanitizedNoID: SanitizeFormulaField(in.NoID),
+		ScoreRaw: "0", MaxScoreRaw: "0", DetailXML: detail, SubmittedAt: time.Now().UTC(),
+	})
 }
 
 // graceRejectedMessage is the submission_failure.error_message for a webhook refused by

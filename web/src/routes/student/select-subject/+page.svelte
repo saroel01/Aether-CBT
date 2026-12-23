@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { apiRequest } from '#lib/api/client.js';
 	import { readStudentReceipt, receiptBlocksStart, receiptLabel, type StudentReceipt } from '#lib/exam/studentReceipt.js';
@@ -30,10 +30,11 @@
 	let examInfo = $state<ActiveExamInfo | null>(null);
 	let sessions = $state<ExamSession[]>([]);
 	let errorMsg = $state('');
+	let stale = $state(false);
+	let lastLoad = 0;
+	let poll: ReturnType<typeof setInterval> | undefined;
 	let startError = $state<{ id: number; message: string } | null>(null);
-	type ReceiptView = { receipt: StudentReceipt | null; message: string };
-	let receipts = $state<Record<number, ReceiptView>>({});
-	let checkingReceipt = $state<number | null>(null);
+	let receipts = $state<Record<number, StudentReceipt>>({});
 
 	// The exam that belongs to the token the student typed is the one this page is about.
 	const current = $derived(sessions.find((s) => s.id === authState.examSessionId) ?? null);
@@ -42,7 +43,7 @@
 	));
 
 	function canEnter(sess: ExamSession): boolean {
-		return Boolean(sess.enterable) && sess.has_package !== false && !sess.submitted && !receiptBlocksStart(receipts[sess.id]?.receipt);
+		return Boolean(sess.enterable) && sess.has_package !== false && !sess.submitted && !receiptBlocksStart(receipts[sess.id]);
 	}
 
 	function wasOpened(sess: ExamSession): boolean {
@@ -67,7 +68,7 @@
 
 	// One short reason why an exam cannot be started. Only states what the data says.
 	function blockedReason(sess: ExamSession): string {
-		const receipt = receipts[sess.id]?.receipt;
+		const receipt = receipts[sess.id];
 		if (receipt && receiptBlocksStart(receipt)) return receiptLabel(receipt.state);
 		if (sess.submitted) return 'Jawaban sudah dikumpulkan';
 		if (sess.status === 'selesai') return 'Ujian sudah berakhir';
@@ -79,14 +80,14 @@
 		return 'Belum bisa dibuka. Panggil pengawas';
 	}
 
-	function canCheckReceipt(sess: ExamSession): boolean {
-		return Boolean(receipts[sess.id]?.receipt) || wasOpened(sess) || Boolean(sess.submitted) || sess.status === 'selesai';
-	}
-
-	async function loadSessions(): Promise<void> {
-		loading = true;
-		startError = null;
-		errorMsg = '';
+	/** A quiet refresh keeps the page as it is and never replaces it with an error. */
+	async function loadSessions(quiet = false): Promise<void> {
+		lastLoad = Date.now();
+		if (!quiet) {
+			loading = true;
+			startError = null;
+			errorMsg = '';
+		}
 		try {
 			const [infoRes, sessRes] = await Promise.all([
 				apiRequest<ActiveExamInfo>('/student/active-info'),
@@ -94,35 +95,37 @@
 			]);
 			examInfo = infoRes.data;
 			sessions = Array.isArray(sessRes.data) ? sessRes.data : [];
-			const currentAttempt = authState.attempt;
-			if (currentAttempt?.pesertaId === authState.user?.id && currentAttempt && sessions.some((item) => item.id === currentAttempt.sessionId)) {
-				void checkReceipt(currentAttempt.sessionId, false);
+			errorMsg = '';
+			stale = false;
+			// The receipt of an exam that was opened or handed in shows by itself.
+			for (const sess of sessions) {
+				if (wasOpened(sess) || (sess.submitted && sess.id === authState.examSessionId)) void checkReceipt(sess.id);
 			}
 		} catch (err: unknown) {
-			errorMsg = getErrorMessage(err, 'Gagal memuat jadwal ujian.');
+			if (quiet) stale = !errorMsg;
+			else errorMsg = getErrorMessage(err, 'Gagal memuat jadwal ujian.');
 		} finally {
 			loading = false;
 		}
 	}
 
-	async function checkReceipt(id: number, reportMissing = true): Promise<void> {
-		if (checkingReceipt !== null) return;
-		checkingReceipt = id;
+	// A student who can start needs no refresh; one who waits sees the exam open by itself.
+	function refresh(every = 25_000): void {
+		if (document.hidden || loading || startingId !== null || Date.now() - lastLoad < every) return;
+		if (current && !stale && (canEnter(current) || receipts[current.id]?.state === 'graded')) return;
+		void loadSessions(true);
+	}
+	const refreshNow = (): void => refresh(3_000);
+
+	async function checkReceipt(id: number): Promise<void> {
 		try {
 			const res = await apiRequest<unknown>(`/student/submission-status?session_id=${id}`, { timeoutMs: 4000 });
 			const receipt = readStudentReceipt(res.data);
-			if (receipt || reportMissing) {
-				receipts[id] = { receipt, message: receipt ? '' : 'Belum ada tanda terima untuk ujian ini.' };
-			}
+			if (receipt) receipts[id] = receipt;
 		} catch {
-			if (reportMissing) {
-				receipts[id] = { receipt: receipts[id]?.receipt ?? null, message: 'Status belum dapat diperiksa. Coba lagi setelah tersambung.' };
-			}
-		} finally {
-			checkingReceipt = null;
+			// The next refresh asks again.
 		}
 	}
-
 
 	async function startSession(sess: ExamSession): Promise<void> {
 		const user = authState.user;
@@ -130,7 +133,7 @@
 			await goto('/student/login', { replaceState: true });
 			return;
 		}
-		if (startingId !== null || receiptBlocksStart(receipts[sess.id]?.receipt) || sess.id !== authState.examSessionId || !sess.enterable || sess.has_package === false || sess.submitted) return;
+		if (startingId !== null || receiptBlocksStart(receipts[sess.id]) || sess.id !== authState.examSessionId || !sess.enterable || sess.has_package === false || sess.submitted) return;
 		if (!authState.isExamStorageReady()) {
 			startError = {
 				id: sess.id,
@@ -189,29 +192,23 @@
 			return;
 		}
 		void loadSessions();
+		// Spread over a few seconds, so a full room does not ask at the same moment.
+		poll = setInterval(() => refresh(), 27_000 + Math.random() * 6_000);
 	});
+	onDestroy(() => clearInterval(poll));
 </script>
+
+<svelte:window ononline={refreshNow} />
+<svelte:document onvisibilitychange={refreshNow} />
 
 <svelte:head>
 	<title>Ujian Anda | Aether CBT</title>
 </svelte:head>
 
 {#snippet notes(sess: ExamSession)}
-	{@const receipt = receipts[sess.id]?.receipt}
+	{@const receipt = receipts[sess.id]}
 	{#if receipt}
-		<p class="t-sm mt-2 text-[var(--text-secondary)]" role="status">{receiptLabel(receipt.state)}. Tanda terima: <strong class="tabular">{receipt.id}</strong></p>
-	{/if}
-	{#if receipts[sess.id]?.message}
-		<p class="t-sm mt-2 text-[var(--text-secondary)]" role="status">{receipts[sess.id]?.message}</p>
-	{/if}
-{/snippet}
-
-{#snippet receiptButton(sess: ExamSession)}
-	{#if canCheckReceipt(sess)}
-		<Button variant="ghost" size="sm" class="-ml-3.5" onclick={() => void checkReceipt(sess.id)}
-			loading={checkingReceipt === sess.id} disabled={checkingReceipt !== null && checkingReceipt !== sess.id}>
-			Cek tanda terima
-		</Button>
+		<p class="t-sm mt-2 text-[var(--text-secondary)]" role="status">{#if !receiptBlocksStart(receipt)}{receiptLabel(receipt.state)}. {/if}Tanda terima: <strong class="tabular">{receipt.id}</strong></p>
 	{/if}
 {/snippet}
 
@@ -232,14 +229,14 @@
 			<div role="alert" class="mt-5 rounded-xl bg-[var(--status-danger-soft)] p-4">
 				<p class="t-body font-medium text-[var(--status-danger)]">{errorMsg}</p>
 				<div class="mt-3">
-					<Button variant="secondary" onclick={loadSessions}>Coba lagi</Button>
+					<Button variant="secondary" onclick={() => loadSessions()}>Coba lagi</Button>
 				</div>
 			</div>
 		{:else if sessions.length === 0}
 			<h1 class="sr-only">Ujian Anda</h1>
 			<EmptyState icon="calendar" title="Belum ada jadwal ujian untuk Anda" description="Tanyakan jadwal kelas dan ruang Anda kepada pengawas.">
 				{#snippet action()}
-					<Button variant="secondary" onclick={loadSessions}>Muat ulang</Button>
+					<Button variant="secondary" onclick={() => loadSessions()}>Muat ulang</Button>
 				{/snippet}
 			</EmptyState>
 		{:else}
@@ -277,7 +274,6 @@
 							<p class="t-body mt-3 font-medium text-[var(--status-danger)]" role="alert">{startError.message}</p>
 						{/if}
 						{@render notes(current)}
-						<div class="mt-1">{@render receiptButton(current)}</div>
 					</div>
 				</section>
 			{:else}
@@ -309,18 +305,18 @@
 									{/if}
 								</div>
 								{@render notes(sess)}
-								{@render receiptButton(sess)}
 							</li>
 						{/each}
 					</ul>
 				</section>
 			{/if}
 
-			<div class="mt-6">
-				<Button variant="ghost" size="sm" class="-ml-3.5" onclick={loadSessions} disabled={loading || startingId !== null}>
-					<Icon name="refresh" size={16} /> Muat ulang jadwal
-				</Button>
-			</div>
+			{#if stale}
+				<div class="mt-6 flex flex-wrap items-center justify-between gap-3" role="status">
+					<p class="t-sm text-[var(--text-secondary)]">Jadwal belum bisa diperbarui. Periksa sambungan Wi-Fi.</p>
+					<Button variant="secondary" size="sm" onclick={() => loadSessions(true)} disabled={startingId !== null}>Coba lagi</Button>
+				</div>
+			{/if}
 		{/if}
 	</main>
 </div>

@@ -152,7 +152,7 @@ func receiveSoalPackage(c *fiber.Ctx, file *multipart.FileHeader, defaultName st
 
 	// A package that would break an exam is discarded, never listed. The teacher fixes it
 	// in iSpring QuizMaker and uploads a new export.
-	check, err := soalpkg.CheckPackage(filepath.Join(soalStorageDir, slug, res.PackageUUID))
+	check, err := soalpkg.CheckPackage(filepath.Join(soalStorageDir, slug, res.PackageUUID), nil)
 	if err != nil {
 		_ = soalpkg.RemovePackage(soalStorageDir, slug, res.PackageUUID)
 		return fail(utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to check package"))

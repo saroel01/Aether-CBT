@@ -27,7 +27,10 @@ type LiveStudentStatus struct {
 	Skor        *float64   `json:"skor,omitempty"`
 	SkorMaks    *float64   `json:"skor_maks,omitempty"`
 	// Nilai is the final score out of 100; absent while an essay waits for correction.
-	Nilai              *float64 `json:"nilai,omitempty"`
+	Nilai *float64 `json:"nilai,omitempty"`
+	// NilaiSementara is the score without the essays, only while one waits for correction.
+	NilaiSementara     *float64 `json:"nilai_sementara,omitempty"`
+	PendingEssayCount  int      `json:"pending_essay_count,omitempty"`
 	AwaitingCorrection bool     `json:"awaiting_correction,omitempty"`
 	HasilStatus        *string  `json:"hasil_status,omitempty"`
 	// ScoreSource is hasil_tes.score_source: server | mixed | client | unmatched (audit C1, D5).
@@ -171,7 +174,7 @@ func queryRoomStatus(tenantID, ruangID, sessionID int, where string, whereArgs [
 	query := `
 		SELECT p.id, p.no_id, p.nama_peserta, COALESCE(p.kelas_id, 0), COALESCE(k.nama_kelas, '—'),
 		       cl.id IS NOT NULL, cl.login_time, cl.mapel_id, cl.session_id, COALESCE(cl.locked, 0), m.nama_mapel,
-		       ht.skor, ht.skor_maks, ht.status, ht.score_source, ht.waktu_selesai, ` + awaitingCorrection + `,
+		       ht.skor, ht.skor_maks, ht.status, ht.score_source, ht.waktu_selesai, ` + essayColumns + `,
 		       -- A device transfer copies the running attempt to the history, so skip that copy.
 		       COALESCE(cl.exit_total, 0) + COALESCE((SELECT sum(h.exit_total) FROM cek_login_history h
 		           WHERE h.tenant_id = p.tenant_id AND h.peserta_id = p.id AND h.attempt_status <> 'transferred'` + historyScope + `), 0),
@@ -209,6 +212,7 @@ func queryRoomStatus(tenantID, ruangID, sessionID int, where string, whereArgs [
 	for rows.Next() {
 		var s LiveStudentStatus
 		var awaitingGrade bool
+		var essays essayShare
 		var archivedState string
 		var loginTimeNull, waktuSelesaiNull sql.NullTime
 		var mapelIDNull, sessionIDNull sql.NullInt64
@@ -220,7 +224,7 @@ func queryRoomStatus(tenantID, ruangID, sessionID int, where string, whereArgs [
 		if err := rows.Scan(
 			&s.ID, &s.NoID, &s.NamaPeserta, &s.KelasID, &s.NamaKelas,
 			&s.IsLoggedIn, &loginTimeNull, &mapelIDNull, &sessionIDNull, &lockedInt, &namaMapelNull,
-			&skorNull, &skorMaksNull, &hasilStatusNull, &scoreSourceNull, &waktuSelesaiNull, &s.AwaitingCorrection,
+			&skorNull, &skorMaksNull, &hasilStatusNull, &scoreSourceNull, &waktuSelesaiNull, &essays.pending, &essays.points, &essays.max,
 			&s.TabSwitches, &s.AnsweredCount, &s.TotalQuestions, &awaitingGrade, &archivedState,
 		); err != nil {
 			return nil, err
@@ -245,6 +249,8 @@ func queryRoomStatus(tenantID, ruangID, sessionID int, where string, whereArgs [
 		if skorMaksNull.Valid {
 			s.SkorMaks = &skorMaksNull.Float64
 		}
+		s.PendingEssayCount, s.AwaitingCorrection = essays.pending, essays.pending > 0
+		s.NilaiSementara = provisionalScore(skorNull, skorMaksNull, essays)
 		s.Nilai = finalScore(skorNull, skorMaksNull, s.AwaitingCorrection)
 		if hasilStatusNull.Valid {
 			hs := hasilStatusNull.String
@@ -264,6 +270,7 @@ func queryRoomStatus(tenantID, ruangID, sessionID int, where string, whereArgs [
 			// an earlier wave's score while the current answer is queued.
 			s.Status = "submitted"
 			s.Skor, s.SkorMaks, s.ScoreSource, s.HasilStatus, s.WaktuSelesai = nil, nil, nil, nil, nil
+			s.Nilai, s.NilaiSementara, s.PendingEssayCount, s.AwaitingCorrection = nil, nil, 0, false
 		} else if s.Status == "not_logged_in" && archivedState == "closed_no_submission" {
 			s.Status = "closed_no_submission"
 		}

@@ -29,6 +29,7 @@ import (
 
 	"github.com/saroel01/aether-cbt/internal/db"
 	"github.com/saroel01/aether-cbt/internal/ispring"
+	"github.com/saroel01/aether-cbt/internal/soal"
 	"github.com/saroel01/aether-cbt/internal/utils"
 )
 
@@ -104,6 +105,7 @@ type lanAttemptExpectation struct {
 	JWTToken     string
 	ContentToken string
 	AttemptToken string
+	Right        int // position of the right option on this student's screen
 	ReceiptID    string
 	PayloadHash  string
 	ACKed        bool
@@ -118,10 +120,9 @@ func pickFreePort() (int, error) {
 	return ln.Addr().(*net.TCPAddr).Port, nil
 }
 
-const validXML = `<?xml version="1.0" encoding="UTF-8"?><quizReport version="1"><questions><multipleChoiceQuestion id="q1" evaluationEnabled="true" maxPoints="10" awardedPoints="10" status="correct"><direction><text>Ibu kota Indonesia?</text></direction><answers correctAnswerIndex="0" userAnswerIndex="0"><answer><text>Jakarta</text></answer><answer><text>Bandung</text></answer></answers></multipleChoiceQuestion></questions></quizReport>`
-
 func buildMockISpringHTMLWithKey() (string, string) {
 	playerData := map[string]any{
+		"rs": map[string]any{"a": map[string]any{"storage://sounds/a.mp3": map[string]any{"s": "data/listening.mp3"}}},
 		"d": map[string]any{
 			"sl": map[string]any{
 				"g": []any{
@@ -133,7 +134,8 @@ func buildMockISpringHTMLWithKey() (string, string) {
 								"i":  "q1",
 								"tp": "MultipleChoice",
 								"D":  map[string]any{"d": []any{"Ibu kota Indonesia?"}},
-								"s":  map[string]any{"e": map[string]any{"t": "byQuestion", "pt": 10.0}},
+								"at": map[string]any{"a": map[string]any{"a": "storage://sounds/a.mp3"}},
+								"s":  map[string]any{"s": true, "e": map[string]any{"t": "byQuestion", "pt": 10.0}},
 								"C": map[string]any{
 									"chs": []any{
 										map[string]any{"t": map[string]any{"d": []any{"Jakarta"}}, "c": true},
@@ -330,7 +332,7 @@ func runLanReadinessScenario(cfg readinessOptions) error {
 	_, _ = tx.Exec(`INSERT OR REPLACE INTO users (id, tenant_id, username, password_hash, full_name, role, is_active) VALUES (900, 1, 'ltadmin', ?, 'Load Admin', 'admin', 1)`, adminHash)
 	_, _ = tx.Exec(`INSERT OR IGNORE INTO kelas (id, tenant_id, nama_kelas) VALUES (1, 1, 'XII-LT')`)
 	_, _ = tx.Exec(`INSERT OR IGNORE INTO mapel (id, tenant_id, nama_mapel, kode_mapel, durasi_menit) VALUES (1, 1, 'Informatika', 'INF', 90)`)
-	_, _ = tx.Exec(`INSERT OR REPLACE INTO soal_package (id, tenant_id, nama, package_uuid, entry_path, total_size, answer_key, answer_key_status, client_key_exposure) VALUES (1, 1, 'Paket LT', 'pkg-load-1', 'index.html', 65536, ?, 'full', 'embedded_in_package')`, keyJSON)
+	_, _ = tx.Exec(`INSERT OR REPLACE INTO soal_package (id, tenant_id, nama, package_uuid, entry_path, total_size, answer_key, answer_key_status, client_key_exposure) VALUES (1, 1, 'Paket LT', 'pkg-load-1', 'index.html', 65536, ?, 'full', 'server_only')`, keyJSON)
 	_, _ = tx.Exec(`INSERT OR REPLACE INTO exam (id, tenant_id, mapel_id, soal_package_id, nama, durasi_menit) VALUES (1, 1, 1, 1, 'Ujian LAN Readiness', 90)`)
 	status := "aktif"
 	if cfg.browserSmoke != nil {
@@ -429,7 +431,7 @@ func runLanReadinessScenario(cfg readinessOptions) error {
 		supTokens[r] = tok
 	}
 
-	fmt.Printf("  [Phase 1] %d concurrent student logins + start + HTML/Range media download...\n", concurrency)
+	fmt.Printf("  [Phase 1] %d concurrent student logins + start + questions/Range media download...\n", concurrency)
 	// Bound bcrypt CPU parallelism to realistic arrival waves (32 concurrent login workers) while
 	// keeping all N students completing login + start + download simultaneously.
 	loginSem := make(chan struct{}, 32)
@@ -461,14 +463,15 @@ func runLanReadinessScenario(cfg readinessOptions) error {
 			st.ContentToken = contentTok
 
 			t2 := time.Now()
-			okHTML := doContentGet(httpClient, baseURL+"/api/exam/content/index.html", st.ContentToken, "", http.StatusOK)
-			metrics.add("content_html", time.Since(t2), okHTML)
+			right, okQuestions := doQuestions(httpClient, baseURL, st.ContentToken)
+			metrics.add("questions", time.Since(t2), okQuestions)
+			st.Right = right
 
 			t3 := time.Now()
-			okRange := doContentGet(httpClient, baseURL+"/api/exam/content/data/listening.mp3", st.ContentToken, "bytes=0-16383", http.StatusPartialContent)
+			okRange := doContentGet(httpClient, baseURL+"/api/exam/content/files/0", st.ContentToken, "bytes=0-16383", http.StatusPartialContent)
 			metrics.add("media_range_206", time.Since(t3), okRange)
 			t4 := time.Now()
-			okMedia := doContentGet(httpClient, baseURL+"/api/exam/content/data/listening.mp3", st.ContentToken, "", http.StatusOK)
+			okMedia := doContentGet(httpClient, baseURL+"/api/exam/content/files/0", st.ContentToken, "", http.StatusOK)
 			metrics.add("media_full_1MiB", time.Since(t4), okMedia)
 		}(i)
 	}
@@ -515,8 +518,6 @@ func runLanReadinessScenario(cfg readinessOptions) error {
 
 	fmt.Printf("  [Phase 3] %d concurrent final submissions + duplicate/conflict checks + SIGKILL restart mid-drain...\n", concurrency)
 
-	conflictXML := `<?xml version="1.0" encoding="UTF-8"?><quizReport version="1"><questions><multipleChoiceQuestion id="q1" evaluationEnabled="true" maxPoints="10" awardedPoints="0" status="incorrect"><direction><text>Ibu kota Indonesia?</text></direction><answers correctAnswerIndex="0" userAnswerIndex="1"><answer><text>Jakarta</text></answer><answer><text>Bandung</text></answer></answers></multipleChoiceQuestion></questions></quizReport>`
-
 	var ackedCount int64
 	var dupOKCount int64
 	var conflictRejectedCount int64
@@ -530,7 +531,7 @@ func runLanReadinessScenario(cfg readinessOptions) error {
 				return
 			}
 			t0 := time.Now()
-			code, receipt, hash := doWebhookV2(httpClient, baseURL, st.NoID, st.AttemptToken, "10", "10", validXML)
+			code, receipt, hash := doSubmit(httpClient, baseURL, st.NoID, st.AttemptToken, st.Right)
 			ok := code == http.StatusOK && receipt != "" && hash != ""
 			metrics.add("final_submit", time.Since(t0), ok)
 			if ok {
@@ -543,7 +544,7 @@ func runLanReadinessScenario(cfg readinessOptions) error {
 			// 10% identical retry (must return exact same receipt_id).
 			if ok && idx%10 == 0 {
 				t1 := time.Now()
-				dCode, dReceipt, dHash := doWebhookV2(httpClient, baseURL, st.NoID, st.AttemptToken, "10", "10", validXML)
+				dCode, dReceipt, dHash := doSubmit(httpClient, baseURL, st.NoID, st.AttemptToken, st.Right)
 				dOK := dCode == http.StatusOK && dReceipt == receipt && dHash == hash
 				metrics.add("idempotent_retry", time.Since(t1), dOK)
 				if dOK {
@@ -554,7 +555,7 @@ func runLanReadinessScenario(cfg readinessOptions) error {
 			// 5% conflicting overwrite attempt (must return 409).
 			if ok && idx%20 == 1 {
 				t2 := time.Now()
-				cCode, _, _ := doWebhookV2(httpClient, baseURL, st.NoID, st.AttemptToken, "0", "10", conflictXML)
+				cCode, _, _ := doSubmit(httpClient, baseURL, st.NoID, st.AttemptToken, 1-st.Right)
 				cOK := cCode == http.StatusConflict
 				metrics.add("conflict_overwrite_409", time.Since(t2), cOK)
 				if cOK {
@@ -670,14 +671,14 @@ func runLanReadinessScenario(cfg readinessOptions) error {
 
 	duplicateRows := totalHasil - distinctValidasi
 	summary := metrics.summarize([]string{
-		"student_login", "student_start", "content_html", "media_range_206", "media_full_1MiB",
+		"student_login", "student_start", "questions", "media_range_206", "media_full_1MiB",
 		"supervisor_cockpit", "student_poll", "reconnect_resume",
 		"final_submit", "idempotent_retry", "conflict_overwrite_409",
 	})
 
 	var report strings.Builder
 	fmt.Fprintf(&report, "## Simulasi kesiapan Aether CBT — %d peserta, %d ruang\n\n", concurrency, numRooms)
-	fmt.Fprintf(&report, "> Server produksi sementara dengan SQLite baru, proksi TLS loopback dan satu IP NAT sintetik. Kuota login siswa 500/menit; pembatas akun, staf, dan webhook tetap bawaan. Paket, akun, dan jawaban sintetik; bukan hasil uji VPS, Wi-Fi fisik, atau 350 peramban.\n\n")
+	fmt.Fprintf(&report, "> Server produksi sementara dengan SQLite baru, proksi TLS loopback dan satu IP NAT sintetik. Kuota login siswa 500/menit; pembatas akun, staf, dan pengiriman jawaban tetap bawaan. Paket, akun, dan jawaban sintetik; bukan hasil uji VPS, Wi-Fi fisik, atau 350 peramban.\n\n")
 	fmt.Fprintf(&report, "- **Timestamp UTC**: %s\n", time.Now().UTC().Format(time.RFC3339))
 	procs := os.Getenv("GOMAXPROCS")
 	if procs == "" {
@@ -687,7 +688,7 @@ func runLanReadinessScenario(cfg readinessOptions) error {
 	if peakRSS > 0 {
 		fmt.Fprintf(&report, "- **RSS puncak proses server**: %.1f MiB (Linux VmHWM, tidak termasuk proksi dan penguji).\n", float64(peakRSS)/1024)
 	}
-	fmt.Fprintf(&report, "- **Fase masuk, mulai, memuat paket dan media**: %v (maks. 32 login bersamaan; masing-masing mengunduh HTML, 16 KiB range, 1 MiB audio).\n", phase1.Round(time.Millisecond))
+	fmt.Fprintf(&report, "- **Fase masuk, mulai, memuat paket dan media**: %v (maks. 32 login bersamaan; masing-masing memuat soal, 16 KiB range, 1 MiB audio).\n", phase1.Round(time.Millisecond))
 	fmt.Fprintf(&report, "- **ACKed final submissions**: %d / %d\n", ackedCount, concurrency)
 	fmt.Fprintf(&report, "- **Identical retry verified**: %d\n", dupOKCount)
 	fmt.Fprintf(&report, "- **Conflicting overwrite rejected (409)**: %d\n", conflictRejectedCount)
@@ -717,7 +718,7 @@ func runLanReadinessScenario(cfg readinessOptions) error {
 	}
 
 	expected := map[string]int{
-		"student_login": concurrency, "student_start": concurrency, "content_html": concurrency,
+		"student_login": concurrency, "student_start": concurrency, "questions": concurrency,
 		"media_range_206": concurrency, "media_full_1MiB": concurrency, "student_poll": concurrency,
 		"supervisor_cockpit": numRooms * 3, "reconnect_resume": reconnectCutoff,
 		"final_submit": concurrency, "idempotent_retry": (concurrency + 9) / 10, "conflict_overwrite_409": (concurrency + 18) / 20,
@@ -888,7 +889,7 @@ func doContentGet(c *http.Client, targetURL, contentTok, rangeHdr string, wantSt
 	if rangeHdr != "" {
 		return n == 16384 && resp.Header.Get("Content-Range") == "bytes 0-16383/1048576"
 	}
-	return !strings.HasSuffix(targetURL, ".mp3") || n == 1048576
+	return !strings.Contains(targetURL, "/files/") || n == 1048576
 }
 
 func doSupervisorCockpit(c *http.Client, baseURL, supTok string, staffingID int) bool {
@@ -920,11 +921,37 @@ func doRemainingTime(c *http.Client, baseURL, jwtTok string, pesertaID, sessionI
 	return resp.StatusCode == http.StatusOK
 }
 
-func doWebhookV2(c *http.Client, baseURL, noID, attemptToken, sp, tp, xml string) (int, string, string) {
-	form := fmt.Sprintf("sid=%s&sp=%s&tp=%s&attempt_token=%s&dr=%s",
-		noID, sp, tp, attemptToken, hexEncodeSafeForm(xml))
-	req, _ := http.NewRequest(http.MethodPost, baseURL+"/api/ispring/webhook", strings.NewReader(form))
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+// doQuestions loads the exam sheet and returns where the right option was put.
+func doQuestions(c *http.Client, baseURL, contentTok string) (int, bool) {
+	req, _ := http.NewRequest(http.MethodGet, baseURL+"/api/exam/content/questions", nil)
+	req.Header.Set("Cookie", "aether_exam="+contentTok)
+	resp, err := c.Do(req)
+	if err != nil {
+		return 0, false
+	}
+	defer resp.Body.Close()
+	var out struct {
+		Data struct {
+			Sheet soal.Sheet `json:"sheet"`
+		} `json:"data"`
+	}
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(resp.Body).Decode(&out) != nil || len(out.Data.Sheet.Questions) != 1 {
+		return 0, false
+	}
+	for i, option := range out.Data.Sheet.Questions[0].Options {
+		if strings.Contains(option.HTML, "Jakarta") {
+			return i, true
+		}
+	}
+	return 0, false
+}
+
+func doSubmit(c *http.Client, baseURL, noID, attemptToken string, pick int) (int, string, string) {
+	body, _ := json.Marshal(map[string]any{
+		"attempt_token": attemptToken, "no_id": noID, "answers": []map[string]any{{"picks": []int{pick}}},
+	})
+	req, _ := http.NewRequest(http.MethodPost, baseURL+"/api/exam/submit", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Aether-Client-Protocol", "2")
 	resp, err := c.Do(req)
 	if err != nil {
@@ -933,21 +960,6 @@ func doWebhookV2(c *http.Client, baseURL, noID, attemptToken, sp, tp, xml string
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, resp.Body)
 	return resp.StatusCode, resp.Header.Get("X-Aether-Receipt-Id"), resp.Header.Get("X-Aether-Payload-Hash")
-}
-
-func hexEncodeSafeForm(s string) string {
-	// URL-encode XML safely for application/x-www-form-urlencoded.
-	var b strings.Builder
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~' {
-			b.WriteByte(c)
-		} else {
-			b.WriteString("%")
-			b.WriteString(strings.ToUpper(hex.EncodeToString([]byte{c})))
-		}
-	}
-	return b.String()
 }
 
 func fetchDebugQueue(c *http.Client, baseURL, adminTok string) (pending, processing, failed, done int, err error) {

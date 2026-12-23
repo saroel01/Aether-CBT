@@ -13,9 +13,6 @@ export interface PackageCheck {
 	readable: boolean;
 	total_questions: number;
 	image_questions: number;
-	result_sending: 'on' | 'off' | 'unknown';
-	/** The app applies sending, the time limit and the title itself. */
-	managed?: boolean;
 	quiz_title?: string;
 	error_count: number;
 	warning_count: number;
@@ -73,12 +70,11 @@ export interface FindingGroup { severity: PackageFinding['severity']; message: s
 export interface CheckAspect { key: string; label: string; state: AspectState; summary: string; groups: FindingGroup[] }
 
 const ASPECTS = [
-	{ key: 'content', label: 'Isi ZIP', codes: ['player_file', 'unreadable', 'no_questions'] },
-	{ key: 'key', label: 'Kunci jawaban', codes: ['no_key', 'type_not_checked', 'option_no_text', 'option_repeated'] },
+	{ key: 'content', label: 'Isi ZIP', codes: ['player_file', 'unreadable', 'no_questions', 'survey_only', 'type_unknown', 'text_object', 'gaps', 'drag_shapes', 'drag_empty', 'slide_extra', 'page_only'] },
+	{ key: 'key', label: 'Kunci jawaban', codes: ['no_key', 'option_empty', 'option_repeated'] },
 	{ key: 'points', label: 'Nilai soal', codes: ['no_points', 'points_per_answer', 'essay_points', 'not_scored', 'penalty'] },
-	{ key: 'media', label: 'Gambar, audio, dan video', codes: ['asset'] },
-	{ key: 'sending', label: 'Waktu dan pengiriman nilai', codes: ['result_sending_off', 'settings_not_managed'] },
-	{ key: 'draw', label: 'Jumlah soal acak', codes: ['draw_exceeds_pool'] }
+	{ key: 'media', label: 'Gambar, audio, dan video', codes: ['asset', 'asset_unknown', 'hotspot_picture'] },
+	{ key: 'draw', label: 'Jumlah soal acak', codes: ['draw_exceeds_pool', 'quiz_draw'] }
 ];
 
 const RANK: Record<AspectState, number> = { error: 0, warning: 1, unknown: 2, ok: 3 };
@@ -89,8 +85,7 @@ export function checkAspects(report: PackageCheck): CheckAspect[] {
 	const truncated = report.error_count + report.warning_count > report.findings.length;
 	const incomplete = report.findings.some(f => f.code === 'player_file');
 	const notChecked = (key: string) => (!report.readable && key !== 'content')
-		|| (key === 'media' && incomplete)
-		|| (key === 'sending' && !report.managed && report.result_sending === 'unknown');
+		|| (key === 'media' && incomplete);
 
 	return ASPECTS.map(({ key, label, codes }): CheckAspect => {
 		const found = report.findings.filter(f => codes.includes(f.code));
@@ -110,7 +105,7 @@ export function checkAspects(report: PackageCheck): CheckAspect[] {
 			: state === 'warning' ? amount + 'sebaiknya dilihat'
 			: state === 'unknown' ? 'belum bisa diperiksa'
 			: key === 'media' ? (report.image_questions ? report.image_questions + ' soal bergambar, lengkap' : 'tidak ada masalah')
-			: key === 'sending' ? (report.managed ? 'diatur aplikasi' : 'sudah aktif') : 'tidak ada masalah';
+			: 'tidak ada masalah';
 		return { key, label, state, summary: summary.charAt(0).toUpperCase() + summary.slice(1), groups: [...groups.values()] };
 	}).sort((a, b) => RANK[a.state] - RANK[b.state]);
 }

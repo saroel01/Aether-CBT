@@ -17,6 +17,36 @@ const awaitingCorrection = `EXISTS(SELECT 1 FROM essay_grade_current v JOIN hasi
 
 const awaitingCorrectionLabel = "Menunggu koreksi"
 
+// essayColumns selects what essayShare holds for result ht.
+const essayColumns = `(SELECT count(*) FROM essay_grade_current v JOIN hasil_tes_detail vd ON vd.id=v.detail_id
+	WHERE v.result_id=ht.id AND v.grading_state='pending' AND COALESCE(vd.max_points,0)>0),
+	COALESCE((SELECT sum(ed.awarded_points) FROM hasil_tes_detail ed WHERE ed.hasil_tes_id=ht.id AND ed.question_type='essayQuestion'),0),
+	COALESCE((SELECT sum(ed.max_points) FROM hasil_tes_detail ed WHERE ed.hasil_tes_id=ht.id AND ed.question_type='essayQuestion'),0)`
+
+// essayShare is the part of a result that comes from essays. Pending counts the essays that
+// can still change the score.
+type essayShare struct {
+	pending     int
+	points, max float64
+}
+
+func (e *essayShare) columns() []any { return []any{&e.pending, &e.points, &e.max} }
+
+// provisionalScore is the score out of 100 on the questions other than essays. It exists only
+// while an essay waits for correction, and never when every question is an essay. It is no
+// final score: no verdict may be based on it, and it must always be labelled.
+func provisionalScore(points, max sql.NullFloat64, e essayShare) *float64 {
+	if e.pending == 0 {
+		return nil
+	}
+	points.Float64 -= e.points
+	max.Float64 -= e.max
+	if max.Float64 < 1e-9 {
+		return nil
+	}
+	return finalScore(points, max, false)
+}
+
 // finalScore is the only place where points become a score out of 100, rounded to one
 // decimal. It is nil while the score is not final or cannot be computed.
 func finalScore(points, max sql.NullFloat64, awaiting bool) *float64 {
@@ -73,14 +103,16 @@ type recapRow struct {
 	noID, nama, kelas, ruang, session, mapel, status, createdAt, scoreSource string
 	skor, skorMaks                                                           sql.NullFloat64
 	kkm                                                                      float64
-	awaiting                                                                 bool
+	essays                                                                   essayShare
 }
+
+func (r *recapRow) awaiting() bool { return r.essays.pending > 0 }
 
 const recapQuery = `
 	SELECT p.no_id, p.nama_peserta, COALESCE(k.nama_kelas, '—'), COALESCE(r.nama_ruang, '—'),
 	       COALESCE(es.nama, '—'), COALESCE(m.nama_mapel, '—'),
 	       ht.skor, ht.skor_maks, COALESCE(ht.status, ''), COALESCE(ht.waktu_selesai, ht.created_at, ''), COALESCE(ht.score_source, 'client'),
-	       COALESCE(e.kkm, 0), ` + awaitingCorrection + `,
+	       COALESCE(e.kkm, 0), ` + essayColumns + `,
 	       COALESCE((SELECT timezone FROM school_profiles WHERE tenant_id = ht.tenant_id), '')
 	FROM hasil_tes ht
 	JOIN peserta p ON ht.peserta_id = p.id AND p.tenant_id = ht.tenant_id
@@ -93,8 +125,8 @@ const recapQuery = `
 
 func (r *recapRow) scan(rows *sql.Rows) error {
 	var timezone string
-	err := rows.Scan(&r.noID, &r.nama, &r.kelas, &r.ruang, &r.session, &r.mapel,
-		&r.skor, &r.skorMaks, &r.status, &r.createdAt, &r.scoreSource, &r.kkm, &r.awaiting, &timezone)
+	err := rows.Scan(append(append([]any{&r.noID, &r.nama, &r.kelas, &r.ruang, &r.session, &r.mapel,
+		&r.skor, &r.skorMaks, &r.status, &r.createdAt, &r.scoreSource, &r.kkm}, r.essays.columns()...), &timezone)...)
 	r.createdAt = schoolClock(r.createdAt, timezone)
 	return err
 }
@@ -110,15 +142,18 @@ func schoolClock(stored, timezone string) string {
 	return stored
 }
 
-func (r *recapRow) score() *float64 { return finalScore(r.skor, r.skorMaks, r.awaiting) }
+func (r *recapRow) score() *float64 { return finalScore(r.skor, r.skorMaks, r.awaiting()) }
 
-// scoreCell is the score for a text cell. A provisional number is never written, because
-// recaps are copied into official gradebooks.
+// scoreCell is the score for a text cell. A provisional score always says so in the same cell,
+// because recaps are copied into official gradebooks. As text it also stays out of averages.
 func (r *recapRow) scoreCell() string {
 	if s := r.score(); s != nil {
 		return scoreText(*s)
 	}
-	if r.awaiting {
+	if s := provisionalScore(r.skor, r.skorMaks, r.essays); s != nil {
+		return scoreText(*s) + " (sementara)"
+	}
+	if r.awaiting() {
 		return awaitingCorrectionLabel
 	}
 	return "—"
@@ -134,11 +169,11 @@ func (r *recapRow) kkmCell() string {
 	return strings.Replace(strconv.FormatFloat(r.kkm, 'f', -1, 64), ".", ",", 1)
 }
 
-func (r *recapRow) statusLabel() string { return resultStatusLabel(r.status, r.awaiting) }
+func (r *recapRow) statusLabel() string { return resultStatusLabel(r.status, r.awaiting()) }
 
 // points keeps the raw points for checking a score by hand.
 func (r *recapRow) points() string {
-	if !r.skor.Valid || !r.skorMaks.Valid || r.awaiting {
+	if !r.skor.Valid || !r.skorMaks.Valid || r.awaiting() {
 		return "—"
 	}
 	number := func(v float64) string {

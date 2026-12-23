@@ -19,8 +19,6 @@ const checkFixture = `{"d":{
  "T":"Kimia kelas 11","s":{"q":{"t":{"e":false}},"r":{"ss":{"e":true}}}},
  "rs":{"i":{"storage://images/a.png":{"s":"data\\images\\a.jpg"},"storage://images/cover.jpg":{"s":"data\\images\\cover.jpg"}},"a":{},"v":{}}}`
 
-const checkPlayer = "initializationCompleteEvent currentSession slidePoolState persistState"
-
 func checkFixtureHTML(t *testing.T, edits ...string) []byte {
 	t.Helper()
 	data := checkFixture
@@ -51,7 +49,6 @@ func TestCheckPackage(t *testing.T) {
 	tests := []struct {
 		name     string
 		edits    []string
-		player   string // replaces the known player when set
 		missing  []string
 		code     string // the only expected finding; "" for a clean package
 		severity string
@@ -67,30 +64,26 @@ func TestCheckPackage(t *testing.T) {
 		{name: "player", missing: []string{"data/player.js"}, code: "player_file", severity: SeverityError},
 		{name: "incomplete ZIP is one finding", missing: []string{"data/player.js", "data/images/a.jpg", "data/images/cover.jpg"}, code: "player_file", severity: SeverityError},
 		{name: "result sending off", edits: []string{`"ss":{"e":true}`, `"ss":{"e":false}`}},
-		{name: "unknown player", player: "other", code: "settings_not_managed", severity: SeverityWarning},
-		{name: "penalty", edits: []string{`"pt":5`, `"pt":5,"p":2`}, code: "penalty", severity: SeverityWarning, question: 1},
+		{name: "penalty", edits: []string{`"pt":5`, `"pt":5,"p":-2`}, code: "penalty", severity: SeverityWarning, question: 1},
 		{name: "result sending unknown", edits: []string{`"ss":{"e":true}`, `"ss":{}`}},
 		{name: "draw exceeds pool", edits: []string{`"rs":1`, `"rs":10`}, code: "draw_exceeds_pool", severity: SeverityWarning},
 		{name: "all questions ignores draw count", edits: []string{`"st":"randomSelection","rs":1`, `"st":"allQuestions","rs":10`}},
 		{name: "repeated option", edits: []string{"Salah", "rahasiabenar"}, code: "option_repeated", severity: SeverityWarning, question: 1},
-		{name: "picture option", edits: []string{`"d":["Salah"]`, `"d":[]`}, code: "option_no_text", severity: SeverityWarning, question: 1},
-		{name: "points per answer", edits: []string{`"byQuestion","pt":5`, `"byAnswer","pt":0`}, code: "points_per_answer", severity: SeverityWarning, question: 1},
+		{name: "empty option", edits: []string{`"d":["Salah"]`, `"d":[]`}, code: "option_empty", severity: SeverityWarning, question: 1},
+		{name: "points per answer", edits: []string{`"byQuestion","pt":5`, `"byAnswer","pt":0`}, code: "points_per_answer", severity: SeverityError, question: 1},
 		{name: "survey question", edits: []string{`"ee":true`, `"ee":false`}, code: "not_scored", severity: SeverityWarning, question: 1},
 		{name: "essay needs no key", edits: []string{"MultipleChoice", "Essay"}},
-		{name: "unknown type", edits: []string{"MultipleChoice", "TypeIn"}, code: "type_not_checked", severity: SeverityWarning, question: 1},
+		{name: "typed answer without key", edits: []string{"MultipleChoice", "Numeric"}, code: "no_key", severity: SeverityError, question: 1},
+		{name: "unknown type", edits: []string{"MultipleChoice", "Mystery"}, code: "type_unknown", severity: SeverityError, question: 1},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			player := checkPlayer
-			if tt.player != "" {
-				player = tt.player
-			}
-			r := CheckPackage(checkFixtureHTML(t, tt.edits...), []byte(player), missing(tt.missing...))
+			r := CheckPackage(checkFixtureHTML(t, tt.edits...), nil, missing(tt.missing...))
 			raw, err := json.Marshal(r)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !r.Readable || r.QuizTitle != "Kimia kelas 11" || r.Managed != (tt.player == "") || r.TotalQuestions != 2 || r.ImageQuestions != 1 {
+			if !r.Readable || r.QuizTitle != "Kimia kelas 11" || r.TotalQuestions != 2 || r.ImageQuestions != 1 {
 				t.Fatalf("summary = %s", raw)
 			}
 			if strings.Contains(string(raw), "RahasiaBenar") {
@@ -119,18 +112,27 @@ func TestCheckPackage(t *testing.T) {
 	}
 }
 
-func TestCheckPackageUnreadableIsNotRefused(t *testing.T) {
+func TestCheckPackageRefusesUnreadable(t *testing.T) {
 	r := CheckPackage([]byte("<html></html>"), nil, missing())
-	if r.Readable || r.ErrorCount != 0 || r.WarningCount != 1 || r.Findings[0].Code != "unreadable" {
+	if r.Readable || r.ErrorCount != 1 || r.Findings[0].Code != "unreadable" {
 		t.Fatalf("report = %+v", r)
 	}
 }
 
-// Only an export the app cannot steer still depends on the reporting option in iSpring.
-func TestCheckPackageRefusesSendingOffForUnknownPlayer(t *testing.T) {
-	html := checkFixtureHTML(t, `"ss":{"e":true}`, `"ss":{"e":false}`)
-	r := CheckPackage(html, []byte("other"), missing())
-	if r.Managed || r.ErrorCount != 1 || r.Findings[0].Code != "result_sending_off" {
-		t.Fatalf("report = %+v", r)
+func TestCheckPackageSurveyAndOpenEssays(t *testing.T) {
+	unscored := []string{`"ee":true,"e":{"t":"byQuestion","pt":5}`, `"ee":false`, `"ee":true,"e":{"t":"byQuestion","pt":5}`, `"ee":false`}
+	r := CheckPackage(checkFixtureHTML(t, unscored...), nil, missing())
+	if r.ErrorCount != 1 || r.Findings[0].Code != "survey_only" {
+		t.Fatalf("survey = %+v", r)
+	}
+	// An essay without points can still be used: the teacher enters the maximum later.
+	html := checkFixtureHTML(t, append([]string{"MultipleChoice", "Essay", `"tp":"Matching"`, `"tp":"Essay"`}, unscored...)...)
+	r = CheckPackage(html, nil, missing())
+	if r.ErrorCount != 0 || r.WarningCount != 2 || r.Findings[0].Code != "essay_points" {
+		t.Fatalf("essays = %+v", r)
+	}
+	key, err := ExtractAnswerKeyWith(html, map[string]float64{"q1": 10, "q2": 20})
+	if err != nil || len(key.Questions) != 2 || !key.Questions[0].TeacherPoints || key.EssayPoints()["q2"] != 20 {
+		t.Fatalf("key = %+v, %v", key, err)
 	}
 }

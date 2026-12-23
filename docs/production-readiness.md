@@ -38,7 +38,7 @@ Dokumen ini menjadi gerbang evaluasi teknis dan operasional sebelum Aether CBT d
 ### Data Ujian & Paket Soal
 - [ ] Diagnostik `aether-cbt doctor` (atau tab **Pemeliharaan** Panel Desktop) seluruhnya berstatus `OK` / `Baik`.
 - [ ] Semua 5 tahap kesiapan di tab **Ringkasan** Panel Proktor Desktop dan 7 langkah persiapan Dasbor Admin sudah hijau hingga menampilkan **Kartu Serah Terima (tahap ke-8)**.
-- [ ] Semua paket soal iSpring di `/admin/soal-packages` menampilkan status kunci jawaban terdeteksi (bukan *"Tanpa kunci — unggah ulang"*) dan telah diuji submit 1 kali end-to-end dengan paket asli sekolah (lihat [tests/load/SHIM_VERIFICATION.md](../tests/load/SHIM_VERIFICATION.md)).
+- [ ] Semua paket soal iSpring di `/admin/soal-packages` menampilkan status kunci jawaban terdeteksi (bukan *"Tanpa kunci — unggah ulang"*) dan telah diuji submit 1 kali end-to-end dengan paket asli sekolah.
 - [ ] Saklar **`Izinkan login peserta baru`** di `/admin/settings` dalam kondisi aktif saat ujian dimulai.
 - [ ] Kartu Peserta (QR tanpa token), Daftar Hadir, dan Berita Acara ruang sudah dicetak.
 

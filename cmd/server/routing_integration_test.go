@@ -19,6 +19,7 @@ import (
 	"github.com/saroel01/aether-cbt/internal/api/middleware"
 	"github.com/saroel01/aether-cbt/internal/db"
 	"github.com/saroel01/aether-cbt/internal/submission"
+	"github.com/saroel01/aether-cbt/internal/testutil"
 
 	_ "modernc.org/sqlite"
 )
@@ -69,13 +70,7 @@ func setupTestAppForRouting(t *testing.T) (*fiber.App, func()) {
 	// Package file for content serving
 	soalDir := t.TempDir()
 	handlers.SetSoalStorageDir(soalDir)
-	pkgPath := filepath.Join(soalDir, "default", "pkg-uuid-1")
-	if err := os.MkdirAll(pkgPath, 0755); err != nil {
-		t.Fatalf("mkdir pkg: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(pkgPath, "index.html"), []byte("<html><body>Exam Content Ready</body></html>"), 0644); err != nil {
-		t.Fatalf("write pkg index: %v", err)
-	}
+	testutil.WriteExamPackage(t, soalDir, "default", "pkg-uuid-1", "Exam Content Ready")
 
 	// Queue
 	queueDir := t.TempDir()
@@ -97,7 +92,7 @@ func setupTestAppForRouting(t *testing.T) (*fiber.App, func()) {
 	})
 	api.Get("/qrcode", handlers.GetTokenQRCode)
 	api.Post("/ispring/webhook", handlers.ISpringWebhook)
-	api.Get("/exam/content/*", handlers.ServeExamContent)
+	api.Get("/exam/content/questions", handlers.GetExamQuestions)
 
 	// Static files & SPA routing
 	app.Static("/", absWebBuildDir)
@@ -266,7 +261,7 @@ func TestEndToEndRoutingAndExemptions(t *testing.T) {
 
 	// 8. GET /api/exam/content/* is accessible without tenant header (returns 401 when cookie missing, not 400 tenant required)
 	t.Run("GET /api/exam/content/* without tenant header missing cookie", func(t *testing.T) {
-		req := httptest.NewRequest("GET", "/api/exam/content/index.html", nil)
+		req := httptest.NewRequest("GET", "/api/exam/content/questions", nil)
 		resp, err := app.Test(req)
 		if err != nil {
 			t.Fatalf("GET /api/exam/content/* failed: %v", err)
@@ -277,9 +272,9 @@ func TestEndToEndRoutingAndExemptions(t *testing.T) {
 		}
 	})
 
-	// 9. GET /api/exam/content/* with valid content-session cookie serves package with injected shim
+	// 9. GET /api/exam/content/* with valid content-session cookie serves package with the attempt's questions
 	t.Run("GET /api/exam/content/* with valid session cookie", func(t *testing.T) {
-		req := httptest.NewRequest("GET", "/api/exam/content/index.html", nil)
+		req := httptest.NewRequest("GET", "/api/exam/content/questions", nil)
 		req.Header.Set("Cookie", "aether_exam=test-content-token")
 		resp, err := app.Test(req)
 		if err != nil {
@@ -290,8 +285,8 @@ func TestEndToEndRoutingAndExemptions(t *testing.T) {
 			t.Fatalf("status = %d, want 200, body: %s", resp.StatusCode, string(body))
 		}
 		ct := resp.Header.Get("Content-Type")
-		if !strings.Contains(ct, "text/html") {
-			t.Errorf("Content-Type = %q, want text/html", ct)
+		if !strings.Contains(ct, "application/json") {
+			t.Errorf("Content-Type = %q, want application/json", ct)
 		}
 		body, _ := io.ReadAll(resp.Body)
 		if !strings.Contains(string(body), "Exam Content Ready") {

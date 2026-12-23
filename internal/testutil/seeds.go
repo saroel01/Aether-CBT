@@ -60,7 +60,7 @@ func SeedPeserta(t *testing.T, database *sql.DB, id, tenantID, kelasID, ruangID 
 // SeedSoalPackage inserts a soal-package metadata row.
 func SeedSoalPackage(t *testing.T, database *sql.DB, id, tenantID int, nama, packageUUID string) {
 	t.Helper()
-	if _, err := database.Exec(`INSERT INTO soal_package (id, tenant_id, nama, package_uuid) VALUES (?, ?, ?, ?)`, id, tenantID, nama, packageUUID); err != nil {
+	if _, err := database.Exec(`INSERT INTO soal_package (id, tenant_id, nama, package_uuid, answer_key_status) VALUES (?, ?, ?, ?, 'full')`, id, tenantID, nama, packageUUID); err != nil {
 		t.Fatalf("seed soal_package %d: %v", id, err)
 	}
 }

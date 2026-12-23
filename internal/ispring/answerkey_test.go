@@ -102,14 +102,15 @@ func TestExtractAnswerKeyRandomSelectionAndPartial(t *testing.T) {
 	}
 }
 
-func TestExtractAnswerKeyDuplicateChoicesNotGradable(t *testing.T) {
+func TestExtractAnswerKeyTellsDuplicateChoicesApart(t *testing.T) {
 	html := encodePlayerData(`{"d":{"sl":{"g":[{"s":{"st":"allQuestions"},"S":[
 	 {"i":"q1","tp":"MultipleChoice","D":{"d":["Q1"]},"s":{"e":{"t":"byQuestion","pt":5}},"C":{"chs":[{"c":true,"t":{"d":["Same"]}},{"c":false,"t":{"d":[" same "]}}]}}]}]}}}`)
 	key, err := ExtractAnswerKey(html)
 	if err != nil {
 		t.Fatalf("ExtractAnswerKey: %v", err)
 	}
-	if key.Questions[0].Gradable || key.Status != AnswerKeyNone {
-		t.Fatalf("duplicate choices must not be gradable: %+v status=%s", key.Questions[0], key.Status)
+	q := key.Questions[0]
+	if q.Choices[0] != "Same" || q.Choices[1] != "same (2)" || !q.NativeOnly || q.reportGradable() || !q.Gradable {
+		t.Fatalf("duplicate choices need names of their own and cannot be read from a player report: %+v", q)
 	}
 }

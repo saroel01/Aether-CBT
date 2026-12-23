@@ -1,0 +1,144 @@
+package soal
+
+import "slices"
+
+// Paper is what one student receives: which questions, in which order, with which order of
+// the options. It is stored with the attempt, so reloading or changing device shows the same.
+type Paper struct {
+	Version int         `json:"v"`
+	Items   []PaperItem `json:"q"`
+}
+
+// PaperItem is one question of a paper. An empty order means the order of the document.
+type PaperItem struct {
+	Question int     `json:"i"`
+	Options  []int   `json:"o,omitempty"`
+	Lists    [][]int `json:"l,omitempty"`
+}
+
+// NewPaper draws a paper. perm returns a random order of n things.
+func NewPaper(doc *Document, perm func(n int) []int) *Paper {
+	p := &Paper{Version: 1}
+	for _, group := range doc.Groups {
+		n := len(group.Questions)
+		order := make([]int, n)
+		for i := range order {
+			order[i] = i
+		}
+		if (group.Draw > 0 && group.Draw < n) || doc.Shuffle {
+			order = perm(n)
+		}
+		if group.Draw > 0 && group.Draw < n {
+			order = order[:group.Draw]
+		}
+		for _, at := range order {
+			index := group.Questions[at]
+			p.Items = append(p.Items, newItem(&doc.Questions[index], index, perm))
+		}
+	}
+	return p
+}
+
+func newItem(q *Question, index int, perm func(n int) []int) PaperItem {
+	item := PaperItem{Question: index}
+	n := len(q.Options)
+	switch q.Type {
+	case TypeSingle, TypeTrueFalse, TypeMultiple:
+		if q.Shuffle {
+			item.Options = perm(n)
+		}
+	case TypeOrder:
+		// The document has the right order; showing it would give the answer away.
+		if n > 1 {
+			item.Options = perm(n)
+			if n > 2 && slices.IsSorted(item.Options) {
+				item.Options = append(item.Options[1:], item.Options[0])
+			}
+		}
+	case TypeMatch, TypeWords, TypePlace:
+		// The document lists the options next to their targets.
+		if n > 1 {
+			item.Options = perm(n)
+		}
+	case TypeSelect:
+		if q.Shuffle {
+			for _, list := range q.Lists {
+				item.Lists = append(item.Lists, perm(len(list)))
+			}
+		}
+	}
+	return item
+}
+
+// Sheet is what a student's screen receives.
+type Sheet struct {
+	Title     string     `json:"title"`
+	Questions []Question `json:"questions"`
+	Files     []int      `json:"files"` // files used by these questions
+}
+
+// Sheet lays out a paper. Nothing in it tells which answer is right.
+func (p *Paper) Sheet(doc *Document) (Sheet, bool) {
+	s := Sheet{Title: doc.Title, Questions: make([]Question, 0, len(p.Items)), Files: []int{}}
+	used := map[int]bool{}
+	for _, item := range p.Items {
+		if item.Question < 0 || item.Question >= len(doc.Questions) {
+			return Sheet{}, false
+		}
+		q := doc.Questions[item.Question]
+		if len(item.Options) > 0 {
+			options, ok := arrange(q.Options, item.Options)
+			if !ok {
+				return Sheet{}, false
+			}
+			q.Options = options
+		}
+		if len(item.Lists) > 0 {
+			if len(item.Lists) != len(q.Lists) {
+				return Sheet{}, false
+			}
+			lists := make([][]string, len(q.Lists))
+			for i := range lists {
+				var ok bool
+				if lists[i], ok = arrange(q.Lists[i], item.Lists[i]); !ok {
+					return Sheet{}, false
+				}
+			}
+			q.Lists = lists
+		}
+		for _, file := range q.Files() {
+			used[file] = true
+		}
+		s.Questions = append(s.Questions, q)
+	}
+	for file := range doc.Files {
+		if used[file] {
+			s.Files = append(s.Files, file)
+		}
+	}
+	return s, true
+}
+
+func arrange[T any](list []T, order []int) ([]T, bool) {
+	if len(order) != len(list) {
+		return nil, false
+	}
+	out := make([]T, len(list))
+	for i, at := range order {
+		if at < 0 || at >= len(list) {
+			return nil, false
+		}
+		out[i] = list[at]
+	}
+	return out, true
+}
+
+// Shows reports whether a file belongs to one of the paper's questions.
+func (p *Paper) Shows(doc *Document, file int) bool {
+	if file < 0 || file >= len(doc.Files) {
+		return false
+	}
+	return slices.ContainsFunc(p.Items, func(item PaperItem) bool {
+		return item.Question >= 0 && item.Question < len(doc.Questions) && slices.Contains(doc.Questions[item.Question].Files(), file)
+	})
+}
