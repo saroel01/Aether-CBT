@@ -54,7 +54,7 @@
 				{ href: '/admin/makeup', label: 'Ujian susulan' },
 				{ href: '/admin/exams', label: 'Daftar ujian' },
 				{ href: '/admin/soal-packages', label: 'Soal' },
-				{ href: '/admin/documents', label: 'Berkas' }
+				{ href: '/admin/documents', label: 'Dokumen ujian' }
 			]
 		},
 		{ label: 'Siswa', icon: 'users', items: [{ href: '/admin/students', label: 'Siswa' }] },

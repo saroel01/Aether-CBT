@@ -32,9 +32,10 @@ def smoke(browser, db):
     admin = login(browser, "/admin", "ltadmin", "adminpass123")
     admin.locator('a[href="/admin/students"]').first.wait_for(state="attached")
     admin.goto("/admin/exam-sessions")
-    row = admin.get_by_role("row").filter(has_text="Gelombang LT")
+    row = admin.get_by_role("listitem").filter(has_text="Gelombang LT")
     row.get_by_role("button", name="Aktifkan", exact=True).click()
-    row.get_by_text("Aktif", exact=True).wait_for()
+    row.get_by_role("button", name="Aktifkan", exact=True).wait_for(state="detached")
+    row.get_by_role("button", name="Salin token").wait_for()
     print("Admin activated scheduled wave.")
     teacher = login(browser, "/teacher/login", "lt-teacher-1", "siswa123")
     teacher.get_by_role("button", name="Buka ruang", exact=True).click()
@@ -45,8 +46,9 @@ def smoke(browser, db):
     frame = student.frame_locator("#exam-iframe")
     frame.get_by_role("button", name="Kirim jawaban contoh").click()
     dialog = student.get_by_role("dialog")
-    dialog.get_by_text("Kode tanda terima:", exact=False).wait_for()
-    receipt = dialog.locator("p span").last.inner_text().strip()
+    code = dialog.get_by_text("Kode tanda terima:")
+    code.wait_for(state="attached")  # folded away until somebody needs it
+    receipt = code.text_content().split(":", 1)[1].strip()
     if not receipt:
         raise AssertionError("Missing receipt")
     deadline = time.monotonic() + 10
@@ -59,20 +61,24 @@ def smoke(browser, db):
     else:
         raise AssertionError("Expected exactly one graded result with the student's receipt")
 
-    row.get_by_role("button", name="Ubah", exact=True).click()
-    admin.get_by_label("Status gelombang").click()
+    row.locator(".more button").click()
+    admin.get_by_role("menuitem", name="Ubah jadwal", exact=True).click()
+    admin.get_by_label("Status jadwal").click()
     admin.get_by_role("option", name="Selesai", exact=True).click()
     admin.get_by_role("button", name="Simpan perubahan").click()
+    row.wait_for(state="detached")
+    admin.get_by_role("radio", name=re.compile(r"^Selesai \d+$")).click()
     row.get_by_text("Selesai", exact=True).wait_for()
     print("Admin closed the wave.")
 
-    admin.get_by_role("link", name="Hasil ujian", exact=True).click()
+    admin.goto("/admin/results")
     result = admin.get_by_role("row").filter(has_text="Peserta 0001")
-    expect(result.locator('[data-label="Skor"]')).to_have_text(re.compile(r"^\s*10\.0\s*/\s*10\.0\s*$"), timeout=12000)
-    admin.get_by_text("Unduh rekap nilai atau jawaban esai", exact=True).click()
-    admin.get_by_role("radiogroup", name="Format unduhan rekap nilai").get_by_role("radio", name="CSV").click()
+    expect(result.locator('[data-label="Nilai"] strong')).to_have_text("100,0", timeout=12000)
+    admin.get_by_role("button", name="Unduh", exact=True).click()
+    recap = admin.get_by_role("dialog", name="Unduh nilai")
+    recap.get_by_role("radiogroup", name="Bentuk berkas rekap nilai").get_by_role("radio", name="CSV").click()
     with admin.expect_download() as report:
-        admin.get_by_role("button", name="Rekap nilai", exact=True).click()
+        recap.get_by_role("button", name="Unduh", exact=True).first.click()
     download = report.value
     assert download.suggested_filename == "rekap_hasil_ujian.csv", download.suggested_filename
     with Path(download.path()).open(encoding="utf-8-sig", newline="") as data:
@@ -81,12 +87,12 @@ def smoke(browser, db):
     row = entries[0]
     assert row["NO_ID"] == "LT0001" and row["NAMA_PESERTA"] == "Peserta 0001", "Wrong participant in recap"
     assert row["GELOMBANG"] == "Gelombang LT", "Wrong wave in recap"
-    assert row["SKOR"] == row["SKOR_MAKSIMAL"] == "10.00", "CSV grade differs from Results or the stored grade"
+    assert float(row["NILAI"].replace(",", ".")) == 100, "CSV grade differs from Results or the stored grade"
     print("Admin saw the final grade and downloaded the result recap.")
 
-    admin.get_by_role("link", name="Dokumen ujian", exact=True).click()
+    admin.goto("/admin/documents")
     admin.get_by_role("heading", name="Dokumen ujian", exact=True).wait_for()
-    admin.get_by_role("heading", name="Ruang 1 · Ujian LAN Readiness", exact=True).wait_for()
+    admin.get_by_role("heading", name="Ruang 1", exact=True).wait_for()
     with (
         admin.expect_download() as paper,
         admin.expect_response(lambda r: "/exam-documents/attendance-form?" in r.url) as response,
