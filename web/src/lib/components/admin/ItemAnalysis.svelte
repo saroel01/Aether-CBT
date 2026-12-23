@@ -5,10 +5,14 @@
 	import { apiRequest } from '#lib/api/client.js';
 	import BlueprintDialog from '#lib/components/admin/BlueprintDialog.svelte';
 	import Modal from '#lib/components/ui/Modal.svelte';
-	import { hasTags } from '#lib/utils/blueprint.js';
+	import CorrectScore from '#lib/components/teaching/CorrectScore.svelte';
+	import StatusBadge from '#lib/components/ui/StatusBadge.svelte';
+	import { hasTags, tagLabel } from '#lib/utils/blueprint.js';
+	import { toastState } from '#lib/stores/toast.svelte.js';
 	import LoadIssue from '#lib/components/admin/LoadIssue.svelte';
 	import PageWindow from '#lib/components/admin/PageWindow.svelte';
 	import Button from '#lib/components/ui/Button.svelte';
+	import LinkButton from '#lib/components/ui/LinkButton.svelte';
 	import EmptyState from '#lib/components/ui/EmptyState.svelte';
 	import Icon from '#lib/components/ui/Icon.svelte';
 	import Select from '#lib/components/ui/Select.svelte';
@@ -17,16 +21,16 @@
 	import { ApiError, getErrorMessage } from '#lib/utils/errors.js';
 	import {
 		breakdown, classify, coverageFor, evidenceFor, groupLabel, legacyAnalysis, outcomes, packageLabel, rateLabel, rowsFor,
-		type Analysis, type AnalysisRow, type View
+		type Analysis, type AnalysisRow, type ResponseItem, type View
 	} from '#lib/utils/responseAnalysis.js';
 
-	const { teacher = false }: { teacher?: boolean } = $props();
+	const { teacher = false, essays = '' }: { teacher?: boolean; essays?: string } = $props();
 	const endpoint = $derived(teacher ? '/teacher/teaching/item-analysis' : '/admin/results/item-analysis');
 
 	const views = {
-		item: { label: 'Per soal', title: 'Pertanyaan', unit: 'butir soal', search: 'Cari soal, jenis, atau grup' },
+		item: { label: 'Per soal', title: 'Pertanyaan', unit: 'soal', search: 'Cari soal, jenis, atau kelompok' },
 		type: { label: 'Jenis soal', title: 'Jenis soal', unit: 'jenis soal', search: 'Cari jenis soal' },
-		group: { label: 'Grup iSpring', title: 'Grup iSpring', unit: 'grup', search: 'Cari grup atau paket' },
+		group: { label: 'Kelompok soal', title: 'Kelompok soal', unit: 'kelompok', search: 'Cari kelompok atau paket' },
 		material: { label: 'Materi', title: 'Materi', unit: 'kelompok', search: 'Cari materi atau paket' },
 		tp: { label: 'Tujuan pembelajaran', title: 'Tujuan pembelajaran', unit: 'kelompok', search: 'Cari tujuan atau paket' }
 	};
@@ -45,10 +49,10 @@
 	let viewBar = $state<HTMLDivElement>();
 	let request = 0;
 	let choosingPackage = $state(false);
+	let correcting = $state.raw<ResponseItem>();
 	let target = $state<Analysis['packages'][number]>();
 	const selectedPackage = $derived(data.packages.find(p => p.id === packageId) ??
 		(!packageId && data.packages.length === 1 ? data.packages[0] : undefined));
-	const mapped = $derived(data.items.some(q => hasTags(q) && q.soal_package_id === selectedPackage?.id));
 
 	function openBlueprint() {
 		if (selectedPackage) target = selectedPackage;
@@ -61,6 +65,17 @@
 			void loadAnalysis();
 		}
 		target = undefined;
+	}
+
+	function correctionPath(q: ResponseItem) {
+		return (teacher ? '/teacher' : '/admin') + '/teaching/packages/' + q.soal_package_id + '/corrections/' + encodeURIComponent(q.question_id);
+	}
+
+	function closeCorrection(saved: boolean) {
+		correcting = undefined;
+		if (!saved) return;
+		toastState.success('Nilai sudah dikoreksi.');
+		void loadAnalysis();
 	}
 
 	const hasFilters = $derived(Boolean(packageId || sessionId || classId));
@@ -95,7 +110,7 @@
 			if (ticket !== request) return;
 			const report = res.data;
 			if (!report || Array.isArray(report)) {
-				if (teacher || classId || sessionId) throw new Error('Versi server ini belum mendukung filter gelombang dan kelas.');
+				if (teacher || classId || sessionId) throw new Error('Versi server ini belum mendukung pilihan jadwal dan kelas.');
 				legacy = true;
 				data = legacyAnalysis(report ?? []);
 				view = 'item';
@@ -117,9 +132,9 @@
 					packages: filters.packages ?? [], sessions: filters.sessions ?? [],
 					classes: filters.classes ?? [], items: []
 				};
-				loadError = 'Data terlalu banyak. Pilih paket, gelombang, atau kelas untuk mempersempit hasil.';
+				loadError = 'Data terlalu banyak. Pilih soal, jadwal, atau kelas untuk mempersempit hasil.';
 			} else {
-				loadError = getErrorMessage(err, 'Gagal memuat analisis butir soal.');
+				loadError = getErrorMessage(err, 'Gagal memuat analisis soal.');
 			}
 		} finally {
 			if (ticket === request) loading = false;
@@ -182,19 +197,20 @@
 </script>
 
 <svelte:head>
-	<title>Analisis butir soal | Aether CBT</title>
+	<title>Analisis soal | Aether CBT</title>
 </svelte:head>
 
 <div class="analysis" class:teacher>
 	<header class="flex flex-wrap items-center justify-between gap-related">
-		<h1 class="t-section">Analisis butir soal</h1>
+		<h1 class="t-section">Analisis soal</h1>
 		<div class="flex flex-wrap gap-related">
 			{#if hasFilters}
 				<Button variant="ghost" size="sm" onclick={resetFilters}>Hapus filter</Button>
 			{/if}
+			{#if essays}<LinkButton href={essays} variant="secondary"><Icon name="edit" size={16} />Koreksi esai</LinkButton>{/if}
 			{#if !teacher && !legacy && data.packages.length}
 				<Button variant="secondary" size="sm" disabled={loading} onclick={openBlueprint}>
-					<Icon name="book" size={16} /> {mapped || !selectedPackage ? 'Kelola kisi-kisi' : 'Hubungkan kisi-kisi'}
+					<Icon name="book" size={16} /> Isi kisi-kisi
 				</Button>
 			{/if}
 		</div>
@@ -202,9 +218,9 @@
 
 	{#if (!teacher && !loading) || data.packages.length || data.sessions.length || data.classes.length}
 		<div class="filters" class:legacy>
-			<Select label="Paket soal" placeholder={teacher ? 'Paket tanpa hasil' : undefined} options={options('Semua paket', data.packages)} bind:value={packageId} onchange={filterChanged} />
+			<Select label="Soal" placeholder={teacher ? 'Soal tanpa hasil' : undefined} options={options('Semua soal', data.packages)} bind:value={packageId} onchange={filterChanged} />
 			{#if !legacy}
-				<Select label="Gelombang" options={options('Semua', data.sessions)} bind:value={sessionId} onchange={filterChanged} />
+				<Select label="Jadwal ujian" options={options('Semua', data.sessions)} bind:value={sessionId} onchange={filterChanged} />
 				<Select label="Kelas" ariaLabel="Kelas saat hasil dicatat" options={options('Semua', data.classes)} bind:value={classId} onchange={filterChanged} />
 			{/if}
 		</div>
@@ -217,7 +233,7 @@
 	{:else if selectedItems.length === 0}
 		<div class="panel">
 			<EmptyState icon="bar-chart" title={teacher && packageId && !selectedPackage
-				? 'Belum ada hasil untuk paket ini' : hasFilters ? 'Tidak ada hasil untuk pilihan ini'
+				? 'Belum ada hasil untuk soal ini' : hasFilters ? 'Tidak ada hasil untuk pilihan ini'
 					: teacher ? 'Belum ada hasil ujian yang selesai' : 'Belum ada hasil ujian'} />
 		</div>
 	{:else}
@@ -297,6 +313,7 @@
 												</p>
 												{#if first.material}<p class="meta">Materi: {first.material}</p>{/if}
 												{#if first.tp}<p class="meta">Tujuan: {first.tp}</p>{/if}
+												{#if first.level}<p class="meta">Level: {tagLabel('level', first.level)}</p>{/if}
 												{#if first.indicator}<p class="meta">Indikator: {first.indicator}</p>{/if}
 												{#if first.not_drawn_count != null && first.not_drawn_count > 0}
 													<p class="meta">Tidak mendapat soal: {number.format(first.not_drawn_count)}</p>
@@ -318,7 +335,7 @@
 												<p class="meta">
 													{row.subtitle ? row.subtitle + ' · ' : ''}
 													{#if tp}
-														{tp.mapped_questions} soal terhubung · {tp.observed_questions} tampil · {tp.bank_complete ? 'Cakupan lengkap' : 'Cakupan sebagian'}
+														{tp.mapped_questions} soal punya kisi-kisi · {tp.observed_questions} sudah tampil · {tp.bank_complete ? 'Semua soal dihitung' : 'Soal yang belum tampil tidak dihitung'}
 													{:else if coverage}
 														{row.items.filter(q => q.total_attempts > 0).length} dari {row.items.length} soal tampil
 													{:else}
@@ -326,8 +343,14 @@
 													{/if}
 												</p>
 											{/if}
+											{#if current === 'item' && (first.correction || first.can_correct)}
+												<div class="correct">
+													{#if first.correction}<StatusBadge tone="warning">{first.correction === 'key' ? 'Kunci dikoreksi' : 'Dianggap benar'}</StatusBadge>{/if}
+													{#if first.can_correct}<button type="button" class="drill" onclick={() => correcting = first}><Icon name="edit" size={15} />Koreksi nilai</button>{/if}
+												</div>
+											{/if}
 											{#if advice}
-												<p class="advice"><strong>{advice.label === 'Bukti belum cukup' ? '' : 'Saran: '}{advice.label}.</strong> {advice.reason}</p>
+												<p class="advice"><strong>{advice.label === 'Data belum cukup' ? '' : 'Saran: '}{advice.label}.</strong> {advice.reason}</p>
 											{/if}
 										</td>
 										<td class="present"><span>Tampil</span>{number.format(s.total_attempts)}</td>
@@ -355,9 +378,11 @@
 	{/if}
 </div>
 
-{#if choosingPackage}
-	<Modal open title="Pilih paket untuk kisi-kisi" onclose={() => (choosingPackage = false)}>
-		<PageWindow items={data.packages} unit="paket" placeholder="Cari paket" searchText={p => p.name} size={8}>
+{#if correcting}
+	<CorrectScore path={correctionPath(correcting)} onclose={closeCorrection} />
+{:else if choosingPackage}
+	<Modal open title="Pilih soal untuk kisi-kisi" onclose={() => (choosingPackage = false)}>
+		<PageWindow items={data.packages} unit="soal" placeholder="Cari soal" searchText={p => p.name} size={8}>
 			{#snippet children(visible)}
 				{#each visible as pkg}
 					<button type="button" class="flex w-full items-center justify-between gap-3 border-b border-[var(--border-default)] p-3 text-left break-all hover:bg-[var(--bg-subtle)]"
@@ -379,14 +404,12 @@
 		gap: var(--spacing-group);
 		container-type: inline-size;
 		--field-label-gap: var(--spacing-label);
-		--listing-toolbar-space: var(--spacing-compact);
-		--listing-cell-inset: var(--spacing-compact);
-	}
+			}
 	.filters { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 5fr) minmax(0, 3fr); gap: var(--spacing-compact); }
 	.teacher .filters { padding: var(--spacing-field) var(--spacing-group); border: 1px solid var(--border-default); background: var(--bg-surface); border-radius: .75rem; }
 	.teacher .views { scroll-margin-top: 4rem; }
 	.filters.legacy { grid-template-columns: minmax(0, 24rem); }
-	.panel { border: 1px solid var(--border-default); border-radius: .75rem; background: var(--bg-surface); }
+	.panel { border: 1px solid var(--border-default); border-radius: .875rem; background: var(--bg-surface); box-shadow: var(--shadow-card); }
 	.summary { padding: var(--spacing-field) var(--spacing-group); }
 	.strip { display: flex; margin-block: var(--spacing-compact); height: var(--spacing-related); border-radius: .25rem; overflow: hidden; }
 	dl { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: var(--spacing-related); }
@@ -394,6 +417,7 @@
 	dt span { width: .5rem; height: .5rem; flex: none; border-radius: 2px; }
 	dd { white-space: nowrap; font: 700 1.25rem/1.45 var(--font-display); padding-inline-start: var(--spacing-field); }
 	.coverage { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--spacing-related); padding: var(--spacing-compact) var(--spacing-field); background: var(--bg-subtle); color: var(--text-secondary); }
+	.correct { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spacing-related) var(--spacing-compact); margin-top: var(--spacing-label); min-height: 2.25rem; }
 	.advice { margin-top: var(--spacing-related); font-weight: 400; color: var(--text-secondary); }
 	.advice strong { font-weight: 600; }
 	.views { display: flex; flex-wrap: wrap; row-gap: 0; column-gap: var(--spacing-group); padding-inline: var(--spacing-field); border-bottom: 1px solid var(--border-default); scroll-margin-top: 5rem; }

@@ -133,6 +133,8 @@ export interface Exam {
 	mapel_id: number;
 	soal_package_id?: number | null;
 	eligible_class_ids?: number[];
+	question_count?: number;
+	blueprint_count?: number;
 	nama: string;
 	tingkat: string;
 	durasi_menit: number;
@@ -180,6 +182,10 @@ export interface ExamSession {
 	kelas_names?: string[];
 	ruang_names?: string[];
 	blocking_reason?: string;
+	/** Set for a makeup exam: the first session of the same sitting. */
+	susulan_id?: number;
+	/** Named students of a makeup exam. */
+	peserta_ids?: number[];
 	created_at?: string;
 }
 
@@ -193,6 +199,8 @@ export interface RoomSessionSummary {
 	token: string;
 	status: SessionStatus;
 	has_package: boolean;
+	/** Students in this room sit different subjects. */
+	susulan?: boolean;
 }
 
 export interface SupervisorRoomStatusData {
@@ -218,6 +226,11 @@ export interface ExamResultRow {
 	nama_mapel: string;
 	skor: number;
 	skor_maks: number;
+	/** Final score out of 100; absent while an essay waits for correction. */
+	nilai?: number | null;
+	kkm?: number;
+	tuntas?: boolean | null;
+	awaiting_correction?: boolean;
 	status: string;
 	score_source?: ScoreSource | null;
 	has_essays: boolean;
@@ -241,6 +254,8 @@ export interface LiveStudentStatus {
 	nama_mapel?: string | null;
 	skor?: number | null;
 	skor_maks?: number | null;
+	nilai?: number | null;
+	awaiting_correction?: boolean;
 	hasil_status?: string | null;
 	score_source?: ScoreSource | null;
 	waktu_selesai?: string | null;
@@ -361,6 +376,7 @@ export interface EssayAnswer {
 export interface GradeEssayResponse {
 	hasil_tes_id: number;
 	new_total_skor: number;
+	nilai?: number | null;
 	pending_essay_count?: number;
 	grade_version?: number;
 	grading_state?: EssayGradingState;

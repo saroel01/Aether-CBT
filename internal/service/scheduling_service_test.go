@@ -94,6 +94,18 @@ func TestSchedulingService_RemainingSeconds(t *testing.T) {
 	}
 }
 
+// The duration chosen in the schedule wins over the one stored with the exam.
+func TestSchedulingService_RemainingSeconds_SessionDuration(t *testing.T) {
+	database, cleanup := testutil.NewMigratedDB(t)
+	defer cleanup()
+	minutes := 120
+	sess := &models.ExamSession{WaktuSelesai: atTime(1, 12), DurasiMenit: &minutes}
+	svc := NewSchedulingService(repository.NewExamSessionRepository(database), repository.NewExamRepository(database), WithClock(clockAt(atTime(1, 9))))
+	if got := svc.RemainingSeconds(sess, &models.Exam{DurasiMenit: 60}, atTime(1, 8)); got != 60*60 {
+		t.Errorf("remaining = %d, want %d", got, 60*60)
+	}
+}
+
 func TestSchedulingService_RemainingSeconds_WithLoginTime(t *testing.T) {
 	database, cleanup := testutil.NewMigratedDB(t)
 	defer cleanup()

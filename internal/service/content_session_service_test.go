@@ -52,6 +52,9 @@ func TestContentSessionService_Authorize_HappyPath(t *testing.T) {
 	defer cleanup()
 	seedContentBase(t, database)
 	issueContentToken(t, database, "ct-1")
+	if _, err := database.Exec(`UPDATE exam SET tingkat = 'XII'`); err != nil {
+		t.Fatal(err)
+	}
 
 	svc := NewContentSessionService(database, WithContentClock(clockAt(atTime(1, 9))))
 	ctx, err := svc.Authorize("ct-1")
@@ -72,6 +75,23 @@ func TestContentSessionService_Authorize_HappyPath(t *testing.T) {
 	}
 	if ctx.SID != "2026001" {
 		t.Errorf("SID = %q, want 2026001 (peserta.no_id)", ctx.SID)
+	}
+	if ctx.Title != "Kimia XII" {
+		t.Errorf("Title = %q, want subject and grade", ctx.Title)
+	}
+	if len(ctx.AttemptKey) != 16 || ctx.AttemptKey == ctx.AttemptToken {
+		t.Errorf("AttemptKey = %q", ctx.AttemptKey)
+	}
+	// Moving to another device replaces the token but not the attempt.
+	if _, err := database.Exec(`UPDATE cek_login SET attempt_token = 'att-2'`); err != nil {
+		t.Fatal(err)
+	}
+	moved, err := svc.Authorize("ct-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if moved.AttemptToken != "att-2" || moved.AttemptKey != ctx.AttemptKey {
+		t.Errorf("AttemptKey changed with the token: %q, %q", ctx.AttemptKey, moved.AttemptKey)
 	}
 }
 

@@ -32,7 +32,7 @@ func CheckGrace(ctx context.Context, q rowQuerier, tenantID int, attemptToken st
 	// the 90-minute default rather than rejecting the submission.
 	durasiMenit := 90
 	_ = q.QueryRowContext(ctx, `
-		SELECT COALESCE(ex.durasi_menit, m.durasi_menit, 90)
+		SELECT COALESCE(es.durasi_menit, ex.durasi_menit, m.durasi_menit, 90)
 		FROM cek_login cl
 		LEFT JOIN exam_session es ON es.id = cl.session_id AND es.tenant_id = cl.tenant_id
 		LEFT JOIN exam ex ON ex.id = es.exam_id AND ex.tenant_id = es.tenant_id

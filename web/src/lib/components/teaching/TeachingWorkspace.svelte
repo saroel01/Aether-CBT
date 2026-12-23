@@ -6,14 +6,17 @@
 	import { toastState } from '#lib/stores/toast.svelte.js';
 	import { getErrorMessage } from '#lib/utils/errors.js';
 	import { formatDateTime } from '#lib/utils/format.js';
-	import { buildGroups, detachedTeachingPackages, termLabel, type Assignment, type Group, type TeacherPackage } from '#lib/utils/teaching.js';
+	import { blueprintReminder, buildGroups, classChoices, detachedTeachingPackages, termLabel, type Assignment, type ClassChoice, type Group, type GroupPackage, type TeacherPackage } from '#lib/utils/teaching.js';
 	import BlueprintDialog from '#lib/components/admin/BlueprintDialog.svelte';
+	import BlueprintDownload from '#lib/components/admin/BlueprintDownload.svelte';
 	import LoadIssue from '#lib/components/admin/LoadIssue.svelte';
 	import PageWindow from '#lib/components/admin/PageWindow.svelte';
 	import Button from '#lib/components/ui/Button.svelte';
 	import ConfirmDialog from '#lib/components/ui/ConfirmDialog.svelte';
 	import EmptyState from '#lib/components/ui/EmptyState.svelte';
 	import Icon from '#lib/components/ui/Icon.svelte';
+	import PageHead from '#lib/components/ui/PageHead.svelte';
+	import SubjectMark from '#lib/components/ui/SubjectMark.svelte';
 	import LinkButton from '#lib/components/ui/LinkButton.svelte';
 	import Modal from '#lib/components/ui/Modal.svelte';
 	import Spinner from '#lib/components/ui/Spinner.svelte';
@@ -22,6 +25,11 @@
 	import StatusBadge from '#lib/components/ui/StatusBadge.svelte';
 	import { checkStatus } from '#lib/utils/packageCheck.js';
 	import PackageInspection from './PackageInspection.svelte';
+	import RowMenu, { type RowAction } from '#lib/components/ui/RowMenu.svelte';
+	import AddClasses from './AddClasses.svelte';
+	import PackageHistory from './PackageHistory.svelte';
+	import PackageQuestions from './PackageQuestions.svelte';
+	import ReplacePackage from './ReplacePackage.svelte';
 
 	const { admin = false }: { admin?: boolean } = $props();
 	const packageBase = $derived(admin ? '/admin/teaching/packages' : '/teacher/teaching/packages');
@@ -32,6 +40,8 @@
 	let sequence = 0;
 	let assignments = $state.raw<Assignment[]>([]);
 	let packages = $state.raw<TeacherPackage[]>([]);
+	/** Classes a soal may cover, including those of colleagues. */
+	let team = $state.raw<Assignment[]>([]);
 	const groups = $derived(buildGroups(assignments, packages));
 	const detached = $derived(admin ? detachedTeachingPackages(groups, packages) : []);
 	let assigning = $state(false);
@@ -40,9 +50,12 @@
 	let revoking = $state(false);
 	let upload = $state.raw<Group>();
 	let inspecting = $state.raw<Pick<TeacherPackage, 'id' | 'nama'>>();
-	let blueprint = $state.raw<{id:number; nama:string; file?:File}>();
-	let recent = $state(0);
-	let uploaded = false;
+	let blueprint = $state.raw<{id:number; nama:string}>();
+	let reading = $state.raw<TeacherPackage>();
+	let replacing = $state.raw<TeacherPackage>();
+	let history = $state.raw<TeacherPackage>();
+	let extending = $state.raw<{ pkg: TeacherPackage; choices: ClassChoice[] }>();
+	let uploaded = $state(false);
 	let workspace: HTMLDivElement;
 	const pageSize = 8;
 	let lastPackage = 0;
@@ -68,7 +81,6 @@
 	function closeBlueprint(changed: boolean) {
 		const id = blueprint?.id;
 		blueprint = undefined;
-		if (changed) recent = 0;
 		if (id) void returnToPackage(id);
 	}
 
@@ -77,9 +89,10 @@
 		loading = true;
 		issue = '';
 		try {
-			const [jobs, list, accounts] = await Promise.all([
+			const [jobs, list, accounts, colleagues] = await Promise.all([
 				apiRequest<Assignment[]>(assignmentBase), apiRequest<TeacherPackage[]>(packageBase),
-				admin ? apiRequest<Teacher[]>('/admin/teachers') : null
+				admin ? apiRequest<Teacher[]>('/admin/teachers') : null,
+				admin ? null : apiRequest<Assignment[]>('/teacher/teaching/team')
 			]);
 			if (ticket !== sequence) return;
 			teachers = (accounts?.data ?? []).filter(t => t.active);
@@ -87,6 +100,7 @@
 			assignments = (jobs.data ?? []).map(job => admin && handles.has(job.teacher_id)
 				? { ...job, teacher_name: job.teacher_name + ' · ' + handles.get(job.teacher_id) } : job);
 			packages = list.data ?? [];
+			team = colleagues ? colleagues.data ?? [] : assignments;
 		} catch (e) {
 			if (ticket !== sequence) return;
 			assignments = [];
@@ -115,18 +129,57 @@
 		if (id) void returnToPackage(id);
 	}
 
-	function saved(pkg: UploadResult, file?: File) {
+	function saved(pkg: UploadResult) {
 		upload = undefined;
-		recent = pkg.id;
-		if (file) blueprint = { ...pkg, file };
 		// The result of the check also confirms that the package was stored.
-		else { inspecting = pkg; uploaded = true; }
+		inspecting = pkg;
+		uploaded = true;
 		void load();
+	}
+
+	function fillBlueprint() {
+		blueprint = inspecting;
+		inspecting = undefined;
+		uploaded = false;
+	}
+
+	function closeReplacement(current?: { id: number; suggested: number }) {
+		const name = replacing?.nama ?? '';
+		replacing = undefined;
+		void load();
+		if (!current) return;
+		toastState.success('Soal sudah diganti.');
+		// Go straight to what needs a teacher's eye.
+		if (current.suggested) blueprint = { id: current.id, nama: name };
+	}
+
+	function moreClasses(group: Group, pkg: TeacherPackage): ClassChoice[] {
+		const covered = new Set((pkg.classes ?? []).map(c => c.class_id));
+		const grades = new Set((pkg.classes ?? []).map(c => c.grade));
+		return classChoices(group, team).filter(c => !covered.has(c.class_id) && !!c.grade && grades.size === 1 && grades.has(c.grade));
+	}
+
+	function actions(group: Group, pkg: GroupPackage): RowAction[] {
+		const list: RowAction[] = [];
+		if (!pkg.viewer) {
+			list.push({ label: 'Periksa soal', icon: 'search', onselect: () => inspecting = pkg });
+			if (!pkg.started && !pkg.transferring) list.push({ label: 'Ganti soal', icon: 'refresh', onselect: () => replacing = pkg });
+			const choices = pkg.shared ? [] : moreClasses(group, pkg);
+			if (choices.length) list.push({ label: 'Tambah kelas', icon: 'plus', onselect: () => extending = { pkg, choices } });
+		}
+		list.push({ label: 'Riwayat', icon: 'clock', onselect: () => history = pkg });
+		return list;
+	}
+
+	/** Who made and who uploaded, only where it is not obvious. */
+	function origin(pkg: GroupPackage): string {
+		const byAdmin = pkg.uploaded_by_role && pkg.uploaded_by_role !== 'teacher';
+		return [pkg.shared ? 'Soal dari ' + pkg.teacher_name : '', byAdmin ? 'Diunggah oleh admin' : ''].filter(Boolean).join('. ');
 	}
 
 	function search(g: Group) {
 		return [g.scope.teacher_name, g.scope.subject_name, termLabel(g.scope),
-			...g.classes.map(c => c.class_name), ...g.packages.map(p => p.nama)].join(' ');
+			...g.classes.map(c => c.class_name), ...g.packages.map(p => p.nama + ' ' + p.teacher_name)].join(' ');
 	}
 	async function start() {
 		await load();
@@ -149,11 +202,10 @@
 		<article>
 			<div class="line subject">
 				<div class="intro">
-					{#if !admin}<div class="subject-icon"><Icon name="book" size={20} /></div>{/if}
+					<SubjectMark name={group.scope.subject_name} />
 					<div>
-						{#if admin}<p class="t-sm mb-1 font-medium text-[var(--accent)]">{group.scope.teacher_name}</p>{/if}
-						<h2 class="text-lg font-semibold">{group.scope.subject_name}</h2>
-						<p class="muted t-sm mt-label">{admin ? termLabel(group.scope) + ' · ' + classes : 'Kelas ' + classes + ' · ' + termLabel(group.scope)}</p>
+						<h2 class="card-title">{group.scope.subject_name}</h2>
+						<p class="muted t-sm">{admin ? group.scope.teacher_name + ', kelas ' : 'Kelas '}{classes}, {termLabel(group.scope)}</p>
 					</div>
 				</div>
 				<div class="actions">
@@ -164,22 +216,29 @@
 				</div>
 			</div>
 			{#if group.packages.length}
-				<ul class="mt-4">
+				<ul>
 					{#each group.packages as pkg (pkg.id)}
+						{@const source = origin(pkg)}
+						{@const reminder = blueprintReminder(pkg.blueprint_count, pkg.question_count)}
 						<li class="line">
 							<div class="package">
-								{#if !admin}<Icon name="file-text" size={18} class="shrink-0 text-[var(--text-muted)]" />{/if}
 								<div>
-									<p class="t-body font-medium">{pkg.nama} {@render status(pkg)}</p>
-									<p class="muted t-sm mt-label">{pkg.classNames} · {formatDateTime(pkg.created_at)}</p>
+									<p class="t-body flex flex-wrap items-center gap-x-2.5 gap-y-1 font-medium">{pkg.nama} {@render status(pkg)}</p>
+									<p class="muted t-sm mt-0.5">{pkg.classNames}, {formatDateTime(pkg.created_at)}</p>
+									{#if source}<p class="t-sm mt-0.5 text-[var(--text-secondary)]">{source}</p>{/if}
+									{#if reminder && !pkg.viewer}<p class="t-sm mt-0.5 text-[var(--status-warning)]">{reminder}</p>{/if}
 								</div>
 							</div>
 							<div class="actions">
-								<Button size="sm" variant="secondary" onclick={() => inspecting = pkg}>Periksa paket</Button>
-								<Button size="sm" variant={pkg.blueprint_locked && admin ? 'ghost' : 'secondary'} data-package-id={pkg.id} onclick={() => blueprint = pkg}>
-									<Icon name={admin ? 'book' : pkg.blueprint_locked ? 'lock' : 'edit'} size={16} />
-									{pkg.blueprint_locked ? 'Lihat kisi-kisi' : pkg.id === recent ? 'Tambah kisi-kisi' : admin ? 'Kisi-kisi' : 'Kelola kisi-kisi'}
+								<Button size="sm" variant="secondary" onclick={() => reading = pkg}><Icon name="eye" size={16} />Lihat soal</Button>
+								<Button size="sm" variant="secondary" data-package-id={pkg.id} onclick={() => blueprint = pkg}>
+									<Icon name={pkg.viewer ? 'book' : pkg.blueprint_locked ? 'lock' : 'edit'} size={16} />
+									{pkg.viewer || pkg.blueprint_locked ? 'Lihat kisi-kisi' : 'Isi kisi-kisi'}
 								</Button>
+								{#if pkg.blueprint_count}
+									<BlueprintDownload path={packageBase + '/' + pkg.id + '/blueprint'} name={pkg.nama} secondary
+										onfix={pkg.viewer || pkg.blueprint_locked ? undefined : () => (blueprint = pkg)} />
+								{/if}
 								{#if admin}
 									<LinkButton href={'/admin/exams?package_id=' + pkg.id + '&mapel_id=' + pkg.subject_id} variant="ghost" size="sm">Buat ujian<Icon name="arrow-right" size={14} /></LinkButton>
 								{:else}
@@ -188,29 +247,27 @@
 										<Icon name="bar-chart" size={16} />Lihat analisis
 									</LinkButton>
 								{/if}
+								<RowMenu label={pkg.nama} actions={actions(group, pkg)} />
 							</div>
 						</li>
 					{/each}
 				</ul>
 			{:else}
-				<p class="muted t-sm mt-4">Belum ada paket soal.</p>
+				<p class="muted t-sm none">Belum ada soal.</p>
 			{/if}
 		</article>
 	{/each}
 {/snippet}
 
 <div class="workspace" bind:this={workspace} class:teacher={!admin}>
-	<header class="line">
-		<h1 class="t-section" tabindex="-1">{admin ? 'Tugas mengajar' : 'Mata pelajaran'}</h1>
-		<div class="actions">
-			{#if admin}
-				<LinkButton variant="secondary" href="/admin/staffing?tab=guru">Akun guru</LinkButton>
-				<Button onclick={() => assigning = true} disabled={loading || !!issue}><Icon name="plus" size={16} />Tambah tugas</Button>
-			{:else}
-				<Button variant="secondary" size="sm" aria-label="Segarkan" onclick={load} disabled={loading}><Icon name="refresh" size={16} /><span class="hidden sm:inline">Segarkan</span></Button>
-			{/if}
-		</div>
-	</header>
+	<PageHead title={admin ? 'Tugas mengajar' : 'Mata pelajaran'}>
+		{#if admin}
+			<LinkButton variant="secondary" href="/admin/staffing?tab=guru">Akun guru</LinkButton>
+			<Button onclick={() => assigning = true} disabled={loading || !!issue}><Icon name="plus" size={16} />Tambah tugas</Button>
+		{:else}
+			<Button variant="secondary" aria-label="Segarkan" onclick={load} disabled={loading}><Icon name="refresh" size={16} /></Button>
+		{/if}
+	</PageHead>
 	{#if issue}
 		<LoadIssue message={issue} retry={load} />
 	{:else if loading && !groups.length}
@@ -218,25 +275,25 @@
 	{:else if !groups.length}
 		<EmptyState icon="book" title="Belum ada tugas mengajar" description={admin ? '' : 'Hubungi panitia jika mata pelajaran Anda belum tercantum.'} />
 	{:else}
-		<section class:panel={admin} aria-label="Tugas mengajar" aria-busy={loading} inert={loading}>
+		<section class:card={admin} aria-label="Tugas mengajar" aria-busy={loading} inert={loading}>
 			{#if !admin && groups.length <= 4}
 				{@render subjects(groups)}
 			{:else}
 				<PageWindow items={groups} unit="tugas mengajar" size={pageSize}
 					initialPage={returnIndex < 0 ? 1 : 1 + Math.floor(returnIndex / pageSize)}
-					placeholder={admin ? 'Cari guru, kelas, pelajaran, atau paket' : 'Cari pelajaran, kelas, atau paket'}
+					placeholder={admin ? 'Cari guru, kelas, pelajaran, atau soal' : 'Cari pelajaran, kelas, atau soal'}
 					searchText={search} children={subjects} />
 			{/if}
 		</section>
 	{/if}
 	{#if detached.length}
-		<section class="grid gap-field" aria-label="Paket perlu ditinjau" aria-busy={loading} inert={loading}>
+		<section class="grid gap-field" aria-label="Soal perlu ditinjau" aria-busy={loading} inert={loading}>
 			<div>
-				<h2 class="t-body font-semibold">Paket perlu ditinjau</h2>
-				<p class="t-sm muted mt-label">Tugas mengajar asal tidak lagi aktif. Paket tetap tersimpan.</p>
+				<h2 class="t-body font-semibold">Soal perlu ditinjau</h2>
+				<p class="t-sm muted mt-label">Tugas mengajar asal tidak lagi aktif. Soal tetap tersimpan.</p>
 			</div>
-			<div class="panel">
-				<PageWindow items={detached} unit="paket" size={pageSize} placeholder="Cari paket, guru, atau kelas asal"
+			<div class="card">
+				<PageWindow items={detached} unit="soal" size={pageSize} placeholder="Cari soal, guru, atau kelas asal"
 					searchText={pkg => [pkg.nama, pkg.teacher_name, ...(pkg.original_class_names ?? [])].join(' ')}>
 					{#snippet children(visible)}
 						{#each visible as pkg (pkg.id)}
@@ -247,8 +304,8 @@
 									{#if pkg.original_class_names?.length}<p class="t-sm muted mt-label">Kelas asal: {pkg.original_class_names.join(', ')}</p>{/if}
 								</div>
 								<div class="actions">
-									<Button size="sm" variant="secondary" onclick={() => inspecting = pkg}>Periksa paket</Button>
-									<Button size="sm" variant="secondary" onclick={() => blueprint = pkg}>{pkg.blueprint_locked ? 'Lihat kisi-kisi' : 'Kelola kisi-kisi'}</Button>
+									<Button size="sm" variant="secondary" onclick={() => inspecting = pkg}>Periksa soal</Button>
+									<Button size="sm" variant="secondary" onclick={() => blueprint = pkg}>{pkg.blueprint_locked ? 'Lihat kisi-kisi' : 'Isi kisi-kisi'}</Button>
 								</div>
 							</article>
 						{/each}
@@ -281,52 +338,47 @@
 			onconfirm={revoke} oncancel={() => removing = undefined} />
 	{/if}
 {:else if upload}
-	<UploadPackage {admin} group={upload} {packageBase} oncancel={() => upload = undefined} onsaved={saved} />
+	<UploadPackage {admin} group={upload} choices={classChoices(upload, team)} {packages} {packageBase} oncancel={() => upload = undefined} onsaved={saved} />
 {:else if inspecting}
-	<PackageInspection path={packageBase + '/' + inspecting.id} name={inspecting.nama} onchecked={() => void load()} onclose={closeInspection} />
+	<PackageInspection path={packageBase + '/' + inspecting.id} name={inspecting.nama} onchecked={() => void load()} onclose={closeInspection}
+		onblueprint={uploaded ? fillBlueprint : undefined} />
+{:else if reading}
+	<PackageQuestions path={packageBase + '/' + reading.id} name={reading.nama} onclose={() => reading = undefined} />
+{:else if replacing}
+	<ReplacePackage path={packageBase + '/' + replacing.id} name={replacing.nama} onclose={closeReplacement} />
+{:else if history}
+	<PackageHistory path={packageBase + '/' + history.id} name={history.nama} onclose={() => history = undefined} />
+{:else if extending}
+	<AddClasses path={packageBase + '/' + extending.pkg.id} name={extending.pkg.nama} choices={extending.choices} onclose={added => {
+		extending = undefined;
+		if (added) { toastState.success('Kelas ditambahkan.'); void load(); }
+	}} />
 {:else if blueprint}
-	<BlueprintDialog {packageBase} packageId={blueprint.id} name={blueprint.nama} initialFile={blueprint.file} onclose={closeBlueprint} />
+	<BlueprintDialog {packageBase} packageId={blueprint.id} name={blueprint.nama} onclose={closeBlueprint} />
 {/if}
 
 <style>
-	.workspace { display: grid; grid-template-columns: minmax(0,1fr); gap: var(--spacing-group); overflow-wrap: anywhere;
-		--field-label-gap: var(--spacing-label); --listing-toolbar-space: var(--spacing-compact); }
-	.line, .actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spacing-related); }
-	.line { justify-content: space-between; gap: var(--spacing-compact); }
+	.workspace { display: grid; grid-template-columns: minmax(0,1fr); gap: 1.5rem; overflow-wrap: anywhere; --field-label-gap: var(--spacing-label); }
+	.line, .actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+	.line { justify-content: space-between; gap: .75rem 1rem; }
 	.line > * { min-width: 0; }
-	.muted { color: var(--text-secondary); }
-	.panel { border-radius: .875rem; border: 1px solid var(--border-default); background: var(--bg-surface); }
-	article { padding: var(--spacing-group); }
+	.intro, .package { display: flex; gap: .75rem; align-items: center; min-width: 0; }
+	.muted { color: var(--text-muted); }
+	section { container-type: inline-size; }
+	article { padding: 1.125rem 1.25rem; }
 	article + article { border-top: 1px solid var(--border-default); }
-	ul { background: var(--bg-subtle); border-radius: .625rem; }
-	li { padding: var(--spacing-compact) var(--spacing-field); }
+	ul { margin-top: .875rem; border-top: 1px solid var(--border-default); }
+	li { padding: .75rem 0 .75rem 3.125rem; }
 	li + li { border-top: 1px solid var(--border-default); }
-	@container (max-width: 34rem) {
-		article { padding: var(--spacing-field); }
-		li { padding: var(--spacing-compact); }
-	}
-	.teacher section { container-type: inline-size; }
-	.teacher article { border: 1px solid var(--border-default); background: var(--bg-surface); border-radius: .75rem; }
-	.teacher article + article { margin-top: var(--spacing-group); }
-	.teacher .intro, .teacher .package { display: flex; gap: var(--spacing-compact); align-items: center; min-width: 0; }
-	.subject-icon { display: grid; place-items: center; flex-shrink: 0; width: 2.75rem; height: 2.75rem; border-radius: .75rem; background: var(--accent-soft); color: var(--accent); }
-	.teacher .subject, .teacher li { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: var(--spacing-field); }
-	.teacher ul { background: transparent; border-radius: 0; border-top: 1px solid var(--border-default); }
-	.teacher li { padding: var(--spacing-field) 0; }
-	.teacher li:last-child { padding-bottom: 0; }
-	.teacher .muted { color: var(--text-muted); }
-	.teacher .actions :global(a) { color: var(--accent); }
-	.teacher header { display: grid; grid-template-columns: minmax(0,1fr) auto; }
-	.teacher :global(.toolbar) { padding: 0 0 var(--spacing-field); border: 0; }
-	@container (max-width: 38rem) {
-		.teacher .subject, .teacher li { grid-template-columns: minmax(0,1fr); gap: var(--spacing-compact); }
-		.teacher .subject-icon { width: 2.5rem; height: 2.5rem; }
-		.teacher .subject :global(button) { width: 100%; }
-		.teacher .package :global(svg) { display: none; }
-		.teacher .actions :global(:is(a, button)) { min-height: 2.5rem; padding-inline: var(--spacing-related); }
-		.teacher .actions { gap: var(--spacing-related); }
-	}
-	@container (max-width: 20rem) {
-		.teacher .subject-icon, .teacher li .actions :global(svg) { display: none; }
+	li:last-child { padding-bottom: 0; }
+	.none { padding: .5rem 0 0 3.125rem; }
+	.teacher article { border: 1px solid var(--border-default); background: var(--bg-surface); border-radius: .875rem; box-shadow: var(--shadow-card); }
+	.teacher article + article { margin-top: 1rem; }
+	.teacher :global(.toolbar) { padding: 0 0 1rem; border: 0; }
+	@container (max-width: 44rem) {
+		article { padding: 1rem; }
+		li, .none { padding-left: 0; }
+		.subject :global(button) { flex: 1; }
+		.subject .actions { width: 100%; }
 	}
 </style>

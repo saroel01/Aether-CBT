@@ -1,10 +1,14 @@
 package service
 
 import (
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
+	"strings"
 	"time"
 
+	"github.com/saroel01/aether-cbt/internal/models"
 	"github.com/saroel01/aether-cbt/internal/repository"
 )
 
@@ -29,6 +33,8 @@ type ContentContext struct {
 	PackageUUID  string
 	EntryPath    string
 	AttemptToken string
+	AttemptKey   string // stable for one attempt, also after a device transfer; safe to store in a browser
+	Title        string // subject and level of the exam
 	SID          string // peserta.no_id; the shim appends it so the webhook can rebuild validasi
 }
 
@@ -140,6 +146,14 @@ func (s *ContentSessionService) Authorize(contentToken string) (*ContentContext,
 	if cek.AttemptToken != nil {
 		attemptToken = *cek.AttemptToken
 	}
+	attempt := cek.AttemptID
+	if attempt == "" {
+		attempt = attemptToken
+	}
+	title, err := s.examTitle(exam)
+	if err != nil {
+		return nil, err
+	}
 	return &ContentContext{
 		TenantID:     cek.TenantID,
 		PesertaID:    cek.PesertaID,
@@ -149,6 +163,30 @@ func (s *ContentSessionService) Authorize(contentToken string) (*ContentContext,
 		PackageUUID:  pkg.PackageUUID,
 		EntryPath:    pkg.EntryPath,
 		AttemptToken: attemptToken,
+		AttemptKey:   attemptKey(attempt),
+		Title:        title,
 		SID:          noID,
 	}, nil
+}
+
+// attemptKey derives a short browser storage key. Rows from before attempt IDs only have the
+// attempt token, so the value is hashed rather than exposed.
+func attemptKey(attempt string) string {
+	if attempt == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte("answers:" + attempt))
+	return hex.EncodeToString(sum[:8])
+}
+
+func (s *ContentSessionService) examTitle(exam *models.Exam) (string, error) {
+	var subject string
+	err := s.db.QueryRow(`SELECT nama_mapel FROM mapel WHERE id = ? AND tenant_id = ?`, exam.MapelID, exam.TenantID).Scan(&subject)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", err
+	}
+	if exam.Tingkat != nil {
+		subject = strings.TrimSpace(subject + " " + *exam.Tingkat)
+	}
+	return subject, nil
 }

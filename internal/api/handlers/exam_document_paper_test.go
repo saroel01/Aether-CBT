@@ -82,6 +82,7 @@ func TestExamDocumentPrintFirst(t *testing.T) {
 	if err != nil || len(roster) != 1 {
 		t.Fatalf("roster %v, %v", roster, err)
 	}
+	exec("DELETE FROM cek_login")
 	present := false
 	roster[0].Present = &present
 	snap := documentSnapshot{documentWave: waves[0], Students: roster, AttendanceVersion: 1, Kind: "attendance", Version: 1}
@@ -100,8 +101,8 @@ func TestExamDocumentPrintFirst(t *testing.T) {
 	}
 	exec("UPDATE peserta SET nama_peserta='Peserta Baru' WHERE id=?", roster[0].ID)
 	d, err = s.paperReport(database, waves[0])
-	if err != nil || d.attendanceKnown {
-		t.Fatal("changed roster must leave facts blank")
+	if err != nil || !d.attendanceKnown || d.Students[0].Name != "Peserta Baru" || *d.Students[0].Present {
+		t.Fatal("a corrected name keeps the mark of the roll call")
 	}
 }
 
@@ -118,7 +119,7 @@ func TestExamDocumentAlternatingPaperColumns(t *testing.T) {
 	for i := 1; i <= 53; i++ {
 		d.Students = append(d.Students, documentStudent{ID: i, Name: "Nama Panjang Siswa untuk Menguji Pembungkusan Dua Baris pada Kertas", Number: fmt.Sprintf("26-XI-%03d", i), Class: "XI-2"})
 	}
-	pdf, err := renderExamDocument(d, now, nil, nil)
+	pdf, err := renderExamDocument(d, now, nil)
 	if err != nil || !bytes.HasPrefix(pdf, []byte("%PDF-")) {
 		t.Fatalf("53-participant paper roster: %v", err)
 	}

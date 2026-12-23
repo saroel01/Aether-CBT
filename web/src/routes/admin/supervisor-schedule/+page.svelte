@@ -401,7 +401,7 @@
  :global([data-theme='dark']) .filters :global(input) { color-scheme:dark; }
  @media (min-width:440px) { .filters { grid-template-columns:repeat(2,minmax(0,1fr)); } }
  @media (min-width:810px) { .filters { grid-template-columns:repeat(2,minmax(0,14rem)) 8rem auto; justify-content:start; } }
- .panel { padding:1.25rem; border:1px solid var(--border-default); border-radius:1rem; background:var(--bg-surface); min-width:0; }
+ .panel { padding:1.25rem; border:1px solid var(--border-default); border-radius:.875rem; background:var(--bg-surface); box-shadow:var(--shadow-card); min-width:0; }
  .schedule { padding:0; overflow:hidden; }
  h2 { font-size:1.05rem; font-weight:600; }
  .note { font-size:.875rem; color:var(--text-muted); }

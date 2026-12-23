@@ -11,7 +11,7 @@
 	const options: ReadonlyArray<SegmentOption<ThemePreference>> = [
 		{ value: 'light', label: 'Terang', icon: 'sun' },
 		{ value: 'dark', label: 'Gelap', icon: 'moon' },
-		{ value: 'system', label: 'Sistem', icon: 'monitor' }
+		{ value: 'system', label: 'Ikuti perangkat', icon: 'monitor' }
 	];
 </script>
 

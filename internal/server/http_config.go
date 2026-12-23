@@ -89,19 +89,23 @@ func isUploadPath(p string) bool {
 	case "/api/admin/soal-packages/upload", "/api/admin/teaching/packages", "/api/teacher/teaching/packages":
 		return true
 	}
-	return false
+	return isPackageAction(p, "/replace", "/api/admin/teaching/packages/", "/api/teacher/teaching/packages/")
 }
 
-func isBlueprintPreview(p string) bool {
-	p = strings.TrimSuffix(p, "/")
-	for _, prefix := range []string{"/api/admin/soal-packages/", "/api/admin/teaching/packages/", "/api/teacher/teaching/packages/"} {
+func isPackageAction(p, action string, prefixes ...string) bool {
+	for _, prefix := range prefixes {
 		if tail, ok := strings.CutPrefix(p, prefix); ok {
-			if id, ok := strings.CutSuffix(tail, "/blueprint/preview"); ok && id != "" && !strings.Contains(id, "/") {
+			if id, ok := strings.CutSuffix(tail, action); ok && id != "" && !strings.Contains(id, "/") {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+func isBlueprintPreview(p string) bool {
+	return isPackageAction(strings.TrimSuffix(p, "/"), "/blueprint/preview",
+		"/api/admin/soal-packages/", "/api/admin/teaching/packages/", "/api/teacher/teaching/packages/")
 }
 
 func payloadTooLarge(c *fiber.Ctx, msg string) error {

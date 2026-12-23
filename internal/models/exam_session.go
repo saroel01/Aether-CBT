@@ -22,16 +22,28 @@ const (
 // a unique per-session Token, and the set of classes/rooms whose participants are
 // eligible (Requirement 4.1).
 type ExamSession struct {
-	ID                int        `json:"id"`
-	TenantID          int        `json:"tenant_id"`
-	ExamID            int        `json:"exam_id"`
-	Nama              *string    `json:"nama,omitempty"`
-	WaktuMulai        time.Time  `json:"waktu_mulai"`
-	WaktuSelesai      time.Time  `json:"waktu_selesai"`
-	Token             string     `json:"token"`
-	Status            string     `json:"status"`
-	KeyExposurePolicy string     `json:"key_exposure_policy"`
-	CreatedAt         time.Time  `json:"created_at"`
-	UpdatedAt         time.Time  `json:"updated_at"`
-	DeletedAt         *time.Time `json:"deleted_at,omitempty"`
+	ID                int       `json:"id"`
+	TenantID          int       `json:"tenant_id"`
+	ExamID            int       `json:"exam_id"`
+	Nama              *string   `json:"nama,omitempty"`
+	WaktuMulai        time.Time `json:"waktu_mulai"`
+	WaktuSelesai      time.Time `json:"waktu_selesai"`
+	Token             string    `json:"token"`
+	Status            string    `json:"status"`
+	KeyExposurePolicy string    `json:"key_exposure_policy"`
+	// DurasiMenit is the working time chosen in this schedule; nil means the exam's duration.
+	DurasiMenit *int `json:"durasi_menit,omitempty"`
+	// SusulanID groups the sessions of one makeup sitting; it is the first session's ID.
+	SusulanID *int       `json:"susulan_id,omitempty"`
+	CreatedAt time.Time  `json:"created_at"`
+	UpdatedAt time.Time  `json:"updated_at"`
+	DeletedAt *time.Time `json:"deleted_at,omitempty"`
+}
+
+// Minutes is how long a student may work in this session.
+func (s *ExamSession) Minutes(exam *Exam) int {
+	if s.DurasiMenit != nil {
+		return *s.DurasiMenit
+	}
+	return exam.DurasiMenit
 }

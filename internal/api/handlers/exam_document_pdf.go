@@ -88,7 +88,9 @@ func (p *examSheet) muted()        { p.SetTextColor(78, 88, 100) }
 func (p *examSheet) borderStrong() { p.SetDrawColor(55, 65, 81); p.SetLineWidth(0.26) }
 func (p *examSheet) borderLight()  { p.SetDrawColor(168, 178, 189); p.SetLineWidth(0.18) }
 
-func renderExamDocument(d documentSnapshot, signed time.Time, strokes, partner [][][]int) ([]byte, error) {
+// The signature column is the only difference between the prints of one report: a teacher
+// without a mark leaves the space above the line empty for a pen.
+func renderExamDocument(d documentSnapshot, signed time.Time, marks map[int]signatureMark) ([]byte, error) {
 	p := examSheet{Fpdf: gofpdf.New("P", "mm", "A4", ""), d: d, title: "Daftar hadir peserta ujian"}
 	if d.Kind == "report" {
 		p.title = "Berita acara pelaksanaan ujian"
@@ -122,42 +124,22 @@ func renderExamDocument(d documentSnapshot, signed time.Time, strokes, partner [
 	for _, n := range names {
 		signHeight = max(signHeight, 40+4.6*float64(max(1, len(p.SplitText(n.Name, 82)))))
 	}
-	if d.Kind == "report" && d.paper {
+	if d.Kind == "report" && d.paper && !d.attendanceKnown {
 		p.paperReportBody(signHeight)
 	} else if d.Kind == "report" {
-		if d.Present < len(d.Students) {
-			p.ensure(27)
-			p.heading("Peserta tidak hadir")
-			p.table(0)
-		}
-		p.SetFont("Go", "", 10)
-		lines := p.SplitText(d.Notes, sheetWidth)
-		if len(lines) <= 3 {
-			p.ensure(signHeight + 22 + 5.2*float64(len(lines)))
+		p.absences()
+		if d.paper {
+			p.ensure(58 + signHeight)
+			p.heading("Catatan pelaksanaan")
+			p.writingLines(5)
+			p.closing()
 		} else {
-			p.ensure(20)
+			p.notes(signHeight)
 		}
-		p.heading("Catatan pelaksanaan")
-		for i, line := range lines {
-			if p.y+5.2 > sheetBottom || (len(lines)-i <= 3 && p.y+5.2*float64(len(lines)-i)+signHeight+14 > sheetBottom) {
-				p.next()
-				p.heading("Catatan pelaksanaan (lanjutan)")
-			}
-			p.ink()
-			p.SetFont("Go", "", 10)
-			p.Text(sheetLeft, p.y+3.8, line)
-			p.y += 5.2
-		}
-		p.y += 5
-		p.ensure(signHeight + 9)
-		p.ink()
-		p.SetFont("Go", "", 9.6)
-		p.Text(sheetLeft, p.y+3.8, "Demikian berita acara ini dibuat sesuai dengan pelaksanaan ujian di ruang tersebut.")
-		p.y += 8.5
 	} else {
 		p.table(signHeight + 3)
 	}
-	p.signatures(names, signHeight, strokes, partner)
+	p.signatures(names, signHeight, marks)
 	loc, _, zoneLabel := schoolLocation(d.Timezone)
 	pages := p.PageNo()
 	for page := 1; page <= pages; page++ {
@@ -169,7 +151,7 @@ func renderExamDocument(d documentSnapshot, signed time.Time, strokes, partner [
 		left := p.title
 		if !d.paper {
 			left += fmt.Sprintf("   ·   Versi %d   ·   %s %s", d.Version, signed.In(loc).Format("02/01/2006 15.04"), zoneLabel)
-		} else {
+		} else if d.Kind == "attendance" || !d.attendanceKnown {
 			left += "   ·   Formulir cetak (tanda tangan manual)"
 		}
 		p.Text(sheetLeft, 283.5, left)
@@ -365,7 +347,7 @@ func (p *examSheet) details() {
 
 	p.y = math.Max(leftY, startY+boxH) + 3.0
 
-	if d.paper && d.Kind == "report" {
+	if d.paper && d.Kind == "report" && !d.attendanceKnown {
 		_, _, zoneLabel := schoolLocation(d.Timezone)
 		p.muted()
 		p.SetFont("Go", "", 9.0)
@@ -538,7 +520,7 @@ func (p *examSheet) table(reserve float64) {
 	p.y += 4
 }
 
-func (p *examSheet) signatures(names []documentSupervisor, height float64, strokes, partner [][][]int) {
+func (p *examSheet) signatures(names []documentSupervisor, height float64, marks map[int]signatureMark) {
 	p.ensure(height)
 	p.y += 7
 	for i, n := range names {
@@ -551,59 +533,69 @@ func (p *examSheet) signatures(names []documentSupervisor, height float64, strok
 		p.ink()
 		p.SetFont("Go", "", 9.4)
 		p.center(x, p.y+3, title)
-		if !p.d.paper && n.Signed {
-			points := strokes
-			if n.ID != p.d.SubmitterID {
-				points = partner
-			}
-			p.SetLineCapStyle("round")
-			p.SetLineWidth(0.5)
-			p.SetDrawColor(22, 46, 82)
-			for _, stroke := range points {
-				for j := 1; j < len(stroke); j++ {
-					a, b := stroke[j-1], stroke[j]
-					p.Line(x-34+0.068*float64(a[0]), p.y+5+0.068*float64(a[1]), x-34+0.068*float64(b[0]), p.y+5+0.068*float64(b[1]))
-				}
-			}
-			p.borderLight()
-		} else if !p.d.paper {
-			p.muted()
-			p.SetFont("Go", "", 9.0)
-			p.center(x, p.y+16, "Tidak menandatangani")
+		if mark, ok := marks[n.ID]; ok && n.Signed {
+			p.drawMark(x, mark)
 		}
 		p.ink()
 		p.SetFont("Go", "B", 9.5)
-		if p.d.paper {
-			p.borderStrong()
-			p.Line(x-34, p.y+26, x+34, p.y+26)
-		}
+		p.borderStrong()
+		p.Line(x-34, p.y+26, x+34, p.y+26)
 		for j, line := range p.SplitText(n.Name, 82) {
 			p.center(x, p.y+30+float64(j)*4.6, line)
 		}
 	}
 }
 
-// A paper report contains witnessed fields to complete by hand. Do not
-// render the digital closing statement or any prior signature on this form.
-func (p *examSheet) paperReportBody(signatureHeight float64) {
-	if p.d.attendanceKnown {
-		if p.d.Present < len(p.d.Students) {
-			p.ensure(29)
-			p.heading("1. Peserta tidak hadir")
-			p.table(0)
-		} else {
-			p.ensure(17)
-			p.heading("1. Peserta tidak hadir")
-			p.ink()
-			p.SetFont("Go", "", 9.5)
-			p.Text(sheetLeft, p.y+3.8, "Tidak ada peserta tidak hadir (berdasarkan daftar hadir digital).")
-			p.y += 9.5
-		}
-	} else {
-		p.ensure(46)
-		p.heading("1. Peserta tidak hadir (nomor peserta / nama)")
-		p.writingLines(4)
+func (p *examSheet) absences() {
+	if p.d.Present < len(p.d.Students) {
+		p.ensure(27)
+		p.heading("Peserta tidak hadir")
+		p.table(0)
+		return
 	}
+	p.ensure(17)
+	p.heading("Peserta tidak hadir")
+	p.SetFont("Go", "", 10)
+	p.Text(sheetLeft, p.y+3.8, "Tidak ada. Semua peserta hadir.")
+	p.y += 10.2
+}
+
+func (p *examSheet) notes(signHeight float64) {
+	p.SetFont("Go", "", 10)
+	lines := p.SplitText(p.d.Notes, sheetWidth)
+	if len(lines) <= 3 {
+		p.ensure(signHeight + 22 + 5.2*float64(len(lines)))
+	} else {
+		p.ensure(20)
+	}
+	p.heading("Catatan pelaksanaan")
+	for i, line := range lines {
+		if p.y+5.2 > sheetBottom || (len(lines)-i <= 3 && p.y+5.2*float64(len(lines)-i)+signHeight+14 > sheetBottom) {
+			p.next()
+			p.heading("Catatan pelaksanaan (lanjutan)")
+		}
+		p.ink()
+		p.SetFont("Go", "", 10)
+		p.Text(sheetLeft, p.y+3.8, line)
+		p.y += 5.2
+	}
+	p.y += 5
+	p.ensure(signHeight + 9)
+	p.closing()
+}
+
+func (p *examSheet) closing() {
+	p.ink()
+	p.SetFont("Go", "", 9.6)
+	p.Text(sheetLeft, p.y+3.8, "Demikian berita acara ini dibuat sesuai dengan pelaksanaan ujian di ruang tersebut.")
+	p.y += 8.5
+}
+
+// Printed before the report opens, so the figures are completed by hand.
+func (p *examSheet) paperReportBody(signatureHeight float64) {
+	p.ensure(46)
+	p.heading("1. Peserta tidak hadir (nomor peserta / nama)")
+	p.writingLines(4)
 	p.ensure(62 + signatureHeight)
 	p.heading("2. Catatan pelaksanaan dan tindak lanjut")
 	p.writingLines(5)

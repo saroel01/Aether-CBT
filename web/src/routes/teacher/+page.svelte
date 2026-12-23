@@ -9,6 +9,7 @@
  import { latestStaffingRequest } from '#lib/utils/staffingSuggestion.js';
  import TeachingWorkspace from '#lib/components/teaching/TeachingWorkspace.svelte';
  import EssayGrading from '#lib/components/admin/EssayGrading.svelte';
+ import ScoreRecap from '#lib/components/admin/ScoreRecap.svelte';
  import ItemAnalysis from '#lib/components/admin/ItemAnalysis.svelte';
  import { goto } from '$app/navigation';
  import { apiRequest } from '#lib/api/client.js';
@@ -21,7 +22,12 @@
  import BrandMark from '#lib/components/ui/BrandMark.svelte';
  import Modal from '#lib/components/ui/Modal.svelte';
  import PasswordField from '#lib/components/ui/PasswordField.svelte';
- import ThemeToggle from '#lib/components/ui/ThemeToggle.svelte';
+ import AccountMenu from '#lib/components/ui/AccountMenu.svelte';
+ import PageHead from '#lib/components/ui/PageHead.svelte';
+ import SegmentedControl from '#lib/components/ui/SegmentedControl.svelte';
+ import StatusBadge from '#lib/components/ui/StatusBadge.svelte';
+ import SubjectMark from '#lib/components/ui/SubjectMark.svelte';
+import { dutySubject } from '#lib/utils/subject.js';
  import Icon from '#lib/components/ui/Icon.svelte';
  import Spinner from '#lib/components/ui/Spinner.svelte';
  import EmptyState from '#lib/components/ui/EmptyState.svelte';
@@ -29,6 +35,7 @@
  const tabs = [
   {id: 'mengawas', label: 'Mengawas', icon: 'calendar', href: '/teacher'},
   {id: 'mengajar', label: 'Mengajar', icon: 'book', href: '/teacher?tab=mengajar'},
+  {id: 'nilai', label: 'Nilai', icon: 'file-text', href: '/teacher?tab=nilai'},
   {id: 'analisis', label: 'Analisis', icon: 'bar-chart', href: '/teacher?tab=analisis'}
  ] as const;
  const tab = $derived(tabs.find(t => t.id === page.url.searchParams.get('tab')) ?? tabs[0]!);
@@ -55,8 +62,6 @@
  let past = $state(false);
  let firstLoad = true;
  const name = $derived(authState.user?.full_name?.trim() || 'Guru');
- const initials = $derived(name.split(/\s+/).slice(0, 2).map(part => [...part][0]).join('').toUpperCase());
- let accountOpen = $state(false);
  let passwordOpen = $state(false);
  let passwordBusy = $state(false);
  let current = $state('');
@@ -64,9 +69,11 @@
  let passwordError = $state('');
  const visible = $derived(rows.filter(r => isOver(r, now) === past));
  const ordered = $derived(past ? [...visible].reverse() : visible);
+ // The duty that is running, or the next one, leads the page.
+ const lead = $derived(past ? undefined : visible.find((r): r is Duty => 'id' in r));
  const days = $derived.by(() => {
   const result = new Map<string, PersonalDuty[]>();
-  for (const room of ordered) {
+  for (const room of ordered.filter(r => r !== lead)) {
    const label = dutyDate(room, zone);
    if (!result.has(label)) result.set(label, []);
    result.get(label)!.push(room);
@@ -130,95 +137,101 @@
 <svelte:head><title>{essayView ? 'Koreksi esai' : tab.id === 'mengawas' ? 'Jadwal saya' : tab.label} | Aether CBT</title></svelte:head>
 
 {#if allowed}
- <header class="bg-[var(--bg-surface)]">
-  <div class="shell account">
+ <header class="bar">
+  <div class="shell top">
    <BrandMark size="sm" />
-   <div class="flex shrink-0 items-center gap-related sm:gap-field">
-    <ThemeToggle iconOnly />
-    <button class="profile ui-transition" aria-label={'Akun guru: ' + name} aria-haspopup="dialog" onclick={() => accountOpen = true}>
-     <span class="initials t-sm">{initials}</span>
-     <span class="t-sm hidden max-w-56 truncate sm:block">{name}</span>
-     <Icon name="chevron-down" size={16} class="hidden sm:block" />
-    </button>
-   </div>
+   <nav aria-label="Menu guru">
+    {#each tabs as entry}
+     <a href={entry.href} aria-current={entry.id === tab.id ? 'page' : undefined} class="t-sm ui-transition">
+      <Icon name={entry.icon} size={16} />{entry.label}
+     </a>
+    {/each}
+   </nav>
+   <AccountMenu {name} onlogout={logout}
+    actions={[{ label: 'Ganti kata sandi', icon: 'key', onselect: () => { current = next = passwordError = ''; passwordOpen = true; } }]} />
   </div>
  </header>
- <nav aria-label="Menu guru" class="sticky top-0 z-20 border-b border-[var(--border-default)] bg-[var(--bg-surface)]">
-  <div class="shell links">
-   {#each tabs as entry}
-    <a href={entry.href} aria-current={entry.id === tab.id ? 'page' : undefined} class="t-sm ui-transition">
-     <Icon name={entry.icon} size={16} />{entry.label}
-    </a>
-   {/each}
-  </div>
- </nav>
  <main class="shell py-group [overflow-wrap:anywhere] sm:py-section">
   {#if tab.id === 'mengajar'}
    <TeachingWorkspace />
+  {:else if tab.id === 'nilai'}
+   <ScoreRecap teacher />
   {:else if essayView}
    <EssayGrading teacher />
   {:else if tab.id === 'analisis'}
-   <div class="grid grid-cols-1 gap-field">
-    <div class="flex justify-end">
-     <a href={essayLink} class="ui-transition t-sm inline-flex min-h-10 items-center gap-related rounded-lg border border-[var(--border-control)] bg-[var(--bg-surface)] px-field font-medium hover:bg-[var(--bg-subtle)]">
-      <Icon name="edit" size={16} />Koreksi esai
-     </a>
-    </div>
-    <ItemAnalysis teacher />
-   </div>
+   <ItemAnalysis teacher essays={essayLink} />
   {:else}
-   <div class="grid grid-cols-1 gap-group">
-    <div class="flex flex-wrap items-center justify-between gap-compact">
-     <h1 class="t-section">Jadwal saya</h1>
-     <Button variant="secondary" size="sm" aria-label="Segarkan" disabled={busy} onclick={() => void refresh()}><Icon name="refresh" size={16} /><span class="hidden sm:inline">Segarkan</span></Button>
-    </div>
+   <div class="grid grid-cols-1 gap-6">
+    <PageHead title="Jadwal saya">
+     <SegmentedControl compact ariaLabel="Status jadwal" value={past ? 'past' : 'next'} onchange={value => past = value === 'past'}
+      options={[{ value: 'next', label: 'Mendatang' }, { value: 'past', label: 'Selesai' }]} />
+     <Button variant="secondary" aria-label="Segarkan" disabled={busy} onclick={() => void refresh()}><Icon name="refresh" size={16} /></Button>
+    </PageHead>
     <StaffingChanges {viewer} {zone} {revision} {refresh} locked={busy || !!error} />
     {#if requested}
      <RequestReplacement room={requested} {zone} eligible={eligible && !error} {refresh} close={() => requested = undefined} />
     {/if}
-    <div class="switcher" role="group" aria-label="Status jadwal">
-     {#each ['Jadwal mengawas', 'Selesai'] as title, i}
-      <button class="t-sm ui-transition" aria-pressed={past === !!i} onclick={() => past = !!i}>{title}</button>
-     {/each}
-    </div>
     {#if error}
      <p role="alert" class="t-body text-[var(--status-danger)]">{error}</p>
     {:else if busy && !rows.length}
      <Spinner label="Memuat jadwal…" />
     {:else if !ordered.length}
-     <div class="surface px-field">
+     <div class="card px-field">
       <EmptyState icon="calendar" title={past && rows.length ? 'Belum ada tugas yang selesai' : 'Belum ada jadwal mengawas'} />
      </div>
     {:else}
+     {#if lead}
+      {@const live = now >= Date.parse(lead.start_at)}
+      {@const partner = lead.teacher1_id === authState.user?.id ? lead.teacher2_name : lead.teacher1_name}
+      <section class="lead" aria-label={live ? 'Tugas sekarang' : 'Tugas berikutnya'}>
+       <div class="min-w-0">
+        <p class="when">{#if live}<span class="pulse" aria-hidden="true"></span>Sedang berlangsung{:else}{dutyDate(lead, zone)}{/if}</p>
+        <h2>{lead.room_name}</h2>
+        <p class="what">{lead.exam_name || lead.subject}</p>
+        <ul>
+         <li class="tabular"><Icon name="clock" size={16} />{dutyTime(lead, zone)} {schoolZoneLabel(zone)}</li>
+         {#if partner}<li><Icon name="users" size={16} />Bersama {partner}</li>{/if}
+        </ul>
+        {#if lead.inactive}<p class="mt-3 text-[#F0BE7C]">Akun {partner} nonaktif. Hubungi panitia untuk pengganti.</p>{/if}
+       </div>
+       <div class="go">
+        <button type="button" class="open pressable ui-transition" onclick={() => open(lead, live)}>
+         {live ? 'Buka ruang' : 'Dokumen ujian'}<Icon name={live ? 'arrow-right' : 'file-text'} size={17} />
+        </button>
+        {#if canRequestChange(lead, viewer, now)}
+         <button type="button" class="swap pressable ui-transition" onclick={() => requested = lead}>Ajukan perubahan</button>
+        {/if}
+       </div>
+      </section>
+     {/if}
      {#each days as [date, rooms] (date)}
       <section class="grid grid-cols-1 gap-compact">
-       <h2 class="t-body font-semibold">{date}</h2>
-       <div class="surface">
+       <h2 class="card-title">{date}</h2>
+       <div class="card">
         {#each rooms as row ('id' in row ? 'room-'+row.id : 'piket-'+row.session_id)}
          {@const partner = row.teacher1_id === authState.user?.id ? row.teacher2_name : row.teacher1_name}
          {@const live = !past && now >= Date.parse(row.start_at)}
-         <article class:live>
-          <div class="time">
-           <p class="tabular t-body font-semibold">{dutyTime(row, zone)} {schoolZoneLabel(zone)}</p>
-           <p class="status t-sm">{live ? 'Berlangsung' : past ? 'Selesai' : 'Terjadwal'}</p>
+         <article>
+          <p class="time tabular">{dutyTime(row, zone)}</p>
+          <div class="flex min-w-0 items-center gap-3">
+           <SubjectMark name={dutySubject(row)} />
+           <div class="min-w-0">
+            <h3 class="t-body font-semibold">{'room_name' in row ? row.room_name : 'Piket ujian'}</h3>
+            <p class="t-sm text-[var(--text-muted)]">{row.exam_name || row.subject}{partner ? `, bersama ${partner}` : ''}</p>
+            {#if !past && row.inactive}
+             <p class="t-sm text-[var(--status-warning)]">Akun {partner} nonaktif. Hubungi panitia untuk pengganti.</p>
+            {/if}
+           </div>
           </div>
-          <div class="grid min-w-0 grid-cols-1 gap-label">
-           <h3 class="t-body font-bold">{'room_name' in row ? row.room_name : 'Piket ujian'}</h3>
-           <p class="t-body">{dutyTitle(row)}</p>
-           {#if !past && row.inactive}
-            <p class="t-sm text-[var(--status-warning)]">Akun {partner} nonaktif. Hubungi panitia untuk pengganti.</p>
-           {:else if partner}
-            <p class="t-sm flex items-center gap-related text-[var(--text-secondary)]"><Icon name="users" class="shrink-0" size={16} />Bersama {partner}</p>
-           {/if}
+          <div class="state">
+           <StatusBadge tone={live ? 'success' : past ? 'neutral' : 'accent'}>{live ? 'Berlangsung' : past ? 'Selesai' : 'Terjadwal'}</StatusBadge>
           </div>
           {#if 'id' in row}
-           <div class="grid grid-cols-1 gap-related">
-            <Button variant={live ? 'primary' : 'secondary'} onclick={() => open(row, live)}>
-             {live ? 'Buka ruang' : 'Dokumen ujian'}<Icon name={live ? 'arrow-right' : 'file-text'} size={16} />
-            </Button>
+           <div class="acts">
             {#if canRequestChange(row, viewer, now)}
              <Button variant="ghost" size="sm" onclick={() => requested = row}>Ajukan perubahan</Button>
             {/if}
+            <Button size="sm" variant={live ? 'primary' : 'secondary'} onclick={() => open(row, live)}>{live ? 'Buka ruang' : 'Dokumen ujian'}</Button>
            </div>
           {/if}
          </article>
@@ -230,15 +243,6 @@
    </div>
   {/if}
  </main>
- <Modal bind:open={accountOpen} title="Akun guru" size="sm">
-  <div class="grid grid-cols-1 gap-field">
-   <p class="t-body font-semibold [overflow-wrap:anywhere]">{name}</p>
-   <div class="flex flex-wrap gap-related">
-    <Button variant="secondary" size="sm" onclick={() => {current = next = passwordError = ''; passwordOpen = true;}}><Icon name="key" size={16} />Ganti kata sandi</Button>
-    <Button variant="ghost" size="sm" onclick={logout}><Icon name="logout" size={16} />Keluar</Button>
-   </div>
-  </div>
- </Modal>
  <Modal bind:open={passwordOpen} title="Ganti kata sandi" size="sm" closeOnBackdrop={!passwordBusy}>
   <form class="grid grid-cols-1 gap-field" onsubmit={changePassword}>
    <PasswordField label="Kata sandi saat ini" bind:value={current} required allowGenerate={false} />
@@ -249,36 +253,50 @@
  </Modal>
 {/if}
 <style>
- .shell { max-width: 72rem; margin-inline: auto; padding-inline: var(--spacing-section); }
- .account, .profile, .links, .links a, .time, .status { display: flex; align-items: center; }
- .account { min-height: 4rem; justify-content: space-between; gap: var(--spacing-related); }
- .profile { gap: var(--spacing-related); min-height: 2.5rem; font-weight: 600; }
- .initials { display: grid; place-items: center; width: 2.25rem; height: 2.25rem; border-radius: 50%; background: var(--accent-soft); color: var(--accent); }
- .profile:hover, .links a:hover { color: var(--accent); }
- .links { gap: var(--spacing-section); }
- .links a { min-height: 3rem; gap: var(--spacing-related); font-weight: 600; border-bottom: 2px solid transparent; color: var(--text-secondary); }
- .links a[aria-current] { color: var(--accent); border-color: currentColor; }
- .switcher { display: inline-flex; width: fit-content; padding: var(--spacing-label); background: var(--bg-subtle); border-radius: .75rem; border: 1px solid var(--border-default); }
- .switcher button { color: var(--text-secondary); padding-inline: var(--spacing-field); min-height: 2.25rem; border-radius: .5rem; font-weight: 500; }
- .switcher [aria-pressed=true] { background: var(--bg-surface); color: var(--text-primary); box-shadow: var(--shadow-surface); }
- .surface { background: var(--bg-surface); border-radius: .75rem; border: 1px solid var(--border-default); }
- article { display: grid; grid-template-columns: 10rem minmax(0,1fr) auto; gap: var(--spacing-group); align-items: center; padding: var(--spacing-group); }
+ .shell { max-width: 72rem; margin-inline: auto; padding-inline: 1.5rem; }
+ .bar { position: sticky; top: 0; z-index: 20; background: var(--bg-surface); border-bottom: 1px solid var(--border-default); }
+ .top { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; min-height: 3.75rem; }
+ .top > :global(:last-child) { justify-self: end; margin-right: -.625rem; }
+ nav { display: flex; align-self: stretch; gap: .25rem; }
+ nav a { position: relative; display: inline-flex; align-items: center; gap: .5rem; padding-inline: .875rem; font-weight: 500; color: var(--text-secondary); }
+ nav a:hover { color: var(--text-primary); }
+ nav a[aria-current] { color: var(--accent); font-weight: 600; }
+ nav a[aria-current]::after { content: ''; position: absolute; inset: auto .875rem 0; height: 2px; border-radius: 2px 2px 0 0; background: currentColor; }
+ nav a:focus-visible { outline-offset: -2px; }
+
+ .lead { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 1.25rem 2rem; padding: 1.5rem; border-radius: .875rem; color: var(--night-text); background: radial-gradient(90% 160% at 0% 0%, #2B4585 0%, transparent 62%), var(--night); box-shadow: var(--shadow-card); }
+ .when { display: flex; align-items: center; gap: .5rem; font-size: var(--text-sm); color: #BECAE6; }
+ .pulse { width: .5rem; height: .5rem; border-radius: 50%; background: #3BB985; }
+ .lead h2 { margin-top: .375rem; font-size: 1.75rem; line-height: 1.15; font-weight: 600; letter-spacing: -.025em; color: #fff; }
+ .what { margin-top: .25rem; font-weight: 500; }
+ .lead ul { display: flex; flex-wrap: wrap; gap: .375rem 1.25rem; margin-top: .875rem; font-size: var(--text-sm); color: #BECAE6; }
+ .lead li { display: flex; align-items: center; gap: .5rem; }
+ .go { display: flex; flex-wrap: wrap; gap: .5rem; }
+ .open, .swap { display: inline-flex; align-items: center; justify-content: center; gap: .5rem; min-height: 2.75rem; padding-inline: 1.125rem; border-radius: .5rem; font-weight: 600; }
+ .open { background: #fff; color: #1C3266; }
+ .open:hover { background: #E4EBFB; }
+ .swap { order: -1; font-weight: 500; background: rgb(255 255 255 / 13%); }
+ .swap:hover { background: rgb(255 255 255 / 20%); }
+ .lead :focus-visible { outline-color: #9DB8F5; }
+
+ article { display: grid; grid-template-columns: 7rem minmax(0,1fr) 7rem auto; gap: 1rem; align-items: center; padding: .875rem 1.25rem; }
  article + article { border-top: 1px solid var(--border-default); }
- .time { flex-direction: column; align-items: flex-start; gap: var(--spacing-label); }
- .status { gap: var(--spacing-related); color: var(--text-secondary); }
- .live .status { color: var(--accent); font-weight: 600; }
- .live .status::before { content: ''; background: currentColor; width: .5rem; height: .5rem; border-radius: 50%; }
+ .time { font-weight: 600; }
+ .acts { display: flex; justify-content: end; gap: .375rem; min-width: 8.5rem; }
  main :global(:focus-visible) { scroll-margin-top: 4rem; }
  .new-password :global(.flex-1), .new-password :global(input) { min-width: 0; }
- @media (max-width: 42rem) {
-  .shell { padding-inline: var(--spacing-field); }
-  .links { gap: var(--spacing-related); justify-content: space-between; }
-  article { grid-template-columns: minmax(0,1fr); gap: var(--spacing-field); padding: var(--spacing-field); }
-  .time { flex-flow: row wrap; align-items: center; justify-content: space-between; }
- }
- @media (max-width: 22rem) {
-  .account { padding-inline: var(--spacing-related); }
-  .links a { gap: var(--spacing-label); }
-  .links a :global(svg) { display: none; }
+ @media (max-width: 48rem) {
+  .shell { padding-inline: 1rem; }
+  .top { grid-template-columns: 1fr auto; }
+  nav { grid-column: 1 / -1; grid-row: 2; justify-content: space-between; min-height: 2.75rem; }
+  nav a { padding-inline: .25rem; }
+  nav a[aria-current]::after { inset-inline: .25rem; }
+  .lead { padding: 1.25rem; }
+  .go, .go button { width: 100%; }
+  .swap { order: 0; }
+  article { grid-template-columns: minmax(0,1fr) auto; gap: .625rem; padding: 1rem; }
+  article > .flex { grid-column: 1 / -1; grid-row: 2; }
+  .acts { grid-column: 1 / -1; justify-content: start; }
+  .acts > :global(:last-child) { order: -1; }
  }
 </style>

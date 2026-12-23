@@ -13,6 +13,8 @@
  import Icon from '#lib/components/ui/Icon.svelte';
  import Input from '#lib/components/ui/Input.svelte';
  import LinkButton from '#lib/components/ui/LinkButton.svelte';
+ import Avatar from '#lib/components/ui/Avatar.svelte';
+ import SegmentedControl from '#lib/components/ui/SegmentedControl.svelte';
  import Modal from '#lib/components/ui/Modal.svelte';
  import Spinner from '#lib/components/ui/Spinner.svelte';
  import StatusBadge from '#lib/components/ui/StatusBadge.svelte';
@@ -97,13 +99,13 @@
 
 <svelte:head><title>Rekap kehadiran pengawas | Aether CBT</title></svelte:head>
 
-<div class="space-y-5">
+<div class="space-y-6">
  <div class="space-y-2">
   <LinkButton href="/admin/staffing" variant="ghost" size="sm" class="-ml-3"><Icon name="arrow-left" size={16}/>Jadwal pengawas</LinkButton>
   <div class="flex flex-wrap items-center justify-between gap-3">
    <div class="space-y-1">
     <h1 class="t-section">Rekap kehadiran pengawas</h1>
-    <p class="t-sm text-[var(--text-secondary)]">Gelombang yang telah berakhir{report ? ' · ' + schoolZoneLabel(report.timezone) : ''}</p>
+    <p class="t-sm text-[var(--text-secondary)]">Ujian yang sudah selesai{report ? ' · ' + schoolZoneLabel(report.timezone) : ''}</p>
    </div>
    <Button onclick={download} loading={downloading} disabled={!canPrint}><Icon name="download" size={16}/>Unduh PDF</Button>
   </div>
@@ -122,7 +124,7 @@
   {#if invalid}<p role="alert" class="t-sm text-[var(--status-danger)]">Tanggal akhir mendahului tanggal awal.</p>{/if}
   {#if waves.length > 1}
    <details>
-    <summary class="t-sm cursor-pointer font-medium">{selected.length ? selected.length + ' gelombang dipilih' : 'Semua gelombang'}</summary>
+    <summary class="t-sm cursor-pointer font-medium">{selected.length ? selected.length + ' ujian dipilih' : 'Semua ujian'}</summary>
     <div class="mt-2 max-h-56 space-y-1 overflow-auto">
      {#each waves as wave (wave.session_id)}
       <label class="flex cursor-pointer gap-3 py-2">
@@ -142,19 +144,17 @@
  {:else if !current}
   <p role="status" class="t-sm text-[var(--text-secondary)]">Terapkan pilihan untuk melihat rekap.</p>
  {:else if !report.slots.length}
-  <EmptyState icon="calendar" title="Belum ada tugas pada gelombang yang telah berakhir" />
+  <EmptyState icon="calendar" title="Belum ada tugas pada ujian yang sudah selesai" />
  {:else}
   {#if remote || outstanding}
    <p role="status" class="t-sm rounded-xl bg-[var(--status-warning-soft)] px-4 py-3 text-[var(--status-warning)]">
     <strong>Sementara.</strong>
-    {#if remote}Kehadiran gelombang yang dialihkan dicatat di server pelaksana.{/if}
+    {#if remote}Kehadiran ujian yang dialihkan dicatat di server pelaksana.{/if}
     {#if outstanding}Masih ada kehadiran yang belum diisi.{/if}
    </p>
   {/if}
-  <div role="group" aria-label="Jenis tugas" class="tabs">
-   <button aria-pressed={role === 'room'} onclick={() => {role = 'room'; expanded = undefined;}}>Pengawas ruang</button>
-   <button aria-pressed={role === 'piket'} onclick={() => {role = 'piket'; expanded = undefined;}}>Piket</button>
-  </div>
+  <SegmentedControl compact ariaLabel="Jenis tugas" value={role} onchange={value => { role = value; expanded = undefined; }}
+   options={[{ value: 'room', label: 'Pengawas ruang' }, { value: 'piket', label: 'Piket' }]} />
   {#if teachers.length}
    <div class="panel" aria-busy={loading}>
     {#key role + applied}
@@ -168,7 +168,7 @@
          {#each list as teacher (teacher.teacher_id)}
           {@const open = expanded === teacher.teacher_id}
           <tr>
-           <td>{teacher.name} {#if teacher.code}<span class="font-normal text-[var(--text-secondary)]">({teacher.code})</span>{/if}</td>
+           <td><span class="keep flex items-center gap-3"><Avatar name={teacher.name} /><span class="t-body font-medium">{teacher.name} {#if teacher.code}<span class="font-normal text-[var(--text-muted)]">({teacher.code})</span>{/if}</span></span></td>
            <td data-label="Tugas">{teacher.total}</td>
            <td data-label="Hadir">{teacher.present}</td>
            <td data-label="Tidak hadir">{teacher.absent}</td>
@@ -238,12 +238,9 @@
 {/if}
 
 <style>
- .panel { background:var(--bg-surface); border:1px solid var(--border-default); border-radius:.875rem; overflow:hidden; }
+ .panel { background:var(--bg-surface); border:1px solid var(--border-default); border-radius:.875rem; box-shadow:var(--shadow-card); overflow:hidden; }
  .filters { display:flex; align-items:end; flex-wrap:wrap; gap:1rem; }
  .filters > :global(div) { flex:1 1 11rem; min-width:0; }
- .tabs { display:flex; flex-wrap:wrap; gap:1.25rem; border-bottom:1px solid var(--border-default); }
- .tabs button { padding-block:.75rem; font-weight:500; color:var(--text-secondary); border-bottom:2px solid transparent; }
- .tabs button[aria-pressed=true] { color:var(--accent); border-color:currentColor; }
  th, td { padding-block:.75rem; }
  tbody tr + tr { border-top:1px solid var(--border-default); }
 </style>

@@ -40,7 +40,7 @@
 		aria-invalid={error ? 'true' : undefined}
 		class="ui-transition h-10 w-full rounded-lg border bg-[var(--bg-surface)] px-3.5 t-body text-[var(--text-primary)] placeholder:text-[var(--text-muted)] disabled:opacity-60 {error
 			? 'border-[var(--status-danger)] focus:border-[var(--status-danger)]'
-			: 'border-[var(--border-default)] hover:border-[var(--border-strong)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/15 focus:outline-none'}"
+			: 'border-[var(--border-control)] hover:border-[var(--text-secondary)] focus:border-[var(--accent)]'}"
 		{...rest}
 	/>
 

@@ -55,13 +55,13 @@
 				{required}
 				{minlength}
 				autocomplete="new-password"
-				class="ui-transition h-10 w-full rounded-lg border border-[var(--border-control)] bg-[var(--bg-surface)] pr-10 pl-3.5 t-body text-[var(--text-primary)] placeholder:text-[var(--text-muted)] hover:border-[var(--border-strong)] focus:border-[var(--accent)]"
+				class="ui-transition h-11 w-full rounded-lg border border-[var(--border-control)] bg-[var(--bg-surface)] pr-12 pl-3.5 t-body text-[var(--text-primary)] placeholder:text-[var(--text-muted)] hover:border-[var(--text-secondary)] focus:border-[var(--accent)]"
 			/>
 			<button
 				type="button"
 				onclick={() => (visible = !visible)}
 				aria-label={visible ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'}
-				class="ui-transition absolute top-1/2 right-2 inline-flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+				class="ui-transition absolute top-1/2 right-0.5 inline-flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
 			>
 				<Icon name={visible ? 'eye-off' : 'eye'} size={16} />
 			</button>

@@ -77,3 +77,10 @@ export function localInputToRFC3339(localValue: string, zone?: SchoolTimezone): 
 	if (Number.isNaN(d.getTime())) return localValue;
 	return d.toISOString();
 }
+
+const scoreNumber = new Intl.NumberFormat('id-ID', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+
+/** A score out of 100 as the server rounded it, always with one decimal: 58,3. */
+export function formatScore(score?: number | null): string {
+	return typeof score === 'number' && Number.isFinite(score) ? scoreNumber.format(score) : '';
+}

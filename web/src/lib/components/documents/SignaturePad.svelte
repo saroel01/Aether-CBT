@@ -1,11 +1,13 @@
 <script lang="ts">
+ import { onMount } from 'svelte';
  import Button from '#lib/components/ui/Button.svelte';
  import type { Stroke } from './types.js';
 
- let { label = 'Tanda tangan pengawas', strokes = $bindable(), disabled, drawing = $bindable() }: {
-  label?: string; strokes: Stroke[]; disabled: boolean; drawing: boolean;
+ let { label = 'Tanda tangan pengawas', heading = true, strokes = $bindable(), disabled, drawing = $bindable() }: {
+  label?: string; heading?: boolean; strokes: Stroke[]; disabled: boolean; drawing: boolean;
  } = $props();
  let canvas: HTMLCanvasElement;
+ onMount(redraw);
  let pointer: number | null = null;
  let stroke: Stroke = [];
  let tooLong = $state(false);
@@ -80,7 +82,7 @@
 </script>
 
 <div class="flex items-center justify-between gap-2">
- <h3 class="font-semibold">{label}</h3>
+ {#if heading}<h3 class="font-semibold">{label}</h3>{:else}<p class="text-sm text-[var(--text-secondary)]">Tulis dengan jari atau tetikus</p>{/if}
  <Button size="sm" variant="ghost" disabled={disabled || (!strokes.length && !tooLong)} onclick={clear}>Hapus</Button>
 </div>
 <div class="overflow-hidden rounded-xl border border-[var(--border-control)] bg-white">

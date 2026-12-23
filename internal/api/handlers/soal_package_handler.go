@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"mime/multipart"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/gofiber/fiber/v2"
@@ -58,7 +60,8 @@ func UploadSoalPackage(c *fiber.Ctx) error {
 	}
 
 	var ids []int
-	var attempt string
+	var maker int
+	var attempt, defaultName string
 	if delegated {
 		attempt = c.FormValue("attempt")
 		if attempt != "" && !validTeachingUploadAttempt(attempt) {
@@ -66,23 +69,72 @@ func UploadSoalPackage(c *fiber.Ctx) error {
 		}
 		raw := c.FormValue("assignment_ids")
 		if len(raw) > 4096 || json.Unmarshal([]byte(raw), &ids) != nil || len(ids) == 0 || len(ids) > 128 {
-			return utils.ErrorResponse(c, 400, "Pilih satu atau beberapa kelas untuk paket ini.")
+			return utils.ErrorResponse(c, 400, "Pilih satu atau beberapa kelas untuk soal ini.")
 		}
-		if _, err := teachingUploadGrants(c.UserContext(), db.DB, tenantID, uploadedBy, role, ids); err != nil {
+		if raw := c.FormValue("teacher_id"); raw != "" {
+			if maker, err = strconv.Atoi(raw); err != nil || maker < 1 {
+				return utils.ErrorResponse(c, 400, "Guru tidak valid.")
+			}
+		}
+		grants, err := teachingUploadGrants(c.UserContext(), db.DB, tenantID, ids)
+		if err == nil {
+			_, err = packageMaker(grants, uploadedBy, role, maker)
+		}
+		if err != nil {
 			if errors.Is(err, errTeachingGrant) {
-				return utils.ErrorResponse(c, 403, "Pilih kelas aktif dari guru, mata pelajaran, dan semester yang sama.")
+				return utils.ErrorResponse(c, 403, "Pilih kelas aktif dengan mata pelajaran, tingkat, dan semester yang sama.")
 			}
 			return teachingError(c)
 		}
+		// A copied quiz file often keeps a colleague's file name; the assignment is certain.
+		defaultName = strings.TrimSpace(grants[0].SubjectName + " " + grants[0].Grade)
 	}
-	slug, err := tenantSlug(tenantID)
+	received, slug, handled := receiveSoalPackage(c, file, defaultName)
+	if received == nil {
+		return handled
+	}
+	in := *received
+	in.UploadedBy = &uploadedBy
+	var pkg any
+	if delegated {
+		// teacher_account IDs and users IDs occupy different namespaces.
+		if role == "teacher" {
+			in.UploadedBy = nil
+		}
+		pkg, err = persistTeachingPackage(c, in, ids, maker, attempt)
+	} else {
+		pkg, err = repository.NewSoalPackageRepository(db.DB).Create(tenantID, in)
+	}
 	if err != nil {
-		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to resolve tenant")
+		// Best-effort cleanup of orphaned files if metadata insert fails (Property 3).
+		_ = soalpkg.RemovePackage(soalStorageDir, slug, in.PackageUUID)
+		if errors.Is(err, errTeachingReplay) {
+			p := pkg.(*teachingPackage)
+			return utils.SuccessResponse(c, teachingUploadResult{ID: p.ID, Nama: p.Nama}, "Paket sudah tersimpan.")
+		}
+		if errors.Is(err, errTeachingUploadChanged) {
+			return utils.ErrorResponse(c, 409, "Unggahan ini sudah digunakan untuk paket berbeda.")
+		}
+		if errors.Is(err, errTeachingGrant) {
+			return utils.ErrorResponse(c, 403, "Tugas mengajar sudah berubah. Pilih kembali kelasnya.")
+		}
+		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to record package metadata")
+	}
+	return utils.SuccessResponse(c, pkg, "Package uploaded")
+}
+
+// receiveSoalPackage extracts and checks an uploaded ZIP. When it returns nil, the
+// response is already written and nothing is left on disk.
+func receiveSoalPackage(c *fiber.Ctx, file *multipart.FileHeader, defaultName string) (*repository.SoalPackageInput, string, error) {
+	fail := func(err error) (*repository.SoalPackageInput, string, error) { return nil, "", err }
+	slug, err := tenantSlug(c.Locals("tenant_id").(int))
+	if err != nil {
+		return fail(utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to resolve tenant"))
 	}
 
 	src, err := file.Open()
 	if err != nil {
-		return utils.ErrorResponse(c, fiber.StatusBadRequest, "Failed to read uploaded file")
+		return fail(utils.ErrorResponse(c, fiber.StatusBadRequest, "Failed to read uploaded file"))
 	}
 	defer src.Close()
 
@@ -93,9 +145,9 @@ func UploadSoalPackage(c *fiber.Ctx) error {
 	})
 	if err != nil {
 		if code, msg, ok := soalStoreErrorToHTTP(err); ok {
-			return utils.ErrorResponse(c, code, msg)
+			return fail(utils.ErrorResponse(c, code, msg))
 		}
-		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to store package")
+		return fail(utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to store package"))
 	}
 
 	// A package that would break an exam is discarded, never listed. The teacher fixes it
@@ -103,19 +155,22 @@ func UploadSoalPackage(c *fiber.Ctx) error {
 	check, err := soalpkg.CheckPackage(filepath.Join(soalStorageDir, slug, res.PackageUUID))
 	if err != nil {
 		_ = soalpkg.RemovePackage(soalStorageDir, slug, res.PackageUUID)
-		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to check package")
+		return fail(utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to check package"))
 	}
 	if check.ErrorCount > 0 {
 		if err := soalpkg.RemovePackage(soalStorageDir, slug, res.PackageUUID); err != nil {
 			log.Printf("[SOAL] remove rejected package %s: %v", res.PackageUUID, err)
 		}
-		return c.Status(fiber.StatusUnprocessableEntity).JSON(utils.Response{
+		return fail(c.Status(fiber.StatusUnprocessableEntity).JSON(utils.Response{
 			Error: "Soal belum tersimpan karena ada yang perlu diperbaiki. Perbaiki di iSpring, ekspor ulang, lalu unggah lagi.",
 			Data:  check,
-		})
+		}))
 	}
 
 	nama := strings.TrimSpace(c.FormValue("nama"))
+	if nama == "" {
+		nama = defaultName
+	}
 	if nama == "" {
 		ext := filepath.Ext(file.Filename)
 		nama = file.Filename
@@ -127,47 +182,20 @@ func UploadSoalPackage(c *fiber.Ctx) error {
 		nama = res.PackageUUID
 	}
 	checksum := res.Checksum
-	in := repository.SoalPackageInput{
+	return &repository.SoalPackageInput{
 		Nama:               nama,
 		PackageUUID:        res.PackageUUID,
 		EntryPath:          res.EntryPath,
 		IspringVersion:     res.IspringVersion,
 		TotalSize:          res.TotalSize,
 		Checksum:           &checksum,
-		UploadedBy:         &uploadedBy,
 		AnswerKeyJSON:      res.AnswerKeyJSON,
 		AnswerKeyStatus:    res.AnswerKeyStatus,
 		ClientKeyExposure:  res.ClientKeyExposure,
 		GradingSummaryJSON: res.GradingSummaryJSON,
 		CheckErrors:        &check.ErrorCount,
 		CheckWarnings:      &check.WarningCount,
-	}
-	var pkg any
-	if delegated {
-		// teacher_account IDs and users IDs occupy different namespaces.
-		if role == "teacher" {
-			in.UploadedBy = nil
-		}
-		pkg, err = persistTeachingPackage(c, in, ids, attempt)
-	} else {
-		pkg, err = repository.NewSoalPackageRepository(db.DB).Create(tenantID, in)
-	}
-	if err != nil {
-		// Best-effort cleanup of orphaned files if metadata insert fails (Property 3).
-		_ = soalpkg.RemovePackage(soalStorageDir, slug, res.PackageUUID)
-		if errors.Is(err, errTeachingReplay) {
-			p := pkg.(*teachingPackage)
-			return utils.SuccessResponse(c, teachingUploadResult{ID: p.ID, Nama: p.Nama}, "Paket sudah tersimpan.")
-		}
-		if errors.Is(err, errTeachingUploadChanged) {
-			return utils.ErrorResponse(c, 409, "Unggahan ini sudah digunakan untuk paket berbeda.")
-		}
-		if errors.Is(err, errTeachingGrant) {
-			return utils.ErrorResponse(c, 403, "Penugasan mengajar sudah berubah. Pilih kembali kelas.")
-		}
-		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to record package metadata")
-	}
-	return utils.SuccessResponse(c, pkg, "Package uploaded")
+	}, slug, nil
 }
 
 // ListSoalPackages returns the tenant's packages (Requirement 3.9).

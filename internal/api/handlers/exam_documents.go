@@ -39,6 +39,9 @@ type documentInput struct {
 	PreviewHash string    `json:"preview_hash,omitempty"`
 	RequestID   string    `json:"request_id,omitempty"`
 	Strokes     [][][]int `json:"strokes,omitempty"`
+	// Typed replaces the strokes of the signed-in teacher only. A colleague signing on the
+	// same device always draws, because nothing else shows that it was really them.
+	Typed *typedSignature `json:"typed,omitempty"`
 }
 
 type documentSnapshot struct {
@@ -72,7 +75,7 @@ func validDocumentText(s string, maxRunes int, multiline bool) bool {
 }
 
 // The signature is bounded pen data, not arbitrary file content. Strokes are
-// converted to vector paths in the PDF; the original coordinates aren't stored.
+// converted to vector paths in the PDF and kept in signed_document_ink.
 func validDocumentInk(strokes [][][]int) bool {
 	if len(strokes) > 128 {
 		return false
@@ -111,7 +114,7 @@ func decodeDocument(c *fiber.Ctx, s documentScope, sign bool) (documentInput, st
 	}
 	in.Signer = strings.TrimSpace(in.Signer)
 	in.Notes = strings.TrimSpace(strings.ReplaceAll(in.Notes, "\r\n", "\n"))
-	if s.teacher <= 0 || in.Signer != "" || len(in.StaffingHash) != 64 || (in.Mode != "single" && !(in.Mode == "both" && in.Kind == "report")) {
+	if s.teacher <= 0 || in.Signer != "" || len(in.StaffingHash) != 64 || (in.Mode != "single" && !((in.Mode == "both" || in.Mode == "cosign") && in.Kind == "report")) {
 		return in, "Pilih pengawas yang akan menandatangani."
 	}
 	switch in.Kind {
@@ -120,7 +123,11 @@ func decodeDocument(c *fiber.Ctx, s documentScope, sign bool) (documentInput, st
 			return in, "Lengkapi daftar hadir."
 		}
 	case "report":
-		if len(in.Attendance) != 0 || (in.Notes != "") == in.NoIncident || !validDocumentText(in.Notes, 1500, true) {
+		if in.Mode == "cosign" {
+			if len(in.Attendance) != 0 || in.Notes != "" || in.NoIncident || in.BaseVersion == 0 {
+				return in, "Periksa data dokumen."
+			}
+		} else if len(in.Attendance) != 0 || (in.Notes != "") == in.NoIncident || !validDocumentText(in.Notes, 1500, true) {
 			return in, "Isi catatan kejadian atau pilih Tidak ada kejadian."
 		}
 	default:
@@ -130,7 +137,11 @@ func decodeDocument(c *fiber.Ctx, s documentScope, sign bool) (documentInput, st
 		if _, err := uuid.Parse(in.RequestID); err != nil || len(in.RequestID) != 36 || len(in.PreviewHash) != 64 {
 			return in, "Periksa dokumen kembali."
 		}
-		if !validDocumentInk(in.Strokes) {
+		if in.Typed != nil {
+			if len(in.Strokes) != 0 || !in.Typed.valid() {
+				return in, "Ketik nama dengan huruf biasa, 2 sampai 40 huruf."
+			}
+		} else if !validDocumentInk(in.Strokes) {
 			return in, "Tanda tangan belum jelas. Silakan ulangi."
 		}
 		if in.Mode == "both" {
@@ -140,16 +151,17 @@ func decodeDocument(c *fiber.Ctx, s documentScope, sign bool) (documentInput, st
 		} else if len(in.PartnerStrokes) != 0 {
 			return in, "Periksa kembali jumlah tanda tangan."
 		}
-	} else if in.RequestID != "" || len(in.Strokes) > 0 || len(in.PartnerStrokes) > 0 {
+	} else if in.RequestID != "" || in.Typed != nil || len(in.Strokes) > 0 || len(in.PartnerStrokes) > 0 {
 		return in, "Periksa dokumen sebelum menandatangani."
 	}
 	return in, ""
 }
 
-var errDocOngoing = errors.New("wave has not ended")
+var errDocEarly = errors.New("report is not open yet")
 var errDocChanged = errors.New("document changed")
 var errDocUnmarked = errors.New("unmarked attendance")
-var errDocNoAttendance = errors.New("unsigned attendance")
+
+const noIncident = "Tidak ada kejadian."
 
 func (s documentScope) snapshot(q documentDB, in documentInput) (documentSnapshot, error) {
 	var d documentSnapshot
@@ -200,38 +212,43 @@ func (s documentScope) snapshot(q documentDB, in documentInput) (documentSnapsho
 			}
 		}
 		d.AttendanceVersion = base + 1
+	} else if in.Mode == "cosign" {
+		if d, err = s.cosigned(q, waves[0], in); err != nil {
+			return d, err
+		}
 	} else {
-		if !waves[0].Ended {
-			return d, errDocOngoing
-		}
-		// The report belongs to the signed roll call, not a mutable student list.
-		var raw []byte
-		err = q.QueryRow(`SELECT snapshot FROM signed_exam_documents
-  WHERE tenant_id=? AND room_id=? AND session_id=? AND kind='attendance'
-  ORDER BY version DESC LIMIT 1`, s.tenant, s.room, in.SessionID).Scan(&raw)
-		if errors.Is(err, sql.ErrNoRows) {
-			return d, errDocNoAttendance
-		}
+		d.documentWave = waves[0]
+		d.Ended = false
+		activity, err := s.activity(q, in.SessionID)
 		if err != nil {
 			return d, err
 		}
-		if err = json.Unmarshal(raw, &d); err != nil {
+		now, err := s.attendance(q, waves[0], activity)
+		if err != nil {
 			return d, err
 		}
-
+		if len(now.Students) == 0 {
+			return d, sql.ErrNoRows
+		}
+		if !now.Open {
+			return d, errDocEarly
+		}
+		d.Students, d.Present, d.AttendanceVersion = now.Students, now.Present, now.Version
 		d.Notes = in.Notes
 		if in.NoIncident {
-			d.Notes = "Tidak ada kejadian."
+			d.Notes = noIncident
 		}
 	}
 	d.Kind = in.Kind
-	if err = d.selectSigners(waves[0], in); err != nil {
-		return d, err
+	if in.Mode != "cosign" {
+		if err = d.selectSigners(waves[0], in); err != nil {
+			return d, err
+		}
 	}
 	if err = s.loadProfile(q, &d); err != nil {
 		return d, err
 	}
-	if in.Kind == "attendance" {
+	if in.Mode != "cosign" {
 		d.Schedule = documentScheduleIn(d.Start, d.End, d.Timezone)
 	}
 	d.Version = base + 1
@@ -246,8 +263,8 @@ func snapshotError(c *fiber.Ctx, err error) error {
 		return handoffTransferError(c, err)
 	case errors.Is(err, errDocDenied):
 		return docDenied(c)
-	case errors.Is(err, errDocOngoing):
-		return utils.ErrorResponse(c, 409, "Berita acara dapat dibuat setelah gelombang selesai.")
+	case errors.Is(err, errDocEarly):
+		return utils.ErrorResponse(c, 409, "Berita acara terbuka setelah setengah waktu ujian berjalan.")
 	case errors.Is(err, errDocumentText):
 		return utils.ErrorResponse(c, 400, "Periksa nama dan catatan. Ada karakter yang tidak dapat dicetak.")
 	case errors.Is(err, errDocChanged):
@@ -256,8 +273,6 @@ func snapshotError(c *fiber.Ctx, err error) error {
 		return docMissing(c)
 	case errors.Is(err, errDocUnmarked):
 		return utils.ErrorResponse(c, 400, "Tentukan kehadiran setiap peserta.")
-	case errors.Is(err, errDocNoAttendance):
-		return utils.ErrorResponse(c, 409, "Kirim daftar hadir terlebih dahulu.")
 	default:
 		return docFailure(c)
 	}
@@ -346,7 +361,11 @@ func SignExamDocument(c *fiber.Ctx) error {
 		return docStale(c)
 	}
 	signed := time.Now().UTC().Truncate(time.Second)
-	pdf, err := renderExamDocument(d, signed, in.Strokes, in.PartnerStrokes)
+	marks, err := s.signatureMarks(db.DB, in, d, signed.Format(time.RFC3339))
+	if err != nil {
+		return docFailure(c)
+	}
+	pdf, err := renderExamDocument(d, signed, printedMarks(marks))
 	if err != nil {
 		return docFailure(c)
 	}
@@ -382,7 +401,7 @@ func SignExamDocument(c *fiber.Ctx) error {
 		return docFailure(c)
 	}
 	id, err := res.LastInsertId()
-	if err != nil || tx.Commit() != nil {
+	if err != nil || saveMarks(tx, id, marks) != nil || tx.Commit() != nil {
 		return docFailure(c)
 	}
 	r.ID = int(id)

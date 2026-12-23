@@ -3,7 +3,6 @@ package handlers
 import (
 	"crypto/sha256"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -158,7 +157,7 @@ func servePaperForm(c *fiber.Ctx, kind, filename string) error {
 		}
 		return utils.SuccessResponse(c, preview, "")
 	}
-	pdf, err := renderExamDocument(d, time.Now(), nil, nil)
+	pdf, err := renderExamDocument(d, time.Now(), nil)
 	if err != nil {
 		return docFailure(c)
 	}
@@ -178,44 +177,21 @@ func (s documentScope) paperBase(q documentDB, w documentWave, kind string) (doc
 	return d, err
 }
 
-// Use actual signed attendance only when it still applies to this completed
-// sitting. Otherwise every actual figure is left for the invigilators to enter.
+// Once the report is open every fact on it comes from the application; only the notes and
+// the signatures are left for the pen. Before that the figures are not known yet.
 func (s documentScope) paperReport(q documentDB, w documentWave) (documentSnapshot, error) {
 	d, err := s.paperBase(q, w, "report")
-	if err != nil || !w.Ended || len(d.Students) == 0 {
+	if err != nil || w.Upcoming || len(d.Students) == 0 {
 		return d, err
 	}
-	var raw []byte
-	err = q.QueryRow(`SELECT snapshot FROM signed_exam_documents
-  WHERE tenant_id=? AND room_id=? AND session_id=? AND kind='attendance'
-  ORDER BY version DESC LIMIT 1`, s.tenant, s.room, w.SessionID).Scan(&raw)
-	if errors.Is(err, sql.ErrNoRows) {
-		return d, nil
-	}
+	activity, err := s.activity(q, w.SessionID)
 	if err != nil {
 		return d, err
 	}
-	var previous documentSnapshot
-	if err = json.Unmarshal(raw, &previous); err != nil {
+	now, err := s.attendance(q, w, activity)
+	if err != nil || !now.Open {
 		return d, err
 	}
-	if !previous.Start.Equal(w.Start) || !previous.End.Equal(w.End) ||
-		previous.Exam != w.Exam || previous.Subject != w.Subject || previous.Wave != w.Wave || previous.Room != w.Room ||
-		len(previous.Students) != len(d.Students) {
-		return d, nil
-	}
-	present := 0
-	for i, a := range previous.Students {
-		b := d.Students[i]
-		if a.ID != b.ID || a.Name != b.Name || a.Number != b.Number || a.Class != b.Class || a.Present == nil {
-			return d, nil
-		}
-		if *a.Present {
-			present++
-		}
-	}
-	d.Students = previous.Students
-	d.Present = present
-	d.attendanceKnown = true
+	d.Students, d.Present, d.attendanceKnown = now.Students, now.Present, true
 	return d, nil
 }

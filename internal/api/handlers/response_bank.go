@@ -40,6 +40,9 @@ type responseItem struct {
 	Material     string        `json:"material,omitempty"`
 	TP           string        `json:"tp,omitempty"`
 	Indicator    string        `json:"indicator,omitempty"`
+	Level        string        `json:"level,omitempty"`
+	Correction   string        `json:"correction,omitempty"` // key or all, when scores were corrected after the exam
+	CanCorrect   bool          `json:"can_correct,omitempty"`
 	choiceMap    map[string]int
 }
 
@@ -121,7 +124,7 @@ func newResponseBank(id int, name string, source ispring.AnswerKey) *responseBan
 		if strings.TrimSpace(q.ID) == "" || q.Type == "" || b.items[q.ID] != nil {
 			return nil
 		}
-		kind := strings.ToLower(q.Type[:1]) + q.Type[1:] + "Question"
+		kind := ispring.ResultType(q.Type)
 		item := &responseItem{PackageID: id, PackageName: name, QuestionID: q.ID, QuestionType: kind, Text: q.Text, BankPosition: i + 1}
 		switch q.Type {
 		case ispring.KeyTypeMultipleChoice, ispring.KeyTypeMultipleResponse, ispring.KeyTypeTrueFalse:

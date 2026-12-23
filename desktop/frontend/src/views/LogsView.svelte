@@ -1,8 +1,10 @@
 <script lang="ts">
+	import type { Snippet } from 'svelte';
 	import { tick } from 'svelte';
 	import ConfirmDialog from '../lib/components/ConfirmDialog.svelte';
 	import Button from '../lib/components/Button.svelte';
 	import Icon from '../lib/components/Icon.svelte';
+	import PageHead from '../lib/components/PageHead.svelte';
 	import Input from '../lib/components/Input.svelte';
 	import SegmentedControl, { type SegmentOption } from '../lib/components/SegmentedControl.svelte';
 	import Switch from '../lib/components/Switch.svelte';
@@ -11,11 +13,12 @@
 	import { copyToClipboard } from '../lib/utils/format';
 
 	interface Props {
+		switcher: Snippet;
 		logs: LogEntry[];
 		onClear: () => Promise<void>;
 	}
 
-	let { logs, onClear }: Props = $props();
+	let { logs, switcher, onClear }: Props = $props();
 
 	type FilterLevel = 'all' | 'info' | 'warn' | 'error' | 'http';
 	let filter = $state<FilterLevel>('all');
@@ -26,10 +29,10 @@
 
 	const levelOptions: ReadonlyArray<SegmentOption<FilterLevel>> = [
 		{ value: 'all', label: 'Semua' },
-		{ value: 'info', label: 'Info' },
+		{ value: 'info', label: 'Informasi' },
 		{ value: 'warn', label: 'Peringatan' },
-		{ value: 'error', label: 'Error' },
-		{ value: 'http', label: 'HTTP' }
+		{ value: 'error', label: 'Kesalahan' },
+		{ value: 'http', label: 'Kunjungan' }
 	];
 
 	const filteredLogs = $derived.by(() => {
@@ -56,7 +59,7 @@
 
 	async function handleCopyLogs(): Promise<void> {
 		if (filteredLogs.length === 0) {
-			toastState.warning('Belum ada baris log untuk disalin.');
+			toastState.warning('Belum ada catatan untuk disalin.');
 			return;
 		}
 		const text = filteredLogs
@@ -64,11 +67,13 @@
 			.join('\n');
 		const ok = await copyToClipboard(text);
 		if (ok) {
-			toastState.success(`${filteredLogs.length} baris log berhasil disalin.`);
+			toastState.success(`${filteredLogs.length} catatan disalin.`);
 		} else {
-			toastState.error('Gagal menyalin log.');
+			toastState.error('Catatan belum tersalin.');
 		}
 	}
+
+	const levelName = (level: string) => levelOptions.find((option) => option.value === level)?.label ?? level;
 
 	function levelTone(level: string): string {
 		switch (level) {
@@ -85,27 +90,20 @@
 </script>
 
 <div class="flex h-full flex-col gap-5">
-	<header class="flex flex-wrap items-end justify-between gap-4">
-		<div class="max-w-xl">
-			<h2 class="t-section text-[var(--text-primary)]">Log server</h2>
-			<p class="mt-1 t-body text-[var(--text-secondary)]">
-				Menyimpan hingga 500 baris terakhir.
-			</p>
-		</div>
-		<div class="flex items-center gap-2">
-			<Button variant="secondary" size="sm" disabled={!filteredLogs.length} onclick={handleCopyLogs}>
+	<PageHead title="Bantuan teknis">
+			<Button variant="secondary" disabled={!filteredLogs.length} onclick={handleCopyLogs}>
 				<Icon name="copy" size={15} />
-				<span>Salin hasil</span>
+				<span>Salin</span>
 			</Button>
-			<Button variant="secondary" size="sm" disabled={!logs.length} onclick={() => (confirmClear = true)}>
+			<Button variant="secondary" disabled={!logs.length} onclick={() => (confirmClear = true)}>
 				<Icon name="trash" size={15} />
 				<span>Hapus semua</span>
 			</Button>
-		</div>
-	</header>
+	</PageHead>
+	{@render switcher()}
 
 	<section
-		class="flex h-[calc(100dvh-10rem)] min-h-[380px] flex-col overflow-hidden rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)] shadow-[var(--shadow-card)]"
+		class="flex h-[calc(100dvh-13.75rem)] min-h-[380px] flex-col card overflow-hidden"
 	>
 		<!-- Toolbar -->
 		<div
@@ -115,15 +113,15 @@
 				options={levelOptions}
 				value={filter}
 				onchange={(next) => (filter = next)}
-				ariaLabel="Filter level log"
+				ariaLabel="Jenis catatan"
 				compact
 			/>
 
 			<div class="flex flex-wrap items-center gap-4">
 				<Input
-					aria-label="Cari isi log"
+					aria-label="Cari catatan"
 					bind:value={query}
-					placeholder="Cari pesan atau IP..."
+					placeholder="Cari catatan"
 					class="w-56"
 				/>
 				<div class="shrink-0">
@@ -142,14 +140,14 @@
 			class="flex-1 overflow-y-auto divide-y divide-[var(--border-default)]/70"
 		>
 			{#if filteredLogs.length === 0}
-				<div class="flex h-full min-h-[260px] items-center justify-center px-6 py-10 t-body text-[var(--text-muted)]">
-					Belum ada entri log yang sesuai dengan filter saat ini.
+				<div class="flex h-full min-h-[260px] items-center justify-center px-5 py-10 t-body text-[var(--text-muted)]">
+					{logs.length ? 'Tidak ada catatan yang cocok.' : 'Belum ada catatan.'}
 				</div>
 			{:else}
 				{#each filteredLogs as entry (entry.id)}
 					<div class="grid grid-cols-1 gap-1 px-5 py-2.5 t-sm sm:grid-cols-[76px_76px_92px_minmax(0,1fr)] sm:items-baseline sm:gap-3">
 						<span class="tabular text-[var(--text-muted)]">{entry.timestamp}</span>
-						<span class="uppercase t-dense {levelTone(entry.level)}">{entry.level}</span>
+						<span class="t-dense {levelTone(entry.level)}">{levelName(entry.level)}</span>
 						<span class="truncate t-dense text-[var(--text-muted)]">{entry.source}</span>
 						<span class="break-words text-[var(--text-primary)]">{entry.message}</span>
 					</div>
@@ -158,15 +156,15 @@
 		</div>
 
 		<div class="border-t border-[var(--border-default)] bg-[var(--bg-subtle)] px-5 py-2 t-dense tabular text-[var(--text-muted)]">
-			Menampilkan {filteredLogs.length} dari {logs.length} entri tersimpan
+			{filteredLogs.length} dari {logs.length} catatan. Hanya 500 catatan terakhir yang disimpan.
 		</div>
 	</section>
 </div>
 
 <ConfirmDialog
 	open={confirmClear}
-	title="Hapus semua log?"
-	message={`Semua ${logs.length} baris di panel akan dihapus, termasuk yang tidak tampil karena filter.`}
+	title="Hapus semua catatan?"
+	message={`${logs.length} catatan akan dihapus, termasuk yang sedang tidak tampil.`}
 	confirmLabel="Hapus semua" danger
 	oncancel={() => (confirmClear = false)}
 	onconfirm={() => { confirmClear = false; void onClear(); }}

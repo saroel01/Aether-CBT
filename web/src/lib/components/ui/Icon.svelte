@@ -11,6 +11,7 @@
 		| 'shield'
 		| 'clock'
 		| 'users'
+		| 'user'
 		| 'book'
 		| 'building'
 		| 'layers'
@@ -38,7 +39,10 @@
 		| 'unlock'
 		| 'wifi-off'
 		| 'key'
-		| 'chevron-down';
+		| 'chevron-down'
+		| 'home'
+		| 'school'
+		| 'more';
 </script>
 
 <script lang="ts">
@@ -63,7 +67,9 @@
 	class={className}
 	aria-hidden="true"
 >
-	{#if name === 'sun'}
+	{#if name === 'more'}
+		<circle cx="5" cy="12" r="1.25" fill="currentColor" /><circle cx="12" cy="12" r="1.25" fill="currentColor" /><circle cx="19" cy="12" r="1.25" fill="currentColor" />
+	{:else if name === 'sun'}
 		<circle cx="12" cy="12" r="4" />
 		<path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
 	{:else if name === 'moon'}
@@ -91,6 +97,9 @@
 		<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
 		<circle cx="9" cy="7" r="4" />
 		<path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" />
+	{:else if name === 'user'}
+		<circle cx="12" cy="8" r="4" />
+		<path d="M4 21a8 8 0 0 1 16 0" />
 	{:else if name === 'book'}
 		<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
 		<path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
@@ -170,6 +179,12 @@
 		<path d="M1 1l22 22M16.72 11.06A10.94 10.94 0 0 1 19 12.55M5 12.55a10.94 10.94 0 0 1 5.17-2.39M10.71 5.05A16 16 0 0 1 22.58 9M1.42 9a15.91 15.91 0 0 1 4.7-2.88M8.53 16.11a6 6 0 0 1 6.95 0M12 20h.01" />
 	{:else if name === 'key'}
 		<path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4" />
+	{:else if name === 'home'}
+		<path d="M3 10.5 12 3l9 7.5V20a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 20z" />
+		<path d="M9 21.5V14h6v7.5" />
+	{:else if name === 'school'}
+		<path d="M12 4 1.5 9.5 12 15l10.5-5.5z" />
+		<path d="M5.5 12v5.2c0 1.2 2.9 2.8 6.5 2.8s6.5-1.6 6.5-2.8V12M22.5 9.5v6" />
 	{:else if name === 'chevron-down'}
 		<path d="M6 9l6 6 6-6" />
 	{/if}

@@ -1,19 +1,23 @@
 <script lang="ts">
 	interface Props {
-		subtitle?: string;
+		size?: 'sm' | 'md';
+		/** On a night-blue surface, in both themes. */
+		onNight?: boolean;
 	}
 
-	let { subtitle = 'Panel Proktor' }: Props = $props();
+	let { size = 'md', onNight = false }: Props = $props();
 </script>
 
-<div class="inline-flex items-center gap-2.5 select-none">
+<span class="inline-flex items-center gap-2.5 select-none">
 	<span
-		class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] shadow-sm"
+		class="inline-flex shrink-0 items-center justify-center rounded-[0.6rem] {onNight ? 'bg-white text-[#1C3266]' : 'bg-[var(--accent)] text-[var(--accent-fg)]'} {size === 'sm'
+			? 'h-7 w-7'
+			: 'h-8 w-8'}"
 		aria-hidden="true"
 	>
 		<svg
-			width="17"
-			height="17"
+			width={size === 'sm' ? 15 : 17}
+			height={size === 'sm' ? 15 : 17}
 			viewBox="0 0 24 24"
 			fill="none"
 			stroke="currentColor"
@@ -25,12 +29,11 @@
 			<path d="M10.9 12.6h2.2" />
 		</svg>
 	</span>
-	<div class="flex flex-col leading-tight">
-		<span class="font-display text-[17px] font-extrabold tracking-[-0.03em] text-[var(--text-primary)]">
-			Aether CBT
-		</span>
-		{#if subtitle}
-			<span class="t-sm text-[var(--text-muted)]">{subtitle}</span>
-		{/if}
-	</div>
-</div>
+	<span
+		class="font-semibold tracking-[-0.015em] whitespace-nowrap {onNight ? 'text-white' : 'text-[var(--text-primary)]'} {size === 'sm'
+			? 't-body'
+			: 'text-[17px]'}"
+	>
+		Aether CBT
+	</span>
+</span>

@@ -100,6 +100,11 @@ func getResponseAnalysis(c *fiber.Ctx, tenantID int) error {
 	if err != nil {
 		return failure(err)
 	}
+	if role == "teacher" || includeUnseen {
+		if err := markCorrectable(c, tx, report.Items, banks); err != nil {
+			return failure(err)
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return failure(err)
 	}
@@ -201,6 +206,17 @@ func readBanks(ctx context.Context, tx *sql.Tx, tenantID int, scope string, args
 	if len(banks) > 0 {
 		if err := attachBlueprints(ctx, tx, tenantID, banks, revisions); err != nil {
 			return nil, err
+		}
+		for id, bank := range banks {
+			corrections, err := submission.ItemCorrections(ctx, tx, int64(id))
+			if err != nil {
+				return nil, err
+			}
+			for question, c := range corrections {
+				if item := bank.items[question]; item != nil {
+					item.Correction = c.Mode
+				}
+			}
 		}
 	}
 	return banks, nil

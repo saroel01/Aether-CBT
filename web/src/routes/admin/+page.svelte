@@ -13,19 +13,23 @@
 		Student,
 		Subject
 	} from '#lib/types/api.js';
+	import { subjectHue } from '#lib/utils/subject.js';
 	import { copyText } from '#lib/utils/clipboard.js';
 	import { getErrorMessage } from '#lib/utils/errors.js';
 	import { loadSchoolTimezone } from '#lib/api/school.js';
 	import { formatDateTime, formatTime, toLocalDateTimeInput, schoolZoneLabel, type SchoolTimezone } from '#lib/utils/format.js';
+	import { foldSittings, type MakeupData } from '#lib/utils/makeup.js';
 	import LoginPortal from '#lib/components/domain/LoginPortal.svelte';
 	import SubmissionFailuresBanner from '#lib/components/domain/SubmissionFailuresBanner.svelte';
 	import Button from '#lib/components/ui/Button.svelte';
-	import Icon, { type IconName } from '#lib/components/ui/Icon.svelte';
+	import Icon from '#lib/components/ui/Icon.svelte';
 	import LinkButton from '#lib/components/ui/LinkButton.svelte';
 	import Select, { type SelectOption } from '#lib/components/ui/Select.svelte';
 	import Spinner from '#lib/components/ui/Spinner.svelte';
-	import StatusBadge from '#lib/components/ui/StatusBadge.svelte';
+	import SubjectMark from '#lib/components/ui/SubjectMark.svelte';
+	import StatusBadge, { type StatusTone } from '#lib/components/ui/StatusBadge.svelte';
 
+	let owing = $state(0);
 	let loading = $state(true);
 	let zone = $state<SchoolTimezone>('Asia/Jakarta');
 	let loadError = $state('');
@@ -53,7 +57,7 @@
 				(s.status === 'aktif' || s.status === 'terjadwal') &&
 				!s.blocking_reason && Date.parse(s.waktu_selesai) > now &&
 				s.has_package !== false &&
-				(s.kelas_ids?.length ?? 0) > 0
+				(Boolean(s.susulan_id) || (s.kelas_ids?.length ?? 0) > 0)
 		);
 		return eligible.sort((a, b) => {
 			return Date.parse(a.waktu_mulai) - Date.parse(b.waktu_mulai);
@@ -69,7 +73,7 @@
 			value: s.id,
 			label: (s.exam_nama && s.nama && s.exam_nama.toLowerCase() !== s.nama.toLowerCase()
 					? `${s.exam_nama} (${s.nama})`
-					: s.exam_nama || s.nama || 'Gelombang') + ' · ' + formatDateTime(s.waktu_mulai, zone) + ' ' + schoolZoneLabel(zone)
+					: s.exam_nama || s.nama || 'Ujian') + ', ' + formatDateTime(s.waktu_mulai, zone) + ' ' + schoolZoneLabel(zone)
 		}))
 	);
 
@@ -90,25 +94,74 @@
 		return rooms.filter((r) => usedRoomIds.has(r.id));
 	});
 
-	const activeCount = $derived(readySessions.filter((s) => Date.parse(s.waktu_mulai) <= now).length);
-	const needsAttention = $derived(sessions.filter((s) => s.blocking_reason && !['selesai','dibatalkan'].includes(s.status)).length);
-	const dataLinks = $derived<{ href: string; icon: IconName; label: string; count: number; step: string }[]>([
-		{ href: '/admin/mapel', icon: 'book', label: 'Mata pelajaran', count: subjects.length, step: 'Tambahkan mata pelajaran' },
-		{ href: '/admin/classes', icon: 'layers', label: 'Kelas', count: classes.length, step: 'Buat kelas dan pilih mata pelajaran' },
-		{ href: '/admin/rooms', icon: 'building', label: 'Ruang ujian', count: rooms.length, step: 'Tambahkan ruang ujian' },
-		{ href: '/admin/students', icon: 'users', label: 'Peserta', count: students.length, step: 'Daftarkan peserta atau impor dari CSV' },
-		{ href: '/admin/soal-packages', icon: 'archive', label: 'Paket soal', count: packages.length, step: 'Unggah paket soal' },
-		{ href: '/admin/exams', icon: 'file-text', label: 'Ujian dengan paket', count: linkedExams.length, step: 'Pilih paket untuk ujian' }
+	const DAY = 86_400_000;
+	const dayKey = (time: number) => toLocalDateTimeInput(new Date(time).toISOString(), zone).slice(0, 10);
+	const clock = (iso: string) => formatTime(iso, zone).slice(0, 5);
+	const examName = (s: ExamSession) => s.exam_nama || s.nama || 'Ujian terjadwal';
+	const isOpen = (s: ExamSession) => s.status !== 'draft' && s.status !== 'dibatalkan';
+
+	const schedule = $derived(sessions.filter(isOpen).sort((a, b) => Date.parse(a.waktu_mulai) - Date.parse(b.waktu_mulai)));
+	const today = $derived(schedule.filter((s) => dayKey(Date.parse(s.waktu_mulai)) === dayKey(now)));
+	const nextExam = $derived(schedule.find((s) => Date.parse(s.waktu_mulai) > now));
+	const week = $derived(Array.from({ length: 7 }, (_, index) => {
+		const time = now + index * DAY;
+		return {
+			key: dayKey(time),
+			weekday: new Intl.DateTimeFormat('id-ID', { weekday: 'short', timeZone: zone }).format(time),
+			date: new Intl.DateTimeFormat('id-ID', { day: 'numeric', timeZone: zone }).format(time),
+			exams: schedule.filter((s) => dayKey(Date.parse(s.waktu_mulai)) === dayKey(time))
+		};
+	}));
+
+	// Same rule as student entry: the class must be listed, and the room too when rooms are chosen.
+	function takers(s: ExamSession): Student[] {
+		const classIds = new Set(s.kelas_ids ?? []);
+		const roomIds = new Set(s.ruang_ids ?? []);
+		if (s.susulan_id) {
+			const named = new Set(s.peserta_ids ?? []);
+			return students.filter((st) => named.has(st.id));
+		}
+		return students.filter((st) => classIds.has(st.kelas_id) && (roomIds.size === 0 || roomIds.has(st.ruang_id)));
+	}
+
+	const roomCount = (s: ExamSession) => s.ruang_ids?.length || new Set(takers(s).map((st) => st.ruang_id).filter((id) => id > 0)).size;
+	const todayStudents = $derived(new Set(today.flatMap((s) => takers(s).map((st) => st.id))).size);
+	const todayRooms = $derived(new Set(today.flatMap((s) => s.ruang_ids?.length ? s.ruang_ids : takers(s).map((st) => st.ruang_id))
+		.filter((id) => id > 0)).size);
+
+	type Phase = 'running' | 'later' | 'done' | 'blocked';
+	function phase(s: ExamSession): Phase {
+		if (s.status === 'selesai' || Date.parse(s.waktu_selesai) <= now) return 'done';
+		if (s.blocking_reason || s.has_package === false) return 'blocked';
+		return Date.parse(s.waktu_mulai) <= now ? 'running' : 'later';
+	}
+	const phaseLabel: Record<Phase, string> = { running: 'Berlangsung', later: 'Nanti', done: 'Selesai', blocked: 'Belum siap' };
+	const phaseTone: Record<Phase, StatusTone> = { running: 'success', later: 'accent', done: 'neutral', blocked: 'warning' };
+	const running = $derived(today.filter((s) => phase(s) === 'running').length);
+	const later = $derived(today.filter((s) => phase(s) === 'later').length);
+
+	function elapsed(s: ExamSession): number {
+		const start = Date.parse(s.waktu_mulai);
+		return Math.min(100, Math.max(0, ((now - start) / (Date.parse(s.waktu_selesai) - start)) * 100));
+	}
+
+	const blocked = $derived(sessions.filter((s) => s.blocking_reason && !['selesai', 'dibatalkan'].includes(s.status)).length);
+	const withoutPackage = $derived(exams.length - linkedExams.length);
+	const withoutRoom = $derived(students.filter((st) => !st.ruang_id).length);
+
+	interface Check { href: string; done: boolean; label: string }
+	const checks = $derived<Check[]>([
+		{ href: '/admin/mapel', done: subjects.length > 0, label: subjects.length ? `${subjects.length} mata pelajaran` : 'Belum ada mata pelajaran' },
+		{ href: '/admin/classes', done: classes.length > 0, label: classes.length ? `${classes.length} kelas` : 'Belum ada kelas' },
+		{ href: '/admin/students', done: students.length > 0 && !withoutRoom, label: !students.length ? 'Belum ada siswa' : withoutRoom ? `${withoutRoom} siswa belum punya ruang` : `${students.length} siswa sudah punya ruang` },
+		{ href: '/admin/exams', done: exams.length > 0 && !withoutPackage, label: !exams.length ? 'Belum ada ujian' : withoutPackage ? `${withoutPackage} ujian belum punya soal` : `${exams.length} ujian sudah punya soal` },
+		{ href: '/admin/exam-sessions', done: schedule.length > 0 && !blocked, label: !sessions.length ? 'Belum ada jadwal ujian' : blocked ? `${blocked} jadwal ujian belum siap` : 'Semua jadwal ujian siap' },
+		...(owing ? [{ href: '/admin/makeup', done: false, label: `${owing} siswa perlu ujian susulan` }] : []),
+		{ href: '/admin/settings', done: settings?.is_exam_active !== false, label: settings?.is_exam_active === false ? 'Siswa belum diizinkan masuk' : 'Siswa diizinkan masuk' }
 	]);
-	const nextStep = $derived(dataLinks.find((link) => !link.count) ?? {
-		href: '/admin/exam-sessions', step: needsAttention ? 'Periksa gelombang yang belum lengkap' : 'Jadwalkan gelombang dan pilih kelas'
-	});
+	const undone = $derived(checks.filter((check) => !check.done).length);
+	const orderedChecks = $derived([...checks].sort((a, b) => Number(a.done) - Number(b.done)));
 	const session = $derived(activeHandoverSession);
-	const summaryLinks = [
-		{ href: '/admin/results', label: 'Rekap nilai', icon: 'file-text' },
-		{ href: '/admin/results/essays', label: 'Koreksi esai', icon: 'edit' },
-		{ href: '/admin/results/analysis', label: 'Analisis butir soal', icon: 'bar-chart' }
-	] as const;
 
 	function timeRange(s: ExamSession) {
 		const sameDay = toLocalDateTimeInput(s.waktu_mulai, zone).slice(0, 10) === toLocalDateTimeInput(s.waktu_selesai, zone).slice(0, 10);
@@ -135,7 +188,7 @@
 		loadError = '';
 		const requestToken = authState.token;
 		try {
-			const [stRes, clRes, rmRes, mpRes, pkgRes, exRes, sessRes, setRes, loadedZone] = await Promise.all([
+			const [stRes, clRes, rmRes, mpRes, pkgRes, exRes, sessRes, setRes, loadedZone, makeupRes] = await Promise.all([
 				apiRequest<Student[]>('/students'),
 				apiRequest<ClassRoom[]>('/classes'),
 				apiRequest<ExamRoom[]>('/rooms'),
@@ -144,9 +197,11 @@
 				apiRequest<Exam[]>('/admin/exams'),
 				apiRequest<ExamSession[]>('/admin/exam-sessions'),
 				apiRequest<ExamSettings>('/admin/settings'),
-				loadSchoolTimezone()
+				loadSchoolTimezone(),
+				apiRequest<MakeupData>('/admin/makeup')
 			]);
 			if (authState.token !== requestToken) return;
+			owing = new Set(makeupRes.data.missing.flatMap((exam) => exam.students.map((st) => st.id))).size;
 			now = Date.now();
 			students = Array.isArray(stRes.data) ? stRes.data : [];
 			classes = Array.isArray(clRes.data) ? clRes.data : [];
@@ -154,14 +209,14 @@
 			subjects = Array.isArray(mpRes.data) ? mpRes.data : [];
 			packages = Array.isArray(pkgRes.data) ? pkgRes.data : [];
 			exams = Array.isArray(exRes.data) ? exRes.data : [];
-			sessions = Array.isArray(sessRes.data) ? sessRes.data : [];
+			sessions = Array.isArray(sessRes.data) ? foldSittings(sessRes.data) : [];
 			settings = setRes.data;
 			zone = loadedZone;
 			if (selectedSessionId === 0 && readySessions[0]) {
 				selectedSessionId = readySessions[0].id;
 			}
 		} catch (err: unknown) {
-			if (authState.token === requestToken) loadError = getErrorMessage(err, 'Dasbor belum dapat dimuat.');
+			if (authState.token === requestToken) loadError = getErrorMessage(err, 'Beranda belum dapat dimuat.');
 		} finally {
 			if (authState.token === requestToken) loading = false;
 		}
@@ -179,18 +234,21 @@
 </script>
 
 <svelte:head>
-	<title>{isLoggedIn ? 'Dasbor Administrator' : 'Masuk Administrator'} | Aether CBT</title>
+	<title>{isLoggedIn ? 'Beranda' : 'Masuk sebagai admin'} | Aether CBT</title>
 </svelte:head>
 
 {#if !isLoggedIn}
 	<LoginPortal initialRole="admin" />
 {:else}
-	<div class="flex flex-col gap-5">
+	<div class="flex flex-col gap-6">
 		<div class="flex flex-wrap items-center justify-between gap-3">
-			<h1 class="t-section">{settings?.exam_title || 'Dasbor ujian'}</h1>
-			<Button variant="secondary" size="sm" onclick={() => { void loadDashboard(); void banner?.refresh(); }} disabled={loading}>
-				<Icon name="refresh" size={16} /> Segarkan
-			</Button>
+			<h1 class="t-section min-w-0">{settings?.exam_title || 'Beranda'}</h1>
+			<div class="flex gap-2">
+				<Button variant="secondary" onclick={() => { void loadDashboard(); void banner?.refresh(); }} disabled={loading}>
+					<Icon name="refresh" size={16} /> Muat ulang
+				</Button>
+				<LinkButton href="/admin/exam-sessions"><Icon name="calendar" size={16} /> Atur jadwal</LinkButton>
+			</div>
 		</div>
 		{#if authState.role === 'admin'}
 			<SubmissionFailuresBanner bind:this={banner} {zone} />
@@ -198,90 +256,133 @@
 		{#if loading}
 			<Spinner label="Memuat data ujian…" />
 		{:else if loadError}
-			<p role="alert" class="text-[var(--status-danger)]">{loadError}</p>
+			<p role="alert" class="card p-5 text-[var(--status-danger)]">{loadError}</p>
 		{:else}
-			{#if settings?.is_exam_active === false}
-				<a class="attention" href="/admin/settings"><Icon name="lock" size={16} />Peserta baru belum diizinkan masuk. Buka pengaturan <Icon name="arrow-right" size={15} /></a>
-			{/if}
-			{#if needsAttention}
-				<a class="attention" href="/admin/exam-sessions"><Icon name="alert" size={16} />{needsAttention} gelombang perlu diperiksa <Icon name="arrow-right" size={15} /></a>
-			{/if}
+			<dl class="stats">
+				<div class="card stat">
+					<dt><Icon name="calendar" size={17} /> Ujian hari ini</dt>
+					<dd>{today.length}</dd>
+					<p>{today.length ? `${running} berlangsung, ${later} nanti` : 'Tidak ada jadwal'}</p>
+				</div>
+				<div class="card stat">
+					<dt><Icon name="users" size={17} /> Siswa hari ini</dt>
+					<dd>{todayStudents}</dd>
+					<p>dari {students.length} siswa</p>
+				</div>
+				<div class="card stat">
+					<dt><Icon name="building" size={17} /> Ruang dipakai</dt>
+					<dd>{todayRooms}</dd>
+					<p>dari {rooms.length} ruang</p>
+				</div>
+				<div class="card stat" class:warn={undone > 0}>
+					<dt><Icon name={undone ? 'alert' : 'check'} size={17} /> Perlu disiapkan</dt>
+					<dd>{undone}</dd>
+					<p>{undone ? 'belum lengkap' : 'semua sudah siap'}</p>
+				</div>
+			</dl>
+
 			<div class="workspace">
-				<section class="panel">
-					<div class="flex flex-wrap items-center justify-between gap-3">
-						<h2>Gelombang ujian</h2>
-						<a class="jump" href="/admin/exam-sessions">Kelola jadwal <Icon name="arrow-right" size={15} /></a>
-					</div>
+				<div class="grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-5">
+					<section class="card" aria-labelledby="today">
+						<header class="head">
+							<h2 id="today" class="card-title">Jadwal hari ini</h2>
+							<a class="jump" href="/admin/exam-sessions">Semua jadwal <Icon name="arrow-right" size={15} /></a>
+						</header>
+						{#if today.length}
+							<ul>
+								{#each today as s (s.id)}
+									{@const state = phase(s)}
+									{@const room = roomCount(s)}
+									<li class="exam">
+										<p class="time tabular">{clock(s.waktu_mulai)}<span>{clock(s.waktu_selesai)}</span></p>
+										<div class="flex min-w-0 items-center gap-3">
+											<SubjectMark name={s.mapel_nama || examName(s)} />
+											<div class="min-w-0">
+												<h3>{examName(s)}</h3>
+												<p class="meta">{s.susulan_id ? `${takers(s).length} siswa` : s.kelas_names?.join(', ') || 'Kelas belum dipilih'}</p>
+											</div>
+										</div>
+										<p class="meta count tabular">{room} ruang, {takers(s).length} siswa</p>
+										<div class="state">
+											<StatusBadge tone={phaseTone[state]}>{phaseLabel[state]}</StatusBadge>
+										</div>
+										{#if state === 'running'}
+											<div class="track" aria-hidden="true"><span style:transform="scaleX({elapsed(s) / 100})"></span></div>
+										{/if}
+									</li>
+								{/each}
+							</ul>
+						{:else}
+							<div class="px-5 py-10 text-center">
+								<p class="t-body font-medium">Tidak ada ujian hari ini</p>
+								{#if nextExam}
+									<p class="t-sm mt-1 text-[var(--text-muted)]">Berikutnya {examName(nextExam)}, {formatDateTime(nextExam.waktu_mulai, zone)} {schoolZoneLabel(zone)}.</p>
+								{/if}
+							</div>
+						{/if}
+					</section>
+
+					<section class="card" aria-labelledby="week">
+						<header class="head"><h2 id="week" class="card-title">Tujuh hari ke depan</h2></header>
+						<ol class="week">
+							{#each week as day, index (day.key)}
+								<li class:now={index === 0} class:empty={!day.exams.length}>
+									<p class="day">{day.weekday}<strong class="tabular">{day.date}</strong></p>
+									<div class="slots">
+										{#each day.exams.slice(0, 4) as s (s.id)}
+											<p class="slot subject-tint" style:--hue={subjectHue(s.mapel_nama || examName(s))} title={examName(s)}><span class="tabular">{clock(s.waktu_mulai)}</span>{s.mapel_nama || examName(s)}</p>
+										{:else}
+											<p class="t-dense text-[var(--text-muted)]">Tidak ada ujian</p>
+										{/each}
+										{#if day.exams.length > 4}<p class="t-dense text-[var(--text-muted)]">{day.exams.length - 4} ujian lagi</p>{/if}
+									</div>
+								</li>
+							{/each}
+						</ol>
+					</section>
+				</div>
+
+				<div class="grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-5">
 					{#if session}
-						<div class="t-sm mb-5 mt-1 flex flex-wrap gap-3 text-[var(--text-secondary)]">
-							<span>{activeCount} dalam waktu ujian</span><span>·</span><span>{readySessions.length - activeCount} akan datang</span>
-						</div>
+						<section class="token" aria-labelledby="token">
+							<div class="flex items-start justify-between gap-4">
+								<div class="min-w-0">
+									<h2 id="token" class="label">Token ujian</h2>
+									<strong class="tabular">{session.token}</strong>
+								</div>
+								{#key session.token}
+									<img src={studentLoginQrUrl(session.token)} alt="Kode QR token ujian" />
+								{/key}
+							</div>
+							<h3>{examName(session)}</h3>
+							<p class="label tabular">{timeRange(session)}</p>
+							<p class="label">{handoverRooms.map((room) => room.nama_ruang).join(', ') || 'Ruang siswa belum ditentukan'}</p>
+							<div class="mt-4 flex flex-wrap items-center gap-2">
+								<button type="button" class="pressable ui-transition copy" onclick={copyHandoverToken}><Icon name="copy" size={15} /> Salin token</button>
+							</div>
+						</section>
 						{#if readySessions.length > 1}
-							<Select ariaLabel="Pilih gelombang" options={handoverSessionOptions}
+							<Select ariaLabel="Pilih ujian untuk menampilkan token" options={handoverSessionOptions}
 								value={session.id} onchange={(id) => (selectedSessionId = id)} />
 						{/if}
-						<div class="mt-5 flex flex-wrap items-center gap-2">
-							<h3 class="text-xl font-semibold">{session.exam_nama || session.nama}</h3>
-							<StatusBadge tone={session.status === 'aktif' ? 'success' : 'accent'}>
-								{session.status === 'aktif' ? 'Aktif' : 'Terjadwal'}
-							</StatusBadge>
+					{/if}
+					<section class="card" aria-labelledby="ready">
+						<header class="head">
+							<h2 id="ready" class="card-title">Kesiapan</h2>
+							<span class="t-sm tabular text-[var(--text-muted)]">{checks.length - undone} dari {checks.length}</span>
+						</header>
+						<div class="segments" aria-hidden="true">
+							{#each orderedChecks.toReversed() as check (check.href)}<span class:done={check.done}></span>{/each}
 						</div>
-						{#if session.nama && session.nama !== session.exam_nama}
-							<p class="t-sm mt-1 text-[var(--text-secondary)]">{session.nama}</p>
-						{/if}
-						<p class="t-sm tabular mt-2 flex items-center gap-2 text-[var(--text-secondary)]"><Icon name="clock" size={15} />{timeRange(session)}</p>
-						<div class="token">
-							<div>
-								<span class="t-sm font-medium">Token ujian</span>
-								<strong class="tabular mb-3 block">{session.token}</strong>
-								<Button variant="secondary" size="sm" onclick={copyHandoverToken}>
-									<Icon name="copy" size={15} /> Salin token
-								</Button>
-							</div>
-							{#key session.token}
-								<img src={studentLoginQrUrl(session.token)} alt="Kode QR token ujian" class="size-32 rounded-lg bg-white p-1" />
-							{/key}
-						</div>
-						<p class="t-sm font-semibold">Kelas peserta</p>
-						<p class="t-sm mt-1 text-[var(--text-secondary)]">{session.kelas_names?.join(', ') || 'Nama kelas belum tersedia'}</p>
-						<div class="mt-5 flex items-center justify-between border-b border-[var(--border-default)] pb-2">
-							<h3 class="t-sm font-semibold">Ruang ({handoverRooms.length})</h3>
-							<a class="jump t-sm" href="/admin/staffing">Jadwal pengawas <Icon name="arrow-right" size={15} /></a>
-						</div>
-						<ul class="max-h-48 divide-y divide-[var(--border-default)] overflow-y-auto">
-							{#each handoverRooms as room (room.id)}
-								<li class="t-sm py-2 [overflow-wrap:anywhere]">{room.nama_ruang}</li>
-							{:else}
-								<li class="t-sm mt-3"><a class="jump" href="/admin/students">Tentukan ruang peserta <Icon name="arrow-right" size={15} /></a></li>
+						<ul class="pb-2">
+							{#each orderedChecks as check (check.href)}
+								<li><a class="check" href={check.href}>
+									<span class="mark" class:done={check.done}><Icon name={check.done ? 'check' : 'alert'} size={13} /></span>
+									<span class="min-w-0 flex-1 {check.done ? '' : 'font-medium text-[var(--text-primary)]'}">{check.label}</span>
+									<Icon name="arrow-right" size={15} class="opacity-50" />
+								</a></li>
 							{/each}
 						</ul>
-					{:else}
-						<div class="next-step">
-							<Icon name="calendar" size={30} />
-							<p class="t-sm mt-5">Belum ada gelombang aktif atau mendatang yang siap.</p>
-							<h3 class="mb-5 mt-1 text-xl font-semibold">{nextStep.step}</h3>
-							<LinkButton href={nextStep.href}>Lanjutkan <Icon name="arrow-right" size={16} /></LinkButton>
-						</div>
-					{/if}
-				</section>
-				<div class="grid content-start gap-5">
-					<section class="panel">
-						<h2 class="mb-3">Persiapan</h2>
-						{#each dataLinks as item (item.href)}
-							<a class="data-link" href={item.href}>
-								<Icon name={item.icon} size={17} />{item.label}
-								<strong class="ml-auto tabular text-[var(--text-primary)]">{item.count}</strong>
-							</a>
-						{/each}
-					</section>
-					<section class="panel">
-						<h2 class="mb-3">Penilaian</h2>
-						{#each summaryLinks as item (item.href)}
-							<a class="data-link" href={item.href}>
-								<Icon name={item.icon} size={17} />{item.label}
-								<Icon name="arrow-right" size={16} class="ml-auto" />
-							</a>
-						{/each}
 					</section>
 				</div>
 			</div>
@@ -290,20 +391,75 @@
 {/if}
 
 <style>
+	.stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
+	.stat { padding: 1rem 1.125rem; }
+	.stat dt { display: flex; align-items: center; gap: .5rem; font-size: var(--text-sm); font-weight: 500; color: var(--text-secondary); }
+	.stat dt :global(svg) { color: var(--accent-vivid); }
+	.stat dd { margin-top: .625rem; font-size: 1.875rem; line-height: 1.1; font-weight: 600; letter-spacing: -.03em; }
+	.stat p { margin-top: .25rem; font-size: var(--text-sm); color: var(--text-muted); }
+	.stat.warn dt :global(svg) { color: var(--status-warning-vivid); }
+	.stat.warn dd { color: var(--status-warning); }
+
 	.workspace { display: grid; align-items: start; gap: 1.25rem; }
-	@media (min-width: 52rem) {
-		.workspace { grid-template-columns: minmax(0, 1.8fr) minmax(17rem, 1fr); }
-	}
-	.panel { min-width: 0; border: 1px solid var(--border-default); border-radius: .875rem; padding: clamp(1rem, 2vw, 1.65rem); background: var(--bg-surface); }
-	h2 { font-size: 1.075rem; line-height: 1.3; font-weight: 650; letter-spacing: -.02em; }
-	.jump, .data-link, .attention { display: flex; align-items: center; gap: .6rem; font-size: .875rem; font-weight: 550; }
-	.jump { color: var(--accent); }
+	.head { display: flex; align-items: center; justify-content: space-between; gap: .75rem; min-height: 3.25rem; padding: .5rem 1.25rem; }
+	.jump { display: inline-flex; align-items: center; gap: .375rem; min-height: 2.25rem; font-size: var(--text-sm); font-weight: 500; color: var(--accent); }
 	.jump:hover { text-decoration: underline; }
-	.data-link { min-height: 2.88rem; color: var(--text-secondary); border-top: 1px solid var(--border-default); }
-	.data-link:hover { color: var(--accent); background: var(--accent-soft); }
-	.attention { background: var(--status-warning-soft); color: var(--status-warning); padding: .8rem 1rem; border-radius: .5rem; }
-	.token, .next-step { background: var(--accent-soft); color: var(--accent); border-radius: .625rem; margin: 1.3rem 0; padding: clamp(1rem, 2vw, 1.6rem); }
-	.token { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 1rem; }
-	.token strong { font-size: clamp(1.55rem, 3vw, 2.4rem); letter-spacing: .12em; }
-	.next-step { margin-bottom: 0; }
+
+	.exam { position: relative; display: grid; grid-template-columns: 3.5rem minmax(0, 1fr) auto; align-items: center; gap: .5rem 1rem; padding: .875rem 1.25rem; border-top: 1px solid var(--border-default); }
+	.exam h3 { font-size: var(--text-body); font-weight: 600; line-height: 1.35; }
+	.time { font-weight: 600; line-height: 1.35; }
+	.time span { display: block; font-size: var(--text-sm); font-weight: 400; color: var(--text-muted); }
+	.meta { font-size: var(--text-sm); color: var(--text-muted); }
+	.exam > :nth-child(2) { grid-column: 2 / -1; }
+	.count { grid-column: 2; grid-row: 2; }
+	.state { grid-column: 3; grid-row: 2; }
+	.track { grid-column: 2 / -1; height: .25rem; margin-top: .5rem; border-radius: 9px; overflow: hidden; background: var(--bg-subtle); }
+	.track span { display: block; height: 100%; border-radius: inherit; background: var(--status-success-vivid); transform-origin: left; }
+
+	.week { display: grid; border-top: 1px solid var(--border-default); }
+	.week li { display: grid; grid-template-columns: 4.5rem minmax(0, 1fr); gap: .75rem; padding: .625rem 1.25rem; }
+	.week li + li { border-top: 1px solid var(--border-default); }
+	.day { font-size: var(--text-sm); color: var(--text-muted); }
+	.day strong { margin-left: .375rem; font-weight: 600; color: var(--text-primary); }
+	.now .day, .now .day strong { color: var(--accent); }
+	.slots { display: grid; align-content: start; gap: .375rem; min-width: 0; }
+	.slot { overflow: hidden; border-radius: .4rem; padding: .3rem .5rem; font-size: var(--text-dense); font-weight: 500; line-height: 1.35; }
+	.slot span { margin-right: .375rem; font-weight: 400; }
+
+	.token { min-width: 0; border-radius: .875rem; padding: 1.25rem; color: var(--night-text); background: radial-gradient(130% 120% at 0% 0%, #2B4585 0%, transparent 62%), var(--night); box-shadow: var(--shadow-card); }
+	.token strong { display: block; margin-top: .25rem; font-size: 1.875rem; line-height: 1.15; letter-spacing: .1em; }
+	.token h3 { margin-top: .75rem; color: #fff; font-weight: 600; }
+	.token .label { font-size: var(--text-sm); color: #BECAE6; }
+	.token img { width: 5.5rem; height: 5.5rem; flex-shrink: 0; border-radius: .5rem; padding: .3rem; background: #fff; }
+	.copy { display: inline-flex; align-items: center; gap: .5rem; min-height: 2.25rem; padding-inline: .875rem; border-radius: .5rem; font-size: var(--text-sm); font-weight: 500; background: rgb(255 255 255 / 13%); }
+	.copy:hover { background: rgb(255 255 255 / 20%); }
+	.copy:focus-visible { outline-color: #9DB8F5; }
+
+	.segments { display: flex; gap: .25rem; padding: 0 1.25rem .75rem; }
+	.segments span { flex: 1; height: .375rem; border-radius: 9px; background: var(--status-warning-vivid); }
+	.segments .done { background: var(--status-success-vivid); }
+	.check { display: flex; align-items: center; gap: .75rem; min-height: 2.5rem; padding: .25rem 1.25rem; font-size: var(--text-sm); color: var(--text-secondary); }
+	.check:hover { background: var(--bg-subtle); }
+	.check:focus-visible { outline-offset: -2px; }
+	.mark { display: grid; place-items: center; width: 1.375rem; height: 1.375rem; border-radius: 50%; background: var(--status-warning-soft); color: var(--status-warning); }
+	.mark.done { background: var(--status-success-soft); color: var(--status-success); }
+
+	@media (pointer: coarse) { .check, .copy, .jump { min-height: 2.75rem; } }
+	@media (min-width: 48rem) {
+		.stats { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1rem; }
+		.exam { grid-template-columns: 3.5rem minmax(0, 1fr) 9rem 7rem; }
+		.exam > :nth-child(2) { grid-column: 2; }
+		.count { grid-column: 3; grid-row: 1; }
+		.state { grid-column: 4; grid-row: 1; justify-self: end; }
+		.week { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+		.week li { display: block; min-height: 9rem; padding: .75rem .625rem; }
+		.week li + li { border-top: 0; border-left: 1px solid var(--border-default); }
+		.day { margin-bottom: .625rem; }
+		.day strong { display: block; margin: 0; font-size: 1.125rem; letter-spacing: -.02em; }
+		.slot span { display: block; }
+		.now { background: color-mix(in srgb, var(--accent-soft) 45%, transparent); }
+	}
+	@media (min-width: 76rem) {
+		.workspace { grid-template-columns: minmax(0, 1fr) 21rem; }
+	}
 </style>

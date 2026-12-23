@@ -3,6 +3,7 @@ import { formatDateTime, schoolZoneLabel, type SchoolTimezone } from '../../util
 export const labels = { attendance: 'Daftar hadir', report: 'Berita acara' };
 export type Kind = keyof typeof labels;
 export type Stroke = [number, number][];
+export interface TypedSignature { text: string; style: number }
 export interface Wave {
  upcoming?: boolean;
  submitter_id?: number;
@@ -35,6 +36,17 @@ export interface Group extends Wave {
  unassigned: number;
  report_stale: boolean;
  history: Receipt[];
+ /** State of the berita acara; absent for upcoming and archived exams. */
+ report?: {
+  open: boolean;
+  opens_at?: string;
+  present: number;
+  registered: number;
+  notes?: string;
+  no_incident?: boolean;
+  unsigned?: string[];
+  can_cosign?: boolean;
+ };
 }
 export interface Student {
  id: number;

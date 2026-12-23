@@ -81,7 +81,7 @@ Buka `http://<IP-SERVER>:3000/admin` dan masuk menggunakan akun Admin. Dasbor ak
    - Unggah file `.zip` hasil publikasi HTML5 dari iSpring QuizMaker.
    - Pastikan status kunci jawaban terdeteksi agar penilaian otomatis berjalan di server. Jika muncul keterangan *"Tanpa kunci — unggah ulang"*, publikasikan ulang paket HTML5 iSpring lalu unggah kembali.
 6. **Daftar ujian** (`/admin/exams`)
-   - Buat definisi ujian dengan memilih **Mata pelajaran**, **Paket soal**, durasi pengerjaan (menit), nilai KKM, serta pengaturan acak soal/jawaban.
+   - Buat definisi ujian dengan memilih **Mata pelajaran**, **Paket soal**, lama ujian (bisa diubah lagi di setiap jadwal), nilai KKM, serta pengaturan acak soal/jawaban.
 7. **Jadwal dan gelombang** (`/admin/exam-sessions`)
    - Klik **Buat gelombang**, pilih **Ujian**, isi nama gelombang serta waktu mulai–selesai, pilih **Kelas** peserta (dan filter **Ruang** bila perlu), lalu tentukan **Token ujian**.
    - Atur panjang token (**6** atau **7 karakter**) dan mode (**Campuran**, **Huruf saja**, atau **Angka saja**). Sistem otomatis menghindari karakter yang mudah tertukar (`O`, `0`, `I`, `1`).
@@ -93,7 +93,7 @@ Buka `http://<IP-SERVER>:3000/admin` dan masuk menggunakan akun Admin. Dasbor ak
 ### Mencetak Dokumen Ujian
 Semua halaman cetak otomatis tampil hitam-putih kontras tinggi untuk kertas A4:
 - **Kartu Peserta**: Buka **Peserta ujian** → klik **Cetak kartu**. QR pada kartu mengisi nomor peserta otomatis saat dipindai, sementara kata sandi ditulis tangan dan **Token ujian** diambil peserta dari papan Pengawas Ruang.
-- **Daftar hadir dan berita acara per gelombang**: Buka **Dokumen ujian** dan pilih ruang serta gelombang yang sesuai. Gunakan **Cetak daftar hadir** atau **Cetak untuk tanda tangan manual**.
+- **Daftar hadir dan berita acara per gelombang**: Buka **Dokumen ujian** dan pilih ruang serta gelombang yang sesuai. Gunakan **Cetak daftar hadir**, **Cetak dengan tanda tangan**, atau **Cetak tanpa tanda tangan**. Berita acara tersedia setelah setengah waktu ujian.
 - Untuk mencetak formulir per ruang, buka **Ruang ujian** dan pilih **Daftar hadir** atau **Berita acara**. Untuk menandatangani di layar, ikuti [panduan dokumen digital](docs/DOKUMEN_PENGAWAS.md).
 
 ### Pengaturan Umum & Keamanan Akun (`/admin/settings`)
@@ -104,12 +104,17 @@ Semua halaman cetak otomatis tampil hitam-putih kontras tinggi untuk kertas A4:
 - **Hasil ujian (`/admin/results`)**:
   - Saring data berdasarkan **Gelombang**, **Kelas**, **Ruang**, atau cari nama/nomor peserta.
   - Unduh **Rekap nilai** atau **Lembar jawaban esai** dalam format **Excel (XLSX)**, **PDF**, atau **CSV** sesuai filter yang aktif.
+  - Semua nilai memakai skala 0–100 dengan satu angka di belakang koma. **Tuntas** atau **Belum tuntas** ditentukan dari KKM ujian. Selama esai belum dikoreksi, nilainya tertulis **Menunggu koreksi**. Guru membuka nilai kelasnya sendiri lewat tab **Nilai** di panel guru.
   - Periksa panel **Pengiriman gagal** di bagian bawah halaman bila ada pengiriman yang melewati batas waktu toleransi (+5 menit) atau gagal masuk.
 - **Koreksi esai (`/admin/results/essays`)**:
   - Klik tautan esai dari baris peserta di **Hasil ujian** atau buka langsung menu **Koreksi esai**.
-  - Masukkan nilai setiap butir esai (kelipatan `0,5`) lalu simpan — skor total peserta langsung diperbarui otomatis.
+  - Masukkan nilai setiap butir esai (kelipatan `0,5`) lalu simpan — nilai peserta langsung diperbarui otomatis.
 - **Analisis butir soal (`/admin/results/analysis`)**:
   - Pilih paket soal untuk meninjau rata-rata ketepatan, soal kategori sukar, dan soal kategori mudah.
+
+### Kisi-kisi
+- **Unduh kisi-kisi** menghasilkan PDF tanpa pertanyaan, jadi aman dibagikan ke siswa. Aplikasi memberi tahu lebih dulu bila ada isian kosong atau kalimat soal yang ikut tersalin.
+- **Unduh lembar isian guru**, di dalam **Isi kisi-kisi**, menghasilkan Excel berawalan `RAHASIA`. Lembar ini memuat potongan soal dan hanya untuk guru. Isi, lalu pilih **Unggah lembar isian**.
 
 ### Manajemen Tenant (`/admin/tenants`, Khusus Superadmin)
 Jika satu server melayani beberapa sekolah, akun **Superadmin** dapat menambahkan sekolah/tenant baru dan membuat akun admin sekolah untuk masing-masing tenant melalui menu **Manajemen tenant**.
@@ -122,6 +127,8 @@ Jika satu server melayani beberapa sekolah, akun **Superadmin** dapat menambahka
 2. Di kokpit pengawas (`/supervisor`):
    - **Bagikan token ujian**: Lihat panel kanan (**Token ujian**). Klik **Mode proyektor** untuk menampilkan token dan QR login berukuran besar di layar kelas, atau klik **Salin token ujian**.
    - **Pantau ruang secara langsung**: Tabel peserta diperbarui otomatis setiap 4 detik. Gunakan filter status (`Semua`, `Mengerjakan`, `Terkunci`, `Selesai`, `Belum masuk`) dan kolom pencarian untuk menemukan peserta tertentu.
+   - **Tampilkan nilai**: Nilai disembunyikan setiap kali halaman dibuka. Tekan tombol ini bila perlu melihatnya.
+   - **Keluar layar**: Jumlahnya tetap terlihat setelah peserta selesai dan setelah kuncinya dibuka.
    - **Buka kunci**: Jika peserta berpindah tab/aplikasi mencapai batas (default 3 kali), statusnya menjadi **Terkunci**. Klik **Buka kunci** pada baris peserta tersebut agar ia dapat melanjutkan tanpa kehilangan jawaban.
    - **Kirim paksa**: Pilih salah satu dari dua mode sesuai kondisi di lapangan:
      1. **Kirim dari perangkat peserta yang masih terbuka**: Meminta layar peserta yang masih aktif untuk langsung mengirimkan jawabannya (berjalan dalam ≤ 15 detik).
@@ -151,9 +158,10 @@ Ikuti tiga langkah berikut sebelum mengunggah paket soal ke Aether CBT:
 1. **Tambahkan field Nomor Peserta (`sid`)**:
    - Di iSpring QuizMaker, buka **Introduction** → **User Info**.
    - Tambahkan satu kolom wajib dengan **Variable Name** = `sid` (Anda boleh menyembunyikan pop-up form karena Aether CBT mengisi nomor peserta otomatis).
-2. **Aktifkan pengiriman hasil ke server**:
-   - Buka **Properties** → **Reporting**, lalu centang **Send quiz result to server**.
-   - Isi kolom URL dengan alamat placeholder apa saja (misalnya `http://localhost/submit`). Saat soal dijalankan di Aether CBT, pengiriman otomatis diarahkan ke server ujian beserta identitas sesi peserta.
+2. **Pengaturan ujian tidak perlu disentuh**:
+   - Pengiriman nilai, batas waktu, judul, halaman sampul, isian nama, jumlah percobaan, dan pesan benar/salah diatur Aether CBT sendiri saat ujian. Lama ujian dipilih di jadwal.
+   - Yang tetap diatur di iSpring: isi soal, kunci, nilai tiap soal, pengurangan nilai, dan pengacakan soal atau pilihan jawaban.
+   - Pengaturan otomatis ini teruji dengan ekspor iSpring 11. Kalau versinya belum dikenali, hasil pemeriksaan memberi tahu, dan paket dengan **Send quiz result to server** yang mati ditolak.
 3. **Publikasikan sebagai HTML5 & kompres ke ZIP**:
    - Pilih **Publish** → **My Computer** → format **HTML5**.
    - Kompres folder hasil publikasi menjadi berkas `.zip` (pastikan `index.html` berada di akar atau satu folder di dalam ZIP), lalu unggah melalui menu **Paket soal** di Portal Admin.
@@ -162,8 +170,8 @@ Ikuti tiga langkah berikut sebelum mengunggah paket soal ke Aether CBT:
 
 Setiap paket yang diunggah guru atau admin langsung diperiksa, lalu **Hasil pemeriksaan** terbuka dengan daftar yang sudah diperiksa. Tombol **Salin daftar perbaikan** menyalin semua catatan untuk dibawa ke komputer yang memiliki iSpring.
 
-- **Perlu diperbaiki**: jawaban benar belum ditentukan, nilai 0, gambar atau berkas pemutar hilang, kosong, atau rusak, dan pengiriman hasil ke server belum aktif. Paket tidak disimpan. Perbaiki di iSpring QuizMaker, ekspor ulang, lalu unggah lagi.
-- **Perlu dilihat**: paket tetap tersimpan. Contohnya pilihan dengan teks yang sama, atau grup yang diatur mengambil lebih banyak soal acak daripada isinya. Mengambil sebagian soal dari sebuah grup adalah hal yang wajar dan tidak dicatat.
+- **Perlu diperbaiki**: jawaban benar belum ditentukan, nilai 0, gambar atau berkas pemutar hilang, kosong, atau rusak. Paket tidak disimpan. Perbaiki di iSpring QuizMaker, ekspor ulang, lalu unggah lagi.
+- **Perlu dilihat**: paket tetap tersimpan. Contohnya pilihan dengan teks yang sama, jawaban salah yang mengurangi nilai, judul iSpring yang masih menyebut tingkat lain, atau grup yang diatur mengambil lebih banyak soal acak daripada isinya. Mengambil sebagian soal dari sebuah grup adalah hal yang wajar dan tidak dicatat.
 
 Gunakan tombol **Periksa** atau **Periksa paket** untuk memeriksa ulang paket yang sudah tersimpan, termasuk paket lama berstatus **Belum diperiksa**. Pemeriksaan ulang tidak pernah menghapus paket. Sistem memastikan kunci sudah diisi, bukan bahwa kuncinya benar.
 

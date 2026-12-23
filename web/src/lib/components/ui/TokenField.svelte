@@ -67,7 +67,7 @@
 				{required}
 				placeholder="Contoh: K7M4P9"
 				autocomplete="off"
-				class="ui-transition t-body tabular h-11 min-w-0 grow basis-full min-[24rem]:basis-0 rounded-xl border border-[var(--border-control)] bg-[var(--bg-surface)] px-compact font-semibold tracking-[0.2em] text-[var(--text-primary)] uppercase placeholder:font-normal placeholder:tracking-normal placeholder:normal-case placeholder:text-[var(--text-muted)] hover:border-[var(--border-strong)] focus:border-[var(--accent)]"
+				class="ui-transition t-body tabular h-11 min-w-0 grow basis-full min-[24rem]:basis-0 rounded-lg border border-[var(--border-control)] bg-[var(--bg-surface)] px-compact font-semibold tracking-[0.2em] text-[var(--text-primary)] uppercase placeholder:font-normal placeholder:tracking-normal placeholder:normal-case placeholder:text-[var(--text-muted)] hover:border-[var(--border-strong)] focus:border-[var(--accent)]"
 			/>
 			<Button variant="secondary" class="min-h-11 max-[24rem]:grow" onclick={handleGenerate} title="Buat token acak">
 				<Icon name="refresh" size={15} />

@@ -118,12 +118,12 @@
 </script>
 
 <svelte:head>
-	<title>Pengaturan dan Akun | Aether CBT</title>
+	<title>Pengaturan | Aether CBT</title>
 </svelte:head>
 
 <div class="flex flex-col gap-6">
 	<div>
-		<h1 class="t-section text-[var(--text-primary)]">Pengaturan dan akun</h1>
+		<h1 class="t-section text-[var(--text-primary)]">Pengaturan</h1>
 	</div>
 
 	{#if loading}
@@ -134,9 +134,9 @@
 		<div class="grid grid-cols-1 gap-6 lg:grid-cols-12">
 			<form
 				onsubmit={handleSaveSettings}
-				class="flex flex-col gap-4 rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-6 lg:col-span-6"
+				class="flex flex-col gap-4 card p-5 sm:p-6 lg:col-span-6"
 			>
-				<h2 class="text-lg font-semibold text-[var(--text-primary)]">Identitas ujian</h2>
+				<h2 class="card-title">Identitas ujian</h2>
 
 				<Input label="Judul ujian" bind:value={examTitle} placeholder="Ujian Akhir Semester 2026" required />
 				<Input label="Nama proktor utama" bind:value={proctorName} placeholder="Proktor Utama" />
@@ -145,8 +145,8 @@
 				<div class="border-t border-[var(--border-default)] pt-4">
 					<Switch
 						bind:checked={isExamActive}
-						label="Izinkan peserta masuk"
-						description="Jika ditutup, peserta yang sudah masuk tetap bisa menyelesaikan ujian."
+						label="Izinkan siswa masuk"
+						description="Jika ditutup, siswa yang sudah masuk tetap bisa menyelesaikan ujian."
 					/>
 				</div>
 
@@ -157,9 +157,9 @@
 
 			<form
 				onsubmit={promptProfileUpdate}
-				class="flex flex-col gap-4 rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-6 lg:col-span-6"
+				class="flex flex-col gap-4 card p-5 sm:p-6 lg:col-span-6"
 			>
-				<h2 class="text-lg font-semibold text-[var(--text-primary)]">Akun saya</h2>
+				<h2 class="card-title">Akun saya</h2>
 				<p class="t-sm text-[var(--text-muted)]">
 					Sesudah disimpan, Anda perlu masuk kembali.
 				</p>
@@ -200,8 +200,8 @@
 
 <ConfirmDialog
 	bind:open={confirmAccess}
-	title={isExamActive ? 'Buka akses masuk peserta?' : 'Tutup akses masuk peserta?'}
-	message={isExamActive ? 'Peserta dapat masuk sesuai jadwal ujian.' : 'Peserta baru tidak dapat masuk. Ujian yang sedang berjalan tetap berlanjut.'}
+	title={isExamActive ? 'Buka akses masuk siswa?' : 'Tutup akses masuk siswa?'}
+	message={isExamActive ? 'Siswa dapat masuk sesuai jadwal ujian.' : 'Siswa baru tidak dapat masuk. Ujian yang sedang berjalan tetap berlanjut.'}
 	confirmLabel={isExamActive ? 'Simpan dan buka' : 'Simpan dan tutup'}
 	variant="warning"
 	loading={savingSettings}

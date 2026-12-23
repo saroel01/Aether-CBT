@@ -15,7 +15,11 @@ export interface Breakdown {
 export interface ResponseItem extends Omit<ItemDifficultyAnalysis, 'difficulty_classification' | 'success_rate'>, Breakdown {
 	material?: string;
 	tp?: string;
+	level?: string;
 	indicator?: string;
+	/** How scores for this question were corrected after the exam. */
+	correction?: 'key' | 'all';
+	can_correct?: boolean;
 	group_name: string;
 	group_index: number;
 	bank_position?: number;
@@ -57,7 +61,7 @@ const types = new Map([
 	['sequenceQuestion', 'Mengurutkan'], ['wordBankQuestion', 'Seret kata'],
 	['essayQuestion', 'Esai'], ['numericQuestion', 'Angka'], ['typeInQuestion', 'Isian singkat'],
 	['fillInTheBlankQuestion', 'Melengkapi kalimat'], ['fillInTheBlankQuestionEx', 'Melengkapi kalimat'],
-	['multipleChoiceTextQuestion', 'Pilih kata'], ['dndQuestion', 'Seret dan lepas']
+	['multipleChoiceTextQuestion', 'Pilih kata'], ['dndQuestion', 'Seret ke kotak'], ['hotspotQuestion', 'Klik gambar']
 ]);
 
 export function typeLabel(type: string): string {
@@ -65,7 +69,7 @@ export function typeLabel(type: string): string {
 }
 
 export function groupLabel(q: ResponseItem): string {
-	return q.group_index > 0 ? q.group_name || `Grup ${q.group_index}` : 'Tanpa grup';
+	return q.group_index > 0 ? q.group_name || `Kelompok ${q.group_index}` : 'Tanpa kelompok';
 }
 
 export function packageLabel(q: ResponseItem, sessions?: ReadonlyMap<number, string>): string {
@@ -183,10 +187,10 @@ export function evidenceFor(items: ResponseItem[], view: 'item' | Topic) {
 	const flagged = eligible.filter(q => q.incorrect_count * 2 > q.total_attempts);
 	if (!eligible.length) {
 		return {
-			label: 'Bukti belum cukup',
+			label: 'Data belum cukup',
 			reason: shown.some(q => q.unknown_count)
-				? 'Ada hasil yang belum pasti atau soal tampil kurang dari 10 kali.'
-				: 'Belum ada soal yang tampil 10 kali.'
+				? 'Ada hasil yang belum pasti, atau soal dikerjakan kurang dari 10 siswa.'
+				: 'Tunggu sampai ada soal yang dikerjakan 10 siswa.'
 		};
 	}
 	if (!flagged.length) return null;

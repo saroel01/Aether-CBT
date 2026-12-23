@@ -148,7 +148,8 @@ func TestTeachingPackagesAndAnalysisScopes(t *testing.T) {
 	var result struct{ Data teachingPackage }
 	b, _ := io.ReadAll(r.Body)
 	r.Body.Close()
-	if r.StatusCode != 200 || json.Unmarshal(b, &result) != nil || result.Data.ID < 1 || result.Data.Nama != "Kimia" || result.Data.TeacherID != 1 || strings.Contains(string(b), "RahasiaBenar") {
+	if r.StatusCode != 200 || json.Unmarshal(b, &result) != nil || result.Data.ID < 1 || result.Data.Nama != "Informatika" || // named after the assignment, not the file
+		result.Data.TeacherID != 1 || strings.Contains(string(b), "RahasiaBenar") {
 		t.Fatalf("admin upload: %d %s", r.StatusCode, b)
 	}
 	p := result.Data
@@ -160,14 +161,15 @@ func TestTeachingPackagesAndAnalysisScopes(t *testing.T) {
 		t.Fatalf("teacher upload: %d", r.StatusCode)
 	}
 	r.Body.Close()
-	if _, body := getRaw(t, teacher, path); !strings.Contains(body, "Kimia") || strings.Contains(body, "RahasiaBenar") {
+	if _, body := getRaw(t, teacher, path); !strings.Contains(body, `"nama":"Informatika"`) || strings.Contains(body, "RahasiaBenar") {
 		t.Fatal(body)
 	}
-	if _, body := getRaw(t, otherTeacher, path); strings.Contains(body, "Kimia") {
+	// Another teacher of XI-2 may read what their class will get, but not change it.
+	if _, body := getRaw(t, otherTeacher, path); strings.Count(body, `"nama":"Informatika"`) != 1 || !strings.Contains(body, `"viewer":true`) || strings.Contains(body, "RahasiaBenar") {
 		t.Fatal(body)
 	}
-	if r, _ := getRaw(t, otherTeacher, fmt.Sprintf("%s/%d/blueprint/template", path, p.ID)); r.StatusCode != 404 {
-		t.Fatalf("nonowner template: %d", r.StatusCode)
+	if r, _ := getRaw(t, otherTeacher, fmt.Sprintf("%s/%d/blueprint", path, p.ID+1)); r.StatusCode != 404 {
+		t.Fatalf("package of another class: %d", r.StatusCode)
 	}
 	if r, _ := getRaw(t, supervisor, fmt.Sprintf("%s/%d/blueprint", path, p.ID)); r.StatusCode != 403 {
 		t.Fatalf("supervisor blueprint: %d", r.StatusCode)
@@ -181,6 +183,9 @@ func TestTeachingPackagesAndAnalysisScopes(t *testing.T) {
 	edit := fmt.Sprintf(`{"version":0,"revision":%q,"changes":[{"question_id":"q1","material":"Larutan","tp":"","indicator":""}]}`, plan.Data.Revision)
 	if r := doJSON(t, teacher, "PUT", blueprintPath, strings.NewReader(edit)); r.StatusCode != 200 {
 		t.Fatalf("save blueprint: %d", r.StatusCode)
+	}
+	if r := doJSON(t, otherTeacher, "PUT", blueprintPath, strings.NewReader(strings.Replace(edit, `"version":0`, `"version":1`, 1))); r.StatusCode != 403 {
+		t.Fatalf("colleague changes blueprint: %d", r.StatusCode)
 	}
 	var owner, actor int
 	var role string
@@ -281,7 +286,7 @@ func TestTeachingPackagesAndAnalysisScopes(t *testing.T) {
 	}
 	const filtersPath = "/teacher/teaching/analysis-filters"
 	if r, body := getRaw(t, otherTeacher, filtersPath); r.StatusCode != 200 ||
-		!strings.Contains(body, fmt.Sprintf(`"id":%d,"name":"Kimia"`, p.ID)) ||
+		!strings.Contains(body, fmt.Sprintf(`"id":%d,"name":"Informatika"`, p.ID)) ||
 		!strings.Contains(body, `"name":"XI-2"`) || strings.Contains(body, `"name":"X"`) ||
 		strings.Contains(body, `"items"`) {
 		t.Fatalf("assigned teacher should see matching filters only: %d %s", r.StatusCode, body)

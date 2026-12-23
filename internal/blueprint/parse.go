@@ -5,20 +5,21 @@ import (
 	"bytes"
 	"errors"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"unicode"
+
+	"github.com/xuri/excelize/v2"
 )
 
 var errSize = errors.New("Kisi-kisi terlalu besar. Gunakan satu tabel berisi paling banyak 2.000 soal.")
 var errFormat = errors.New("Berkas tidak dapat dibaca. Gunakan tabel Excel (.xlsx) tanpa makro.")
-var errHeaders = errors.New("Kolom kisi-kisi tidak jelas. Gunakan satu baris judul dengan nama kolom yang berbeda.")
+var errTemplate = errors.New("Berkas ini bukan lembar isian dari aplikasi, atau susunan kolomnya sudah berubah. Unduh lembar isian untuk soal ini, isi, lalu unggah kembali.")
 
 const maxColumns = 64
 
-// Parse extracts data only. In particular it does not evaluate formulas, fetch
-// linked documents, or treat an ordinal column ("No.") as a question number.
+// Parse reads the app's own template and nothing else. It does not evaluate formulas or
+// fetch linked documents.
 func Parse(filename string, data []byte) ([]Row, error) {
 	if !strings.EqualFold(filepath.Ext(filename), ".xlsx") {
 		return nil, errFormat
@@ -51,24 +52,21 @@ func Parse(filename string, data []byte) ([]Row, error) {
 		return nil, err
 	}
 	if !doc.found {
-		return nil, errors.New("Tabel kisi-kisi tidak ditemukan. Sertakan kolom Materi, Tujuan pembelajaran atau Indikator.")
+		return nil, errTemplate
 	}
 	if len(doc.rows) == 0 {
-		return nil, errors.New("Isi Materi, Tujuan pembelajaran atau Indikator pada setidaknya satu baris.")
+		return nil, errors.New("Lembar isian ini masih kosong. Isi materi, tujuan, level, atau indikator pada lembar Kisi-kisi.")
 	}
 	return doc.rows, nil
 }
 
 type document struct {
-	rows                []Row
-	found               bool
-	lines, bytes, links int
+	rows         []Row
+	found        bool
+	lines, bytes int
 }
 
-type table struct {
-	columns map[string]int
-	bound   bool
-}
+type table struct{ columns map[string]int }
 
 func label(s string) string {
 	key := strings.Map(func(r rune) rune {
@@ -78,33 +76,39 @@ func label(s string) string {
 		return -1
 	}, s)
 	switch key {
-	case "no", "nomor", "nourut", "nomorurut":
-		return "ordinal"
-	case "nosoal", "nomorsoal", "nobutir", "nomorbutir", "nobutirsoal", "nomorbutirsoal", "nomorsoalbank", "nomordibank", "nomorsoaldibank", "nomorbank", "nobank", "nosoaldibank", "questionnumber":
+	case "nosoal":
 		return "position"
-	case "cuplikansoal", "tekssoal", "pertanyaan", "butirsoal", "rumusansoal", "soal", "question":
+	case "cuplikansoal", "pertanyaanotomatisdarisoal":
 		return "text"
-	case "grup", "grupsoal", "kelompok", "kelompoksoal", "group":
+	case "grup":
 		return "group"
-	case "bentuksoal", "jenissoal", "tipesoal", "bentuk", "tipe", "jenis":
+	case "bentuksoal":
 		return "type"
-	case "materi", "materipokok", "materisoal", "materiajar", "materipembelajaran", "lingkupmateri", "materitopik", "topik", "pokokbahasan", "bab":
+	case "materi":
 		return "material"
-	case "tp", "tujuanpembelajaran", "tujuanpembelajarantp", "tptujuanpembelajaran", "kodetp":
+	case "tujuanpembelajaran":
 		return "tp"
-	case "indikator", "indikatorsoal", "indikatorbutirsoal", "indikatorpencapaian", "indikatorpencapaiankompetensi", "ipk", "indikatorpertanyaan":
+	case "levelkognitif":
+		return "level"
+	case "indikator", "indikatorsoal":
 		return "indicator"
 	case "idsoal":
 		return "id"
 	case "paketsoal":
 		return "package"
+	case "sidiksoal":
+		return "digest"
 	}
 	return ""
 }
 
-func (d *document) add(t *table, n int, cells []string) error {
+// teacherColumns are the columns a teacher fills in.
+var teacherColumns = []string{"material", "tp", "level", "indicator"}
+
+// add reads one sheet row. formulas holds the columns whose value is not plain text.
+func (d *document) add(t *table, n int, cells []string, formulas map[int]bool) error {
 	d.lines++
-	if d.lines > maxRows+256 || len(cells) > maxColumns {
+	if d.lines > maxRows+1024 || len(cells) > maxColumns {
 		return errSize
 	}
 	for _, s := range cells {
@@ -114,36 +118,25 @@ func (d *document) add(t *table, n int, cells []string) error {
 		}
 	}
 	if t.columns == nil {
-		if len(cells) > 0 && strings.TrimSpace(cells[0]) == title {
-			t.bound = true
-		}
 		columns := make(map[string]int)
-		duplicate, hasLabel := false, false
 		for i, s := range cells {
 			k := label(s)
 			if k == "" {
 				continue
 			}
 			if _, ok := columns[k]; ok {
-				duplicate = true
+				return nil // not the header of a template
 			}
 			columns[k] = i
-			if k == "material" || k == "tp" || k == "indicator" {
-				hasLabel = true
+		}
+		for _, k := range []string{"id", "package", "text", "type", "material", "tp", "indicator"} {
+			if _, ok := columns[k]; !ok {
+				return nil
 			}
 		}
-		if !hasLabel || len(columns) < 2 {
-			return nil
-		}
 		if d.found {
-			return errors.New("Ada beberapa tabel kisi-kisi. Unggah satu tabel per berkas.")
+			return errors.New("Ada dua lembar kisi-kisi dalam berkas ini. Sisakan satu, lalu unggah lagi.")
 		}
-		_, id := columns["id"]
-		_, pkg := columns["package"]
-		if duplicate || id != pkg || t.bound && !id {
-			return errHeaders
-		}
-		t.bound = id
 		t.columns = columns
 		d.found = true
 		return nil
@@ -154,49 +147,24 @@ func (d *document) add(t *table, n int, cells []string) error {
 		}
 		return ""
 	}
-	r := Row{Number: n, Text: get("text"), Group: get("group"), Type: get("type"), ID: get("id"), Fingerprint: get("package"), Material: get("material"), TP: get("tp"), Indicator: get("indicator")}
-	if r.Material == "" && r.TP == "" && r.Indicator == "" {
-		return nil
-	}
-	if t.bound && (r.Fingerprint == "" || r.ID == "" || get("position") == "") {
-		r.Problem = "Identitas atau nomor soal pada templat tidak lengkap."
-	} else if s := get("position"); s != "" {
-		r.Positions = positions(s)
-		if len(r.Positions) == 0 || t.bound && len(r.Positions) != 1 {
-			r.Problem = "Nomor soal tidak jelas atau berulang."
+	r := Row{Number: n, Text: get("text"), Group: get("group"), Type: get("type"), ID: get("id"), Fingerprint: get("package"), Digest: get("digest"),
+		Material: get("material"), TP: get("tp"), Indicator: get("indicator"), Level: get("level")}
+	r.Position, _ = strconv.Atoi(get("position"))
+	for _, k := range teacherColumns {
+		if i, ok := t.columns[k]; ok && formulas[i] && r.Problem == "" {
+			cell, _ := excelize.CoordinatesToCellName(i+1, n)
+			r.Problem = "Sel " + cell + " berisi rumus. Ganti dengan tulisan biasa."
 		}
 	}
-	d.links += len(r.Positions)
-	if d.links > maxRows*2 || len(d.rows) >= maxRows {
+	if r.Problem == "" && r.Material == "" && r.TP == "" && r.Indicator == "" && r.Level == "" {
+		return nil
+	}
+	if r.Problem == "" && (r.ID == "" || r.Fingerprint == "") {
+		r.Problem = "Penanda soal di baris ini terhapus. Isi ulang baris ini di lembar isian baru."
+	}
+	if len(d.rows) >= maxRows {
 		return errSize
 	}
 	d.rows = append(d.rows, r)
 	return nil
-}
-
-var rangeSep = regexp.MustCompile("(?i)\\s*(?:[-–—−]|s[.]?d[.]?|sampai(?: dengan)?)\\s*")
-var listSep = regexp.MustCompile("(?i)\\s*(?:[,;\\n]|\\bdan\\b)\\s*")
-
-func positions(text string) []int {
-	var out []int
-	seen := map[int]bool{}
-	for _, part := range listSep.Split(text, -1) {
-		bounds := rangeSep.Split(part, -1)
-		if len(bounds) > 2 {
-			return nil
-		}
-		a, e1 := strconv.Atoi(bounds[0])
-		b, e2 := strconv.Atoi(bounds[len(bounds)-1])
-		if e1 != nil || e2 != nil || a <= 0 || b < a || b > maxRows || strings.Contains(part, "+") {
-			return nil
-		}
-		for i := a; i <= b; i++ {
-			if seen[i] {
-				return nil
-			}
-			seen[i] = true
-			out = append(out, i)
-		}
-	}
-	return out
 }

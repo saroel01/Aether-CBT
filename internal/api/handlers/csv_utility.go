@@ -9,7 +9,6 @@ import (
 	"log"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/jung-kurt/gofpdf"
@@ -449,25 +448,30 @@ func exportFilename(base, ext string, truncated bool) string {
 
 // ExamResultRow represents one submitted exam result row for the unified admin results table.
 type ExamResultRow struct {
-	ID                int     `json:"id"`
-	PesertaID         int     `json:"peserta_id"`
-	NoID              string  `json:"no_id"`
-	NamaPeserta       string  `json:"nama_peserta"`
-	KelasID           int     `json:"kelas_id"`
-	NamaKelas         string  `json:"nama_kelas"`
-	RuangID           int     `json:"ruang_id"`
-	NamaRuang         string  `json:"nama_ruang"`
-	ExamSessionID     *int    `json:"exam_session_id,omitempty"`
-	SessionNama       string  `json:"session_nama"`
-	ExamNama          string  `json:"exam_nama"`
-	NamaMapel         string  `json:"nama_mapel"`
-	Skor              float64 `json:"skor"`
-	SkorMaks          float64 `json:"skor_maks"`
-	Status            string  `json:"status"`
-	ScoreSource       string  `json:"score_source"`
-	HasEssays         bool    `json:"has_essays"`
-	PendingEssayCount int     `json:"pending_essay_count"`
-	WaktuSelesai      string  `json:"waktu_selesai"`
+	ID            int     `json:"id"`
+	PesertaID     int     `json:"peserta_id"`
+	NoID          string  `json:"no_id"`
+	NamaPeserta   string  `json:"nama_peserta"`
+	KelasID       int     `json:"kelas_id"`
+	NamaKelas     string  `json:"nama_kelas"`
+	RuangID       int     `json:"ruang_id"`
+	NamaRuang     string  `json:"nama_ruang"`
+	ExamSessionID *int    `json:"exam_session_id,omitempty"`
+	SessionNama   string  `json:"session_nama"`
+	ExamNama      string  `json:"exam_nama"`
+	NamaMapel     string  `json:"nama_mapel"`
+	Skor          float64 `json:"skor"`
+	SkorMaks      float64 `json:"skor_maks"`
+	// Nilai is the final score out of 100; absent while an essay waits for correction.
+	Nilai              *float64 `json:"nilai,omitempty"`
+	KKM                float64  `json:"kkm,omitempty"`
+	Tuntas             *bool    `json:"tuntas,omitempty"`
+	AwaitingCorrection bool     `json:"awaiting_correction"`
+	Status             string   `json:"status"`
+	ScoreSource        string   `json:"score_source"`
+	HasEssays          bool     `json:"has_essays"`
+	PendingEssayCount  int      `json:"pending_essay_count"`
+	WaktuSelesai       string   `json:"waktu_selesai"`
 }
 
 // A result belongs to the attempt's placement, not the participant's
@@ -526,7 +530,7 @@ func resultsFilterClauses(c *fiber.Ctx) (string, []any) {
 // resultSelection keeps lists and all export formats on the same tenant,
 // authorized room, pupil and wave. The extra row detects truncation.
 func resultSelection(c *fiber.Ctx, tenantID, limit int) (string, []any, error) {
-	scope, scopeArgs, err := resultScope(c)
+	scope, scopeArgs, err := classResultScope(c)
 	if err != nil {
 		return "", nil, err
 	}
@@ -574,13 +578,14 @@ func ListExamResults(c *fiber.Ctx) error {
 		       COALESCE(ht.analysis_room_id, 0), COALESCE(r.nama_ruang, '—'),
 		       ht.exam_session_id,
 		       COALESCE(es.nama, ''), COALESCE(e.nama, ''), COALESCE(m.nama_mapel, '—'),
-		       COALESCE(ht.skor, 0), COALESCE(ht.skor_maks, 0),
+		       ht.skor, ht.skor_maks,
 		       COALESCE(ht.status, ''), COALESCE(ht.score_source, 'client'),
 		       EXISTS (
 		           SELECT 1 FROM hasil_tes_detail htd
 		           WHERE htd.hasil_tes_id = ht.id AND htd.question_type = 'essayQuestion'
 		       ) AS has_essays,
        (SELECT count(*) FROM essay_grade_current v WHERE v.result_id=ht.id AND v.grading_state='pending') AS pending_essay_count,
+       COALESCE(e.kkm, 0), `+awaitingCorrection+`,
 		       COALESCE(ht.waktu_selesai, ht.created_at, '')`+from+`
 		ORDER BY COALESCE(ht.waktu_selesai, ht.created_at) DESC, k.nama_kelas ASC, p.no_id ASC, ht.id DESC
 		LIMIT ? OFFSET ?
@@ -600,15 +605,16 @@ func ListExamResults(c *fiber.Ctx) error {
 		var r ExamResultRow
 		var sessionID sql.NullInt64
 		var hasEssaysInt int
+		var points, max sql.NullFloat64
 		if err := rows.Scan(
 			&r.ID, &r.PesertaID, &r.NoID, &r.NamaPeserta,
 			&r.KelasID, &r.NamaKelas,
 			&r.RuangID, &r.NamaRuang,
 			&sessionID,
 			&r.SessionNama, &r.ExamNama, &r.NamaMapel,
-			&r.Skor, &r.SkorMaks,
+			&points, &max,
 			&r.Status, &r.ScoreSource,
-			&hasEssaysInt, &r.PendingEssayCount,
+			&hasEssaysInt, &r.PendingEssayCount, &r.KKM, &r.AwaitingCorrection,
 			&r.WaktuSelesai,
 		); err != nil {
 			return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to read exam result")
@@ -618,6 +624,9 @@ func ListExamResults(c *fiber.Ctx) error {
 			r.ExamSessionID = &sid
 		}
 		r.HasEssays = hasEssaysInt != 0
+		r.Skor, r.SkorMaks = points.Float64, max.Float64
+		r.Nilai = finalScore(points, max, r.AwaitingCorrection)
+		r.Tuntas = passed(r.Nilai, r.KKM)
 		list = append(list, r)
 	}
 	if err := rows.Err(); err != nil {
@@ -640,18 +649,7 @@ func ExportResultsByFormat(c *fiber.Ctx) error {
 		return utils.ErrorResponse(c, fiber.StatusForbidden, "Unauthorized access")
 	}
 
-	rows, err := db.DB.QueryContext(c.Context(), `
-		SELECT p.no_id, p.nama_peserta, COALESCE(k.nama_kelas, '—'), COALESCE(r.nama_ruang, '—'),
-		       COALESCE(es.nama, '—'), COALESCE(m.nama_mapel, '—'),
-		       ht.skor, ht.skor_maks, COALESCE(ht.status, ''), COALESCE(ht.waktu_selesai, ht.created_at, ''), COALESCE(ht.score_source, 'client'),
-       EXISTS(SELECT 1 FROM essay_grade_current v WHERE v.result_id=ht.id AND v.grading_state='pending')
-		FROM hasil_tes ht
-		JOIN peserta p ON ht.peserta_id = p.id AND p.tenant_id = ht.tenant_id
-		LEFT JOIN kelas k ON ht.analysis_class_id = k.id AND k.tenant_id = ht.tenant_id
-		LEFT JOIN ruang r ON ht.analysis_room_id = r.id AND r.tenant_id = ht.tenant_id
-		LEFT JOIN exam_session es ON ht.exam_session_id = es.id AND es.tenant_id = ht.tenant_id
-		LEFT JOIN mapel m ON ht.mapel_id = m.id AND m.tenant_id = ht.tenant_id
-		WHERE ht.tenant_id = ?`+selection+`
+	rows, err := db.DB.QueryContext(c.Context(), recapQuery+selection+`
 		ORDER BY k.nama_kelas ASC, p.no_id ASC
 		LIMIT ?
 	`, args...)
@@ -660,32 +658,17 @@ func ExportResultsByFormat(c *fiber.Ctx) error {
 	}
 	defer rows.Close()
 
-	type exportRow struct {
-		noID, nama, kelas, ruang, session, mapel, status, createdAt, scoreSource string
-		skor, skorMaks                                                           sql.NullFloat64
-		pendingEssay                                                             bool
-	}
-	records := make([]exportRow, 0)
+	records := make([]recapRow, 0)
 	truncated := false
 	for rows.Next() {
 		if len(records) >= maxExportRows {
 			truncated = true
 			break
 		}
-		var rec exportRow
-		if err := rows.Scan(
-			&rec.noID, &rec.nama, &rec.kelas, &rec.ruang,
-			&rec.session, &rec.mapel,
-			&rec.skor, &rec.skorMaks, &rec.status, &rec.createdAt, &rec.scoreSource, &rec.pendingEssay,
-		); err != nil {
+		var rec recapRow
+		if err := rec.scan(rows); err != nil {
 			log.Printf("[export-results] scan error: %v", err)
 			return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Ekspor dibatalkan karena ada hasil yang tidak dapat dibaca.")
-		}
-		// A numeric recap cell is often copied into an official gradebook.
-		// Do not present the provisional total as a final score.
-		if rec.pendingEssay {
-			rec.status = "Perlu dikoreksi"
-			rec.skor = sql.NullFloat64{}
 		}
 		records = append(records, rec)
 	}
@@ -717,16 +700,8 @@ func ExportResultsByFormat(c *fiber.Ctx) error {
 		var buf bytes.Buffer
 		buf.WriteString("\xEF\xBB\xBF")
 		writer := csv.NewWriter(&buf)
-		_ = writer.Write([]string{"NO_ID", "NAMA_PESERTA", "KELAS", "RUANG", "GELOMBANG", "MATA_PELAJARAN", "SKOR", "SKOR_MAKSIMAL", "STATUS", "WAKTU_SUBMIT", "SUMBER_SKOR"})
+		_ = writer.Write([]string{"NO_ID", "NAMA_PESERTA", "KELAS", "RUANG", "GELOMBANG", "MATA_PELAJARAN", "NILAI", "KKM", "KETUNTASAN", "STATUS", "WAKTU_SUBMIT", "SUMBER_SKOR", "SKOR_MENTAH"})
 		for _, rec := range records {
-			skorStr := "—"
-			if rec.skor.Valid {
-				skorStr = strconv.FormatFloat(rec.skor.Float64, 'f', 2, 64)
-			}
-			skorMaksStr := "—"
-			if rec.skorMaks.Valid {
-				skorMaksStr = strconv.FormatFloat(rec.skorMaks.Float64, 'f', 2, 64)
-			}
 			_ = writer.Write([]string{
 				SanitizeFormulaField(rec.noID),
 				SanitizeFormulaField(rec.nama),
@@ -734,11 +709,13 @@ func ExportResultsByFormat(c *fiber.Ctx) error {
 				SanitizeFormulaField(rec.ruang),
 				SanitizeFormulaField(rec.session),
 				SanitizeFormulaField(rec.mapel),
-				skorStr,
-				skorMaksStr,
-				rec.status,
+				rec.csvScore(),
+				rec.kkmCell(),
+				passedLabel(passed(rec.score(), rec.kkm)),
+				rec.statusLabel(),
 				rec.createdAt,
 				scoreSourceLabel(rec.scoreSource),
+				rec.points(),
 			})
 		}
 		writer.Flush()
@@ -754,7 +731,7 @@ func ExportResultsByFormat(c *fiber.Ctx) error {
 		sheetName := "Rekap Nilai Ujian"
 		f.SetSheetName("Sheet1", sheetName)
 
-		headers := []string{"NO_ID", "NAMA PESERTA", "KELAS", "RUANG", "GELOMBANG", "MATA PELAJARAN", "SKOR", "SKOR MAKS", "STATUS", "WAKTU SUBMIT", "SUMBER SKOR"}
+		headers := []string{"NO_ID", "NAMA PESERTA", "KELAS", "RUANG", "GELOMBANG", "MATA PELAJARAN", "NILAI", "KKM", "KETUNTASAN", "STATUS", "WAKTU SUBMIT", "SUMBER SKOR", "SKOR MENTAH"}
 		for colIdx, val := range headers {
 			cell, _ := excelize.CoordinatesToCellName(colIdx+1, 1)
 			_ = f.SetCellValue(sheetName, cell, val)
@@ -774,38 +751,43 @@ func ExportResultsByFormat(c *fiber.Ctx) error {
 			_ = f.SetCellValue(sheetName, fmt.Sprintf("D%d", rowIdx), SanitizeFormulaField(rec.ruang))
 			_ = f.SetCellValue(sheetName, fmt.Sprintf("E%d", rowIdx), SanitizeFormulaField(rec.session))
 			_ = f.SetCellValue(sheetName, fmt.Sprintf("F%d", rowIdx), SanitizeFormulaField(rec.mapel))
-			if rec.skor.Valid {
-				_ = f.SetCellValue(sheetName, fmt.Sprintf("G%d", rowIdx), rec.skor.Float64)
+			if score := rec.score(); score != nil {
+				_ = f.SetCellValue(sheetName, fmt.Sprintf("G%d", rowIdx), *score)
 			} else {
-				_ = f.SetCellValue(sheetName, fmt.Sprintf("G%d", rowIdx), "—")
+				_ = f.SetCellValue(sheetName, fmt.Sprintf("G%d", rowIdx), rec.scoreCell())
 			}
-			if rec.skorMaks.Valid {
-				_ = f.SetCellValue(sheetName, fmt.Sprintf("H%d", rowIdx), rec.skorMaks.Float64)
+			if rec.kkm > 0 {
+				_ = f.SetCellValue(sheetName, fmt.Sprintf("H%d", rowIdx), rec.kkm)
 			} else {
 				_ = f.SetCellValue(sheetName, fmt.Sprintf("H%d", rowIdx), "—")
 			}
-			_ = f.SetCellValue(sheetName, fmt.Sprintf("I%d", rowIdx), rec.status)
-			_ = f.SetCellValue(sheetName, fmt.Sprintf("J%d", rowIdx), rec.createdAt)
-			_ = f.SetCellValue(sheetName, fmt.Sprintf("K%d", rowIdx), scoreSourceLabel(rec.scoreSource))
+			_ = f.SetCellValue(sheetName, fmt.Sprintf("I%d", rowIdx), passedLabel(passed(rec.score(), rec.kkm)))
+			_ = f.SetCellValue(sheetName, fmt.Sprintf("J%d", rowIdx), rec.statusLabel())
+			_ = f.SetCellValue(sheetName, fmt.Sprintf("K%d", rowIdx), rec.createdAt)
+			_ = f.SetCellValue(sheetName, fmt.Sprintf("L%d", rowIdx), scoreSourceLabel(rec.scoreSource))
+			_ = f.SetCellValue(sheetName, fmt.Sprintf("M%d", rowIdx), rec.points())
 		}
 
-		dataStyle, _ := f.NewStyle(&excelize.Style{
-			Border: []excelize.Border{
-				{Type: "top", Color: "D3D3D3", Style: 1},
-				{Type: "bottom", Color: "D3D3D3", Style: 1},
-				{Type: "left", Color: "D3D3D3", Style: 1},
-				{Type: "right", Color: "D3D3D3", Style: 1},
-			},
-		})
+		border := []excelize.Border{
+			{Type: "top", Color: "D3D3D3", Style: 1},
+			{Type: "bottom", Color: "D3D3D3", Style: 1},
+			{Type: "left", Color: "D3D3D3", Style: 1},
+			{Type: "right", Color: "D3D3D3", Style: 1},
+		}
+		dataStyle, _ := f.NewStyle(&excelize.Style{Border: border})
+		oneDecimal := "0.0"
+		scoreStyle, _ := f.NewStyle(&excelize.Style{Border: border, CustomNumFmt: &oneDecimal, Alignment: &excelize.Alignment{Horizontal: "right"}})
 		if len(records) > 0 {
-			_ = f.SetCellStyle(sheetName, "A2", fmt.Sprintf("K%d", len(records)+1), dataStyle)
+			_ = f.SetCellStyle(sheetName, "A2", fmt.Sprintf("M%d", len(records)+1), dataStyle)
+			_ = f.SetCellStyle(sheetName, "G2", fmt.Sprintf("G%d", len(records)+1), scoreStyle)
 		}
 		_ = f.SetColWidth(sheetName, "A", "A", 16)
 		_ = f.SetColWidth(sheetName, "B", "B", 26)
 		_ = f.SetColWidth(sheetName, "C", "D", 14)
 		_ = f.SetColWidth(sheetName, "E", "F", 22)
-		_ = f.SetColWidth(sheetName, "G", "H", 12)
-		_ = f.SetColWidth(sheetName, "I", "K", 18)
+		_ = f.SetColWidth(sheetName, "G", "G", 18)
+		_ = f.SetColWidth(sheetName, "H", "H", 8)
+		_ = f.SetColWidth(sheetName, "I", "M", 18)
 
 		var buf bytes.Buffer
 		if err := f.Write(&buf); err != nil {
@@ -838,11 +820,11 @@ func ExportResultsByFormat(c *fiber.Ctx) error {
 		pdf.CellFormat(273, 6, pdfText("REKAPITULASI NILAI UJIAN PESERTA"), "", 1, "C", false, 0, "")
 		pdf.SetFont("Arial", "I", 8.5)
 		pdf.SetTextColor(120, 120, 120)
-		pdf.CellFormat(273, 5, pdfText(fmt.Sprintf("Dicetak otomatis pada: %s", time.Now().Format("02 January 2006, 15:04 MST"))), "", 1, "C", false, 0, "")
+		pdf.CellFormat(273, 5, pdfText(fmt.Sprintf("Dicetak otomatis pada: %s", printedAt(tenantID))), "", 1, "C", false, 0, "")
 		pdf.Ln(4)
 
-		colWidths := []float64{26, 48, 24, 24, 38, 38, 22, 23, 30}
-		colLabels := []string{"No. Peserta", "Nama Peserta", "Kelas", "Ruang", "Gelombang", "Mata Pelajaran", "Skor", "Status", "Waktu Kirim"}
+		colWidths := []float64{22, 46, 22, 20, 34, 34, 27, 11, 22, 35}
+		colLabels := []string{"No. Peserta", "Nama Peserta", "Kelas", "Ruang", "Gelombang", "Mata Pelajaran", "Nilai", "KKM", "Ketuntasan", "Waktu Kirim"}
 
 		renderHeader := func() {
 			pdf.SetFont("Arial", "B", 8.5)
@@ -874,18 +856,11 @@ func ExportResultsByFormat(c *fiber.Ctx) error {
 				if fill {
 					pdf.SetFillColor(246, 248, 250)
 				}
-				skorLabel := "-"
-				if rec.skor.Valid {
-					if rec.skorMaks.Valid && rec.skorMaks.Float64 > 0 {
-						skorLabel = fmt.Sprintf("%.1f / %.1f", rec.skor.Float64, rec.skorMaks.Float64)
-					} else {
-						skorLabel = fmt.Sprintf("%.1f", rec.skor.Float64)
-					}
-				}
 				vals := []string{
-					rec.noID, rec.nama, rec.kelas, rec.ruang, rec.session, rec.mapel, skorLabel, rec.status, rec.createdAt,
+					rec.noID, rec.nama, rec.kelas, rec.ruang, rec.session, rec.mapel, rec.scoreCell(), rec.kkmCell(),
+					passedLabel(passed(rec.score(), rec.kkm)), rec.createdAt,
 				}
-				aligns := []string{"L", "L", "L", "L", "L", "L", "R", "C", "L"}
+				aligns := []string{"L", "L", "L", "L", "L", "L", "R", "R", "C", "L"}
 				for i, v := range vals {
 					if len(v) > 28 && i != 1 {
 						v = v[:25] + "..."
@@ -928,15 +903,7 @@ func ExportResultsCSV(c *fiber.Ctx) error {
 		return utils.ErrorResponse(c, fiber.StatusForbidden, "Unauthorized access")
 	}
 
-	rows, err := db.DB.QueryContext(c.Context(), `
-		SELECT p.no_id, p.nama_peserta, COALESCE(k.nama_kelas, '—'), COALESCE(m.nama_mapel, '—'),
-		       ht.skor, ht.skor_maks, ht.status, ht.created_at, COALESCE(ht.score_source, 'client'),
-       EXISTS(SELECT 1 FROM essay_grade_current v WHERE v.result_id=ht.id AND v.grading_state='pending')
-		FROM hasil_tes ht
-		JOIN peserta p ON ht.peserta_id = p.id AND p.tenant_id = ht.tenant_id
-		LEFT JOIN kelas k ON ht.analysis_class_id = k.id AND k.tenant_id = ht.tenant_id
-		LEFT JOIN mapel m ON ht.mapel_id = m.id AND m.tenant_id = ht.tenant_id
-		WHERE ht.tenant_id = ?`+selection+`
+	rows, err := db.DB.QueryContext(c.Context(), recapQuery+selection+`
 		ORDER BY k.nama_kelas ASC, p.no_id ASC
 		LIMIT ?
 	`, args...)
@@ -951,7 +918,7 @@ func ExportResultsCSV(c *fiber.Ctx) error {
 	writer := csv.NewWriter(&buf)
 
 	// Write CSV headers
-	writer.Write([]string{"NO_ID", "NAMA_PESERTA", "KELAS", "MATA_PELAJARAN", "SKOR", "SKOR_MAKSIMAL", "STATUS", "WAKTU_SUBMIT", "SUMBER_SKOR"})
+	writer.Write([]string{"NO_ID", "NAMA_PESERTA", "KELAS", "MATA_PELAJARAN", "NILAI", "KKM", "KETUNTASAN", "STATUS", "WAKTU_SUBMIT", "SUMBER_SKOR", "SKOR_MENTAH"})
 
 	n, truncated := 0, false
 	for rows.Next() {
@@ -959,37 +926,24 @@ func ExportResultsCSV(c *fiber.Ctx) error {
 			truncated = true
 			break
 		}
-		var noID, namaPeserta, namaKelas, namaMapel, status, createdAt, scoreSource string
-		var skor, skorMaks sql.NullFloat64
-		var pendingEssay bool
-
-		err = rows.Scan(&noID, &namaPeserta, &namaKelas, &namaMapel, &skor, &skorMaks, &status, &createdAt, &scoreSource, &pendingEssay)
-		if err != nil {
+		var rec recapRow
+		if err := rec.scan(rows); err != nil {
 			log.Printf("[export-csv] scan error: %v", err)
 			return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Ekspor dibatalkan karena ada hasil yang tidak dapat dibaca.")
 		}
 
-		skorStr := "—"
-		if pendingEssay {
-			status = "Perlu dikoreksi"
-		} else if skor.Valid {
-			skorStr = strconv.FormatFloat(skor.Float64, 'f', 2, 64)
-		}
-		skorMaksStr := "—"
-		if skorMaks.Valid {
-			skorMaksStr = strconv.FormatFloat(skorMaks.Float64, 'f', 2, 64)
-		}
-
 		writer.Write([]string{
-			SanitizeFormulaField(noID),
-			SanitizeFormulaField(namaPeserta),
-			SanitizeFormulaField(namaKelas),
-			SanitizeFormulaField(namaMapel),
-			skorStr,
-			skorMaksStr,
-			status,
-			createdAt,
-			scoreSourceLabel(scoreSource),
+			SanitizeFormulaField(rec.noID),
+			SanitizeFormulaField(rec.nama),
+			SanitizeFormulaField(rec.kelas),
+			SanitizeFormulaField(rec.mapel),
+			rec.csvScore(),
+			rec.kkmCell(),
+			passedLabel(passed(rec.score(), rec.kkm)),
+			rec.statusLabel(),
+			rec.createdAt,
+			scoreSourceLabel(rec.scoreSource),
+			rec.points(),
 		})
 	}
 	if err := rows.Err(); err != nil {
@@ -1030,6 +984,7 @@ func ExportEssayResults(c *fiber.Ctx) error {
 	if tenantName == "" {
 		tenantName = "Aether CBT Platform"
 	}
+	printed := printedAt(tenantID) // before the rows below hold the connection
 
 	rows, err := db.DB.QueryContext(c.Context(), `
 		SELECT p.no_id, p.nama_peserta, COALESCE(k.nama_kelas, '—'), COALESCE(m.nama_mapel, '—'),
@@ -1231,7 +1186,7 @@ func ExportEssayResults(c *fiber.Ctx) error {
 
 		pdf.SetFont("Go", "I", 9)
 		pdf.SetTextColor(120, 120, 120)
-		pdf.CellFormat(180, 5, fmt.Sprintf("Dicetak otomatis pada: %s", time.Now().Format("02 January 2006, 15:04 MST")), "", 1, "C", false, 0, "")
+		pdf.CellFormat(180, 5, fmt.Sprintf("Dicetak otomatis pada: %s", printed), "", 1, "C", false, 0, "")
 
 		// Double Line Divider
 		pdf.SetDrawColor(11, 93, 107)

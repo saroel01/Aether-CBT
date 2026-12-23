@@ -7,9 +7,12 @@
  import Button from '#lib/components/ui/Button.svelte';
  import Spinner from '#lib/components/ui/Spinner.svelte';
  import SignaturePad from './SignaturePad.svelte';
- import { dateTime, latest, requestId, labels, type Kind, type Group, type Preview, type Student, type Receipt, type Stroke } from './types.js';
+ import OwnSignature from './OwnSignature.svelte';
+ import { dateTime, latest, requestId, labels, type Kind, type Group, type Preview, type Student, type Receipt, type Stroke, type TypedSignature } from './types.js';
 
- let {group,kind,onclose,zone}: {
+ let {group,kind,onclose,zone,cosign=false}: {
+  /** Add my signature to the report a colleague already signed. */
+  cosign?:boolean;
   group:Group;zone:SchoolTimezone;kind:Kind;onclose:(receipt?:Receipt,refresh?:boolean)=>void;
  } = $props();
  let students = $state<Student[]>([]);
@@ -19,14 +22,17 @@
  let busy = $state(false);
  let error = $state('');
  let stale = $state(false);
- let mode = $state<'single'|'both'>('both');
+ let mode = $state<'single'|'both'>('single');
  const me = $derived(group.supervisors?.find(s=>s.id===group.submitter_id));
  const peer = $derived(group.supervisors?.find(s=>s.id!==group.submitter_id));
- const dual = $derived(!!me && kind==='report' && mode==='both');
+ const dual = $derived(!!me && !cosign && kind==='report' && mode==='both');
  let partnerStrokes = $state<Stroke[]>([]);
  let partnerDrawing = $state(false);
+ // Start from the notes already signed, so that an update only needs the new signature.
+ const signed = $derived(latest(group,'report') ? group.report : undefined);
  let incident = $state('');
  let notes = $state('');
+ let typed = $state<TypedSignature | null>(null);
  let preview = $state<Preview | null>(null);
  let strokes = $state<Stroke[]>([]);
  let drawing = $state(false);
@@ -51,7 +57,7 @@
   }
   return n>=3 && length>=35;
  }
- const hasInk = $derived(inkReady(strokes) && (!dual || inkReady(partnerStrokes)));
+ const hasInk = $derived((typed ? typed.text.trim().length>1 : inkReady(strokes)) && (!dual || inkReady(partnerStrokes)));
  const writing = $derived(drawing || partnerDrawing);
 
  async function top() {
@@ -82,22 +88,27 @@
   preview=null;
   strokes=[];partnerStrokes=[];
   drawing=false;partnerDrawing=false;
+  typed=null;
   request='';
   error='';
   void top();
  }
 
  function payload() {
-  return {
+  const document={
    session_id:group.session_id,room_id:group.room_id,kind,base_version:base,
-   staffing_hash:group.staffing_hash,mode:dual?'both':'single',
+   staffing_hash:group.staffing_hash
+  };
+  if (cosign) return {...document,mode:'cosign'};
+  return {
+   ...document,mode:dual?'both':'single',
    ...(kind==='attendance' ? {attendance:students.map(({id,present})=>({id,present}))}
     : {notes:incident==='note'?notes.trim():'',no_incident:incident==='none'})
   };
  }
 
  async function submit() {
-  if (!ready || busy || (preview && (!hasInk || writing))) return;
+  if ((!ready && !cosign) || busy || (preview && (!hasInk || writing))) return;
   busy=true;
   error='';
   try {
@@ -109,7 +120,7 @@
    } else {
     request ||= requestId();
     const result=await apiRequest<Receipt>('/exam-documents/sign',{
-     method:'POST',body:{...payload(),strokes,...(dual?{partner_strokes:partnerStrokes}:{}),preview_hash:preview.preview_hash,request_id:request}
+     method:'POST',body:{...payload(),...(typed?{typed:{...typed,text:typed.text.trim()}}:{strokes}),...(dual?{partner_strokes:partnerStrokes}:{}),preview_hash:preview.preview_hash,request_id:request}
     });
     const receipt=result.data;
     if (!receipt?.id || receipt.kind!==kind || receipt.version!==preview.document.version || !receipt.signed_at) throw new Error();
@@ -132,6 +143,11 @@
  onMount(() => {
   void top();
   if (kind==='attendance') void roster();
+  else if (cosign) void submit();
+  else if (signed) {
+   incident=signed.no_incident?'none':'note';
+   notes=signed.notes ?? '';
+  }
  });
 </script>
 
@@ -140,7 +156,7 @@
   <Icon name="arrow-left" size={16} /> Dokumen ujian
  </Button>
  <div>
-  <h1 class="t-section" tabindex="-1" bind:this={heading}>{preview ? 'Pratinjau · ' : ''}{labels[kind]}</h1>
+  <h1 class="t-section" tabindex="-1" bind:this={heading}>{cosign ? 'Tanda tangani berita acara' : (preview ? 'Pratinjau · ' : '')+labels[kind]}</h1>
   <p class="muted mt-1">{group.room} · {group.exam} · {group.wave}</p>
  </div>
  {#if loading}
@@ -159,7 +175,7 @@
     <div class="border-b border-[var(--border-default)] pb-4">
      <h2 class="font-semibold">{doc.school}</h2>
      {#if doc.address}<p class="muted">{doc.address}</p>{/if}
-     <p class="muted">{doc.title} · Versi {doc.version}</p>
+     <p class="muted">{doc.title}</p>
     </div>
     <div>
      <h3 class="font-semibold">{doc.exam}{doc.exam!==doc.subject?' · '+doc.subject:''}</h3>
@@ -172,7 +188,6 @@
      <div><strong>{absentList.length}</strong>Tidak hadir</div>
     </div>
     {#if kind==='report'}
-     <p class="muted">Daftar hadir versi {doc.attendance_version}</p>
      {#if absentList.length}<h3 class="font-semibold">Peserta tidak hadir</h3>{/if}
     {/if}
     <ul class="max-h-72 overflow-auto">
@@ -191,26 +206,30 @@
     <div><h2 class="text-lg font-semibold">Tanda tangan pengawas</h2>
      {#if dual}<p class="muted">Tanda tangani secara bergantian di kolom nama masing-masing.</p>{/if}
     </div>
-    <SignaturePad label={me.name} bind:strokes bind:drawing disabled={busy || !!request || partnerDrawing} />
+    <OwnSignature name={me.name} bind:strokes bind:typed bind:drawing disabled={busy || !!request || partnerDrawing} />
     {#if dual}
      <SignaturePad label={peer.name} bind:strokes={partnerStrokes} bind:drawing={partnerDrawing} disabled={busy || !!request || drawing} />
-     <p class="muted">Dikirim melalui akun {me.name}</p>
-    {:else if kind==='report'}
-     <p class="muted">{peer.name} tidak menandatangani.</p>
+    {:else if kind==='report' && !cosign}
+     <p class="muted">{peer.name} bisa menyusul tanda tangan dari akunnya sendiri.</p>
     {/if}
     {#if kind==='attendance' && latest(group,'report')}
-     <p class="text-sm text-[var(--status-warning)]">Setelah koreksi ini, berita acara perlu ditandatangani ulang.</p>
+     <p class="text-sm text-[var(--status-warning)]">Kalau kehadiran berubah, berita acara perlu diperbarui.</p>
     {/if}
     {#if error}<p class="error" role="alert">{error}</p>{/if}
     <Button fullWidth loading={busy} disabled={!hasInk || writing} onclick={submit}>
-     <Icon name="check" size={17} /> {request && !busy ? 'Kirim ulang' : 'Tanda tangani & kirim'}
+     <Icon name="check" size={17} /> {request && !busy ? 'Kirim ulang' : 'Tanda tangani dan simpan'}
     </Button>
-    {#if !request}<Button fullWidth variant="ghost" disabled={busy} onclick={edit}>Ubah isian</Button>{/if}
+    {#if !request && !cosign}<Button fullWidth variant="ghost" disabled={busy} onclick={edit}>Ubah isian</Button>{/if}
    </section>
   </div>
+ {:else if cosign}
+  {#if error}
+   <p class="error" role="alert">{error}</p>
+   <Button variant="secondary" loading={busy} onclick={submit}>Coba lagi</Button>
+  {:else}<Spinner label="Memuat berita acara…" />{/if}
  {:else if kind==='attendance' && !students.length}
   <div class="panel space-y-4">
-   <p role="alert">{error || 'Belum ada peserta untuk ruang dan gelombang ini.'}</p>
+   <p role="alert">{error || 'Belum ada siswa di ruang ini.'}</p>
    <Button variant="secondary" onclick={roster}>Muat ulang</Button>
   </div>
  {:else}
@@ -218,7 +237,8 @@
    <section class="panel space-y-4">
     {#if kind==='attendance'}
      <div class="flex flex-wrap items-center justify-between gap-2">
-      <h2 class="font-semibold">{students.length} peserta</h2>
+      <div><h2 class="font-semibold">{students.length} peserta</h2>
+      <p class="muted">Siswa yang sudah membuka soal otomatis ditandai hadir.</p></div>
       <Button size="sm" variant="secondary" disabled={busy || !unmarked || needsReview > 0} onclick={() => {
        for (const s of students) if (s.present===null) s.present=true;
       }}>{absent ? 'Tandai sisanya hadir' : 'Tandai semua hadir'}</Button>
@@ -247,7 +267,7 @@
      </ul>
     {:else}
      <h2 class="font-semibold">Catatan pelaksanaan</h2>
-     <p class="muted">Daftar hadir versi {latest(group,'attendance')?.version} · {latest(group,'attendance')?.signer}</p>
+     {#if group.report}<p class="muted">{group.report.present} hadir, {group.report.registered-group.report.present} tidak hadir. Diambil otomatis dari ujian.</p>{/if}
      <div class="flex flex-wrap gap-2">
       <button class="choice" disabled={busy} aria-pressed={incident==='none'} onclick={() => incident='none'}>Tidak ada kejadian</button>
       <button class="choice" disabled={busy} aria-pressed={incident==='note'} onclick={() => incident='note'}>Catat kejadian</button>
@@ -260,16 +280,17 @@
     {/if}
    </section>
    <section class="panel space-y-4">
-    <p class="muted">{dateTime(group.start,zone)} · Versi {base+1}</p>
+    <p class="muted">{dateTime(group.start,zone)}</p>
     {#if kind==='report'}
      <fieldset class="space-y-3">
       <legend class="font-semibold">Siapa yang menandatangani?</legend>
       <div class="flex flex-wrap gap-2">
-       <button class="choice" disabled={busy} aria-pressed={mode==='both'} onclick={()=>mode='both'}>Keduanya</button>
-       <button class="choice" disabled={busy} aria-pressed={mode==='single'} onclick={()=>mode='single'}>Saya saja</button>
+       <button class="choice" disabled={busy} aria-pressed={mode==='single'} onclick={()=>mode='single'}>Saya dulu</button>
+       <button class="choice" disabled={busy} aria-pressed={mode==='both'} onclick={()=>mode='both'}>Berdua di perangkat ini</button>
       </div>
-      <p>{me.name}</p>
-      {#if dual}<p>{peer.name}</p>{:else}<p class="muted">{peer.name} tidak menandatangani.</p>{/if}
+      <p>{me.name}{dual ? ' dan '+peer.name : ''}</p>
+      {#if !dual}<p class="muted">{peer.name} bisa menyusul dari akunnya sendiri.</p>{/if}
+      {#if signed && !signed.unsigned?.length}<p class="text-sm text-[var(--status-warning)]">Tanda tangan sebelumnya tidak ikut ke versi baru.</p>{/if}
      </fieldset>
     {:else}
      <div><h2 class="font-semibold">Pengawas yang menandatangani</h2><p>{me.name}</p></div>
@@ -282,7 +303,7 @@
 </div>
 
 <style>
- .panel { background:var(--bg-surface);border:1px solid var(--border-default);border-radius:1rem;padding:clamp(1rem,2.6vw,1.5rem);box-shadow:var(--shadow-surface); }
+ .panel { background:var(--bg-surface);border:1px solid var(--border-default);border-radius:.875rem;padding:clamp(1rem,2.6vw,1.5rem);box-shadow:var(--shadow-card); }
  .muted { color:var(--text-secondary);font-size:.875rem }
  .counts { display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.5rem;border-radius:.75rem;background:var(--bg-subtle);padding:1rem;font-size:.82rem;color:var(--text-secondary) }
  .counts strong { display:block;color:var(--text-primary);font-size:1.25rem;font-variant-numeric:tabular-nums; }

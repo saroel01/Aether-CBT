@@ -222,6 +222,12 @@ func gradeQuestion(kq *KeyQuestion, q Question) float64 {
 	return 0
 }
 
+// GradeWithKey grades one stored answer again, for a key corrected after the exam.
+func GradeWithKey(kq KeyQuestion, q Question) (points float64, status, correct string) {
+	points = gradeQuestion(&kq, q)
+	return points, gradeStatus(points, kq.Points), keyCorrectAnswer(&kq)
+}
+
 // partialScore: proportional credit when the key allows it (ap=true), otherwise
 // all-or-nothing (D3).
 func partialScore(kq *KeyQuestion, right, total int, allCorrect bool) float64 {

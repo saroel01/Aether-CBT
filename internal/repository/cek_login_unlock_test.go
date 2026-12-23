@@ -41,6 +41,10 @@ func TestCekLoginUnlockResetsInfractionCounter(t *testing.T) {
 	if n != 1 {
 		t.Errorf("tab_switch_count after unlock + 1 infraction = %d, want 1", n)
 	}
+	var total int
+	if err := database.QueryRow(`SELECT exit_total FROM cek_login WHERE peserta_id=1`).Scan(&total); err != nil || total != 4 {
+		t.Errorf("exit_total = %d (%v), want 4: an unlock must not hide earlier exits", total, err)
+	}
 	if locked, _ := repo.IsLocked(1, 1, 1); locked {
 		t.Error("session must stay unlocked after a single post-unlock infraction")
 	}

@@ -2,12 +2,15 @@
 	import Button from '../lib/components/Button.svelte';
 	import ConfirmDialog from '../lib/components/ConfirmDialog.svelte';
 	import Icon from '../lib/components/Icon.svelte';
+	import PageHead from '../lib/components/PageHead.svelte';
+	import StatusBadge from '../lib/components/StatusBadge.svelte';
 	import Input from '../lib/components/Input.svelte';
 	import Select, { type SelectOption } from '../lib/components/Select.svelte';
 	import Switch from '../lib/components/Switch.svelte';
 	import { desktopApi } from '../lib/bridge';
 	import { toastState } from '../lib/stores/toast.svelte';
 	import type {
+		SafetyStatus,
 		AdminStatus,
 		ServerStatus,
 		ArchiveBackupResult,
@@ -17,13 +20,14 @@
 	import { formatBytes, getErrorMessage } from '../lib/utils/format';
 
 	interface Props {
+		safety: SafetyStatus | null;
 		doctorChecks: DoctorCheck[];
 		adminStatus: AdminStatus | null;
 		status: ServerStatus;
 		onRefreshMaintenance: () => Promise<void>;
 	}
 
-	let { doctorChecks, adminStatus, status, onRefreshMaintenance }: Props = $props();
+	let { safety, doctorChecks, adminStatus, status, onRefreshMaintenance }: Props = $props();
 
 	let checkingDoctor = $state(false);
 
@@ -113,16 +117,22 @@
 		}
 	}
 
+	function backupTime(value: string): string {
+		return new Intl.DateTimeFormat('id-ID', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }).format(new Date(value));
+	}
+
+	const isGood = (check: DoctorCheck) => check.ok && check.severity !== 'warn' && check.severity !== 'error';
+
 	async function handleBackup(): Promise<void> {
 		backupBusy = true;
 		try {
 			const res = await desktopApi.backupArchiveDialog();
 			if (res) {
 				lastBackup = res;
-				toastState.success(`Backup selesai (${formatBytes(res.sizeBytes)}, ${res.soalFileCount} file soal).`);
+				toastState.success(`Cadangan dibuat (${formatBytes(res.sizeBytes)}).`);
 			}
 		} catch (err) {
-			toastState.error(getErrorMessage(err, 'Backup arsip gagal.'));
+			toastState.error(getErrorMessage(err, 'Cadangan belum dibuat.'));
 		} finally {
 			backupBusy = false;
 		}
@@ -135,84 +145,37 @@
 			const res = await desktopApi.restoreArchiveDialog();
 			if (res) {
 				lastRestore = res;
-				toastState.success('Pemulihan data selesai dan terverifikasi.');
+				toastState.success('Data sudah dipulihkan.');
 				await refresh();
 			}
 		} catch (err) {
-			toastState.error(getErrorMessage(err, 'Pemulihan arsip gagal.'));
+			toastState.error(getErrorMessage(err, 'Data belum dipulihkan.'));
 		} finally {
 			restoreBusy = false;
 		}
 	}
 </script>
 
-<div class="flex flex-col gap-4">
-	<header class="flex flex-wrap items-end justify-between gap-4">
-		<div>
-			<h2 class="t-section text-[var(--text-primary)]">Pemeliharaan</h2>
-			<p class="mt-1 t-body text-[var(--text-secondary)]">
-				{doctorChecks.length === 0 ? 'Status sistem belum tersedia.' : problems ? problems + ' pemeriksaan perlu ditinjau.' : 'Semua pemeriksaan sistem lulus.'}
-			</p>
-		</div>
-		<Button variant="secondary" size="sm" loading={checkingDoctor} onclick={handleRecheck}>
-			<Icon name="refresh" size={15} />
-			<span>Periksa ulang</span>
-		</Button>
-	</header>
+{#snippet result(check: DoctorCheck)}
+	<div class="flex items-start gap-3 border-t border-[var(--border-default)] px-5 py-3">
+		<Icon name={isGood(check) ? 'check-circle' : check.ok && check.severity === 'warn' ? 'alert' : 'x-circle'} size={18}
+			class="mt-0.5 shrink-0 {isGood(check) ? 'text-[var(--status-success)]' : check.ok && check.severity === 'warn' ? 'text-[var(--status-warning)]' : 'text-[var(--status-danger)]'}" />
+		<div class="min-w-0"><p class="font-medium">{check.name}</p><p class="t-sm break-all text-[var(--text-secondary)]">{check.detail}</p></div>
+	</div>
+{/snippet}
 
-	<!-- System Doctor -->
-	<details open={problems > 0} class="rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)] shadow-[var(--shadow-card)]">
-		<summary class="cursor-pointer px-5 py-3">
-			<span class="font-display text-[17px] font-bold text-[var(--text-primary)]">
-				Diagnostik sistem ({doctorChecks.length})
-			</span>
-		</summary>
+<div class="flex flex-col gap-5">
+	<PageHead title="Data dan akun" />
 
-		<div class="divide-y divide-[var(--border-default)]">
-			{#each doctorChecks as check (check.name)}
-				<div class="flex items-start justify-between gap-4 px-6 py-3.5">
-					<div class="flex items-start gap-3">
-						{#if !check.ok || check.severity === 'error'}
-							<Icon name="x-circle" size={18} class="mt-0.5 shrink-0 text-[var(--status-danger)]" />
-						{:else if check.severity === 'warn'}
-							<Icon name="alert" size={18} class="mt-0.5 shrink-0 text-[var(--status-warning)]" />
-						{:else}
-							<Icon name="check-circle" size={18} class="mt-0.5 shrink-0 text-[var(--status-success)]" />
-						{/if}
-						<div class="min-w-0">
-							<div class="t-body font-medium text-[var(--text-primary)]">{check.name}</div>
-							<div class="t-sm break-all text-[var(--text-secondary)]">{check.detail}</div>
-						</div>
-					</div>
-					<span
-						class="shrink-0 t-sm font-medium {!check.ok || check.severity === 'error'
-							? 'text-[var(--status-danger)]'
-							: check.severity === 'warn'
-								? 'text-[var(--status-warning)]'
-								: 'text-[var(--status-success)]'}"
-					>
-						{!check.ok || check.severity === 'error'
-							? 'Perlu perbaikan'
-							: check.severity === 'warn'
-								? 'Perhatian'
-								: 'Baik'}
-					</span>
-				</div>
-			{/each}
-		</div>
-	</details>
-
-	<div class="grid grid-cols-1 gap-4 lg:grid-cols-12">
+	<div class="grid grid-cols-1 items-start gap-5 lg:grid-cols-12">
 		<!-- Admin Account Setup / Reset -->
 		<section
-			class="rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-6 shadow-[var(--shadow-card)] lg:col-span-7"
+			class="card p-5 lg:col-span-7"
 		>
-			<h3 class="font-display text-[17px] font-bold text-[var(--text-primary)]">
-				Akun admin
-			</h3>
+			<h2 class="card-title">Akun admin</h2>
 			<p class="mt-1 t-sm text-[var(--text-secondary)]">
 				{#if adminStatus?.hasAdmin}
-					Akun aktif: <strong class="text-[var(--text-primary)]">{adminStatus.usernames.join(', ')}</strong>.
+					Akun yang ada: <strong class="text-[var(--text-primary)]">{adminStatus.usernames.join(', ')}</strong>.
 				{:else}
 					{adminStatus ? 'Buat akun admin pertama.' : 'Daftar akun belum dapat dibaca.'}
 				{/if}
@@ -231,28 +194,28 @@
 					label="Kata sandi baru"
 					type="password"
 					bind:value={adminPassword}
-					placeholder="Minimal 8 karakter kuat"
+					placeholder="Minimal 8 karakter"
 					required
 				/>
 				<Input
-					label="Konfirmasi kata sandi"
+					label="Ulangi kata sandi"
 					type="password"
 					bind:value={adminPasswordConfirm}
-					placeholder="Ulangi kata sandi"
+					
 					required
 				/>
 				<div class="sm:col-span-2">
 					<Switch
 						checked={adminForce}
-						label="Perbarui akun jika nama pengguna sudah ada"
-						description="Nama lengkap, peran, dan kata sandi akan diganti. Akun akan diaktifkan kembali."
+						label="Ganti akun jika nama pengguna sudah ada"
+						description="Nama, peran, dan kata sandinya diganti."
 						onchange={(next) => (adminForce = next)}
 					/>
 				</div>
 				<div class="flex justify-end pt-2 sm:col-span-2">
-					<Button type="submit" variant="primary" disabled={maintenanceBusy} loading={adminBusy}>
+					<Button type="submit" variant={adminStatus?.hasAdmin ? 'secondary' : 'primary'} disabled={maintenanceBusy} loading={adminBusy}>
 						<Icon name="key" size={16} />
-						<span>{adminForce ? 'Tinjau perubahan' : 'Buat akun admin'}</span>
+						<span>{adminForce ? 'Simpan akun' : 'Buat akun'}</span>
 					</Button>
 				</div>
 			</form>
@@ -260,20 +223,18 @@
 
 		<!-- Backup & Restore .tar.gz -->
 		<section
-			class="flex flex-col justify-between gap-5 rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-6 shadow-[var(--shadow-card)] lg:col-span-5"
+			class="card flex flex-col gap-5 p-5 lg:col-span-5"
 		>
 			<div>
-				<h3 class="font-display text-[17px] font-bold text-[var(--text-primary)]">
-					Cadangkan atau pulihkan data
-				</h3>
+				<h2 class="card-title">Cadangan data</h2>
 				<p class="mt-1 t-sm text-[var(--text-secondary)]">
-					Cadangan mencakup basis data dan berkas soal. Simpan di tempat yang aman.
+					Berisi semua data ujian dan soal. Simpan salinannya di luar komputer ini.
 				</p>
 
 				<div class="mt-5 flex flex-col gap-3">
-					<Button variant="primary" fullWidth disabled={maintenanceBusy} loading={backupBusy} onclick={handleBackup}>
+					<Button variant={adminStatus?.hasAdmin ? 'primary' : 'secondary'} fullWidth disabled={maintenanceBusy} loading={backupBusy} onclick={handleBackup}>
 						<Icon name="download" size={16} />
-						<span>Buat cadangan (.tar.gz)</span>
+						<span>Buat cadangan</span>
 					</Button>
 					<Button
 						variant="secondary"
@@ -282,47 +243,69 @@
 						onclick={() => (confirmRestoreOpen = true)}
 					>
 						<Icon name="upload" size={16} />
-						<span>Pulihkan data</span>
+						<span>Pulihkan dari cadangan</span>
 					</Button>
 				</div>
 
+				<p class="mt-4 t-sm {safety?.autoBackupFailed ? 'text-[var(--status-danger)]' : 'text-[var(--text-secondary)]'}">
+					{#if safety?.autoBackupFailed}Cadangan otomatis gagal dibuat. Periksa ruang disk, lalu buat cadangan sendiri.
+					{:else if safety?.lastAutoBackup}Cadangan otomatis terakhir {backupTime(safety.lastAutoBackup)}.
+					{:else}Cadangan otomatis dibuat setiap hari saat ujian tidak dipakai.{/if}
+				</p>
+				{#if safety?.lastAutoBackup}<p class="mt-1 t-dense break-all text-[var(--text-muted)]">{safety.autoBackupDir}</p>{/if}
+
 				{#if lastBackup}
-					<div class="mt-4 rounded-xl border border-[var(--border-default)] bg-[var(--bg-subtle)] p-3.5">
+					<div class="mt-4 note-box">
 						<div class="t-sm font-semibold text-[var(--status-success)]">Cadangan terakhir</div>
 						<p class="mt-1 t-dense break-all text-[var(--text-primary)]">{lastBackup.archivePath}</p>
 						<p class="mt-1 t-dense tabular text-[var(--text-muted)]">
-							Ukuran arsip {formatBytes(lastBackup.sizeBytes)} · {lastBackup.soalFileCount} file paket soal
+							{formatBytes(lastBackup.sizeBytes)}, {lastBackup.soalFileCount} berkas soal
 						</p>
 					</div>
 				{/if}
 
 				{#if lastRestore}
-					<div class="mt-4 rounded-xl border border-[var(--border-default)] bg-[var(--bg-subtle)] p-3.5">
+					<div class="mt-4 note-box">
 						<div class="t-sm font-semibold text-[var(--status-success)]">Pemulihan terakhir</div>
 						<p class="mt-1 t-dense break-all text-[var(--text-primary)]">
 							Sumber: {lastRestore.restoredFrom}
 						</p>
 						{#if lastRestore.safetyBackup}
 							<p class="mt-1 t-dense break-all text-[var(--text-muted)]">
-								Salinan basis data sebelumnya: {lastRestore.safetyBackup}
+								Salinan data sebelumnya: {lastRestore.safetyBackup}
 							</p>
 						{/if}
 					</div>
 				{/if}
 			</div>
-
-			<p class="t-sm text-[var(--text-muted)]">
-				Berkas .db hanya memulihkan basis data. Arsip .tar.gz yang berisi soal juga mengganti folder soal.
-			</p>
 		</section>
 	</div>
+
+	<section class="card overflow-hidden">
+		<div class="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
+			<div class="flex flex-wrap items-center gap-3">
+				<h2 class="card-title">Pemeriksaan sistem</h2>
+				{#if doctorChecks.length}<StatusBadge tone={problems ? 'warning' : 'success'}>{problems ? problems + ' perlu ditinjau' : 'Semua baik'}</StatusBadge>{/if}
+			</div>
+			<Button variant="secondary" size="sm" loading={checkingDoctor} onclick={handleRecheck}>Periksa lagi</Button>
+		</div>
+		{#each doctorChecks.filter((check) => !isGood(check)) as check (check.name)}{@render result(check)}{/each}
+		{#if doctorChecks.some(isGood)}
+			<details class="border-t border-[var(--border-default)]">
+				<summary class="text-link px-5 py-3">Lihat {doctorChecks.filter(isGood).length} pemeriksaan yang baik</summary>
+				{#each doctorChecks.filter(isGood) as check (check.name)}{@render result(check)}{/each}
+			</details>
+		{:else if !doctorChecks.length}
+			<p class="muted border-t border-[var(--border-default)] px-5 py-6">Hasil pemeriksaan belum tersedia.</p>
+		{/if}
+	</section>
 </div>
 
 <ConfirmDialog
 	open={confirmRestoreOpen}
 	title="Pulihkan data dari cadangan?"
-	message={`${status.activeStudents ? status.activeStudents + " peserta aktif. " : ""}Server akan berhenti sementara. Berkas yang dipilih langsung mengganti basis data dan, bila disertakan, berkas soal. Buat cadangan lengkap terlebih dahulu.`}
-	confirmLabel="Pilih file & pulihkan"
+	message={`${status.activeStudents ? status.activeStudents + " siswa sedang mengerjakan ujian. " : ""}Semua data ujian saat ini diganti dengan isi cadangan, dan server mati sebentar. Buat cadangan terbaru lebih dulu.`}
+	confirmLabel="Pilih berkas"
 	danger
 	loading={restoreBusy}
 	onconfirm={executeRestore}
@@ -331,8 +314,8 @@
 
 <ConfirmDialog
 	open={confirmAccount}
-	title="Perbarui akun yang sudah ada?"
-	message={`Jika akun "${adminUsername.trim()}" sudah ada, nama, peran, dan kata sandi akan diganti. Akun akan aktif sebagai ${adminRole} dan sesi sebelumnya berakhir. Jika belum ada, akun baru akan dibuat.`}
+	title="Ganti akun yang sudah ada?"
+	message={`Jika akun "${adminUsername.trim()}" sudah ada, nama, peran, dan kata sandi akan diganti. Pemilik akun harus masuk lagi. Jika belum ada, akun baru dibuat.`}
 	confirmLabel="Simpan akun" danger
 	onconfirm={saveAccount}
 	oncancel={() => (confirmAccount = false)}

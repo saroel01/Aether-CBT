@@ -2,6 +2,7 @@
 	import Button from '../lib/components/Button.svelte';
 	import ConfirmDialog from '../lib/components/ConfirmDialog.svelte';
 	import Icon from '../lib/components/Icon.svelte';
+	import PageHead from '../lib/components/PageHead.svelte';
 	import Input from '../lib/components/Input.svelte';
 	import Select, { type SelectOption } from '../lib/components/Select.svelte';
 	import Switch from '../lib/components/Switch.svelte';
@@ -70,13 +71,13 @@
 	});
 
 	const hostOptions = $derived<SelectOption<string>[]>([
-		{ value: '', label: 'Semua jaringan (0.0.0.0)' },
-		{ value: '127.0.0.1', label: 'Hanya komputer ini (127.0.0.1)' },
+		{ value: '', label: 'Semua perangkat di jaringan' },
+		{ value: '127.0.0.1', label: 'Hanya komputer ini' },
 		...(host && host !== '127.0.0.1' && !network?.interfaces.some(it => it.ipv4 === host)
-			? [{value:host, label:host === '0.0.0.0' ? 'Semua jaringan (0.0.0.0)' : host}] : []),
+			? [{value:host, label:host === '0.0.0.0' ? 'Semua perangkat di jaringan' : host}] : []),
 		...(network?.interfaces ?? []).filter((it,i,all) => it.ipv4 !== '127.0.0.1' && all.findIndex(other => other.ipv4 === it.ipv4) === i).map((it) => ({
 			value: it.ipv4,
-			label: `Khusus ${it.name} (${it.ipv4})`
+			label: `Hanya lewat ${it.name} (${it.ipv4})`
 		}))
 	]);
 
@@ -88,7 +89,7 @@
 				available: false,
 				usedBySelf: false,
 				suggestedPort: 0,
-				message: 'Masukkan nomor port angka yang valid (misal 3000).'
+				message: 'Isi dengan angka, misalnya 3000.'
 			};
 			return;
 		}
@@ -98,7 +99,7 @@
 			const result = await desktopApi.checkPort(address, portNum);
 			if (host === address && readPort() === portNum) portCheck = result;
 		} catch (err) {
-			toastState.error(getErrorMessage(err, 'Gagal memeriksa ketersediaan port.'));
+			toastState.error(getErrorMessage(err, 'Port belum dapat diperiksa.'));
 		} finally {
 			checkingPort = false;
 		}
@@ -106,23 +107,23 @@
 
 	async function browseDataDir(): Promise<void> {
 		try {
-			const picked = await desktopApi.pickDirectory('Pilih Folder Data Aether CBT', dataDir);
+			const picked = await desktopApi.pickDirectory('Pilih folder data ujian', dataDir);
 			if (picked) {
 				dataDir = picked;
 			}
 		} catch (err) {
-			toastState.error(getErrorMessage(err, 'Gagal membuka dialog folder.'));
+			toastState.error(getErrorMessage(err, 'Pilihan folder belum dapat dibuka.'));
 		}
 	}
 
 	async function browseSoalDir(): Promise<void> {
 		try {
-			const picked = await desktopApi.pickDirectory('Pilih Folder Paket Soal', soalDir || dataDir);
+			const picked = await desktopApi.pickDirectory('Pilih folder soal', soalDir || dataDir);
 			if (picked) {
 				soalDir = picked;
 			}
 		} catch (err) {
-			toastState.error(getErrorMessage(err, 'Gagal membuka dialog folder.'));
+			toastState.error(getErrorMessage(err, 'Pilihan folder belum dapat dibuka.'));
 		}
 	}
 
@@ -144,7 +145,7 @@
 			});
 			await onConfigSaved(saved, restartNow);
 		} catch (err) {
-			toastState.error(getErrorMessage(err, 'Gagal menyimpan konfigurasi.'));
+			toastState.error(getErrorMessage(err, 'Pengaturan belum disimpan.'));
 		} finally {
 			saving = false;
 		}
@@ -157,34 +158,27 @@
 			onAutostartChanged(updated);
 			toastState.success(
 				updated.enabled
-					? 'Autostart saat komputer menyala berhasil diaktifkan.'
-					: 'Autostart saat komputer menyala berhasil dinonaktifkan.'
+					? 'Aplikasi akan terbuka saat komputer dinyalakan.'
+					: 'Aplikasi tidak lagi terbuka otomatis.'
 			);
 		} catch (err) {
-			toastState.error(getErrorMessage(err, 'Gagal mengubah pengaturan autostart.'));
+			toastState.error(getErrorMessage(err, 'Pengaturan belum berubah.'));
 		} finally {
 			autostartBusy = false;
 		}
 	}
 </script>
 
-<div class="flex flex-col gap-4">
-	<header>
-		<h2 class="t-section text-[var(--text-primary)]">Pengaturan</h2>
-		<p class="mt-1 t-body text-[var(--text-secondary)]">
-			{serverRunning ? 'Perubahan alamat dan port berlaku setelah server dimulai ulang.' : 'Pengaturan berlaku saat server berikutnya dinyalakan.'}
-		</p>
-	</header>
+<div class="flex flex-col gap-5">
+	<PageHead title="Pengaturan" />
 
 	<!-- Server Port & Storage -->
-	<section class="rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-6 shadow-[var(--shadow-card)]">
-		<h3 class="font-display text-[17px] font-bold text-[var(--text-primary)]">
-			Akses dan penyimpanan
-		</h3>
+	<section class="card p-5">
+		<h2 class="card-title">Server ujian</h2>
 
 		<div class="mt-5 grid grid-cols-1 gap-5 sm:grid-cols-2">
 			<Select
-				label="Alamat server"
+				label="Siapa yang bisa membuka ujian"
 				options={hostOptions}
 				bind:value={host}
 			/>
@@ -192,14 +186,14 @@
 			<div class="flex flex-col gap-1.5">
 				<div class="flex flex-wrap items-end gap-2">
 					<Input
-						label="Port server"
+						label="Port"
 						bind:value={portText}
 						inputmode="numeric"
 						placeholder="3000"
 						class="min-w-[130px] flex-1"
 					/>
 					<Button variant="secondary" loading={checkingPort} onclick={runPortCheck}>
-						Periksa port
+						Periksa
 					</Button>
 				</div>
 
@@ -226,16 +220,16 @@
 						{/if}
 					</div>
 				{:else}
-					<p class="t-sm text-[var(--text-muted)]">Port bawaan 3000. Pilihan lain: 80, 443 atau 1024–65535.</p>
+					<p class="t-sm text-[var(--text-muted)]">Biasanya 3000. Pilihan lain: 80, 443, atau 1024 sampai 65535.</p>
 				{/if}
 			</div>
 
 			<div class="sm:col-span-2">
 				<div class="flex flex-wrap items-end gap-2">
 					<Input
-						label="Folder data dan antrean jawaban"
+						label="Folder data ujian"
 						bind:value={dataDir} disabled={serverRunning || saving}
-						placeholder="/path/to/data"
+						
 						class="min-w-[130px] flex-1"
 					/>
 					<Button variant="secondary" disabled={serverRunning || saving} onclick={browseDataDir}>
@@ -244,16 +238,16 @@
 					</Button>
 				</div>
 				<p class="mt-1 t-sm text-[var(--text-muted)]">
-					{serverRunning ? 'Hentikan server sebelum mengganti folder.' : 'Memilih folder lain tidak memindahkan data lama.'}
+					{serverRunning ? 'Matikan server untuk mengganti folder.' : 'Data lama tidak ikut pindah ke folder baru.'}
 				</p>
 			</div>
 
 			<div class="sm:col-span-2">
 				<div class="flex flex-wrap items-end gap-2">
 					<Input
-						label="Folder paket soal"
+						label="Folder soal"
 						bind:value={soalDir} disabled={serverRunning || saving}
-						placeholder="/path/to/data/soal"
+						
 						class="min-w-[130px] flex-1"
 					/>
 					<Button variant="secondary" disabled={serverRunning || saving} onclick={browseSoalDir}>
@@ -266,21 +260,21 @@
 
 		<div class="mt-4 border-t border-[var(--border-default)] pt-4">
 			<Switch checked={autoStartServer} disabled={saving}
-				label="Nyalakan server saat panel dibuka"
+				label="Nyalakan server saat aplikasi dibuka"
 				onchange={(next) => (autoStartServer = next)} />
 		</div>
 		<div class="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border-default)] pt-4">
 			<span class="t-sm text-[var(--text-muted)]">
-				{changed ? 'Perubahan belum disimpan' : config.configPath}
+				{changed ? 'Perubahan belum disimpan' : ''}
 			</span>
 			<div class="flex flex-wrap gap-2.5">
 				<Button variant="primary" disabled={!changed || themeBusy} loading={saving} onclick={() => handleSave(false)}>
-					Simpan pengaturan
+					Simpan
 				</Button>
 				{#if serverRunning}
 					<Button variant="secondary" disabled={themeBusy} loading={saving} onclick={() => (confirmRestartOpen = true)}>
 						<Icon name="refresh" size={15} />
-						<span>Simpan & mulai ulang</span>
+						<span>Simpan dan nyalakan ulang</span>
 					</Button>
 				{/if}
 			</div>
@@ -288,34 +282,26 @@
 	</section>
 
 	<!-- Startup & Appearance -->
-	<section class="rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-6 shadow-[var(--shadow-card)]">
-		<h3 class="font-display text-[17px] font-bold text-[var(--text-primary)]">
-			Saat masuk ke komputer
-		</h3>
+	<section class="card p-5">
+		<h2 class="card-title">Saat komputer dinyalakan</h2>
 
-		<div class="mt-4 flex flex-col divide-y divide-[var(--border-default)]">
-			<div class="py-4">
+		<div class="mt-4">
 				<Switch
 					checked={autostart?.enabled ?? false}
 					disabled={autostartBusy || !autostart}
-					label="Buka panel proktor secara otomatis"
-					description={autostart?.detail ?? 'Status tidak dapat dibaca.'}
+					label="Buka aplikasi ini secara otomatis"
+					description={autostart ? '' : 'Status belum dapat dibaca.'}
 					onchange={handleToggleAutostart}
 				/>
-				{#if autostart?.location}
-					<p class="mt-1.5 t-dense break-all text-[var(--text-muted)]">Lokasi: {autostart.location}</p>
-				{/if}
 			</div>
-
-		</div>
 	</section>
 </div>
 
 <ConfirmDialog
 	open={confirmRestartOpen}
-	title="Simpan pengaturan dan mulai ulang server?"
-	message="Seluruh komputer peserta dan pengawas yang sedang tersambung akan terputus sesaat selama server dimulai ulang untuk menerapkan pengaturan baru."
-	confirmLabel="Ya, simpan & mulai ulang"
+	title="Simpan dan nyalakan ulang server?"
+	message="Semua perangkat siswa dan pengawas akan terputus sebentar."
+	confirmLabel="Simpan dan nyalakan ulang"
 	loading={saving}
 	onconfirm={executeSaveAndRestart}
 	oncancel={() => (confirmRestartOpen = false)}

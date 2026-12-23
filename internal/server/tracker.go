@@ -224,7 +224,7 @@ func QueryActiveExamSessions(database *sql.DB) ([]ActiveParticipant, error) {
 			COALESCE(es.nama, '-'),
 			COALESCE(cl.answered_count, 0),
 			COALESCE(cl.total_questions, 0),
-			COALESCE(cl.tab_switch_count, 0),
+			COALESCE(cl.exit_total, 0),
 			COALESCE(cl.locked, 0),
 			COALESCE(CAST(cl.login_time AS TEXT), ''),
 			COALESCE(CAST(cl.last_activity AS TEXT), '')

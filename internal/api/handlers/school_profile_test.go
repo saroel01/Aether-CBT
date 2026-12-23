@@ -478,7 +478,7 @@ func TestSchoolOfficialTimezonesAndDayCrossover(t *testing.T) {
 			Kind:         "report",
 			paper:        true,
 		}
-		if b, err := renderExamDocument(snap, utcStart, nil, nil); err != nil || !bytes.HasPrefix(b, []byte("%PDF-")) {
+		if b, err := renderExamDocument(snap, utcStart, nil); err != nil || !bytes.HasPrefix(b, []byte("%PDF-")) {
 			t.Fatalf("tz=%s paper report PDF failed: %v", tc.tz, err)
 		}
 	}

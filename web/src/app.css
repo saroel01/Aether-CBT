@@ -1,13 +1,13 @@
 @import 'tailwindcss';
 
-/* Atlas: cool neutral surfaces, a restrained teal action color, and local fonts. */
-/* Local offline variable fonts (100% air-gapped school LAN ready) */
+/* White cards on a cool canvas, night-blue brand surfaces, colour only for meaning. See DESIGN.md. */
+/* One local variable font so the app works on a school LAN without internet (OFL, see static/fonts). */
 @font-face {
-	font-family: 'Inter';
+	font-family: 'Geist';
 	font-style: normal;
 	font-weight: 100 900;
 	font-display: swap;
-	src: url('/fonts/inter-latin.woff2') format('woff2');
+	src: url('/fonts/geist-latin.woff2') format('woff2');
 	unicode-range:
 		U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC,
 		U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193,
@@ -15,39 +15,32 @@
 }
 
 @font-face {
-	font-family: 'Inter';
+	font-family: 'Geist';
 	font-style: normal;
 	font-weight: 100 900;
 	font-display: swap;
-	src: url('/fonts/inter-latin-ext.woff2') format('woff2');
+	src: url('/fonts/geist-latin-ext.woff2') format('woff2');
 	unicode-range:
 		U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304,
 		U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020,
-		U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+		U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
 }
 
+/* Typed signatures. The server prints the same files (internal/api/handlers/signfonts). */
 @font-face {
-	font-family: 'Plus Jakarta Sans';
-	font-style: normal;
-	font-weight: 200 800;
-	font-display: swap;
-	src: url('/fonts/plus-jakarta-sans-latin.woff2') format('woff2');
-	unicode-range:
-		U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC,
-		U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193,
-		U+2212, U+2215, U+FEFF, U+FFFD;
+	font-family: 'Tanda Tangan 1';
+	font-display: block;
+	src: url('/fonts/tanda-tangan-1.ttf') format('truetype');
 }
-
 @font-face {
-	font-family: 'Plus Jakarta Sans';
-	font-style: normal;
-	font-weight: 200 800;
-	font-display: swap;
-	src: url('/fonts/plus-jakarta-sans-latin-ext.woff2') format('woff2');
-	unicode-range:
-		U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304,
-		U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020,
-		U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+	font-family: 'Tanda Tangan 2';
+	font-display: block;
+	src: url('/fonts/tanda-tangan-2.ttf') format('truetype');
+}
+@font-face {
+	font-family: 'Tanda Tangan 3';
+	font-display: block;
+	src: url('/fonts/tanda-tangan-3.ttf') format('truetype');
 }
 
 @theme static {
@@ -62,82 +55,99 @@
 }
 
 @theme {
-	--font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-	--font-display: 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+	--font-sans: 'Geist', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+	--font-display: var(--font-sans);
+	/* 8px controls (rounded-lg), 12px panels (rounded-xl), 14px windows (rounded-2xl). */
+	--radius-2xl: 0.875rem;
 }
 
 :root {
 	color-scheme: light;
-	--bg-canvas: #F3F6F8;
+	--bg-canvas: #F4F6FA;
 	--bg-surface: #FFFFFF;
-	--bg-subtle: #E8EEF2;
-	--bg-exam-stage: #E4EDF1;
-	--border-default: #D3DFE6;
-	--border-strong: #8C9FAC;
-	--border-control: #748B9A;
+	--bg-subtle: #EFF2F7;
+	--bg-exam-stage: #E8ECF3;
+	--border-default: #E2E7EF;
+	--border-strong: #C9D0DD;
+	--border-control: #8691A6;
 
-	--text-primary: #14283C;
-	--text-secondary: #374D60;
-	--text-muted: #536879;
+	--text-primary: #121A2C;
+	--text-secondary: #3F4A60;
+	--text-muted: #5C677D;
 
-	--accent: #086665;
-	--accent-hover: #064F4F;
+	--accent: #26427F;
+	--accent-hover: #1C3266;
 	--accent-fg: #FFFFFF;
-	--accent-soft: #E0F2EF;
+	--accent-soft: #EAEFFA;
+	--accent-vivid: #4A72D4;
 
-	--status-success: #146C43;
-	--status-success-soft: #E6F4EC;
-	--status-warning: #945605;
-	--status-warning-soft: #FCF2DF;
-	--status-danger: #B42334;
+	/* Night-blue brand surfaces: sidebar, token card, login artwork. Same in both themes. */
+	--night: #101A33;
+	--night-raised: #1A2747;
+	--night-line: rgba(255, 255, 255, 0.1);
+	--night-text: #F2F5FC;
+	--night-muted: #A9B6D3;
+
+	--status-success: #17694A;
+	--status-success-soft: #E4F4EC;
+	--status-success-vivid: #27A571;
+	--status-warning: #864A0B;
+	--status-warning-soft: #FDF3E2;
+	--status-warning-vivid: #DD8F24;
+	--status-danger: #B0332C;
 	--status-danger-fg: #FFFFFF;
-	--status-danger-soft: #FCEBEE;
+	--status-danger-soft: #FCECEA;
 
-	--shadow-surface: 0 1px 2px rgba(20, 22, 25, 0.04);
-	--shadow-card: 0 1px 3px rgba(20, 22, 25, 0.04), 0 8px 24px -16px rgba(20, 22, 25, 0.12);
-	--shadow-elevated: 0 2px 6px rgba(20, 22, 25, 0.05), 0 24px 56px -20px rgba(20, 22, 25, 0.18);
-	--shadow-overlay: 0 16px 44px -12px rgba(20, 22, 25, 0.24);
+	--shadow-surface: 0 1px 2px rgba(18, 28, 56, 0.06);
+	--shadow-card: 0 1px 2px rgba(18, 28, 56, 0.04), 0 8px 20px -12px rgba(18, 28, 56, 0.1);
+	--shadow-elevated: 0 4px 12px rgba(18, 28, 56, 0.08), 0 24px 56px -16px rgba(18, 28, 56, 0.28);
+	--shadow-overlay: 0 12px 32px -8px rgba(18, 28, 56, 0.24);
 
-	/* Strict 3-step body scale (+ 1 compact dense table step) */
-	--text-section: 1.625rem; /* 26px: h2 section headings */
-	--text-body: 0.9375rem;   /* 15px: body prose, lists, buttons, h3 */
-	--text-sm: 0.8125rem;     /* 13px: labels, metadata, table headers (never <13px above fold) */
-	--text-dense: 0.75rem;    /* 12px: dense multi-column table cells only */
+	--text-section: 1.5rem;     /* 24px, 28px from 48rem */
+	--text-body: 0.9375rem;     /* 15px */
+	--text-sm: 0.84375rem;      /* 13.5px */
+	--text-dense: 0.78125rem;   /* 12.5px */
 
-	--ease-out: cubic-bezier(0.22, 1, 0.36, 1);
-	--dur-fast: 160ms;
+	--ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+	--dur-fast: 140ms;
 }
 
 :root[data-theme='dark'] {
 	color-scheme: dark;
-	--bg-canvas: #101821;
-	--bg-surface: #16232D;
-	--bg-subtle: #20313D;
-	--bg-exam-stage: #0C151E;
-	--border-default: #304653;
-	--border-strong: #627D8C;
-	--border-control: #718B9B;
+	--bg-canvas: #0B101B;
+	--bg-surface: #131A2A;
+	--bg-subtle: #1C2539;
+	--bg-exam-stage: #080C15;
+	--border-default: #242E45;
+	--border-strong: #3A4763;
+	--border-control: #687693;
 
-	--text-primary: #EEF5F9;
-	--text-secondary: #C3D3DC;
-	--text-muted: #A3B7C3;
+	--text-primary: #ECF0F8;
+	--text-secondary: #C1CADB;
+	--text-muted: #98A4BC;
 
-	--accent: #6BD5C8;
-	--accent-hover: #90E7DD;
-	--accent-fg: #0C2628;
-	--accent-soft: #1D3B40;
+	--accent: #9BB7F4;
+	--accent-hover: #B5CAF9;
+	--accent-fg: #0D1833;
+	--accent-soft: #1D2B4D;
+	--accent-vivid: #6F94EA;
 
-	--status-success: #3ECF8E;
-	--status-success-soft: #102B22;
-	--status-warning: #F2B649;
-	--status-warning-soft: #2E2311;
-	--status-danger: #F46B7A;
-	--status-danger-fg: #270C16;
-	--status-danger-soft: #33141B;
+	--night: #0E1628;
+	--night-raised: #1A2645;
 
-	--shadow-surface: 0 1px 2px rgba(0, 0, 0, 0.32);
-	--shadow-card: 0 1px 3px rgba(0, 0, 0, 0.3), 0 10px 28px -16px rgba(0, 0, 0, 0.55);
-	--shadow-elevated: 0 4px 12px rgba(0, 0, 0, 0.35), 0 28px 64px -20px rgba(0, 0, 0, 0.72);
+	--status-success: #84D3AE;
+	--status-success-soft: #14302A;
+	--status-success-vivid: #3BB985;
+	--status-warning: #F0BE7C;
+	--status-warning-soft: #33271A;
+	--status-warning-vivid: #DD9A3C;
+	--status-danger: #F3A29B;
+	--status-danger-fg: #33110E;
+	--status-danger-soft: #3A2023;
+
+	--shadow-surface: 0 1px 2px rgba(0, 0, 0, 0.3);
+	--shadow-card: 0 1px 2px rgba(0, 0, 0, 0.3);
+	--shadow-elevated: 0 4px 12px rgba(0, 0, 0, 0.35), 0 24px 56px -20px rgba(0, 0, 0, 0.7);
 	--shadow-overlay: 0 20px 48px -12px rgba(0, 0, 0, 0.7);
 }
 
@@ -149,6 +159,9 @@
 		font-size: 16px;
 		-webkit-font-smoothing: antialiased;
 		-moz-osx-font-smoothing: grayscale;
+		-webkit-tap-highlight-color: transparent;
+		scrollbar-color: var(--border-strong) transparent;
+		caret-color: var(--accent);
 	}
 
 	body {
@@ -174,14 +187,19 @@
 	}
 
 	::selection {
-		background-color: var(--accent-soft);
-		color: var(--text-primary);
+		background-color: var(--accent);
+		color: var(--accent-fg);
 	}
 
 	button,
 	[role='button'],
 	a {
 		cursor: pointer;
+		touch-action: manipulation;
+	}
+
+	a {
+		text-underline-offset: 0.2em;
 	}
 
 	button:disabled,
@@ -203,7 +221,13 @@
 	font-size: var(--text-section);
 	line-height: 1.2;
 	letter-spacing: -0.025em;
-	font-weight: 700;
+	font-weight: 600;
+}
+
+@media (min-width: 48rem) {
+	.t-section {
+		font-size: 1.75rem;
+	}
 }
 
 .t-body {
@@ -229,9 +253,49 @@
 	max-width: 65ch;
 }
 
+/* The one panel shape: white card, hairline, faint shadow. */
+.card {
+	min-width: 0;
+	border: 1px solid var(--border-default);
+	border-radius: 0.875rem;
+	background: var(--bg-surface);
+	box-shadow: var(--shadow-card);
+}
+
+.card-title {
+	font-size: var(--text-body);
+	line-height: 1.35;
+	font-weight: 600;
+	letter-spacing: -0.01em;
+}
+
+/* Subject colour: one angle (--hue) per subject, equal lightness and strength so no subject shouts. */
+.subject-tint {
+	background: oklch(94.5% 0.032 var(--hue));
+	color: oklch(39% 0.095 var(--hue));
+}
+
+:root[data-theme='dark'] .subject-tint {
+	background: oklch(31% 0.052 var(--hue));
+	color: oklch(87% 0.07 var(--hue));
+}
+
+/* 16px fields on touch screens, so phones do not zoom in while typing. */
+@media (pointer: coarse) {
+	input,
+	textarea {
+		font-size: max(1rem, 16px) !important;
+	}
+}
+
+/* Press feedback shared by every button. */
+.pressable:active:not(:disabled) {
+	scale: 0.97;
+}
+
 /* Explicit transitions only (never transition: all) */
 .ui-transition {
-	transition-property: color, background-color, border-color, opacity, transform;
+	transition-property: color, background-color, border-color, opacity, transform, translate, scale, rotate;
 	transition-duration: var(--dur-fast);
 	transition-timing-function: var(--ease-out);
 }
@@ -259,6 +323,10 @@
 		--text-primary: #000000 !important;
 		--text-secondary: #1F2937 !important;
 		--text-muted: #374151 !important;
+		--border-control: #374151 !important;
+		--accent: #26427F !important;
+		--accent-fg: #FFFFFF !important;
+		--accent-soft: #EDF0F5 !important;
 		color-scheme: light !important;
 	}
 

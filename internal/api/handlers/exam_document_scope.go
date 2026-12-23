@@ -97,7 +97,49 @@ type documentGroup struct {
 	Archived    bool              `json:"archived"`
 	ReportStale bool              `json:"report_stale"`
 	History     []documentReceipt `json:"history"`
+	// Report is the state of the berita acara now; absent for upcoming and archived waves.
+	Report *documentReportState `json:"report,omitempty"`
 }
+
+type documentReportState struct {
+	Open       bool       `json:"open"`
+	OpensAt    *time.Time `json:"opens_at,omitempty"`
+	Present    int        `json:"present"`
+	Registered int        `json:"registered"`
+	Notes      string     `json:"notes,omitempty"`
+	NoIncident bool       `json:"no_incident,omitempty"`
+	// Unsigned names the supervisors missing on the latest signed report.
+	Unsigned  []string `json:"unsigned,omitempty"`
+	CanCosign bool     `json:"can_cosign,omitempty"`
+}
+
+func (s documentScope) reportState(q documentDB, w documentWave, a waveActivity) (*documentReportState, bool, error) {
+	s.room = w.RoomID
+	now, err := s.attendance(q, w, a)
+	if err != nil {
+		return nil, false, err
+	}
+	state := &documentReportState{Open: now.Open, OpensAt: now.OpensAt, Present: now.Present, Registered: len(now.Students)}
+	r, err := s.latestReport(q, w.SessionID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return state, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	if state.NoIncident = r.snapshot.Notes == noIncident; !state.NoIncident {
+		state.Notes = r.snapshot.Notes
+	}
+	for _, p := range r.snapshot.Supervisors {
+		if !p.Signed {
+			state.Unsigned = append(state.Unsigned, p.Name)
+		}
+	}
+	stale := now.changedSince(r.snapshot.Students)
+	state.CanCosign = !stale && r.canCosign(s.teacher, w.Supervisors)
+	return state, stale, nil
+}
+
 type documentDB interface {
 	Query(string, ...any) (*sql.Rows, error)
 	QueryRow(string, ...any) *sql.Row
@@ -118,12 +160,18 @@ func (s documentScope) availableWaves(q documentDB, session int, includeFuture b
 		session = s.session
 	}
 	rows, err := q.Query(`SELECT COALESCE(i.id,0),COALESCE(i.teacher1_id,0),COALESCE(i.teacher1_name,''),COALESCE(i.teacher2_id,0),COALESCE(i.teacher2_name,''),es.id,r.id,t.name,coalesce(nullif(trim(st.exam_title),''),'Ujian Sekolah'),
- r.nama_ruang,coalesce(nullif(trim(e.nama),''),m.nama_mapel),m.nama_mapel,
+ r.nama_ruang,CASE WHEN es.susulan_id IS NULL THEN coalesce(nullif(trim(e.nama),''),m.nama_mapel) ELSE 'Ujian susulan' END,
+ CASE WHEN es.susulan_id IS NULL THEN m.nama_mapel ELSE coalesce((SELECT group_concat(x.nama_mapel,', ') FROM
+ (SELECT DISTINCT gm.nama_mapel FROM exam_session g JOIN exam ge ON ge.id=g.exam_id JOIN mapel gm ON gm.id=ge.mapel_id
+  JOIN exam_session_peserta sp ON sp.session_id=g.id AND sp.ruang_id=r.id
+  WHERE g.susulan_id=es.id AND g.deleted_at IS NULL ORDER BY gm.nama_mapel) x),m.nama_mapel) END,
  coalesce(nullif(trim(es.nama),''),'Gelombang '||es.id),es.waktu_mulai,es.waktu_selesai,es.status='selesai',
- NOT EXISTS(SELECT 1 FROM exam_session_kelas sk JOIN kelas k ON k.id=sk.kelas_id AND k.deleted_at IS NULL
+ CASE WHEN es.susulan_id IS NOT NULL THEN NOT EXISTS(SELECT 1 FROM exam_session_peserta sp JOIN exam_session g ON g.id=sp.session_id
+  WHERE g.susulan_id=es.id AND g.deleted_at IS NULL AND sp.ruang_id=r.id)
+ ELSE NOT EXISTS(SELECT 1 FROM exam_session_kelas sk JOIN kelas k ON k.id=sk.kelas_id AND k.deleted_at IS NULL
  JOIN peserta p ON p.kelas_id=k.id AND p.tenant_id=k.tenant_id AND p.deleted_at IS NULL
  WHERE sk.session_id=es.id AND k.tenant_id=t.id AND (p.ruang_id=r.id OR
- (COALESCE(p.ruang_id,0)=0 AND (SELECT COUNT(*) FROM exam_session_ruang WHERE session_id=es.id)=1))),
+ (COALESCE(p.ruang_id,0)=0 AND (SELECT COUNT(*) FROM exam_session_ruang WHERE session_id=es.id)=1))) END,
  CASE WHEN (SELECT COUNT(*) FROM exam_session_ruang WHERE session_id=es.id)<>1 THEN
  (SELECT COUNT(*) FROM exam_session_kelas sk JOIN kelas k ON k.id=sk.kelas_id AND k.deleted_at IS NULL
  JOIN peserta p ON p.kelas_id=k.id AND p.tenant_id=k.tenant_id AND p.deleted_at IS NULL
@@ -138,8 +186,8 @@ func (s documentScope) availableWaves(q documentDB, session int, includeFuture b
  WHERE t.id=? AND (?=0 OR r.id=?) AND (?=0 OR es.id=?)
  AND (?=0 OR (i.id=? AND ? IN(i.teacher1_id,i.teacher2_id)))
  AND es.status IN ('aktif','terjadwal','selesai') AND es.deleted_at IS NULL AND e.soal_package_id IS NOT NULL
- AND EXISTS(SELECT 1 FROM exam_session_kelas esk JOIN kelas k ON k.id=esk.kelas_id
-            WHERE esk.session_id=es.id AND k.tenant_id=t.id AND k.deleted_at IS NULL)
+ AND (es.susulan_id=es.id OR EXISTS(SELECT 1 FROM exam_session_kelas esk JOIN kelas k ON k.id=esk.kelas_id
+            WHERE esk.session_id=es.id AND k.tenant_id=t.id AND k.deleted_at IS NULL))
  AND (EXISTS(SELECT 1 FROM exam_session_ruang er WHERE er.session_id=es.id AND er.ruang_id=r.id)
       OR (NOT EXISTS(SELECT 1 FROM exam_session_ruang er WHERE er.session_id=es.id)
           AND EXISTS(SELECT 1 FROM exam_session_kelas esk JOIN peserta p ON p.kelas_id=esk.kelas_id
@@ -209,6 +257,8 @@ func ListExamDocuments(c *fiber.Ctx) error {
 	if rows.Err() != nil {
 		return docFailure(c)
 	}
+	rows.Close() // the queries below need the connection
+	activity := map[int]waveActivity{}
 	out := make([]*documentGroup, 0, len(groups))
 	for _, g := range groups {
 		var attendance, report int
@@ -220,7 +270,20 @@ func ListExamDocuments(c *fiber.Ctx) error {
 				report = v.AttendanceVersion
 			}
 		}
-		g.ReportStale = report > 0 && report != attendance
+		if g.Archived || g.Upcoming {
+			g.ReportStale = report > 0 && report != attendance
+		} else {
+			a, known := activity[g.SessionID]
+			if !known {
+				if a, err = s.activity(db.DB, g.SessionID); err != nil {
+					return docFailure(c)
+				}
+				activity[g.SessionID] = a
+			}
+			if g.Report, g.ReportStale, err = s.reportState(db.DB, g.documentWave, a); err != nil {
+				return docFailure(c)
+			}
+		}
 		out = append(out, g)
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -255,13 +318,21 @@ type documentStudent struct {
 
 // An unassigned participant can belong to a room by class only if that
 // class's wave explicitly names exactly one room. Never count a student twice.
+// A makeup sitting mixes subjects, so its class column also names the subject.
 func (s documentScope) roster(q documentDB, session int) ([]documentStudent, error) {
 	rows, err := q.Query(`SELECT p.id,p.no_id,p.nama_peserta,k.nama_kelas
  FROM exam_session_kelas esk JOIN kelas k ON k.id=esk.kelas_id AND k.deleted_at IS NULL
  JOIN peserta p ON p.kelas_id=k.id AND p.tenant_id=k.tenant_id AND p.deleted_at IS NULL
  WHERE esk.session_id=? AND k.tenant_id=? AND (p.ruang_id=? OR
  (COALESCE(p.ruang_id,0)=0 AND (SELECT COUNT(*) FROM exam_session_ruang WHERE session_id=?)=1))
- ORDER BY k.nama_kelas,p.no_id,p.id`, session, s.tenant, s.room, session)
+ UNION ALL
+ SELECT p.id,p.no_id,p.nama_peserta,coalesce(k.nama_kelas||' · ','')||m.nama_mapel
+ FROM exam_session g JOIN exam_session_peserta sp ON sp.session_id=g.id AND sp.ruang_id=?
+ JOIN peserta p ON p.id=sp.peserta_id AND p.tenant_id=g.tenant_id AND p.deleted_at IS NULL
+ JOIN exam e ON e.id=g.exam_id JOIN mapel m ON m.id=e.mapel_id
+ LEFT JOIN kelas k ON k.id=p.kelas_id AND k.deleted_at IS NULL
+ WHERE g.susulan_id=? AND g.tenant_id=? AND g.deleted_at IS NULL
+ ORDER BY 4,2,1`, session, s.tenant, s.room, session, s.room, session, s.tenant)
 	if err != nil {
 		return nil, err
 	}
@@ -305,6 +376,25 @@ func ExamDocumentRoster(c *fiber.Ctx) error {
 	if err != nil {
 		return docFailure(c)
 	}
+	// Students seen in the exam are marked present already. The others stay open until the
+	// report opens, because early in the exam they may still be on their way.
+	activity, err := s.activity(tx, id)
+	if err != nil {
+		return docFailure(c)
+	}
+	now, err := s.attendance(tx, waves[0], activity)
+	if err != nil {
+		return docFailure(c)
+	}
+	recorded := make(map[int]*bool, len(now.Students))
+	for _, p := range now.Students {
+		if *p.Present || now.Open {
+			recorded[p.ID] = p.Present
+		}
+	}
+	for i, p := range list {
+		list[i].Present = recorded[p.ID]
+	}
 	baseArg := c.Query("base_version")
 	if baseArg == "" {
 		return utils.SuccessResponse(c, list, "")
@@ -338,7 +428,9 @@ func ExamDocumentRoster(c *fiber.Ctx) error {
 			old, found := saved[item.ID]
 			delete(saved, item.ID)
 			if found && old.Name == item.Name && old.Number == item.Number && old.Class == item.Class && old.Present != nil {
-				list[i].Present = old.Present
+				if list[i].Present == nil {
+					list[i].Present = old.Present
+				}
 			} else {
 				needsReview++
 			}
@@ -373,6 +465,12 @@ func DownloadExamDocument(c *fiber.Ctx) error {
 	label := "daftar-hadir"
 	if kind == "report" {
 		label = "berita-acara"
+	}
+	if c.Query("signature") == "none" {
+		label += "-tanpa-tanda-tangan"
+		if pdf, err = s.unsignedCopy(db.DB, id); err != nil {
+			return docFailure(c)
+		}
 	}
 	c.Set("Content-Type", "application/pdf")
 	c.Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"%s-ruang-%d-sesi-%d-v%d.pdf\"", label, room, session, version))

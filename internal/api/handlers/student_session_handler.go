@@ -60,7 +60,8 @@ func setContentCookie(c *fiber.Ctx, contentToken string) {
 // resolvedSession is the outcome of matching a login token to an exam session.
 type resolvedSession struct {
 	session      *models.ExamSession
-	notEnterable string // human reason when a session matched but cannot be entered now
+	alternatives []models.ExamSession // every enterable session sharing the token
+	notEnterable string               // human reason when a session matched but cannot be entered now
 }
 
 // resolveSessionForToken matches the token strictly to an enterable exam_session. If a
@@ -76,10 +77,14 @@ func resolveSessionForToken(tenantID int, token string) resolvedSession {
 	if err != nil || len(sessions) == 0 {
 		return resolvedSession{}
 	}
+	enterable := []models.ExamSession{}
 	for i := range sessions {
 		if svc.EffectiveEnterable(&sessions[i]) {
-			return resolvedSession{session: &sessions[i]}
+			enterable = append(enterable, sessions[i])
 		}
+	}
+	if len(enterable) > 0 {
+		return resolvedSession{session: &enterable[0], alternatives: enterable}
 	}
 	// Matched but none enterable: report why (prefer the clearest reason).
 	reason := "session is not active"
@@ -92,6 +97,21 @@ func resolveSessionForToken(tenantID int, token string) resolvedSession {
 		}
 	}
 	return resolvedSession{notEnterable: reason}
+}
+
+// sessionFor picks the session this student may enter. Without a match it keeps the
+// first one: the start request still refuses anyone who is not eligible.
+func (r resolvedSession) sessionFor(tenantID, pesertaID int) *models.ExamSession {
+	if len(r.alternatives) < 2 {
+		return r.session
+	}
+	svc := newSchedulingService()
+	for i := range r.alternatives {
+		if ok, err := svc.IsParticipantEligible(tenantID, pesertaID, r.alternatives[i].ID); err == nil && ok {
+			return &r.alternatives[i]
+		}
+	}
+	return r.session
 }
 
 // MySessions returns the sessions the student is linked to, enriched with exam name,
@@ -126,6 +146,8 @@ func MySessions(c *fiber.Ctx) error {
 		hasPackage := false
 		if ex, exErr := examRepo.GetByID(tenantID, sessions[i].ExamID); exErr == nil && ex != nil {
 			hasPackage = ex.SoalPackageID != nil
+			minutes := sessions[i].Minutes(ex)
+			sessions[i].DurasiMenit = &minutes
 			if ex.Nama != nil && strings.TrimSpace(*ex.Nama) != "" {
 				examNama = strings.TrimSpace(*ex.Nama)
 			} else {

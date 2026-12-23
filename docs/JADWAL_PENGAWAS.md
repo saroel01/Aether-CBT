@@ -16,9 +16,9 @@ Di **Dokumen ujian** ada dua cara menangani daftar hadir:
 - **Lembar tanda tangan siswa**: cetak jika sekolah meminta siswa menandatangani kertas. Siswa menandatangani kolom kiri dan kanan secara bergantian mengikuti nomor urut. Polanya berlanjut pada halaman berikutnya. Mencetak lembar tidak mencatat siswa hadir.
 - **Daftar hadir digital**: pengawas memeriksa kehadiran peserta, melihat pratinjau, menggambar tanda tangannya sendiri, lalu mengirimnya ke server.
 
-**Berita acara di kertas:** pilih **Cetak untuk tanda tangan manual**. Formulir dapat disiapkan sebelum ujian tanpa tanda tangan digital atau daftar hadir digital. Isian yang belum tercatat diisi setelah ujian; cetak tidak mengirim dokumen ke admin.
+**Berita acara di kertas:** pilih **Cetak tanpa tanda tangan** setelah setengah waktu ujian. Isinya sudah terisi; pengawas menandatangani dengan pulpen.
 
-**Berita acara digital** dapat dikirim setelah gelombang selesai dan daftar hadir digital sudah diterima. Salah satu pengawas masuk dengan akun pribadinya. Bila keduanya hadir, masing-masing menggambar tanda tangan pada bagiannya di layar yang sama. Bila rekan berhalangan, guru yang masuk dapat memilih satu tanda tangan dan menandatangani atas namanya sendiri. Nama rekan yang tidak menandatangani tidak berarti rekan tersebut tidak hadir.
+**Berita acara digital** bisa ditandatangani setelah setengah waktu ujian atau setelah semua siswa selesai. Pengawas kedua boleh menyusul dari akunnya sendiri. Langkah lengkap ada di [DOKUMEN_PENGAWAS.md](DOKUMEN_PENGAWAS.md).
 
 Admin dapat mengunduh PDF yang sudah diterima dari **Pelaksanaan → Dokumen ujian**. Perubahan pada dokumen yang ditandatangani memerlukan versi baru. Arsip yang sudah diterima tetap utuh.
 

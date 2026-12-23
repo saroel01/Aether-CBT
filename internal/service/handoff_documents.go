@@ -92,7 +92,7 @@ func parseDocProof(d transferredDocument, plan *WaveDocumentPlan) (documentSnaps
 		!bytes.HasSuffix(bytes.TrimSpace(d.PDF), []byte("%%EOF")) || handoffBytesDigest(d.PDF) != d.PDFHash ||
 		len(d.Snapshot) > 4<<20 || len(d.Wave) > 64<<10 || uuid.Validate(d.RequestID) != nil ||
 		!validHandoffDigest(d.RequestHash) || !validHandoffDigest(d.AttendanceDigest) ||
-		(d.Kind != "attendance" && d.Kind != "report") || d.Version < 1 || d.AttendanceVersion < 1 {
+		(d.Kind != "attendance" && d.Kind != "report") || d.Version < 1 || d.AttendanceVersion < 0 || (d.Kind == "attendance" && d.AttendanceVersion == 0) {
 		return s, ErrHandoffConflict
 	}
 	if _, err := time.Parse(time.RFC3339, d.SignedAt); err != nil {
@@ -110,6 +110,10 @@ func parseDocProof(d transferredDocument, plan *WaveDocumentPlan) (documentSnaps
 		return s, ErrHandoffConflict
 	}
 	if d.Kind == "attendance" && (d.AttendanceVersion != d.Version || d.AttendanceDigest != d.PDFHash) {
+		return s, ErrHandoffConflict
+	}
+	// A report whose attendance came from the exam itself refers to no roll call.
+	if d.AttendanceVersion == 0 && d.AttendanceDigest != d.PDFHash {
 		return s, ErrHandoffConflict
 	}
 	var names []string
@@ -241,7 +245,7 @@ func (h HandoffCoordinator) ExportDocuments(ctx context.Context, tenant, session
 			d.SubmitterUsername, d.SubmitterName = r.Teachers[i].Username, r.Teachers[i].Name
 			d.PDFHash = handoffBytesDigest(d.PDF)
 			attKey := key{d.Room, d.AttendanceVersion}
-			if d.Kind == "attendance" {
+			if d.Kind == "attendance" || d.AttendanceVersion == 0 {
 				d.AttendanceDigest = d.PDFHash
 			} else {
 				d.AttendanceDigest = attendance[attKey].PDFHash
@@ -257,7 +261,7 @@ func (h HandoffCoordinator) ExportDocuments(ctx context.Context, tenant, session
 			if d.Kind == "attendance" {
 				attendance[attKey] = d
 				attProof[attKey] = proof
-			} else if !sameDocRoster(proof.Students, attProof[attKey].Students) {
+			} else if d.AttendanceVersion > 0 && !sameDocRoster(proof.Students, attProof[attKey].Students) {
 				return ErrHandoffConflict
 			}
 			archive.Documents = append(archive.Documents, d)
@@ -353,7 +357,7 @@ func (h HandoffCoordinator) ImportDocuments(ctx context.Context, tenant, session
 		if err != nil {
 			return result, err
 		}
-		if d.Kind == "report" {
+		if d.Kind == "report" && d.AttendanceVersion > 0 {
 			var sha string
 			var ars []byte
 			err := tx.QueryRowContext(ctx, `SELECT pdf_sha256,original_snapshot FROM exam_handoff_document_archive

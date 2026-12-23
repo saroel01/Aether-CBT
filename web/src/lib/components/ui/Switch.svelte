@@ -36,9 +36,9 @@
 		aria-label={label}
 		{disabled}
 		onclick={toggle}
-		class="ui-transition relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border border-transparent disabled:opacity-50 {checked
+		class="ui-transition relative inline-flex pointer-coarse:after:absolute pointer-coarse:after:-inset-2.5 h-6 w-11 shrink-0 items-center rounded-full border border-transparent disabled:opacity-50 {checked
 			? 'bg-[var(--accent)]'
-			: 'bg-[var(--border-strong)]'}"
+			: 'bg-[var(--border-control)]'}"
 	>
 		<span
 			class="ui-transition inline-block h-4 w-4 rounded-full bg-white shadow-sm {checked

@@ -11,8 +11,10 @@
 	import EmptyState from '#lib/components/ui/EmptyState.svelte';
 	import Icon from '#lib/components/ui/Icon.svelte';
 	import Input from '#lib/components/ui/Input.svelte';
-	import LinkButton from '#lib/components/ui/LinkButton.svelte';
 	import Modal from '#lib/components/ui/Modal.svelte';
+	import PageHead from '#lib/components/ui/PageHead.svelte';
+	import RowMenu from '#lib/components/ui/RowMenu.svelte';
+	import SubjectMark from '#lib/components/ui/SubjectMark.svelte';
 	import Spinner from '#lib/components/ui/Spinner.svelte';
 
 	let loading = $state(true);
@@ -21,6 +23,7 @@
 	let kode = $state('');
 	let nama = $state('');
 	let creating = $state(false);
+	let adding = $state(false);
 
 	let editing = $state<Subject | null>(null);
 	let editKode = $state('');
@@ -55,6 +58,7 @@
 			toastState.success(`Mata pelajaran ${nama.trim()} ditambahkan.`);
 			kode = '';
 			nama = '';
+			adding = false;
 			await loadSubjects();
 		} catch (err: unknown) {
 			toastState.error(getErrorMessage(err, 'Gagal menambahkan mata pelajaran.'));
@@ -109,94 +113,77 @@
 </script>
 
 <svelte:head>
-	<title>Mata Pelajaran | Aether CBT</title>
+	<title>Mata pelajaran | Aether CBT</title>
 </svelte:head>
 
 <div class="flex flex-col gap-6">
-	<div class="flex flex-wrap items-end justify-between gap-4">
-		<div>
-			<h1 class="t-section text-[var(--text-primary)]">Mata pelajaran</h1>
-		</div>
-		<LinkButton href="/admin/classes" variant="secondary" size="sm">
-			<span>Atur kurikulum</span>
-			<Icon name="arrow-right" size={15} />
-		</LinkButton>
-	</div>
+	<PageHead title="Mata pelajaran">
+		<Button onclick={() => (adding = true)}><Icon name="plus" size={16} /> Tambah mata pelajaran</Button>
+	</PageHead>
 
-	<form
-		onsubmit={handleCreate}
-		class="grid grid-cols-1 gap-4 rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-5 sm:grid-cols-12 sm:items-end"
-	>
-		<div class="sm:col-span-3">
-			<Input label="Kode" bind:value={kode} placeholder="Contoh: MTK" required />
-		</div>
-		<div class="sm:col-span-6">
-			<Input label="Nama mata pelajaran" bind:value={nama} placeholder="Contoh: Matematika Wajib" required />
-		</div>
-		<div class="sm:col-span-3">
-			<Button type="submit" variant="primary" fullWidth loading={creating}>
-				<Icon name="plus" size={16} />
-				<span>Tambah mapel</span>
-			</Button>
-		</div>
-	</form>
-
-	<section class="overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)]">
+	<section class="card overflow-hidden">
 		{#if loading}
-			<Spinner label="Memuat mata pelajaran..." />
+			<Spinner label="Memuat mata pelajaran…" />
 		{:else if loadError}
 			<LoadIssue message={loadError} retry={loadSubjects} />
 		{:else if subjects.length === 0}
-			<EmptyState icon="book" title="Belum ada mata pelajaran" description="Tambahkan mata pelajaran pertama di atas." />
+			<EmptyState icon="book" title="Belum ada mata pelajaran" />
 		{:else}
-			<PageWindow items={subjects} unit="mata pelajaran"
-				placeholder="Cari kode atau mata pelajaran"
+			<PageWindow items={subjects} unit="mata pelajaran" placeholder="Cari mata pelajaran"
 				searchText={(row) => [row.kode_mapel, row.nama_mapel].join(' ')}>
 				{#snippet children(visible)}
-					<div class="overflow-x-auto">
 						<table aria-label="Daftar mata pelajaran" class="w-full border-collapse text-left">
-							<thead>
-								<tr class="border-b border-[var(--border-default)] bg-[var(--bg-subtle)]/50 text-[var(--text-muted)]">
-									<th scope="col" class="t-sm px-5 py-2.5 font-medium">Kode</th>
-									<th scope="col" class="t-sm px-4 py-2.5 font-medium">Nama mata pelajaran</th>
-									<th scope="col" class="t-sm px-4 py-2.5 font-medium">Pemetaan kelas</th>
-									<th scope="col" class="t-sm px-5 py-2.5 text-right font-medium">Tindakan</th>
-								</tr>
-							</thead>
+							<thead><tr class="border-b border-[var(--border-default)]">
+								<th scope="col" class="py-2.5">Mata pelajaran</th>
+								<th scope="col" class="py-2.5">Kode</th>
+								<th scope="col" class="py-2.5">Kelas</th>
+								<th scope="col" class="w-14 py-2.5"><span class="sr-only">Tindakan</span></th>
+							</tr></thead>
 							<tbody class="divide-y divide-[var(--border-default)]">
 								{#each visible as m (m.id)}
-									<tr class="ui-transition hover:bg-[var(--bg-subtle)]/45">
-										<td data-label="Kode" class="t-dense px-5 py-2.5 font-semibold text-[var(--accent)]">{m.kode_mapel}</td>
-										<td data-label="Nama mata pelajaran" class="t-dense px-4 py-2.5 text-[var(--text-primary)]">{m.nama_mapel}</td>
-										<td data-label="Pemetaan kelas" class="t-dense px-4 py-2.5">
-											{#if m.unlinked_class_count == null}
-												<a href="/admin/classes" class="text-[var(--accent)] hover:underline">Lihat kurikulum</a>
-											{:else if m.unlinked_class_count > 0}
-												<a href="/admin/classes" class="text-[var(--accent)] hover:underline">
-													Belum dipilih di {m.unlinked_class_count} kelas
-												</a>
+									<tr class="ui-transition hover:bg-[var(--bg-canvas)]">
+										<td class="py-2.5">
+											<div class="keep flex items-center gap-3">
+												<SubjectMark name={m.nama_mapel} />
+												<span class="t-body min-w-0 font-medium">{m.nama_mapel}</span>
+											</div>
+										</td>
+										<td data-label="Kode" class="t-sm py-3 text-[var(--text-secondary)]">{m.kode_mapel || 'Belum diisi'}</td>
+										<td data-label="Kelas" class="t-sm py-3">
+											{#if m.unlinked_class_count === 0}
+												<span class="text-[var(--text-secondary)]">Sudah di semua kelas</span>
 											{:else}
-												<span class="text-[var(--text-muted)]">Tidak ada kelas tertunda</span>
+												<a href="/admin/classes" class="font-medium text-[var(--accent)] hover:underline">
+													{m.unlinked_class_count == null ? 'Lihat kelas' : `${m.unlinked_class_count} kelas belum memakai`}
+												</a>
 											{/if}
 										</td>
-										<td class="px-5 py-2.5 text-right">
-											<div class="inline-flex items-center gap-1.5">
-												<Button variant="ghost" size="sm" onclick={() => openEdit(m)}>Ubah</Button>
-												<Button variant="ghost" size="sm" onclick={() => (toDelete = m)}>
-													<span class="text-[var(--status-danger)]">Nonaktifkan</span>
-												</Button>
-											</div>
+										<td class="row-menu py-2 text-right">
+											<RowMenu label={m.nama_mapel} actions={[
+												{ label: 'Ubah', icon: 'edit', onselect: () => openEdit(m) },
+												{ label: 'Nonaktifkan', icon: 'x', danger: true, onselect: () => (toDelete = m) }
+											]} />
 										</td>
 									</tr>
 								{/each}
 							</tbody>
 						</table>
-					</div>
 				{/snippet}
 			</PageWindow>
 		{/if}
 	</section>
 </div>
+
+<Modal bind:open={adding} title="Tambah mata pelajaran" size="sm">
+	<form id="add-mapel-form" onsubmit={handleCreate} class="flex flex-col gap-4">
+		<Input label="Nama mata pelajaran" bind:value={nama} placeholder="Contoh: Matematika Wajib" required />
+		<Input label="Kode" bind:value={kode} placeholder="Contoh: MTK" required />
+	</form>
+	{#snippet footer()}
+		<Button variant="secondary" onclick={() => (adding = false)}>Batal</Button>
+		<Button type="submit" form="add-mapel-form" loading={creating}>Simpan mata pelajaran</Button>
+	{/snippet}
+</Modal>
 
 <Modal open={editing !== null} onclose={() => (editing = null)} title="Ubah mata pelajaran" size="sm">
 	<form id="edit-mapel-form" onsubmit={handleEdit} class="flex flex-col gap-4">

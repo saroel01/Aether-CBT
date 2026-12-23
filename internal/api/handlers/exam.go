@@ -84,6 +84,9 @@ func StudentLogin(c *fiber.Ctx) error {
 		return utils.ErrorResponse(c, fiber.StatusUnauthorized, "Incorrect student password")
 	}
 
+	// A makeup sitting shares one token between exams; enter this student's own.
+	session := resolved.sessionFor(tenantID, pesertaID)
+
 	jwtToken, err := utils.GenerateTokenWithVersion(pesertaID, tenantID, "student", tokenVersion)
 	if err != nil {
 		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to generate student session token")
@@ -97,8 +100,8 @@ func StudentLogin(c *fiber.Ctx) error {
 		"ruang_id":     ruangID,
 		"tenant_id":    tenantID,
 		"token":        jwtToken,
-		"session_id":   resolved.session.ID,
-		"exam_id":      resolved.session.ExamID,
+		"session_id":   session.ID,
+		"exam_id":      session.ExamID,
 		"user": fiber.Map{
 			"id":           pesertaID,
 			"username":     storedNoID,

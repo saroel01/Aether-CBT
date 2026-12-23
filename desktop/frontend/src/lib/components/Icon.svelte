@@ -34,7 +34,8 @@
 		| 'external-link'
 		| 'key'
 		| 'menu'
-		| 'activity';
+		| 'activity'
+		| 'home';
 </script>
 
 <script lang="ts">
@@ -59,7 +60,9 @@
 	class={className}
 	aria-hidden="true"
 >
-	{#if name === 'server'}
+	{#if name === 'home'}
+		<path d="M3 10.5 12 3l9 7.5" /><path d="M5 9v11h14V9" /><path d="M10 20v-6h4v6" />
+	{:else if name === 'server'}
 		<rect x="3" y="4" width="18" height="6" rx="2" />
 		<rect x="3" y="14" width="18" height="6" rx="2" />
 		<line x1="7" y1="7" x2="7.01" y2="7" />

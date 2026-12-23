@@ -119,7 +119,7 @@ func (s *SchedulingService) NotEnterableReason(sess *models.ExamSession) string 
 // RemainingSeconds returns the remaining exam seconds for an active session given its exam
 // duration, the session end, and optionally the student's login time (Requirement 7.5).
 func (s *SchedulingService) RemainingSeconds(sess *models.ExamSession, exam *models.Exam, loginTimes ...time.Time) int {
-	return remainingSeconds(exam.DurasiMenit, sess.WaktuSelesai, s.now(), loginTimes...)
+	return remainingSeconds(sess.Minutes(exam), sess.WaktuSelesai, s.now(), loginTimes...)
 }
 
 // ValidateWindow rejects a window whose end is not strictly after its start (Requirement 4.2).

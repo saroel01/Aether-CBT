@@ -65,7 +65,7 @@ func ReadWaveSnapshot(ctx context.Context, tx *sql.Tx, tenantID, sessionID int64
 	var answerKey, status string
 	err := tx.QueryRowContext(ctx, `SELECT t.slug,t.name,m.nama_mapel, coalesce(m.kode_mapel,''),
 		coalesce(e.nama,''),coalesce(e.tingkat,''),coalesce(s.nama,''),unixepoch(s.waktu_mulai),unixepoch(s.waktu_selesai),
-		e.durasi_menit,e.kkm,e.shuffle_questions,e.shuffle_answers,s.key_exposure_policy,coalesce(p.checksum,''),
+		coalesce(s.durasi_menit,e.durasi_menit),e.kkm,e.shuffle_questions,e.shuffle_answers,s.key_exposure_policy,coalesce(p.checksum,''),
 		coalesce(p.answer_key,''),p.client_key_exposure,coalesce(p.answer_key_status,''),s.status,
 		e.id,p.id,m.id,p.package_uuid
 		FROM exam_session s
@@ -210,6 +210,7 @@ func normalizeHandoffBlueprint(raw []byte, key *ispring.AnswerKey) (json.RawMess
 		Material  string `json:"material"`
 		TP        string `json:"tp"`
 		Indicator string `json:"indicator"`
+		Level     string `json:"level,omitempty"`
 	}
 	var labels map[string]label
 	d := json.NewDecoder(strings.NewReader(string(raw)))

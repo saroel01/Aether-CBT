@@ -24,7 +24,7 @@ describe('Analisis jawaban', () => {
 			{ ...sample, soal_package_id: 0, mapel_id: 6, group_index: 0 }];
 		const grouped = rowsFor(list, 'group');
 		assert.deepEqual(grouped.map(r => r.items.length), [2, 1, 1, 1, 1]);
-		assert.equal(groupLabel(list[4]!), 'Tanpa grup');
+		assert.equal(groupLabel(list[4]!), 'Tanpa kelompok');
 		assert.equal(rowsFor(list, 'type').length, 1);
 		assert.equal(rowsFor(list, 'item').length, 6);
 	});
@@ -102,9 +102,9 @@ describe('Materi dan tujuan pembelajaran', () => {
 		assert.equal(evidenceFor([weak, second], 'tp')?.label, 'Bahas ulang tujuan pembelajaran');
 		assert.equal(evidenceFor([weak, weak], 'material')?.label, 'Periksa soal');
 		assert.equal(evidenceFor([weak, second, { ...weak, question_id: 'q3', incorrect_count: 0 }], 'material')?.label, 'Periksa soal');
-		assert.equal(evidenceFor([sample, neverDrawn], 'material')?.label, 'Bukti belum cukup');
-		assert.equal(evidenceFor([{ ...weak, unknown_count: 1 }], 'item')?.label, 'Bukti belum cukup');
-		assert.equal(evidenceFor([{ ...weak, total_attempts: 9 }], 'item')?.label, 'Bukti belum cukup');
+		assert.equal(evidenceFor([sample, neverDrawn], 'material')?.label, 'Data belum cukup');
+		assert.equal(evidenceFor([{ ...weak, unknown_count: 1 }], 'item')?.label, 'Data belum cukup');
+		assert.equal(evidenceFor([{ ...weak, total_attempts: 9 }], 'item')?.label, 'Data belum cukup');
 		assert.equal(evidenceFor([{ ...weak, incorrect_count: 0, empty_count: 7 }], 'item'), null);
 		assert.equal(evidenceFor([{ ...weak, incorrect_count: 0, partial_count: 7 }], 'item'), null);
 	});

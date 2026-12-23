@@ -29,12 +29,13 @@ func main() {
 		Height:           760,
 		MinWidth:         900,
 		MinHeight:        620,
-		BackgroundColour: &options.RGBA{R: 244, G: 245, B: 247, A: 1},
+		BackgroundColour: &options.RGBA{R: 244, G: 246, B: 250, A: 1},
 		AssetServer: &assetserver.Options{
 			Assets: assets,
 		},
-		OnStartup:  app.startup,
-		OnShutdown: app.shutdown,
+		OnStartup:     app.startup,
+		OnBeforeClose: app.beforeClose,
+		OnShutdown:    app.shutdown,
 		SingleInstanceLock: &options.SingleInstanceLock{
 			UniqueId: singleInstanceUniqueID,
 			OnSecondInstanceLaunch: func(_ options.SecondInstanceData) {

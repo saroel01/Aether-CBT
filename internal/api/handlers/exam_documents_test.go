@@ -161,7 +161,7 @@ func TestExamDocuments(t *testing.T) {
 	exec("UPDATE peserta SET nama_peserta='Nama berubah' WHERE id=4")
 	students, added, removed = readCorrection(1)
 	for _, s := range students {
-		if s.ID == 4 && s.Present != nil {
+		if s.ID == 4 && s.Present != nil && *s.Present {
 			t.Fatal("changed identity must be reviewed")
 		}
 	}

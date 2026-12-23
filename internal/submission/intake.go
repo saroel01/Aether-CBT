@@ -1215,12 +1215,12 @@ func archiveAndDeleteActiveCekLoginTx(
 			INSERT INTO cek_login_history (
 				attempt_id, tenant_id, peserta_id, ruang_id, mapel_id, session_id,
 				attempt_token, device_id, lease_epoch, attempt_status,
-				tab_switch_count, answered_count, total_questions,
+				tab_switch_count, exit_total, answered_count, total_questions,
 				login_time, closed_at, closed_by, close_reason
 			)
 			SELECT COALESCE(attempt_id, ''), tenant_id, peserta_id, ruang_id, mapel_id, session_id,
 			       COALESCE(attempt_token, ''), COALESCE(device_id, ''), COALESCE(lease_epoch, 1), ?,
-			       COALESCE(tab_switch_count, 0), COALESCE(answered_count, 0), COALESCE(total_questions, 0),
+			       COALESCE(tab_switch_count, 0), COALESCE(exit_total, 0), COALESCE(answered_count, 0), COALESCE(total_questions, 0),
 			       login_time, ?, ?, ?
 			FROM cek_login
 			WHERE tenant_id = ? AND peserta_id = ? AND attempt_token = ?

@@ -173,8 +173,8 @@
  {/snippet}
 </Modal>
 <style>
- .panel{min-width:0;display:flex;flex-direction:column;gap:1.125rem;background:var(--bg-surface);border:1px solid var(--border-default);border-radius:1rem;padding:clamp(1rem,2vw,1.5rem)}
- h2{font-size:1.0625rem;font-weight:600}
- .note,.ready{font-size:.875rem;color:var(--text-muted)}
+ .panel{min-width:0;display:flex;flex-direction:column;gap:1.125rem;background:var(--bg-surface);border:1px solid var(--border-default);border-radius:.875rem;box-shadow:var(--shadow-card);padding:clamp(1rem,2vw,1.5rem)}
+ h2{font-size:var(--text-body);font-weight:600}
+ .note,.ready{font-size:var(--text-sm);color:var(--text-muted)}
  .ready{display:flex;align-items:center;gap:.25rem;color:var(--accent)}
 </style>

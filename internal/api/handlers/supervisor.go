@@ -26,14 +26,18 @@ type LiveStudentStatus struct {
 	NamaMapel   *string    `json:"nama_mapel,omitempty"`
 	Skor        *float64   `json:"skor,omitempty"`
 	SkorMaks    *float64   `json:"skor_maks,omitempty"`
-	HasilStatus *string    `json:"hasil_status,omitempty"`
+	// Nilai is the final score out of 100; absent while an essay waits for correction.
+	Nilai              *float64 `json:"nilai,omitempty"`
+	AwaitingCorrection bool     `json:"awaiting_correction,omitempty"`
+	HasilStatus        *string  `json:"hasil_status,omitempty"`
 	// ScoreSource is hasil_tes.score_source: server | mixed | client | unmatched (audit C1, D5).
-	ScoreSource    *string    `json:"score_source,omitempty"`
-	WaktuSelesai   *time.Time `json:"waktu_selesai,omitempty"`
-	TabSwitches    int        `json:"tab_switches"`
-	AnsweredCount  int        `json:"answered_count"`
-	TotalQuestions int        `json:"total_questions"`
-	Locked         bool       `json:"locked"`
+	ScoreSource  *string    `json:"score_source,omitempty"`
+	WaktuSelesai *time.Time `json:"waktu_selesai,omitempty"`
+	// TabSwitches is how often the student left the exam page, also before an unlock.
+	TabSwitches    int  `json:"tab_switches"`
+	AnsweredCount  int  `json:"answered_count"`
+	TotalQuestions int  `json:"total_questions"`
+	Locked         bool `json:"locked"`
 	// Status is the effective per-session state: not_logged_in | in_progress | locked |
 	// submitted | closed_no_submission. Computed from leases, receipts, results and history.
 	Status string `json:"status"`
@@ -47,6 +51,85 @@ func fetchRoomStatus(tenantID, ruangID, sessionID int) ([]LiveStudentStatus, err
 	return fetchScopedRoomStatus(tenantID, ruangID, sessionID, false)
 }
 func fetchScopedRoomStatus(tenantID, ruangID, sessionID int, teacher bool) ([]LiveStudentStatus, error) {
+	if teacher && (sessionID <= 0 || ruangID <= 0) {
+		return nil, errScopeForbidden
+	}
+	sitting, err := makeupSitting(tenantID, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	if len(sitting) == 0 {
+		where := `(
+			p.ruang_id = ?
+			OR (
+				(p.ruang_id IS NULL OR p.ruang_id = 0)
+				AND EXISTS (
+					SELECT 1 FROM exam_session_ruang esr
+					JOIN exam_session_kelas esk ON esk.session_id = esr.session_id
+					WHERE esr.ruang_id = ? AND esk.kelas_id = p.kelas_id
+					  AND (? <= 0 OR esr.session_id = ?)
+				)
+			)
+		  )`
+		args := []any{ruangID, ruangID, sessionID, sessionID}
+		if teacher {
+			where += teacherMembership
+			args = append(args, membershipArgs(sessionID, ruangID)...)
+		}
+		return queryRoomStatus(tenantID, ruangID, sessionID, where, args)
+	}
+
+	// A makeup room holds several exams. Read each one and always name its subject.
+	all := []LiveStudentStatus{}
+	for _, exam := range sitting {
+		list, err := queryRoomStatus(tenantID, ruangID, exam.session, `EXISTS (
+			SELECT 1 FROM exam_session_peserta sp
+			WHERE sp.session_id = ? AND sp.peserta_id = p.id AND sp.ruang_id = ?)`, []any{exam.session, ruangID})
+		if err != nil {
+			return nil, err
+		}
+		for i := range list {
+			list[i].SessionID = &exam.session
+			list[i].MapelID = &exam.subjectID
+			list[i].NamaMapel = &exam.subject
+		}
+		all = append(all, list...)
+	}
+	return all, nil
+}
+
+type makeupExam struct {
+	session, subjectID int
+	subject            string
+}
+
+// makeupSitting lists the exams held together in a makeup sitting, or none for a regular session.
+func makeupSitting(tenantID, sessionID int) ([]makeupExam, error) {
+	if sessionID <= 0 {
+		return nil, nil
+	}
+	rows, err := db.DB.Query(`SELECT g.id, m.id, m.nama_mapel FROM exam_session s
+		JOIN exam_session g ON g.susulan_id = s.susulan_id AND g.tenant_id = s.tenant_id AND g.deleted_at IS NULL
+		JOIN exam e ON e.id = g.exam_id
+		JOIN mapel m ON m.id = e.mapel_id
+		WHERE s.id = ? AND s.tenant_id = ? AND s.deleted_at IS NULL
+		ORDER BY m.nama_mapel, g.id`, sessionID, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	list := []makeupExam{}
+	for rows.Next() {
+		var item makeupExam
+		if err := rows.Scan(&item.session, &item.subjectID, &item.subject); err != nil {
+			return nil, err
+		}
+		list = append(list, item)
+	}
+	return list, rows.Err()
+}
+
+func queryRoomStatus(tenantID, ruangID, sessionID int, where string, whereArgs []any) ([]LiveStudentStatus, error) {
 	leaseScope := ""
 	args := []any{sessionID}
 	if sessionID > 0 {
@@ -84,17 +167,21 @@ func fetchScopedRoomStatus(tenantID, ruangID, sessionID int, teacher bool) ([]Li
 			LIMIT 1
 		)`
 
+	historyScope := strings.ReplaceAll(hasilScope, "h.exam_session_id", "h.session_id")
 	query := `
 		SELECT p.id, p.no_id, p.nama_peserta, COALESCE(p.kelas_id, 0), COALESCE(k.nama_kelas, '—'),
 		       cl.id IS NOT NULL, cl.login_time, cl.mapel_id, cl.session_id, COALESCE(cl.locked, 0), m.nama_mapel,
-		       ht.skor, ht.skor_maks, ht.status, ht.score_source, ht.waktu_selesai,
-		       COALESCE(cl.tab_switch_count, 0), COALESCE(cl.answered_count, 0), COALESCE(cl.total_questions, 0),
+		       ht.skor, ht.skor_maks, ht.status, ht.score_source, ht.waktu_selesai, ` + awaitingCorrection + `,
+		       -- A device transfer copies the running attempt to the history, so skip that copy.
+		       COALESCE(cl.exit_total, 0) + COALESCE((SELECT sum(h.exit_total) FROM cek_login_history h
+		           WHERE h.tenant_id = p.tenant_id AND h.peserta_id = p.id AND h.attempt_status <> 'transferred'` + historyScope + `), 0),
+		       COALESCE(cl.answered_count, 0), COALESCE(cl.total_questions, 0),
 		       EXISTS(SELECT 1 FROM submission_intake si
 		              WHERE si.tenant_id = p.tenant_id AND si.peserta_id = p.id
 		                AND si.session_id = COALESCE(NULLIF(?, 0), cl.session_id)
 		                AND si.status IN ('accepted','grading')),
                COALESCE((SELECT h.attempt_status FROM cek_login_history h
-                   WHERE h.tenant_id = p.tenant_id AND h.peserta_id = p.id` + strings.ReplaceAll(hasilScope, "h.exam_session_id", "h.session_id") + `
+                   WHERE h.tenant_id = p.tenant_id AND h.peserta_id = p.id` + historyScope + `
                    ORDER BY h.id DESC LIMIT 1), '')
 		FROM peserta p
 		LEFT JOIN kelas k ON p.kelas_id = k.id AND k.tenant_id = p.tenant_id
@@ -105,29 +192,12 @@ func fetchScopedRoomStatus(tenantID, ruangID, sessionID int, teacher bool) ([]Li
 		)
 		LEFT JOIN mapel m ON m.id = cl.mapel_id AND m.tenant_id = p.tenant_id` + hasilJoin + `
 		WHERE p.tenant_id = ? AND p.deleted_at IS NULL
-		  AND (
-			p.ruang_id = ?
-			OR (
-				(p.ruang_id IS NULL OR p.ruang_id = 0)
-				AND EXISTS (
-					SELECT 1 FROM exam_session_ruang esr
-					JOIN exam_session_kelas esk ON esk.session_id = esr.session_id
-					WHERE esr.ruang_id = ? AND esk.kelas_id = p.kelas_id
-					  AND (? <= 0 OR esr.session_id = ?)
-				)
-			)
-		  )
-	`
-	args = append(args, hasilArgs...) // history in SELECT
-	args = append(args, hasilArgs...) // results in JOIN
-	args = append(args, tenantID, ruangID, ruangID, sessionID, sessionID)
-	if teacher {
-		if sessionID <= 0 || ruangID <= 0 {
-			return nil, errScopeForbidden
-		}
-		query += teacherMembership
-		args = append(args, sessionID, ruangID, sessionID)
-	}
+		  AND ` + where
+	args = append(append([]any{}, hasilArgs...), args...) // exits in SELECT
+	args = append(args, hasilArgs...)                     // last attempt in SELECT
+	args = append(args, hasilArgs...)                     // results in JOIN
+	args = append(args, tenantID)
+	args = append(args, whereArgs...)
 
 	rows, err := db.DB.Query(query, args...)
 	if err != nil {
@@ -150,7 +220,7 @@ func fetchScopedRoomStatus(tenantID, ruangID, sessionID int, teacher bool) ([]Li
 		if err := rows.Scan(
 			&s.ID, &s.NoID, &s.NamaPeserta, &s.KelasID, &s.NamaKelas,
 			&s.IsLoggedIn, &loginTimeNull, &mapelIDNull, &sessionIDNull, &lockedInt, &namaMapelNull,
-			&skorNull, &skorMaksNull, &hasilStatusNull, &scoreSourceNull, &waktuSelesaiNull,
+			&skorNull, &skorMaksNull, &hasilStatusNull, &scoreSourceNull, &waktuSelesaiNull, &s.AwaitingCorrection,
 			&s.TabSwitches, &s.AnsweredCount, &s.TotalQuestions, &awaitingGrade, &archivedState,
 		); err != nil {
 			return nil, err
@@ -175,6 +245,7 @@ func fetchScopedRoomStatus(tenantID, ruangID, sessionID int, teacher bool) ([]Li
 		if skorMaksNull.Valid {
 			s.SkorMaks = &skorMaksNull.Float64
 		}
+		s.Nilai = finalScore(skorNull, skorMaksNull, s.AwaitingCorrection)
 		if hasilStatusNull.Valid {
 			hs := hasilStatusNull.String
 			s.HasilStatus = &hs
@@ -292,10 +363,10 @@ func GetSupervisorCockpit(c *fiber.Ctx) error {
 		}, "Room has no linked active exam session")
 	}
 
-	selectedSessionID := activeSessions[0].ID
+	selectedSessionID, makeup := activeSessions[0].ID, activeSessions[0].Susulan
 	for _, s := range activeSessions {
 		if s.ID == requestedSessionID {
-			selectedSessionID = s.ID
+			selectedSessionID, makeup = s.ID, s.Susulan
 			break
 		}
 	}
@@ -315,7 +386,7 @@ func GetSupervisorCockpit(c *fiber.Ctx) error {
 
 	eligibleStudents := make([]LiveStudentStatus, 0, len(allStudents))
 	for _, st := range allStudents {
-		if allowedClass[st.KelasID] {
+		if makeup || allowedClass[st.KelasID] {
 			eligibleStudents = append(eligibleStudents, st)
 		}
 	}

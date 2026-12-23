@@ -530,3 +530,20 @@ func TestIntakeInterruptedWorkerOnlyReleasesOwnBatch(t *testing.T) {
 		})
 	}
 }
+
+// A schedule longer than the exam's own duration must not refuse answers sent in time.
+func TestCheckGraceUsesSessionDuration(t *testing.T) {
+	database := openMigratedIntakeDB(t, filepath.Join(t.TempDir(), "grace.db"))
+	defer database.Close()
+	seedBasicIntakeFixture(t, database)
+	ctx, late := context.Background(), time.Now().Add(100*time.Minute)
+	if err := CheckGrace(ctx, database, 1, "tok-intake-1", late); !errors.Is(err, ErrGraceExceeded) {
+		t.Fatalf("60-minute exam: %v", err)
+	}
+	if _, err := database.Exec(`UPDATE exam_session SET durasi_menit = 120 WHERE id = 7`); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckGrace(ctx, database, 1, "tok-intake-1", late); err != nil {
+		t.Fatalf("120-minute schedule: %v", err)
+	}
+}

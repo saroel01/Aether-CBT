@@ -41,6 +41,9 @@ func setupIsolationDB(t *rapid.T, dir string, n int) *sql.DB {
 		`CREATE TABLE mapel (id INTEGER PRIMARY KEY, tenant_id INTEGER NOT NULL, nama_mapel TEXT, durasi_menit INTEGER DEFAULT 90);`,
 		`CREATE TABLE cek_login (id INTEGER PRIMARY KEY, tenant_id INTEGER NOT NULL, peserta_id INTEGER NOT NULL, mapel_id INTEGER NOT NULL, session_id INTEGER, analysis_class_id INTEGER, ruang_id INTEGER, attempt_token TEXT, login_time DATETIME DEFAULT CURRENT_TIMESTAMP);`,
 		`CREATE TABLE hasil_tes (id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id INTEGER NOT NULL, peserta_id INTEGER NOT NULL, mapel_id INTEGER NOT NULL, exam_session_id INTEGER, skor REAL, skor_maks REAL, analysis_package_id INTEGER, analysis_class_id INTEGER, analysis_room_id INTEGER, analysis_key_hash TEXT, score_source TEXT NOT NULL DEFAULT 'client', detail_xml TEXT, status TEXT, validasi TEXT NOT NULL, waktu_selesai DATETIME, UNIQUE(tenant_id, validasi));`,
+		"CREATE TABLE IF NOT EXISTS item_correction (package_id INTEGER, question_id TEXT, version INTEGER, mode TEXT, correct TEXT)",
+		"CREATE TABLE IF NOT EXISTS item_correction_result (result_id INTEGER PRIMARY KEY, base_score REAL)",
+		"CREATE TABLE IF NOT EXISTS item_correction_detail (detail_id INTEGER PRIMARY KEY, result_id INTEGER, points REAL, status TEXT, correct_answer TEXT)",
 		`CREATE TABLE hasil_tes_detail (id INTEGER PRIMARY KEY AUTOINCREMENT, hasil_tes_id INTEGER NOT NULL, question_id TEXT NOT NULL, question_text TEXT, question_type TEXT, status TEXT, awarded_points REAL, max_points REAL, user_answer TEXT, correct_answer TEXT, answer_state TEXT DEFAULT 'unknown', response_json TEXT);`,
 	}
 	for _, schema := range schemas {

@@ -14,6 +14,7 @@ This repository contains **Aether CBT**, a cross-platform Computer-Based Testing
 | Task Domain / File Scope | Global Skill(s) to Read First | Exact Path |
 | :--- | :--- | :--- |
 | **UI/UX design, layout, color, typography, Light/Dark mode, SVG illustrations, polish** | `gemini-frontend-design` | `~/.gemini/config/skills/gemini-frontend-design/SKILL.md` |
+| **UI craft: layout, copy, states (`impeccable`), interaction and motion detail (`emil-design-eng`, `animate`, `review-animations`, `break-ui`, `mobile-native`), when installed in this project** | `impeccable`, `emil-design-eng` | `.claude/skills/impeccable/SKILL.md`<br>`.claude/skills/emil-design-eng/SKILL.md` |
 | **Svelte 5 components (`.svelte`), runes (`$state`, `$derived`, `$effect`, `$props`), snippets, SvelteKit routes** | `svelte5-best-practices` | `~/.gemini/config/skills/svelte5-best-practices/SKILL.md` |
 | **TypeScript types, strict mode, generics, API contracts (`web/src/lib/types/`)** | `typescript-strict`, `typescript-advanced-types` | `~/.gemini/config/skills/typescript-strict/SKILL.md`<br>`~/.gemini/config/skills/typescript-advanced-types/SKILL.md` |
 | **Go code style, idioms, structuring (`cmd/`, `internal/`)** | `golang-code-style` | `~/.gemini/config/skills/golang-code-style/SKILL.md` |
@@ -38,7 +39,8 @@ This repository contains **Aether CBT**, a cross-platform Computer-Based Testing
 - **Design System & Consistency**:
   - Support **Light Mode**, **Dark Mode**, and **System** cleanly across every view (including forced Light Mode in `@media print`).
   - Use our custom portal-rendered `Select.svelte` for all dropdowns — never introduce raw native `<select>` / `<option>` elements.
-  - Keep max 2 font families (`Plus Jakarta Sans` + `Inter` with `tabular-nums`, no `font-mono`), sentence case UI labels, and generous whitespace without jargon or clutter.
+  - Follow [`DESIGN.md`](DESIGN.md) for color roles, type scale, shape, motion, and vocabulary. It is the single source of truth for the UI.
+  - One bundled offline font family (`Geist` with `tabular-nums`, no `font-mono`), sentence case UI labels, and generous whitespace without jargon or clutter.
 
 ### Backend & Exam Domain (`cmd/`, `internal/`, `desktop/`)
 - **Pure-Go Cross-OS Compatibility**: Never introduce CGO-only Go dependencies in core server packages or Windows desktop targets so `GOOS=windows GOARCH=amd64 CGO_ENABLED=0` remains cleanly cross-compilable from Linux.

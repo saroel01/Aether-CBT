@@ -13,6 +13,14 @@
 
 	let { tone = 'neutral', title = '', children }: Props = $props();
 
+	const dots: Record<StatusTone, string> = {
+		neutral: 'bg-[var(--border-control)]',
+		accent: 'bg-[var(--accent-vivid)]',
+		success: 'bg-[var(--status-success-vivid)]',
+		warning: 'bg-[var(--status-warning-vivid)]',
+		danger: 'bg-[var(--status-danger)]'
+	};
+
 	const styles: Record<StatusTone, string> = {
 		neutral: 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]',
 		accent: 'bg-[var(--accent-soft)] text-[var(--accent)]',
@@ -22,10 +30,11 @@
 	};
 </script>
 
-<!-- Reserved strictly for genuine semantic status cells inside data tables -->
+<!-- For the state of a thing (exam, student), always in words. -->
 <span
 	{title}
-	class="t-dense inline-flex items-center rounded-md px-2 py-0.5 font-medium whitespace-nowrap {styles[tone]}"
+	class="t-dense inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 font-medium whitespace-nowrap {styles[tone]}"
 >
+	<span class="size-1.5 shrink-0 rounded-full {dots[tone]}" aria-hidden="true"></span>
 	{@render children()}
 </span>

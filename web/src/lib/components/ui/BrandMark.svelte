@@ -1,14 +1,16 @@
 <script lang="ts">
 	interface Props {
 		size?: 'sm' | 'md';
+		/** On a night-blue surface, in both themes. */
+		onNight?: boolean;
 	}
 
-	let { size = 'md' }: Props = $props();
+	let { size = 'md', onNight = false }: Props = $props();
 </script>
 
 <span class="inline-flex items-center gap-2.5 select-none">
 	<span
-		class="inline-flex shrink-0 items-center justify-center rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] shadow-sm {size === 'sm'
+		class="inline-flex shrink-0 items-center justify-center rounded-[0.6rem] {onNight ? 'bg-white text-[#1C3266]' : 'bg-[var(--accent)] text-[var(--accent-fg)]'} {size === 'sm'
 			? 'h-7 w-7'
 			: 'h-8 w-8'}"
 		aria-hidden="true"
@@ -28,9 +30,9 @@
 		</svg>
 	</span>
 	<span
-		class="font-display font-extrabold tracking-[-0.03em] text-[var(--text-primary)] {size === 'sm'
-			? 'text-[17px]'
-			: 'text-[19px]'}"
+		class="font-semibold tracking-[-0.015em] whitespace-nowrap {onNight ? 'text-white' : 'text-[var(--text-primary)]'} {size === 'sm'
+			? 't-body'
+			: 'text-[17px]'}"
 	>
 		Aether CBT
 	</span>

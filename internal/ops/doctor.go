@@ -137,7 +137,7 @@ func RunDoctor(dbPath, queueDir, soalDir string) []DoctorCheck {
 			Name:     "Akun admin",
 			OK:       true,
 			Severity: "warn",
-			Detail:   "Belum ada akun admin. Buat akun admin pertama di panel Pemeliharaan.",
+			Detail:   "Belum ada akun admin. Buat akun admin pertama di menu Data dan akun.",
 		})
 	}
 
