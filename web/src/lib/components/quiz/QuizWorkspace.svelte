@@ -74,7 +74,7 @@
 
 <div class="grid grid-cols-1 gap-6">
 	<PageHead title="Ulangan">
-		{#if choices.length}<Button disabled={loading} onclick={() => (holding = true)}><Icon name="plus" size={16} />Adakan ulangan</Button>{/if}
+		{#if choices.length}<Button disabled={loading} onclick={() => (holding = true)}><Icon name="quiz" size={16} />Adakan ulangan</Button>{/if}
 	</PageHead>
 	{#if issue}
 		<div class="card overflow-hidden"><LoadIssue message={issue} retry={() => void load()} /></div>

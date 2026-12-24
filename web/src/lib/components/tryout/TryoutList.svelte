@@ -70,7 +70,7 @@
 		{#if teacher}
 			<LinkButton variant="secondary" href="/teacher?tab=nilai"><Icon name="arrow-left" size={16} />Nilai siswa</LinkButton>
 		{:else}
-			<LinkButton variant="secondary" href="/admin/tryouts/electives">Mapel pilihan siswa</LinkButton>
+			<LinkButton variant="secondary" href="/admin/tryouts/electives"><Icon name="branch" size={16} />Mapel pilihan siswa</LinkButton>
 			{#if list.length}<LinkButton href="/admin/tryouts/form"><Icon name="plus" size={16} />Buat tryout</LinkButton>{/if}
 		{/if}
 	</PageHead>
