@@ -10,6 +10,8 @@
  import TeachingWorkspace from '#lib/components/teaching/TeachingWorkspace.svelte';
  import QuizWorkspace from '#lib/components/quiz/QuizWorkspace.svelte';
  import QuizPage from '#lib/components/quiz/QuizPage.svelte';
+ import TryoutList from '#lib/components/tryout/TryoutList.svelte';
+ import TryoutPage from '#lib/components/tryout/TryoutPage.svelte';
  import EssayGrading from '#lib/components/admin/EssayGrading.svelte';
  import ScoreRecap from '#lib/components/admin/ScoreRecap.svelte';
  import ItemAnalysis from '#lib/components/admin/ItemAnalysis.svelte';
@@ -42,7 +44,9 @@ import { dutySubject } from '#lib/utils/subject.js';
   {id: 'analisis', label: 'Analisis', icon: 'bar-chart', href: '/teacher?tab=analisis'}
  ] as const;
  const tab = $derived(tabs.find(t => t.id === page.url.searchParams.get('tab')) ?? tabs[0]!);
- const quizId = $derived(tab.id === 'ulangan' ? Number(page.url.searchParams.get('id')) || 0 : 0);
+ const tryoutView = $derived(tab.id === 'nilai' && page.url.searchParams.get('view') === 'tryout');
+ const pageId = $derived(Number(page.url.searchParams.get('id')) || 0);
+ const quizId = $derived(tab.id === 'ulangan' ? pageId : 0);
  const essayView = $derived(tab.id === 'analisis' && page.url.searchParams.get('view') === 'koreksi');
  const essayLink = $derived.by(() => {
   const url = new URL(page.url.href);
@@ -160,6 +164,8 @@ import { dutySubject } from '#lib/utils/subject.js';
    <TeachingWorkspace />
   {:else if tab.id === 'ulangan'}
    {#if quizId}{#key quizId}<QuizPage id={quizId} />{/key}{:else}<QuizWorkspace />{/if}
+  {:else if tryoutView}
+   {#if pageId}{#key pageId}<TryoutPage id={pageId} teacher />{/key}{:else}<TryoutList teacher />{/if}
   {:else if tab.id === 'nilai'}
    <ScoreRecap teacher />
   {:else if essayView}

@@ -9,6 +9,7 @@
 	import { getErrorMessage } from '#lib/utils/errors.js';
 	import { normalizeSchoolTimezone } from '#lib/api/school.js';
 	import { formatDateTime, formatTime, toLocalDateTimeInput } from '#lib/utils/format.js';
+	import { duePart } from '#lib/utils/tryout.js';
 	import AccountMenu from '#lib/components/ui/AccountMenu.svelte';
 	import Avatar from '#lib/components/ui/Avatar.svelte';
 	import BrandMark from '#lib/components/ui/BrandMark.svelte';
@@ -16,8 +17,11 @@
 	import EmptyState from '#lib/components/ui/EmptyState.svelte';
 	import Icon from '#lib/components/ui/Icon.svelte';
 	import Spinner from '#lib/components/ui/Spinner.svelte';
+	import StatusBadge from '#lib/components/ui/StatusBadge.svelte';
+	import SubjectMark from '#lib/components/ui/SubjectMark.svelte';
 
 	function sessionTitle(sess: ExamSession): string {
+		if (sess.tryout_id && sess.mapel_nama) return sess.mapel_nama;
 		const examName = (sess.exam_nama ?? '').trim();
 		const waveName = (sess.nama ?? '').trim();
 		if (examName && waveName && examName.toLowerCase() !== waveName.toLowerCase()) {
@@ -33,13 +37,17 @@
 	let errorMsg = $state('');
 	let stale = $state(false);
 	let lastLoad = 0;
+	let loadedAt = $state(Date.now());
 	let poll: ReturnType<typeof setInterval> | undefined;
 	let startError = $state<{ id: number; message: string } | null>(null);
 	let receipts = $state<Record<number, StudentReceipt>>({});
 
 	// The exam that belongs to the token the student typed is the one this page is about.
-	const current = $derived(sessions.find((s) => s.id === authState.examSessionId) ?? null);
-	const others = $derived(sessions.filter((s) => s.id !== authState.examSessionId).sort((a, b) =>
+	// The token of a tryout covers all its subjects, so the page moves on to the one that is due.
+	const entered = $derived(sessions.find((s) => s.id === authState.examSessionId) ?? null);
+	const series = $derived(entered?.tryout_id ? sessions.filter((s) => s.tryout_id === entered.tryout_id) : []);
+	const current = $derived(series.length ? duePart(series, canEnter, loadedAt) ?? null : entered);
+	const others = $derived(sessions.filter((s) => s.id !== entered?.id && !series.includes(s)).sort((a, b) =>
 		Number(Boolean(b.enterable)) - Number(Boolean(a.enterable)) || Number(Boolean(a.submitted)) - Number(Boolean(b.submitted))
 	));
 
@@ -103,11 +111,12 @@
 			]);
 			examInfo = infoRes.data;
 			sessions = Array.isArray(sessRes.data) ? sessRes.data : [];
+			loadedAt = Date.now();
 			errorMsg = '';
 			stale = false;
 			// The receipt of an exam that was opened or handed in shows by itself.
 			for (const sess of sessions) {
-				if (wasOpened(sess) || (sess.submitted && sess.id === authState.examSessionId)) void checkReceipt(sess.id);
+				if (wasOpened(sess) || (sess.submitted && (sess.id === authState.examSessionId || series.includes(sess)))) void checkReceipt(sess.id);
 			}
 		} catch (err: unknown) {
 			if (quiet) stale = !errorMsg;
@@ -141,7 +150,7 @@
 			await goto('/student/login', { replaceState: true });
 			return;
 		}
-		if (startingId !== null || receiptBlocksStart(receipts[sess.id]) || sess.id !== authState.examSessionId || !sess.enterable || sess.has_package === false || sess.submitted) return;
+		if (startingId !== null || receiptBlocksStart(receipts[sess.id]) || sess.id !== current?.id || !sess.enterable || sess.has_package === false || sess.submitted) return;
 		if (!authState.isExamStorageReady()) {
 			startError = {
 				id: sess.id,
@@ -167,7 +176,7 @@
 				attemptToken: res.data.attempt_token,
 				leaseEpoch: res.data.lease_epoch,
 				resumed: res.data.resumed || res.data.claimed_transfer,
-				examLabel: sessionTitle(sess),
+				examLabel: sess.tryout_id ? (sess.exam_nama ?? sessionTitle(sess)) : sessionTitle(sess),
 				pesertaId: user.id,
 				pesertaNoId: user.no_id ?? ''
 			});
@@ -254,7 +263,7 @@
 					<div class="lead">
 						<h1 id="current-exam" class="t-section">{sessionTitle(current)}</h1>
 						{#if occasion(current) && occasion(current) !== current.exam_nama}
-							<p class="mt-1.5">{occasion(current)}</p>
+							<p class="mt-1.5">{current.tryout_nama || occasion(current)}</p>
 						{/if}
 						<p class="tabular mt-4 flex flex-wrap items-center gap-x-5 gap-y-1.5">
 							<span class="flex items-center gap-2"><Icon name="calendar" size={16} />{schedule(current)}</span>
@@ -280,6 +289,7 @@
 						</div>
 						{#if startError?.id === current.id}
 							<p class="t-body mt-3 font-medium text-[var(--status-danger)]" role="alert">{startError.message}</p>
+							{#if current.tryout_id}<div class="mt-3"><Button variant="secondary" onclick={tokenForAnotherSession}>Masukkan token baru</Button></div>{/if}
 						{/if}
 						{@render notes(current)}
 					</div>
@@ -294,6 +304,28 @@
 					<p class="t-body font-medium text-[var(--status-warning)]">Ujian untuk token Anda tidak ada di jadwal. Panggil pengawas atau masukkan token lain.</p>
 					<div class="mt-3"><Button variant="secondary" onclick={tokenForAnotherSession}>Masukkan token</Button></div>
 				</div>
+			{/if}
+
+			{#if current && series.length > 1}
+				<section aria-labelledby="series" class="mt-8">
+					<h2 id="series" class="card-title">Mapel Anda di tryout ini</h2>
+					<ol class="card mt-3 divide-y divide-[var(--border-default)]">
+						{#each series as sess (sess.id)}
+							{@const done = sess.submitted || receiptBlocksStart(receipts[sess.id])}
+							<li class="flex items-center gap-3.5 px-5 py-3.5" aria-current={sess.id === current.id ? 'step' : undefined}>
+								<SubjectMark name={sessionTitle(sess)} />
+								<div class="flex min-w-0 flex-1 flex-col items-start gap-x-4 gap-y-1.5 sm:flex-row sm:items-center sm:justify-between">
+									<div class="min-w-0">
+										<h3 class="t-body font-medium">{sessionTitle(sess)}</h3>
+										<p class="t-sm tabular text-[var(--text-muted)]">{schedule(sess)}</p>
+									</div>
+									<StatusBadge tone={done ? 'success' : canEnter(sess) ? 'accent' : 'neutral'}>{done ? 'Sudah dikumpulkan' : canEnter(sess) ? 'Bisa dimulai' : Date.parse(sess.waktu_selesai) <= loadedAt || sess.status === 'selesai' ? 'Terlewat' : 'Belum dibuka'}</StatusBadge>
+								</div>
+							</li>
+						{/each}
+					</ol>
+					<p class="t-sm mt-3 text-[var(--text-muted)]">Token Anda berlaku untuk semua mapel di atas. Halaman ini membuka mapel berikutnya dengan sendirinya.</p>
+				</section>
 			{/if}
 
 			{#if others.length > 0}

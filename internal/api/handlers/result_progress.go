@@ -40,7 +40,8 @@ func ResultProgress(c *fiber.Ctx) error {
 		 FROM exam_session s JOIN peserta p ON p.tenant_id=s.tenant_id AND p.deleted_at IS NULL
 		 LEFT JOIN hasil_tes h ON h.tenant_id=s.tenant_id AND h.peserta_id=p.id AND h.exam_session_id=? AND h.status='submitted'
 		 WHERE s.id=? AND s.tenant_id=? AND s.deleted_at IS NULL AND (h.id IS NOT NULL
-		  OR EXISTS(SELECT 1 FROM exam_session_kelas sk WHERE sk.session_id=s.id AND sk.kelas_id=p.kelas_id)
+		  OR EXISTS(SELECT 1 FROM exam_session_kelas sk WHERE sk.session_id=s.id AND sk.kelas_id=p.kelas_id
+		   AND NOT EXISTS(SELECT 1 FROM exam_elective_out x WHERE x.session_id=s.id AND x.peserta_id=p.id))
 		  OR EXISTS(SELECT 1 FROM exam_session_peserta sp WHERE sp.session_id=s.id AND sp.peserta_id=p.id)))
 		SELECT COALESCE(SUM(r.done),0), COUNT(*) FROM roster r WHERE (?=0 OR r.class=?)`+mine, args...).Scan(&out.Submitted, &out.Expected)
 	if err != nil {

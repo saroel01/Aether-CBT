@@ -117,7 +117,7 @@
 	function takers(s: ExamSession): Student[] {
 		const classIds = new Set(s.kelas_ids ?? []);
 		const roomIds = new Set(s.ruang_ids ?? []);
-		if (s.susulan_id) {
+		if (s.susulan_id || s.pilihan) {
 			const named = new Set(s.peserta_ids ?? []);
 			return students.filter((st) => named.has(st.id));
 		}

@@ -37,7 +37,8 @@
 	const calendar = new Intl.DateTimeFormat('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
 
 	const pathname = $derived(page.url.pathname);
-	const navPath = $derived(['/admin/supervisor-schedule', '/admin/staffing/attendance'].includes(pathname) ? '/admin/staffing' : pathname);
+	const navPath = $derived(['/admin/supervisor-schedule', '/admin/staffing/attendance'].includes(pathname) ? '/admin/staffing'
+		: pathname.startsWith('/admin/tryouts/') ? '/admin/tryouts' : pathname);
 	const isPrintRoute = $derived(pathname.includes('/print-'));
 	const isAdminSession = $derived(
 		authState.isAuthenticated && (authState.role === 'admin' || authState.role === 'superadmin')
@@ -51,6 +52,7 @@
 			label: 'Ujian', icon: 'calendar',
 			items: [
 				{ href: '/admin/exam-sessions', label: 'Jadwal ujian' },
+				{ href: '/admin/tryouts', label: 'Tryout' },
 				{ href: '/admin/makeup', label: 'Ujian susulan' },
 				{ href: '/admin/exams', label: 'Daftar ujian' },
 				{ href: '/admin/soal-packages', label: 'Soal' },

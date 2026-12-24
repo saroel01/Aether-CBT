@@ -77,8 +77,8 @@ func fetchScopedRoomStatus(tenantID, ruangID, sessionID int, teacher bool) ([]Li
 					  AND (? <= 0 OR esr.session_id = ?)
 				)
 			)
-		  )`
-		args := []any{ruangID, ruangID, sessionID, sessionID}
+		  ) AND NOT EXISTS (SELECT 1 FROM exam_elective_out x WHERE x.session_id = ? AND x.peserta_id = p.id)`
+		args := []any{ruangID, ruangID, sessionID, sessionID, sessionID}
 		if teacher {
 			where += teacherMembership
 			args = append(args, membershipArgs(sessionID, ruangID)...)

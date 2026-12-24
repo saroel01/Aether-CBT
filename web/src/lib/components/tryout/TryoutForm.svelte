@@ -1,0 +1,229 @@
+<script lang="ts">
+	import { onMount } from 'svelte';
+	import { goto } from '$app/navigation';
+	import { apiRequest } from '#lib/api/client.js';
+	import { loadSchoolTimezone } from '#lib/api/school.js';
+	import { toastState } from '#lib/stores/toast.svelte.js';
+	import { getErrorMessage } from '#lib/utils/errors.js';
+	import { localInputToRFC3339, schoolZoneLabel, toLocalDateTimeInput, type SchoolTimezone } from '#lib/utils/format.js';
+	import { ENTRY_SLACK, MAX_MINUTES, MIN_MINUTES, readMinutes } from '#lib/utils/quiz.js';
+	import { arrange, nextStart, overlaps, packageOptions, type PartRow, type TryoutBook, type TryoutOptions } from '#lib/utils/tryout.js';
+	import LoadIssue from '#lib/components/admin/LoadIssue.svelte';
+	import Button from '#lib/components/ui/Button.svelte';
+	import EmptyState from '#lib/components/ui/EmptyState.svelte';
+	import Icon from '#lib/components/ui/Icon.svelte';
+	import Input from '#lib/components/ui/Input.svelte';
+	import LinkButton from '#lib/components/ui/LinkButton.svelte';
+	import PageHead from '#lib/components/ui/PageHead.svelte';
+	import Select from '#lib/components/ui/Select.svelte';
+	import Spinner from '#lib/components/ui/Spinner.svelte';
+	import SubjectMark from '#lib/components/ui/SubjectMark.svelte';
+
+	/** 0 makes a new tryout. */
+	const { id }: { id: number } = $props();
+	const back = $derived(id ? `/admin/tryouts?id=${id}` : '/admin/tryouts');
+
+	let options = $state.raw<TryoutOptions>();
+	let zone = $state<SchoolTimezone>('Asia/Jakarta');
+	let loadError = $state('');
+	let name = $state('');
+	let classes = $state<number[]>([]);
+	let rows = $state<PartRow[]>([]);
+	let locked = $state<number[]>([]);
+	let saving = $state(false);
+	let issue = $state('');
+	let nextKey = 1;
+
+	const clash = $derived(overlaps(rows, ENTRY_SLACK));
+	const subjectName = (subject: number) => options?.subjects.find((s) => s.id === subject)?.name ?? '';
+	const complete = (row: PartRow) => Boolean(row.begun || (row.subject_id && row.package_id && row.start && readMinutes(row.minutes) !== null));
+	const ready = $derived(Boolean(name.trim() && classes.length && rows.length && rows.every(complete) && clash.size === 0));
+
+	function blank(): PartRow {
+		const last = rows.at(-1);
+		const elective = last?.elective ?? false;
+		const tomorrow = toLocalDateTimeInput(new Date(Date.now() + 86_400_000).toISOString(), zone).slice(0, 10);
+		return {
+			key: nextKey++, session_id: 0, subject_id: 0, package_id: 0, elective, begun: false,
+			minutes: last?.minutes ?? '90', start: nextStart(rows, elective, ENTRY_SLACK) ?? `${tomorrow}T07:30`
+		};
+	}
+
+	async function load(): Promise<void> {
+		loadError = '';
+		try {
+			const [choices, loadedZone, book] = await Promise.all([
+				apiRequest<TryoutOptions>('/admin/tryouts/options'), loadSchoolTimezone(),
+				id ? apiRequest<TryoutBook>(`/admin/tryouts/${id}`) : null
+			]);
+			zone = loadedZone;
+			if (book) {
+				const { tryout } = book.data;
+				name = tryout.name;
+				classes = tryout.classes.map((c) => c.id);
+				locked = tryout.parts.some((p) => p.begun) ? [...classes] : [];
+				rows = tryout.parts.map((p) => ({
+					key: nextKey++, session_id: p.session_id, subject_id: p.subject_id, package_id: p.package_id, elective: p.elective, begun: p.begun,
+					minutes: String(p.minutes), start: toLocalDateTimeInput(p.start_at, zone), end: p.begun ? toLocalDateTimeInput(p.end_at, zone) : undefined
+				}));
+			} else rows = [blank()];
+			options = choices.data;
+		} catch (e) { loadError = getErrorMessage(e, 'Formulir tryout belum dapat dimuat.'); }
+	}
+
+	/** The only questions of a subject need no choosing. */
+	function pickSubject(row: PartRow): void {
+		if (!options) return;
+		const usable = packageOptions(options, row.subject_id, classes).filter((p) => !p.disabled);
+		const own = usable.filter((p) => options?.packages.some((o) => o.id === p.value && o.subject_id === row.subject_id));
+		row.package_id = own.length === 1 ? own[0]!.value : usable.length === 1 ? usable[0]!.value : 0;
+	}
+
+	async function save(e: SubmitEvent): Promise<void> {
+		e.preventDefault();
+		if (!ready || saving) return;
+		saving = true;
+		issue = '';
+		try {
+			const { data } = await apiRequest<{ id: number }>(id ? `/admin/tryouts/${id}` : '/admin/tryouts', {
+				method: id ? 'PUT' : 'POST',
+				body: {
+					name: name.trim(), class_ids: classes,
+					parts: rows.map((row) => ({
+						session_id: row.session_id, subject_id: row.subject_id, package_id: row.package_id,
+						start_at: localInputToRFC3339(row.start, zone), minutes: Number(row.minutes), elective: row.elective
+					}))
+				}
+			});
+			toastState.success(id ? 'Perubahan disimpan.' : 'Tryout dibuat.');
+			await goto(`/admin/tryouts?id=${data.id}`, { replaceState: true });
+		} catch (err) { issue = getErrorMessage(err, 'Tryout belum tersimpan. Coba lagi.'); }
+		finally { saving = false; }
+	}
+
+	onMount(() => void load());
+</script>
+
+<div class="grid grid-cols-1 gap-6">
+	<PageHead title={id ? 'Ubah tryout' : 'Buat tryout'}>
+		<LinkButton variant="secondary" href={back}><Icon name="arrow-left" size={16} />Kembali</LinkButton>
+	</PageHead>
+
+	{#if loadError}
+		<section class="card overflow-hidden"><LoadIssue message={loadError} retry={load} /></section>
+	{:else if !options}
+		<section class="card"><Spinner label="Menyiapkan formulir…" /></section>
+	{:else if !options.classes.length || !options.packages.length}
+		<section class="card px-field">
+			<EmptyState icon="file-text" title={options.classes.length ? 'Belum ada soal' : 'Belum ada kelas'}
+				description={options.classes.length ? 'Unggah soal lebih dulu, atau minta guru mengunggahnya di menu Mengajar.' : 'Tambahkan kelas dan siswanya lebih dulu.'}>
+				{#snippet action()}<LinkButton href={options?.classes.length ? '/admin/soal-packages' : '/admin/classes'}>{options?.classes.length ? 'Buka menu Soal' : 'Buka menu Kelas'}</LinkButton>{/snippet}
+			</EmptyState>
+		</section>
+	{:else}
+		<form class="grid grid-cols-1 gap-6" onsubmit={save}>
+			<section class="card p-5 sm:p-6">
+				<div class="max-w-md"><Input label="Nama tryout" hint="Nama ini terlihat oleh siswa." placeholder="Contoh: Tryout 1 Kelas XII" bind:value={name} maxlength={80} required disabled={saving} /></div>
+				<fieldset class="mt-5 min-w-0" disabled={saving}>
+					<legend class="t-sm mb-1.5 font-medium text-[var(--text-secondary)]">Kelas peserta</legend>
+					<div class="picks">
+						{#each options.classes as c (c.id)}
+							<label class="choice" class:chosen={classes.includes(c.id)}>
+								<input type="checkbox" value={c.id} bind:group={classes} disabled={locked.includes(c.id)} />{c.name}
+							</label>
+						{/each}
+					</div>
+				</fieldset>
+			</section>
+
+			<section class="card" aria-labelledby="parts-title">
+				<div class="title">
+					<div class="min-w-0">
+						<h2 id="parts-title" class="card-title">Mapel dan jadwal</h2>
+						<p class="t-sm mt-0.5 text-[var(--text-muted)]">Semua mapel memakai satu token. Setiap mapel dibuka {ENTRY_SLACK} menit lebih lama untuk siswa yang terlambat masuk.</p>
+					</div>
+					{#if rows.filter((row) => !row.begun).length > 1}
+						<Button size="sm" variant="secondary" disabled={saving} onclick={() => (rows = arrange(rows, ENTRY_SLACK))}><Icon name="clock" size={16} />Urutkan jam otomatis</Button>
+					{/if}
+				</div>
+				<ol>
+					{#each rows as row, i (row.key)}
+						{@const other = clash.get(row.key)}
+						{@const label = subjectName(row.subject_id) || `Mapel ${i + 1}`}
+						<li class="part">
+							{#if row.begun}
+								<div class="fixed">
+									<SubjectMark name={label} />
+									<div class="min-w-0">
+										<p class="t-body font-semibold">{label}</p>
+										<p class="t-sm text-[var(--text-muted)]">Sudah dimulai, jadi jadwal dan soalnya tidak bisa diubah.</p>
+									</div>
+								</div>
+							{:else}
+								<div class="fields">
+									<div class="subject"><Select label="Mapel" placeholder="Pilih mapel" bind:value={row.subject_id} disabled={saving} onchange={() => pickSubject(row)}
+										options={options.subjects.filter((s) => s.id === row.subject_id || !rows.some((o) => o.subject_id === s.id)).map((s) => ({ value: s.id, label: s.name }))} /></div>
+									<div class="questions"><Select label="Soal" placeholder={row.subject_id ? 'Pilih soal' : 'Pilih mapel dulu'} bind:value={row.package_id} disabled={saving || !row.subject_id}
+										options={packageOptions(options, row.subject_id, classes)} /></div>
+									<div class="start"><Input label={`Mulai (${schoolZoneLabel(zone)})`} type="datetime-local" bind:value={row.start} required disabled={saving} /></div>
+									<div class="minutes"><Input label="Lama (menit)" type="text" inputmode="numeric" maxlength={3} bind:value={row.minutes} required disabled={saving}
+										aria-invalid={row.minutes && readMinutes(row.minutes) === null ? 'true' : undefined} /></div>
+									<div class="foot">
+										<label class="elective"><input type="checkbox" bind:checked={row.elective} disabled={saving} /><span>Mapel pilihan</span></label>
+										<Button size="sm" variant="ghost" aria-label={`Hapus ${label}`} disabled={saving || rows.length === 1} onclick={() => (rows = rows.filter((r) => r.key !== row.key))}><Icon name="x" size={16} />Hapus</Button>
+									</div>
+								</div>
+								{#if other}
+									<p class="issue" role="alert">Waktunya berimpit dengan {subjectName(other.subject_id) || 'mapel lain'}. Undurkan jam mulainya.</p>
+								{:else if row.minutes && readMinutes(row.minutes) === null}
+									<p class="issue" role="alert">Lama mengerjakan diisi antara {MIN_MINUTES} dan {MAX_MINUTES} menit.</p>
+								{/if}
+							{/if}
+						</li>
+					{/each}
+				</ol>
+				<div class="add"><Button variant="secondary" disabled={saving || rows.length >= options.subjects.length} onclick={() => (rows = [...rows, blank()])}><Icon name="plus" size={16} />Tambah mapel</Button></div>
+			</section>
+
+			{#if rows.some((row) => row.elective)}
+				<p class="note">Mapel pilihan hanya muncul untuk siswa yang memilihnya. Atur pilihan setiap siswa di <a class="font-semibold underline underline-offset-2" href="/admin/tryouts/electives">Mapel pilihan siswa</a>, boleh sebelum atau sesudah tryout dibuat. Dua mapel pilihan boleh berjalan di jam yang sama.</p>
+			{/if}
+			{#if issue}<p role="alert" class="t-body font-medium text-[var(--status-danger)]">{issue}</p>{/if}
+			<div class="flex flex-wrap justify-end gap-2">
+				<LinkButton variant="secondary" href={back}>Batal</LinkButton>
+				<Button type="submit" disabled={!ready} loading={saving}>{id ? 'Simpan perubahan' : 'Buat tryout'}</Button>
+			</div>
+		</form>
+	{/if}
+</div>
+
+<style>
+	.picks { display: flex; flex-wrap: wrap; gap: .5rem; }
+	.choice { display: inline-flex; align-items: center; gap: .5rem; min-height: 2.5rem; padding: .375rem .75rem; border: 1px solid var(--border-control); border-radius: .625rem; cursor: pointer; font-size: var(--text-sm); font-weight: 500; color: var(--text-secondary); }
+	.choice input, .elective input { width: 1rem; height: 1rem; flex-shrink: 0; accent-color: var(--accent); }
+	.chosen { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+	.title { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem 1.5rem; padding: 1.125rem 1.25rem; }
+	.part { padding: 1rem 1.25rem; border-top: 1px solid var(--border-default); }
+	.fixed { display: flex; align-items: center; gap: .875rem; }
+	.fields { display: grid; grid-template-columns: minmax(0, 1fr) 7rem; gap: .875rem; align-items: end; }
+	.subject, .questions, .foot { grid-column: 1 / -1; }
+	.foot { display: flex; align-items: center; justify-content: space-between; gap: .5rem; min-height: 2.75rem; }
+	.elective { display: inline-flex; align-items: center; gap: .5rem; min-height: 2.75rem; cursor: pointer; font-size: var(--text-sm); font-weight: 500; }
+	.issue { margin-top: .625rem; font-size: var(--text-sm); font-weight: 500; color: var(--status-danger); }
+	.add { padding: 1rem 1.25rem; border-top: 1px solid var(--border-default); }
+	.note { padding: .875rem 1.125rem; border-radius: .75rem; font-size: var(--text-sm); background: var(--accent-soft); }
+	.note a { color: var(--accent); }
+	@media (pointer: coarse) { .choice { min-height: 2.75rem; } }
+	@media (min-width: 40rem) {
+		.fields { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) 7rem; }
+		.subject { grid-column: span 2; }
+		.questions { grid-column: span 2; }
+		.start { grid-column: span 2; }
+		.foot { grid-column: auto; }
+		.minutes { grid-column: 3; }
+	}
+	@media (min-width: 80rem) {
+		.fields { grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) 13.5rem 6.5rem 14.5rem; }
+		.subject, .questions, .start, .minutes, .foot { grid-column: auto; }
+	}
+</style>

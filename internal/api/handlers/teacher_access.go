@@ -54,7 +54,8 @@ func StaffingAccess(documents bool) fiber.Handler {
 const teacherMembership = ` AND (EXISTS(SELECT 1 FROM exam_session_peserta sp JOIN exam_session g ON g.id=sp.session_id
  WHERE g.susulan_id=? AND g.deleted_at IS NULL AND sp.peserta_id=p.id AND sp.ruang_id=?)
  OR (EXISTS(SELECT 1 FROM exam_session_kelas sk JOIN kelas k ON k.id=sk.kelas_id
- WHERE sk.session_id=? AND k.id=p.kelas_id AND k.tenant_id=p.tenant_id AND k.deleted_at IS NULL)
+ WHERE sk.session_id=? AND k.id=p.kelas_id AND k.tenant_id=p.tenant_id AND k.deleted_at IS NULL
+ AND NOT EXISTS(SELECT 1 FROM exam_elective_out x WHERE x.session_id=sk.session_id AND x.peserta_id=p.id))
  AND (p.ruang_id=? OR (coalesce(p.ruang_id,0)=0 AND
  (SELECT count(*) FROM exam_session_ruang WHERE session_id=?)=1))))`
 

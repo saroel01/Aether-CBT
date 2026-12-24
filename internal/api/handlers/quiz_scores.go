@@ -103,8 +103,8 @@ func compareLabels(a, b string) int {
 	return 0
 }
 
-// attemptState is how far one student is in one quiz.
-func attemptState(quiz quizItem, s *LiveStudentStatus) string {
+// attemptState is how far one student is in one exam that ends at end.
+func attemptState(over bool, end time.Time, s *LiveStudentStatus) string {
 	switch {
 	case s.Status == "submitted" && s.Nilai != nil:
 		return "scored"
@@ -112,7 +112,7 @@ func attemptState(quiz quizItem, s *LiveStudentStatus) string {
 		return "essay"
 	case s.Status == "submitted":
 		return "grading"
-	case quiz.State == "over" && (!s.IsLoggedIn || time.Since(quiz.EndAt) > lateAnswers):
+	case over && (!s.IsLoggedIn || time.Since(end) > lateAnswers):
 		return "absent"
 	case s.IsLoggedIn:
 		return "working"
@@ -122,7 +122,7 @@ func attemptState(quiz quizItem, s *LiveStudentStatus) string {
 }
 
 func (q *quizScore) add(quiz quizItem, s *LiveStudentStatus) {
-	state := attemptState(quiz, s)
+	state := attemptState(quiz.State == "over", quiz.EndAt, s)
 	if quiz.Kind == quizRemedial {
 		if s.Nilai != nil && (q.Remedial == nil || *s.Nilai > *q.Remedial) {
 			q.Remedial = s.Nilai

@@ -13,6 +13,7 @@
 	import SubmissionFailuresBanner from '#lib/components/domain/SubmissionFailuresBanner.svelte';
 	import Button from '#lib/components/ui/Button.svelte';
 	import Avatar from '#lib/components/ui/Avatar.svelte';
+	import LinkButton from '#lib/components/ui/LinkButton.svelte';
 	import PageHead from '#lib/components/ui/PageHead.svelte';
 	import SubjectMark from '#lib/components/ui/SubjectMark.svelte';
 	import EmptyState from '#lib/components/ui/EmptyState.svelte';
@@ -251,6 +252,7 @@
 
 <div class="flex flex-col gap-6">
 	<PageHead title={teacher ? 'Nilai siswa' : 'Rekap nilai'}>
+		{#if teacher}<LinkButton variant="secondary" href="/teacher?tab=nilai&view=tryout">Tryout</LinkButton>{/if}
 		<Button onclick={() => (downloadOpen = true)} disabled={!results.length}><Icon name="download" size={16} /> Unduh</Button>
 	</PageHead>
 

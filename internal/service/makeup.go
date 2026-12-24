@@ -118,6 +118,7 @@ func (s *MakeupService) missing(ctx context.Context, q makeupReader, tenantID in
  WHERE (b.ended=0 OR (b.tracked AND b.start_at>=?))
   AND (b.rooms=0 OR (b.rooms=1 AND COALESCE(p.ruang_id,0)=0)
    OR EXISTS(SELECT 1 FROM exam_session_ruang r WHERE r.session_id=b.id AND r.ruang_id=p.ruang_id))
+  AND NOT EXISTS(SELECT 1 FROM exam_elective_out x WHERE x.session_id=b.id AND x.peserta_id=p.id)
  ORDER BY b.start_at DESC, b.id DESC, k.nama_kelas, p.no_id, p.id`, cutoff, tenantID, tenantID, now.Add(-makeupPeriod).Unix())
 	if err != nil {
 		return nil, nil, fmt.Errorf("read exam rosters: %w", err)

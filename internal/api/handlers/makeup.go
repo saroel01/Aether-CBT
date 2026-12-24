@@ -95,5 +95,8 @@ func RegularSessionOnly(c *fiber.Ctx) error {
 	if err == nil && session.SusulanID != nil {
 		return utils.ErrorResponse(c, fiber.StatusConflict, "Atur jadwal ini di halaman Ujian susulan.")
 	}
+	if err == nil && session.TryoutID != nil {
+		return utils.ErrorResponse(c, fiber.StatusConflict, "Atur jadwal ini di halaman Tryout.")
+	}
 	return c.Next()
 }

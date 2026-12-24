@@ -6,6 +6,7 @@ import re
 import sqlite3
 import sys
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
@@ -135,6 +136,29 @@ def smoke(browser, db):
     score = teacher.get_by_role("row").filter(has_text="Peserta 0001")
     expect(score.locator(".final")).to_have_text("100,0", timeout=12000)
     print("Teacher held a quiz without the admin and saw the grade.")
+
+    admin.goto("/admin/tryouts/form")
+    admin.get_by_label("Nama tryout").fill("Tryout 1")
+    admin.get_by_role("checkbox", name="XII-LT").check()
+    admin.get_by_label("Mapel", exact=True).click()
+    admin.get_by_role("option").first.click()
+    admin.get_by_label("Soal", exact=True).click()
+    admin.get_by_role("option", disabled=False).first.click()
+    start = datetime.now(timezone(timedelta(hours=7))) - timedelta(minutes=1)  # the seeded school is in WIB
+    admin.get_by_label("Mulai (WIB)").fill(start.strftime("%Y-%m-%dT%H:%M"))
+    admin.get_by_role("button", name="Buat tryout", exact=True).click()
+    admin.get_by_role("heading", name="Tryout 1", exact=True).wait_for()
+    token = admin.locator(".token-card .code").inner_text()
+    student = login(browser, "/student/login", "LT0001", "siswa123", token)
+    student.get_by_text("Tryout 1", exact=True).first.wait_for()
+    student.get_by_role("button", name="Mulai ujian").click()
+    student.get_by_text("Jakarta", exact=True).click()
+    student.get_by_role("button", name="Selesai").click()
+    student.get_by_role("dialog").get_by_role("button", name="Kumpulkan").click()
+    student.get_by_role("dialog").get_by_text("Kode tanda terima:").wait_for(state="attached")
+    score = admin.get_by_role("row").filter(has_text="Peserta 0001")
+    expect(score.get_by_role("cell").nth(1)).to_have_text("100,0", timeout=20000)
+    print("Admin held a tryout and saw the average.")
 
 
 if __name__ == "__main__":

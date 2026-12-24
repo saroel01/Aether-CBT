@@ -196,7 +196,12 @@ export interface ExamSession {
 	susulan_id?: number;
 	/** The teacher who holds this quiz without an admin. */
 	guru_nama?: string;
-	/** Named students of a makeup exam. */
+	/** The tryout this exam is a part of. */
+	tryout_id?: number;
+	tryout_nama?: string;
+	/** An elective: only the named students take it. */
+	pilihan?: boolean;
+	/** Named students of a makeup exam or an elective. */
 	peserta_ids?: number[];
 	created_at?: string;
 }

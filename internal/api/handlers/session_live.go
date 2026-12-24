@@ -90,7 +90,7 @@ func fetchSessionStatus(tenantID, sessionID int) ([]LiveStudentStatus, error) {
 		}
 		list, err := queryRoomStatus(tenantID, 0, sessionID, `EXISTS (
 			SELECT 1 FROM exam_session_kelas sk JOIN kelas lk ON lk.id = sk.kelas_id AND lk.deleted_at IS NULL
-			WHERE sk.session_id = ? AND sk.kelas_id = p.kelas_id)`, []any{sessionID})
+			WHERE sk.session_id = ? AND sk.kelas_id = p.kelas_id AND NOT EXISTS(SELECT 1 FROM exam_elective_out x WHERE x.session_id=sk.session_id AND x.peserta_id=p.id))`, []any{sessionID})
 		if err != nil {
 			return nil, err
 		}
@@ -102,7 +102,7 @@ func fetchSessionStatus(tenantID, sessionID int) ([]LiveStudentStatus, error) {
 			ELSE '' END
 			FROM exam_session_kelas sk JOIN peserta p ON p.kelas_id = sk.kelas_id AND p.deleted_at IS NULL
 			LEFT JOIN ruang r ON r.id = p.ruang_id AND r.tenant_id = p.tenant_id AND r.deleted_at IS NULL
-			WHERE p.tenant_id = ? AND sk.session_id = ?`, tenantID, sessionID)
+			WHERE p.tenant_id = ? AND sk.session_id = ? AND NOT EXISTS(SELECT 1 FROM exam_elective_out x WHERE x.session_id=sk.session_id AND x.peserta_id=p.id)`, tenantID, sessionID)
 		if err != nil {
 			return nil, err
 		}

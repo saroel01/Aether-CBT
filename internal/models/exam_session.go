@@ -38,7 +38,9 @@ type ExamSession struct {
 	// GuruID is the teacher who holds this session as their own quiz; nil for the school's schedule.
 	GuruID *int `json:"guru_id,omitempty"`
 	// AsalID is the quiz this session follows up, for the students named in it.
-	AsalID    *int       `json:"asal_id,omitempty"`
+	AsalID *int `json:"asal_id,omitempty"`
+	// TryoutID groups the parts of one tryout, which share a token.
+	TryoutID  *int       `json:"tryout_id,omitempty"`
 	CreatedAt time.Time  `json:"created_at"`
 	UpdatedAt time.Time  `json:"updated_at"`
 	DeletedAt *time.Time `json:"deleted_at,omitempty"`
