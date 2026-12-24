@@ -43,7 +43,7 @@ func TestFirewallRulesOfThisProgram(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
-	exe, err := os.Executable()
+	exe, err := thisProgram()
 	if err != nil {
 		t.Fatal(err)
 	}
