@@ -210,7 +210,11 @@ func (a *App) SetBackupCopyDir(dir string) (settings.PublicConfig, error) {
 	}
 	a.setCopyState(copyWaiting)
 	a.logs.Add("info", "backup", "Cadangan otomatis juga disalin ke "+dir)
-	go a.copyNewestBackup()
+	a.background.Add(1)
+	go func() {
+		defer a.background.Done()
+		a.copyNewestBackup()
+	}()
 	return pub, nil
 }
 
@@ -312,7 +316,9 @@ func copyBackup(source, dir string) (copied bool, err error) {
 	if existing, err := os.Stat(target); err == nil && existing.Size() == info.Size() {
 		return false, nil
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	// Only this folder: making its parents too would bring back a drive that was just pulled out,
+	// as an ordinary folder on this computer.
+	if err := os.Mkdir(dir, 0o755); err != nil && !errors.Is(err, os.ErrExist) {
 		return false, err
 	}
 	removeLeftovers(dir, ".salinan-*.tmp")

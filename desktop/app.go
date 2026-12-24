@@ -78,7 +78,7 @@ type App struct {
 	addresses        *[]string    // used only by the heartbeat goroutine
 	daily            *loghub.Daily
 
-	background   sync.WaitGroup // backups started by backupSoon
+	background   sync.WaitGroup // backups and copies that nobody waits for
 	backupMu     sync.Mutex     // taken after operations, never before it
 	backedUpDB   string         // the rest is guarded by backupMu
 	backedUp     dataMark

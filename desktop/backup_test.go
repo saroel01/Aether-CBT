@@ -220,3 +220,17 @@ func TestSecondBackupFolder(t *testing.T) {
 		t.Fatalf("still copying: %v", err)
 	}
 }
+
+func TestCopyNeverBringsBackAPulledOutDrive(t *testing.T) {
+	source := filepath.Join(t.TempDir(), "cadangan-otomatis-20260101-080000.tar.gz")
+	if err := os.WriteFile(source, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	drive := filepath.Join(t.TempDir(), "flashdisk")
+	if copied, err := copyBackup(source, filepath.Join(drive, "salinan")); err == nil || copied {
+		t.Fatal("copied to a drive that is not there")
+	}
+	if _, err := os.Stat(drive); !os.IsNotExist(err) {
+		t.Fatal("the drive came back as a folder on this computer")
+	}
+}
