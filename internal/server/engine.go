@@ -78,6 +78,10 @@ type StatusSnapshot struct {
 	AppVersion     string `json:"appVersion"`
 }
 
+// desktopStudentLoginsPerMinute lets a whole wave sign in at once when the school Wi-Fi gives all
+// phones one address. The limit per account stays, so guessing one password is still slowed down.
+const desktopStudentLoginsPerMinute = 500
+
 // Options configures an Engine instance.
 type Options struct {
 	Config         *config.Config
@@ -105,6 +109,7 @@ type Engine struct {
 	workerCancel   context.CancelFunc
 	wg             sync.WaitGroup
 	tracker        *ClientTracker
+	conns          *openConns
 	onLog          func(LogEvent)
 	onStatusChange func(StatusSnapshot)
 }
@@ -125,7 +130,7 @@ func CheckPortAvailable(host string, port int) error {
 	addr := net.JoinHostPort(strings.TrimSpace(host), strconv.Itoa(port))
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
-		return fmt.Errorf("%w (%s): %v", ErrPortInUse, addr, err)
+		return listenError(port, err)
 	}
 	_ = ln.Close()
 	return nil
@@ -173,7 +178,7 @@ func (e *Engine) Start(ctx context.Context, opts Options) error {
 	failStart := func(err error) error {
 		e.mu.Lock()
 		e.state = StateError
-		e.lastError = err.Error()
+		e.lastError = StartErrorMessage(err, opts.Config)
 		e.mu.Unlock()
 		e.emitLog("error", "server", err.Error())
 		e.notifyStatus()
@@ -194,7 +199,7 @@ func (e *Engine) Start(ctx context.Context, opts Options) error {
 	bindAddr := net.JoinHostPort(strings.TrimSpace(cfg.Host), strconv.Itoa(portNum))
 	ln, err := net.Listen("tcp", bindAddr)
 	if err != nil {
-		return failStart(fmt.Errorf("%w: port %d tidak tersedia (%v)", ErrPortInUse, portNum, err))
+		return failStart(listenError(portNum, err))
 	}
 	actualPort := portNum
 	if tcpAddr, ok := ln.Addr().(*net.TCPAddr); ok {
@@ -318,6 +323,9 @@ func (e *Engine) Start(ctx context.Context, opts Options) error {
 		return failStart(err)
 	}
 
+	conns := newOpenConns()
+	app.Server().ConnState = conns.track
+
 	// Commit ownership before starting goroutines.
 	cleanupListener = false
 	cleanupDB = false
@@ -325,6 +333,7 @@ func (e *Engine) Start(ctx context.Context, opts Options) error {
 
 	e.mu.Lock()
 	e.app = app
+	e.conns = conns
 	e.subQueue = subQueue
 	e.worker = worker
 	e.intakeWorker = intakeWorker
@@ -424,11 +433,13 @@ func (e *Engine) Stop(ctx context.Context) error {
 	}
 	e.state = StateStopping
 	app := e.app
+	conns := e.conns
 	worker := e.worker
 	intakeWorker := e.intakeWorker
 	workerCancel := e.workerCancel
 	subQueue := e.subQueue
 	e.app = nil
+	e.conns = nil
 	e.worker = nil
 	e.intakeWorker = nil
 	e.workerCancel = nil
@@ -440,7 +451,10 @@ func (e *Engine) Stop(ctx context.Context) error {
 
 	var errs []error
 	if app != nil {
-		if err := app.ShutdownWithContext(ctx); err != nil {
+		endDrain := conns.drain()
+		err := app.ShutdownWithContext(ctx)
+		endDrain()
+		if err != nil {
 			errs = append(errs, fmt.Errorf("shutdown fiber: %w", err))
 		}
 	}
@@ -479,12 +493,14 @@ func (e *Engine) Stop(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// Restart cleanly stops the server (if running) and starts it again with new options.
+// Restart stops the server (if running) and starts it again with new options. Stop always ends
+// with a free port and closed storage, so trouble on the way is logged and never leaves an exam
+// without a server.
 func (e *Engine) Restart(ctx context.Context, opts Options) error {
 	stopCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	if err := e.Stop(stopCtx); err != nil {
-		return fmt.Errorf("stop during restart: %w", err)
+		e.emitLog("warn", "server", fmt.Sprintf("Server dimatikan dengan kendala, lalu dinyalakan lagi: %v", err))
 	}
 	return e.Start(ctx, opts)
 }
@@ -528,9 +544,10 @@ func (e *Engine) Status() StatusSnapshot {
 	}
 
 	if database != nil {
-		// The heartbeat only needs a count. Do not join and materialize the
-		// entire roster for each poll; a successful query also checks health.
-		snap.DatabaseOK = database.QueryRow("SELECT COUNT(*) FROM cek_login").Scan(&snap.ActiveStudents) == nil
+		// The heartbeat only needs a count, not the entire roster. A successful query also checks health.
+		ids, err := activeStudentIDs(database)
+		snap.DatabaseOK = err == nil
+		snap.ActiveStudents = e.tracker.connectedStudents(ids, time.Now())
 	}
 
 	snap.LANDevices = len(e.tracker.Snapshot(time.Now()))
@@ -550,6 +567,7 @@ func (e *Engine) ConnectedClients() ConnectedClientsSnapshot {
 	if database != nil {
 		if queried, err := QueryActiveExamSessions(database); err == nil {
 			sessions = queried
+			e.tracker.markConnected(sessions, time.Now())
 		}
 	}
 
@@ -659,6 +677,9 @@ func buildFiberApp(
 		err := c.Next()
 		path := c.Path()
 		tracker.Record(c.IP(), c.Get("User-Agent"), path, time.Now())
+		if id, ok := c.Locals("user_id").(int); ok && c.Locals("role") == "student" {
+			tracker.RecordStudent(id, time.Now())
+		}
 
 		if strings.HasPrefix(path, "/api/") && path != "/api/health" && (path != "/api/ready" || c.Response().StatusCode() != fiber.StatusOK) {
 			status := c.Response().StatusCode()
@@ -716,7 +737,11 @@ func buildFiberApp(
 	// student budget still counts every request and is independent of staff logins.
 	// Without that setting, preserve the existing combined budget for compatibility.
 	studentLoginIPLimiter := loginIPLimiter
-	if studentMax := getEnvInt("STUDENT_AUTH_IP_RATE_LIMIT_PER_MIN", 0); studentMax > 0 {
+	defaultStudentMax := 0
+	if opts.DesktopMode {
+		defaultStudentMax = desktopStudentLoginsPerMinute
+	}
+	if studentMax := getEnvInt("STUDENT_AUTH_IP_RATE_LIMIT_PER_MIN", defaultStudentMax); studentMax > 0 {
 		studentLoginIPLimiter = newLoginLimiter(studentMax, middleware.LoginIPRateLimitKey)
 	}
 
