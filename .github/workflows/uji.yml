@@ -1,0 +1,67 @@
+name: Uji panel di Windows (sementara)
+on:
+  push:
+    branches: [sementara/uji-panel-windows]
+permissions:
+  contents: read
+jobs:
+  netsh:
+    runs-on: windows-latest
+    steps:
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference='Continue'
+          Copy-Item C:\Windows\System32\where.exe C:\coba.exe
+          "== A quoted whole arg"; & netsh advfirewall firewall add rule "name=aether test" dir=in action=block program=C:\coba.exe protocol=TCP profile=public; "kode $LASTEXITCODE"
+          "== B tanpa spasi"; & netsh advfirewall firewall add rule name=aethertest dir=in action=block program=C:\coba.exe protocol=TCP profile=public; "kode $LASTEXITCODE"
+          "== C temp path"; $p=Join-Path $env:TEMP 'coba.exe'; Copy-Item C:\coba.exe $p; $p; & netsh advfirewall firewall add rule name=aethertest dir=in action=block program=$p protocol=TCP profile=public; "kode $LASTEXITCODE"
+          "== D delete name=all"; & netsh advfirewall firewall delete rule name=all dir=in program=C:\coba.exe; "kode $LASTEXITCODE"
+          Get-Service mpssvc | Format-List Name,Status
+          reg query HKLM\SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\PublicProfile
+          reg query HKLM\SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\FirewallRules | Select-String coba
+  panel:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: "1.26.8" }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - shell: pwsh
+        run: |
+          go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.1
+          if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) { choco install nsis -y --no-progress | Select-Object -Last 2 }
+          "C:\Program Files (x86)\NSIS" | Out-File -Append $env:GITHUB_PATH
+          cd web; npm ci --no-audit --no-fund | Select-Object -Last 1; cd ..
+      - shell: pwsh
+        run: go run scripts/build-desktop.go -version 2.0.0-uji -targets windows -deb=false -out dist-uji
+      - shell: pwsh
+        run: |
+          Get-ChildItem desktop\build\bin | Format-Table Name,Length
+          function Izin { reg query HKLM\SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\FirewallRules | Select-String -SimpleMatch 'aether-cbt-proctor' }
+          "== sebelum"; Izin
+          $dir="C:\Program Files\Aether CBT\Aether CBT Proctor"
+          & netsh advfirewall firewall add rule name=blokir dir=in action=block "program=$dir\aether-cbt-proctor.exe" protocol=TCP profile=public
+          Start-Process -Wait "desktop\build\bin\Aether CBT Proctor-amd64-installer.exe" /S
+          Get-ChildItem $dir | Format-Table Name,Length
+          "== sesudah pasang"; Izin
+          New-Item -ItemType Directory -Force "$env:APPDATA\AetherCBT" | Out-Null
+          $p = Start-Process "$dir\aether-cbt-proctor.exe" -PassThru
+          Start-Sleep 25
+          Add-Type -AssemblyName System.Windows.Forms,System.Drawing
+          function Foto($nama) {
+            $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $bmp=New-Object Drawing.Bitmap $b.Width,$b.Height
+            $g=[Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen(0,0,0,0,$bmp.Size)
+            $ms=New-Object IO.MemoryStream
+            $enc=[Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object MimeType -eq 'image/jpeg'
+            $ep=New-Object Drawing.Imaging.EncoderParameters 1; $ep.Param[0]=New-Object Drawing.Imaging.EncoderParameter ([Drawing.Imaging.Encoder]::Quality),70L
+            $bmp.Save($ms,$enc,$ep); "GAMBAR $nama $($b.Width)x$($b.Height)"
+            $t=[Convert]::ToBase64String($ms.ToArray()); for($i=0;$i -lt $t.Length;$i+=4000){ "B64 $nama " + $t.Substring($i,[Math]::Min(4000,$t.Length-$i)) }
+          }
+          "berjalan: $(-not $p.HasExited)"
+          Foto awal
+          Get-ChildItem -Recurse "$env:APPDATA\AetherCBT" | Select-Object -ExpandProperty FullName
+          Stop-Process -Id $p.Id -Force; Start-Sleep 2
+          Start-Process -Wait "$dir\uninstall.exe" "/S _?=$dir"
+          "== sesudah copot"; Izin
