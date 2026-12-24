@@ -337,10 +337,14 @@ func (e *Engine) Start(ctx context.Context, opts Options) error {
 	e.mu.Unlock()
 
 	conn := db.DB
-	e.wg.Add(3)
+	e.wg.Add(4)
 	go func() {
 		defer e.wg.Done()
 		service.RunSessionCloser(workerCtx, conn)
+	}()
+	go func() {
+		defer e.wg.Done()
+		handlers.RunCopyCollector(workerCtx)
 	}()
 	go func() {
 		defer e.wg.Done()
@@ -752,6 +756,19 @@ func buildFiberApp(
 		},
 	})
 	api.Post("/exam/submit", webhookLimiter, handlers.SubmitExamAnswers)
+	// A device saves about six times a minute. The attempt is the key, because a whole school
+	// can share one address.
+	copyLimiter := limiter.New(limiter.Config{
+		Max:        60,
+		Expiration: 1 * time.Minute,
+		KeyGenerator: func(c *fiber.Ctx) string {
+			if token := c.Get(handlers.AttemptHeader); token != "" {
+				return "answers:" + token
+			}
+			return "answers-ip:" + c.IP()
+		},
+	})
+	api.Post("/exam/answers", copyLimiter, handlers.SaveExamAnswers)
 	// Results of attempts that were open in the iSpring player during an update.
 	api.Post("/ispring/webhook", webhookLimiter, handlers.ISpringWebhook)
 

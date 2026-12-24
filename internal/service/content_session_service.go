@@ -35,6 +35,7 @@ type ContentContext struct {
 	AttemptToken string
 	AttemptID    string // stable for one attempt, also after a device transfer
 	AttemptKey   string // stable for one attempt, also after a device transfer; safe to store in a browser
+	Epoch        int    // which device holds the attempt; goes up with every transfer
 	Title        string // subject and level of the exam
 	SID          string // peserta.no_id
 }
@@ -166,6 +167,7 @@ func (s *ContentSessionService) Authorize(contentToken string) (*ContentContext,
 		AttemptToken: attemptToken,
 		AttemptID:    attempt,
 		AttemptKey:   attemptKey(attempt),
+		Epoch:        cek.LeaseEpoch,
 		Title:        title,
 		SID:          noID,
 	}, nil

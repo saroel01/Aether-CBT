@@ -244,7 +244,7 @@ func StartExamSession(c *fiber.Ctx) error {
 	if err != nil {
 		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Gagal menyiapkan akses soal.")
 	}
-	if err := releaseEndedAttempt(tenantID, req.PesertaID, req.SessionID); err != nil {
+	if err := releaseEndedAttempt(c.UserContext(), tenantID, req.PesertaID, req.SessionID); err != nil {
 		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Ujian sebelumnya belum bisa ditutup. Tekan Mulai ujian sekali lagi.")
 	}
 	startRes, err := cekRepo.StartWithContent(tenantID, req.PesertaID, req.SessionID, req.DeviceID, "att_"+attemptID, attemptToken, contentToken)

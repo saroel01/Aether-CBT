@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -270,22 +271,9 @@ func SubmitExamAnswers(c *fiber.Ctx) error {
 	if in.AttemptToken == "" {
 		return c.Status(fiber.StatusForbidden).SendString("invalid attempt token")
 	}
-	found, err := submission.PaperByToken(c.Context(), db.DB, in.AttemptToken)
+	detail, err := composeAnswers(c.Context(), in.AttemptToken, in.Answers)
 	if errors.Is(err, submission.ErrAttemptNotFound) || errors.Is(err, submission.ErrNoPaper) {
 		return c.Status(fiber.StatusForbidden).SendString("active session not found")
-	}
-	if err != nil {
-		log.Printf("[EXAM] paper of a submission (no_id=%s): %v", in.NoID, err)
-		return c.Status(fiber.StatusInternalServerError).SendString("Failed to store submission")
-	}
-	doc, err := soalpkg.LoadDocument(filepath.Join(soalStorageDir, found.TenantSlug, found.PackageUUID))
-	if err != nil {
-		log.Printf("[EXAM] package %s cannot be read: %v", found.PackageUUID, err)
-		return c.Status(fiber.StatusInternalServerError).SendString("Failed to store submission")
-	}
-	detail, refused, err := soal.Compose(doc, found.Paper, in.Answers)
-	if len(refused) > 0 {
-		log.Printf("[EXAM] answers (no_id=%s) that do not fit questions %v count as empty", in.NoID, refused)
 	}
 	if err != nil {
 		log.Printf("[EXAM] answers (no_id=%s): %v", in.NoID, err)
@@ -295,6 +283,23 @@ func SubmitExamAnswers(c *fiber.Ctx) error {
 		AttemptToken: in.AttemptToken, NoID: in.NoID, SanitizedNoID: SanitizeFormulaField(in.NoID),
 		ScoreRaw: "0", MaxScoreRaw: "0", DetailXML: detail, SubmittedAt: time.Now().UTC(),
 	})
+}
+
+// composeAnswers writes the answers of an attempt out in words, against the paper it received.
+func composeAnswers(ctx context.Context, attemptToken string, answers []soal.Answer) (string, error) {
+	found, err := submission.PaperByToken(ctx, db.DB, attemptToken)
+	if err != nil {
+		return "", err
+	}
+	doc, err := soalpkg.LoadDocument(filepath.Join(soalStorageDir, found.TenantSlug, found.PackageUUID))
+	if err != nil {
+		return "", fmt.Errorf("package %s cannot be read: %w", found.PackageUUID, err)
+	}
+	detail, refused, err := soal.Compose(doc, found.Paper, answers)
+	if len(refused) > 0 {
+		log.Printf("[EXAM] answers that do not fit questions %v of package %s count as empty", refused, found.PackageUUID)
+	}
+	return detail, err
 }
 
 // graceRejectedMessage is the submission_failure.error_message for a webhook refused by

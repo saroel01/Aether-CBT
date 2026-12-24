@@ -488,15 +488,17 @@ func (s *IntakeService) recordFinalSubmissionTx(
 			return nil, fmt.Errorf("intake lookup quarantine dedup: %w", err)
 		}
 
+		// The server's own copy never uses up the attempts of the student's device.
+		serverCopy := req.QuarantineReason == ServerCopyReason
 		var qCount int
 		if err := tx.QueryRowContext(ctx, `
 			SELECT COUNT(*)
 			FROM submission_intake
-			WHERE tenant_id = ? AND validasi = ? AND status IN ('pending_review', 'rejected')
-		`, req.TenantID, req.Validasi).Scan(&qCount); err != nil {
+			WHERE tenant_id = ? AND validasi = ? AND status IN ('pending_review', 'rejected') AND quarantine_reason <> ?
+		`, req.TenantID, req.Validasi, ServerCopyReason).Scan(&qCount); err != nil {
 			return nil, fmt.Errorf("intake count quarantine: %w", err)
 		}
-		if qCount >= s.maxQuarantine {
+		if qCount >= s.maxQuarantine && !serverCopy {
 			return nil, ErrQuarantineCapReached
 		}
 
@@ -531,7 +533,7 @@ func (s *IntakeService) recordFinalSubmissionTx(
 			SELECT COUNT(*) FROM submission_failure
 			WHERE tenant_id = ? AND attempt_token = ? AND error_message = ?
 		`, req.TenantID, req.AttemptToken, reason).Scan(&sfExists)
-		if sfExists == 0 {
+		if sfExists == 0 && !serverCopy {
 			_, _ = tx.ExecContext(ctx, `
 				INSERT INTO submission_failure (tenant_id, no_id, validasi, attempt_token, error_message, submitted_at)
 				VALUES (?, ?, ?, ?, ?, ?)
@@ -551,6 +553,9 @@ func (s *IntakeService) recordFinalSubmissionTx(
 	}
 
 	// 4. Normal on-time acceptance: insert canonical 'accepted' row atomically before ACK.
+	if err := dropCopies(ctx, tx, req.TenantID, req.Validasi, 0); err != nil {
+		return nil, err
+	}
 	receiptID, err := generateReceiptID()
 	if err != nil {
 		return nil, err
@@ -843,6 +848,14 @@ func (s *IntakeService) DecideQuarantined(
 	}
 
 	if action == "approve" {
+		// The attempt may have moved to another device after its answers were filed.
+		if rec.QuarantineReason == ServerCopyReason {
+			err := tx.QueryRowContext(ctx, `SELECT attempt_token FROM cek_login WHERE tenant_id = ? AND peserta_id = ? AND attempt_id = ?`,
+				rec.TenantID, rec.PesertaID, rec.AttemptID).Scan(&rec.AttemptToken)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return nil, fmt.Errorf("review find attempt: %w", err)
+			}
+		}
 		// Ensure no conflicting canonical submission already exists.
 		var existingReceipt, existingHash string
 		checkErr := tx.QueryRowContext(ctx, `
@@ -952,8 +965,10 @@ func (s *IntakeService) GetStatusForStudent(ctx context.Context, tenantID, peser
 	if attemptToken == "" && sessionID <= 0 {
 		return nil, ErrIntakeNotFound
 	}
-	where := "tenant_id = ? AND peserta_id = ?"
-	args := []any{tenantID, pesertaID}
+	// A copy that the server made says nothing to the student until it counts: the device can
+	// still hand in its own answers.
+	where := "tenant_id = ? AND peserta_id = ? AND NOT (quarantine_reason = ? AND status IN ('pending_review', 'rejected'))"
+	args := []any{tenantID, pesertaID, ServerCopyReason}
 	if attemptToken != "" {
 		where += " AND attempt_token = ?"
 		args = append(args, attemptToken)
@@ -1181,7 +1196,16 @@ func gradeAndPersistIntakeTx(ctx context.Context, tx *sql.Tx, rec IntakeRecord, 
 		return fmt.Errorf("close active cek_login: %w", err)
 	}
 
-	// 7. Transition submission_intake to finalStatus atomically.
+	// 7. The result is settled, so the copies the server kept have done their work.
+	if err := dropCopies(ctx, tx, rec.TenantID, rec.Validasi, rec.ID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM exam_answer_copy WHERE attempt_id = ? AND tenant_id = ?`,
+		rec.AttemptID, rec.TenantID); err != nil {
+		return fmt.Errorf("drop answer copy: %w", err)
+	}
+
+	// 8. Transition submission_intake to finalStatus atomically.
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE submission_intake
 		SET status = ?, graded_at = ?, last_error = '', updated_at = CURRENT_TIMESTAMP

@@ -659,15 +659,18 @@ func createQuizFollowUp(c *fiber.Ctx) error {
 
 // releaseEndedAttempt closes an attempt left open in an exam that is over. A student holds
 // one open attempt, so a phone that died last week would block today's exam.
-func releaseEndedAttempt(tenant, student, session int) error {
+func releaseEndedAttempt(ctx context.Context, tenant, student, session int) error {
 	var open int
-	err := db.DB.QueryRow(`SELECT l.session_id FROM cek_login l JOIN exam_session s ON s.id=l.session_id AND s.tenant_id=l.tenant_id
+	err := db.DB.QueryRowContext(ctx, `SELECT l.session_id FROM cek_login l JOIN exam_session s ON s.id=l.session_id AND s.tenant_id=l.tenant_id
  WHERE l.tenant_id=? AND l.peserta_id=? AND l.session_id<>? AND (s.status='selesai' OR unixepoch(s.waktu_selesai)<=?)`,
 		tenant, student, session, time.Now().Add(-lateAnswers).Unix()).Scan(&open)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
+		return err
+	}
+	if err := keepUnsentAnswers(ctx, tenant, student, open); err != nil {
 		return err
 	}
 	_, err = repository.NewCekLoginRepository(db.DB).ForceClose(tenant, student, open, 0, "system", "Ujian sebelumnya sudah berakhir")
