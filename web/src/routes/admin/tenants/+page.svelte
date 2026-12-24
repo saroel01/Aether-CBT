@@ -144,7 +144,7 @@
 		{:else if loadError}
 			<LoadIssue message={loadError} retry={loadTenants} />
 		{:else if tenants.length === 0}
-			<EmptyState icon="globe" title="Belum ada sekolah" description="Tambah sekolah pertama di atas." />
+			<EmptyState icon="building" title="Belum ada sekolah" description="Tambah sekolah pertama di atas." />
 		{:else}
 			<PageWindow items={tenants} unit="sekolah"
 				placeholder="Cari sekolah atau subdomain"

@@ -161,7 +161,7 @@
 										<td class="row-menu py-2 text-right">
 											<RowMenu label={m.nama_mapel} actions={[
 												{ label: 'Ubah', icon: 'edit', onselect: () => openEdit(m) },
-												{ label: 'Nonaktifkan', icon: 'x', danger: true, onselect: () => (toDelete = m) }
+												{ label: 'Nonaktifkan', icon: 'ban', danger: true, onselect: () => (toDelete = m) }
 											]} />
 										</td>
 									</tr>

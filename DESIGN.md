@@ -75,6 +75,15 @@ Isian di layar sentuh selalu 16px agar ponsel tidak memperbesar halaman.
 - Tidak ada garis tebal di satu sisi kotak, gradasi di luar bidang biru malam, kaca buram, tulisan kecil di atas judul, atau emoji.
 - Pilihan tema (terang, gelap, ikuti perangkat) berada di menu akun.
 
+## Ikon
+
+Satu set buatan sendiri untuk web, layar ujian, dan panel desktop: `lib/icons.ts`, salinannya sama persis di `web/` dan `desktop/frontend/`.
+
+- Digambar di bidang 16 × 16, garis 1,5 dengan ujung bulat, jarak antargaris minimal 1. Periksa di ukuran 16px, bukan hanya saat diperbesar.
+- `Icon` menjaga tebal garis 1,5px saat ikon lebih besar dari 16px. Ukuran di tombol dan menu 16px, di navigasi 18px, di keadaan kosong 20px.
+- Satu gambar satu arti. Hapus memakai `trash`, nonaktifkan `ban`, pulihkan `undo`, tutup `x`. Token memakai `ticket`, kata sandi `key`. Pantau memakai `watch`, lihat `eye`.
+- Ikon selalu menemani tulisan. Tombol yang hanya berisi ikon wajib punya `aria-label`.
+
 ## Papan ujian dan susulan
 
 - `ExamBoard` menampilkan satu hari: ruang di baris, jam mulai di kolom. Di ponsel, daftar per jam. Kotak memakai warna mapel dan selalu memuat nama ujian, jam, dan pengawas.

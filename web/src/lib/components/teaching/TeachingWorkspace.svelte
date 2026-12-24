@@ -167,13 +167,13 @@
 	function actions(group: Group, pkg: GroupPackage): RowAction[] {
 		const list: RowAction[] = [];
 		if (!pkg.viewer) {
-			list.push({ label: 'Periksa soal', icon: 'search', onselect: () => inspecting = pkg });
-			if (!pkg.started && !pkg.transferring) list.push({ label: 'Ganti soal', icon: 'refresh', onselect: () => replacing = pkg });
+			list.push({ label: 'Periksa soal', icon: 'inspect', onselect: () => inspecting = pkg });
+			if (!pkg.started && !pkg.transferring) list.push({ label: 'Ganti soal', icon: 'swap', onselect: () => replacing = pkg });
 			const choices = pkg.shared ? [] : moreClasses(group, pkg);
 			if (choices.length) list.push({ label: 'Tambah kelas', icon: 'plus', onselect: () => extending = { pkg, choices } });
 		}
 		list.push({ label: 'Salin soal', icon: 'copy', onselect: () => copying = { pkg, targets: copyTargets(groups, group) } });
-		list.push({ label: 'Riwayat', icon: 'clock', onselect: () => history = pkg });
+		list.push({ label: 'Riwayat', icon: 'history', onselect: () => history = pkg });
 		return list;
 	}
 
@@ -237,10 +237,10 @@
 								</div>
 							</div>
 							<div class="actions">
-								{#if quiz}<Button size="sm" variant="secondary" onclick={() => holding = quiz}><Icon name="plus" size={16} />Adakan ulangan</Button>{/if}
+								{#if quiz}<Button size="sm" variant="secondary" onclick={() => holding = quiz}><Icon name="quiz" size={16} />Adakan ulangan</Button>{/if}
 								<Button size="sm" variant="secondary" onclick={() => reading = pkg}><Icon name="eye" size={16} />Lihat soal</Button>
 								<Button size="sm" variant="secondary" data-package-id={pkg.id} onclick={() => blueprint = pkg}>
-									<Icon name={pkg.viewer ? 'book' : pkg.blueprint_locked ? 'lock' : 'edit'} size={16} />
+									<Icon name={!pkg.viewer && pkg.blueprint_locked ? 'lock' : 'blueprint'} size={16} />
 									{pkg.viewer || pkg.blueprint_locked ? 'Lihat kisi-kisi' : 'Isi kisi-kisi'}
 								</Button>
 								{#if pkg.blueprint_count}
@@ -252,7 +252,7 @@
 								{:else}
 									<LinkButton href={'/teacher?tab=analisis&package_id=' + pkg.id} variant="ghost" size="sm"
 										data-analysis-id={pkg.id} onclick={() => lastPackage = pkg.id}>
-										<Icon name="bar-chart" size={16} />Lihat analisis
+										<Icon name="analysis" size={16} />Lihat analisis
 									</LinkButton>
 								{/if}
 								<RowMenu label={pkg.nama} actions={actions(group, pkg)} />
@@ -281,7 +281,7 @@
 	{:else if loading && !groups.length}
 		<Spinner label="Memuat tugas mengajar…" />
 	{:else if !groups.length}
-		<EmptyState icon="book" title="Belum ada tugas mengajar" description={admin ? '' : 'Hubungi panitia jika mata pelajaran Anda belum tercantum.'} />
+		<EmptyState icon="teacher" title="Belum ada tugas mengajar" description={admin ? '' : 'Hubungi panitia jika mata pelajaran Anda belum tercantum.'} />
 	{:else}
 		<section class:card={admin} aria-label="Tugas mengajar" aria-busy={loading} inert={loading}>
 			{#if !admin && groups.length <= 4}

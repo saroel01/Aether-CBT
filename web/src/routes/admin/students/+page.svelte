@@ -285,7 +285,7 @@
 		</Button>
 		{#if students.length > 0 && !showInactive}
 			<LinkButton href="/admin/students/print-cards" target="_blank" variant="secondary">
-				<Icon name="printer" size={16} /> Cetak kartu
+				<Icon name="id-card" size={16} /> Cetak kartu
 			</LinkButton>
 		{/if}
 		<Button disabled={loading || Boolean(loadError)} onclick={() => (showAddModal = true)}>
@@ -337,10 +337,10 @@
 										<td data-label="Ruang" class="t-sm py-3 text-[var(--text-secondary)]">{roomMap.get(s.ruang_id) ?? 'Belum diatur'}</td>
 										<td class="row-menu py-2 text-right">
 											<RowMenu label={s.nama_peserta} actions={showInactive
-												? [{ label: 'Pulihkan', icon: 'refresh', onselect: () => (studentToRestore = s) }]
+												? [{ label: 'Pulihkan', icon: 'undo', onselect: () => (studentToRestore = s) }]
 												: [
 													{ label: 'Ubah data', icon: 'edit', onselect: () => openEdit(s) },
-													{ label: 'Nonaktifkan', icon: 'x', danger: true, onselect: () => (studentToDelete = s) }
+													{ label: 'Nonaktifkan', icon: 'ban', danger: true, onselect: () => (studentToDelete = s) }
 												]} />
 										</td>
 									</tr>

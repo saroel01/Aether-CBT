@@ -126,7 +126,7 @@
 		{:else if loadError}
 			<LoadIssue message={loadError} retry={loadRooms} />
 		{:else if rooms.length === 0}
-			<EmptyState icon="building" title="Belum ada ruang" />
+			<EmptyState icon="door" title="Belum ada ruang" />
 		{:else}
 			<PageWindow items={rooms} unit="ruang" placeholder="Cari ruang" searchText={(row) => row.nama_ruang}>
 				{#snippet children(visible)}
@@ -145,7 +145,7 @@
 										<td class="py-2" data-label="Cetak">
 											<div class="flex flex-wrap gap-2">
 												<LinkButton href={`/admin/rooms/print-attendance?room_id=${r.id}`} target="_blank" variant="secondary" size="sm">
-													<Icon name="printer" size={14} /> Daftar hadir
+													<Icon name="clipboard-check" size={14} /> Daftar hadir
 												</LinkButton>
 												<LinkButton href={`/admin/rooms/print-report?room_id=${r.id}`} target="_blank" variant="secondary" size="sm">
 													<Icon name="file-text" size={14} /> Berita acara
@@ -155,7 +155,7 @@
 										<td class="row-menu py-2 text-right">
 											<RowMenu label={r.nama_ruang} actions={[
 												{ label: 'Ubah nama', icon: 'edit', onselect: () => openEdit(r) },
-												{ label: 'Nonaktifkan', icon: 'x', danger: true, onselect: () => (roomToDelete = r) }
+												{ label: 'Nonaktifkan', icon: 'ban', danger: true, onselect: () => (roomToDelete = r) }
 											]} />
 										</td>
 									</tr>

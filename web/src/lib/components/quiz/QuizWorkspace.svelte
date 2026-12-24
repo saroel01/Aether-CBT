@@ -67,14 +67,14 @@
 			</span>
 			<span class="when t-sm tabular">{formatDateTime(q.start_at, zone)} – {formatTime(q.end_at, zone).slice(0, 5)}<span class="block text-[var(--text-muted)]">{progress(q)}</span></span>
 			<span class="state"><StatusBadge tone={QUIZ_STATE[q.state].tone}>{QUIZ_STATE[q.state].label}</StatusBadge></span>
-			<Icon name="chevron-down" size={16} class="chevron -rotate-90 text-[var(--text-muted)]" />
+			<Icon name="chevron-right" size={16} class="chevron text-[var(--text-muted)]" />
 		</a>
 	{/each}
 {/snippet}
 
 <div class="grid grid-cols-1 gap-6">
 	<PageHead title="Ulangan">
-		{#if choices.length}<Button disabled={loading} onclick={() => (holding = true)}><Icon name="plus" size={16} />Adakan ulangan</Button>{/if}
+		{#if choices.length}<Button disabled={loading} onclick={() => (holding = true)}><Icon name="quiz" size={16} />Adakan ulangan</Button>{/if}
 	</PageHead>
 	{#if issue}
 		<div class="card overflow-hidden"><LoadIssue message={issue} retry={() => void load()} /></div>
@@ -82,7 +82,7 @@
 		<Spinner label="Memuat ulangan…" />
 	{:else if !quizzes.length}
 		<div class="card px-field">
-			<EmptyState icon="calendar" title="Belum ada ulangan"
+			<EmptyState icon="quiz" title="Belum ada ulangan"
 				description={choices.length ? 'Pilih soal dan kelasnya, lalu bagikan token ke siswa. Tidak perlu menunggu jadwal dari admin.' : 'Unggah soal di menu Mengajar lebih dulu.'}>
 				{#snippet action()}
 					{#if choices.length}<Button onclick={() => (holding = true)}>Adakan ulangan</Button>

@@ -102,7 +102,7 @@
 	{:else if error}
 		<LoadIssue message={error} retry={load} />
 	{:else if !selected}
-		<EmptyState icon="calendar" title="Belum ada ujian di papan" />
+		<EmptyState icon="board" title="Belum ada ujian di papan" />
 	{:else}
 		<div class="days" bind:this={strip} role="group" aria-label="Pilih hari">
 			{#each days as day (day.key)}

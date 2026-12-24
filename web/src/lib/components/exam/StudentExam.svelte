@@ -113,7 +113,7 @@
 {/snippet}
 
 {#snippet saving()}
-	{#if !saved}<Glyph name="alert" />Belum tersimpan{:else if online && copied}<Glyph name="cloud" />Jawaban tersimpan{:else}<Glyph name="off" />Tersimpan di perangkat ini{/if}
+	{#if !saved}<Glyph name="alert" />Belum tersimpan{:else if online && copied}<Glyph name="saved" />Jawaban tersimpan{:else}<Glyph name="off" />Tersimpan di perangkat ini{/if}
 {/snippet}
 
 {#snippet head()}

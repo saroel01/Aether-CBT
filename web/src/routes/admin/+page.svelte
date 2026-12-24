@@ -270,7 +270,7 @@
 					<p>dari {students.length} siswa</p>
 				</div>
 				<div class="card stat">
-					<dt><Icon name="building" size={17} /> Ruang dipakai</dt>
+					<dt><Icon name="door" size={17} /> Ruang dipakai</dt>
 					<dd>{todayRooms}</dd>
 					<p>dari {rooms.length} ruang</p>
 				</div>

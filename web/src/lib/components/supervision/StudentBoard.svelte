@@ -398,7 +398,7 @@
 						{#if actionable(s)}
 							<button type="button" class="row clickable" disabled={!canAct} onclick={() => (actionsFor = s.id)}>
 								{@render cells()}
-								<Icon name="chevron-down" size={16} class="chevron -rotate-90 text-[var(--text-muted)]" />
+								<Icon name="chevron-right" size={16} class="chevron text-[var(--text-muted)]" />
 								<span class="sr-only">Buka tindakan</span>
 							</button>
 						{:else}
@@ -418,17 +418,17 @@
 		<p class="t-sm text-[var(--text-muted)]">{target.no_id}, {target.nama_kelas}{#if makeup && target.nama_mapel}, {target.nama_mapel}{/if}</p>
 		<p class="t-sm mt-2 text-[var(--text-secondary)]">{savedAnswersText(target, zone ?? undefined)}</p>
 		<div class="mt-4 grid gap-2">
-			<Button variant="secondary" onclick={() => openAction(target, 'transfer')}>Pindah perangkat</Button>
-			<Button variant="secondary" onclick={() => openAction(target, 'reset')}>Mulai ulang ujian</Button>
+			<Button variant="secondary" onclick={() => openAction(target, 'transfer')}><Icon name="device-move" size={16} />Pindah perangkat</Button>
+			<Button variant="secondary" onclick={() => openAction(target, 'reset')}><Icon name="restart" size={16} />Mulai ulang ujian</Button>
 		</div>
 		<div class="mt-4 grid gap-2 border-t border-[var(--border-default)] pt-4">
-			<Button variant="secondary" onclick={() => openAction(target, 'trigger')}>Kumpulkan jawaban sekarang</Button>
+			<Button variant="secondary" onclick={() => openAction(target, 'trigger')}><Icon name="send" size={16} />Kumpulkan jawaban sekarang</Button>
 			<p class="t-sm mb-2 text-[var(--text-muted)]">Ujian siswa selesai dengan jawaban yang ada di layarnya.</p>
 			{#if hasSavedAnswers(target)}
-				<Button variant="secondary" onclick={() => openAction(target, 'saved')}>Kumpulkan jawaban yang tersimpan</Button>
+				<Button variant="secondary" onclick={() => openAction(target, 'saved')}><Icon name="server" size={16} />Kumpulkan jawaban yang tersimpan</Button>
 				<p class="t-sm mb-2 text-[var(--text-muted)]">Untuk perangkat yang mati dan tidak diganti. Ujian siswa selesai dengan jawaban terakhir di server.</p>
 			{/if}
-			<Button variant="danger" onclick={() => openAction(target, 'close')}>Akhiri tanpa jawaban</Button>
+			<Button variant="danger" onclick={() => openAction(target, 'close')}><Icon name="sheet-off" size={16} />Akhiri tanpa jawaban</Button>
 			<p class="t-sm text-[var(--text-muted)]">{hasSavedAnswers(target) ? 'Jawaban yang tersimpan di server menunggu keputusan pengawas atau admin.' : 'Jawaban yang belum terkirim bisa hilang.'}</p>
 		</div>
 	{:else}

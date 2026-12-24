@@ -217,7 +217,7 @@
     {/if}
     {#if error}<p class="error" role="alert">{error}</p>{/if}
     <Button fullWidth loading={busy} disabled={!hasInk || writing} onclick={submit}>
-     <Icon name="check" size={17} /> {request && !busy ? 'Kirim ulang' : 'Tanda tangani dan simpan'}
+     <Icon name="signature" size={17} /> {request && !busy ? 'Kirim ulang' : 'Tanda tangani dan simpan'}
     </Button>
     {#if !request && !cosign}<Button fullWidth variant="ghost" disabled={busy} onclick={edit}>Ubah isian</Button>{/if}
    </section>

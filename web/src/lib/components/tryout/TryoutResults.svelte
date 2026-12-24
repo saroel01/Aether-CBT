@@ -71,7 +71,7 @@
 			{#each skipped as note (note)}<p class="t-sm mt-1 text-[var(--text-secondary)]">{note}</p>{/each}
 		</div>
 		{#if !teacher && (!calculated || stale)}
-			<Button variant="secondary" loading={busy === 'calculate'} disabled={!!busy || results.waiting > 0} onclick={() => void calculate()}>{calculated ? 'Hitung ulang' : 'Hitung skor IRT'}</Button>
+			<Button variant="secondary" loading={busy === 'calculate'} disabled={!!busy || results.waiting > 0} onclick={() => void calculate()}><Icon name="calculate" size={16} />{calculated ? 'Hitung ulang' : 'Hitung skor IRT'}</Button>
 		{/if}
 	</div>
 	<div class="step">
