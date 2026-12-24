@@ -15,6 +15,9 @@ type PackageGradingSummary struct {
 	ClientFallbackCount int      `json:"client_fallback_count"`
 	EssayCount          int      `json:"essay_count"`
 	NonGradableTypes    []string `json:"non_gradable_types,omitempty"`
+	// QuestionsPerStudent is below TotalQuestions when each student gets a random part.
+	QuestionsPerStudent int `json:"questions_per_student,omitempty"`
+	Minutes             int `json:"minutes,omitempty"` // time limit typed in iSpring
 }
 
 // SoalPackage is the metadata record for an uploaded iSpring HTML5 quiz package. The

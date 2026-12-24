@@ -108,6 +108,10 @@ export interface PackageGradingSummary {
 	client_fallback_count: number;
 	essay_count: number;
 	non_gradable_types?: string[];
+	/** Below the total when each student gets a random part. */
+	questions_per_student?: number;
+	/** Time limit typed in iSpring. */
+	minutes?: number;
 }
 
 export interface SoalPackage {

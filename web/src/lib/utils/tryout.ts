@@ -69,6 +69,10 @@ export interface TryoutPackage extends Named {
 	teacher?: string;
 	class_ids?: number[];
 	scored: boolean;
+	questions?: number;
+	questions_per_student?: number;
+	/** Time limit typed in iSpring. */
+	minutes?: number;
 }
 
 export interface TryoutOptions {

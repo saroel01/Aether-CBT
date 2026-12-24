@@ -8,6 +8,7 @@
 	const { report, name, refused = false }: { report: PackageCheck; name: string; refused?: boolean } = $props();
 	const verdict = $derived(checkVerdict(report, refused));
 	const aspects = $derived(checkAspects(report));
+	const amount = $derived(report.total_questions + ' soal' + (report.questions_per_student && report.questions_per_student < report.total_questions ? `, setiap siswa mendapat ${report.questions_per_student}` : ''));
 	const firstPlaces = 5;
 	let closed = $state<Record<string, boolean>>({});
 	let expanded = $state<Record<string, boolean>>({});
@@ -41,7 +42,7 @@
 		<div class="grid min-w-0 gap-label">
 			<h3 class="verdict text-xl leading-snug font-bold">{verdict.title}</h3>
 			<p class="t-body">{verdict.advice}</p>
-			<p class="t-sm text-[var(--text-muted)]">{name}{report.readable ? ' · ' + report.total_questions + ' soal' : ''}</p>
+			<p class="t-sm text-[var(--text-muted)]">{name}{report.readable ? ' · ' + amount : ''}</p>
 		</div>
 	</div>
 

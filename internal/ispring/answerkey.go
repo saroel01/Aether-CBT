@@ -54,6 +54,10 @@ type AnswerKey struct {
 	MaxScoreKnown bool          `json:"max_score_known"` // false when some question's points are unknown
 	Groups        []KeyGroup    `json:"groups"`
 	Questions     []KeyQuestion `json:"questions"`
+
+	// Minutes is the time limit typed in iSpring, 0 without one. It only suggests how long an
+	// exam lasts, so it stays out of the stored key, which results refer to by its hash.
+	Minutes int `json:"-"`
 }
 
 // KeyGroup is a question group (slide pool) of the quiz.
@@ -176,7 +180,7 @@ func ExtractAnswerKeyWith(indexHTML []byte, essayPoints map[string]float64) (*An
 		return nil, fmt.Errorf("ispring: player data has no question groups (d.sl.g)")
 	}
 
-	key := &AnswerKey{Version: AnswerKeyVersion, MaxScoreKnown: true}
+	key := &AnswerKey{Version: AnswerKeyVersion, MaxScoreKnown: true, Minutes: quizMinutes(root)}
 	gradable := 0
 	for _, g := range groups {
 		gm, _ := g.(map[string]any)
@@ -293,6 +297,23 @@ func isEssay(t string) bool {
 
 // groupMaxScore implements D4: a randomSelection group drawing rs < len(S) questions is
 // worth the sum of its rs smallest point values; any other group is worth all its points.
+func quizMinutes(root map[string]any) int {
+	limit := jObj(jObj(jObj(jObj(root, "d"), "s"), "q"), "t")
+	if !jBool(limit, "e") {
+		return 0
+	}
+	return int(math.Ceil(math.Max(jNum(limit, "v"), 0) / 60))
+}
+
+// draws reports how many of the group's questions one student gets.
+func (g KeyGroup) draws() int {
+	n := len(g.QuestionIDs)
+	if g.Selection == "randomSelection" && g.RandomCount > 0 && g.RandomCount < n {
+		return g.RandomCount
+	}
+	return n
+}
+
 func groupMaxScore(g KeyGroup, points []float64) float64 {
 	total := 0.0
 	if g.Selection == "randomSelection" && g.RandomCount > 0 && g.RandomCount < len(points) {
@@ -561,6 +582,9 @@ type KeySummary struct {
 	ClientFallbackCount int      `json:"client_fallback_count"`
 	EssayCount          int      `json:"essay_count"`
 	NonGradableTypes    []string `json:"non_gradable_types,omitempty"`
+	// QuestionsPerStudent is below TotalQuestions when groups draw only some of theirs.
+	QuestionsPerStudent int `json:"questions_per_student,omitempty"`
+	Minutes             int `json:"minutes,omitempty"` // see AnswerKey.Minutes
 }
 
 // SummarizeKey produces a transparent breakdown of server-gradable vs client-fallback/essay
@@ -569,7 +593,10 @@ func SummarizeKey(key *AnswerKey) KeySummary {
 	if key == nil {
 		return KeySummary{}
 	}
-	summary := KeySummary{TotalQuestions: len(key.Questions)}
+	summary := KeySummary{TotalQuestions: len(key.Questions), Minutes: key.Minutes}
+	for _, g := range key.Groups {
+		summary.QuestionsPerStudent += g.draws()
+	}
 	nonGradableSeen := map[string]bool{}
 	for _, q := range key.Questions {
 		if q.Gradable {

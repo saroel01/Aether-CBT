@@ -4,7 +4,8 @@
 	import { loadSchoolTimezone } from '#lib/api/school.js';
 	import { getErrorMessage } from '#lib/utils/errors.js';
 	import { formatDateTime, formatTime, toLocalDateTimeInput, type SchoolTimezone } from '#lib/utils/format.js';
-	import { readKkm, readMinutes, type Quiz, type QuizChoice, type QuizClash } from '#lib/utils/quiz.js';
+	import { describeFacts, packageFacts, suggestMinutes } from '#lib/utils/packageFacts.js';
+	import { MAX_MINUTES, MIN_MINUTES, readKkm, readMinutes, type Quiz, type QuizChoice, type QuizClash } from '#lib/utils/quiz.js';
 	import Button from '#lib/components/ui/Button.svelte';
 	import Input from '#lib/components/ui/Input.svelte';
 	import Modal from '#lib/components/ui/Modal.svelte';
@@ -33,6 +34,7 @@
 	let issue = $state('');
 
 	const pkg = $derived(choices.find((c) => c.id === packageId));
+	const facts = $derived(describeFacts(packageFacts(pkg?.summary)));
 	const sameDay = (c: QuizClash) => toLocalDateTimeInput(c.start_at, zone).slice(0, 10) === toLocalDateTimeInput(c.end_at, zone).slice(0, 10);
 	const ready = $derived(Boolean(pkg && classes.length && name.trim() && readKkm(kkm) !== null && readMinutes(minutes) !== null && start !== undefined));
 
@@ -43,6 +45,7 @@
 		name = own.some((q) => q.name === pkg.name) ? `${pkg.name} (${own.filter((q) => q.package_id === pkg.id).length + 1})` : pkg.name;
 		const last = own[0] ?? held.find((q) => !q.kind);
 		if (last) { kkm = String(last.kkm).replace('.', ','); minutes = String(last.minutes); }
+		minutes = suggestMinutes(packageFacts(pkg.summary), minutes, MIN_MINUTES, MAX_MINUTES);
 	}
 
 	async function load(): Promise<void> {
@@ -100,10 +103,12 @@
 			{#if choices.length > 1}
 				<Select label="Soal" bind:value={packageId} onchange={suggest} disabled={busy}
 					options={choices.map((c) => ({ value: c.id, label: c.name === c.subject ? c.name : `${c.name}, ${c.subject}` }))} />
+				{#if facts}<p class="facts t-sm text-[var(--text-secondary)]">{facts}</p>{/if}
 			{:else}
 				<div class="rounded-lg bg-[var(--bg-subtle)] px-4 py-3 [overflow-wrap:anywhere]">
 					<p class="font-semibold">{pkg.name}</p>
 					<p class="t-sm text-[var(--text-secondary)]">{pkg.subject}</p>
+					{#if facts}<p class="t-sm mt-1 text-[var(--text-secondary)]">{facts}</p>{/if}
 				</div>
 			{/if}
 			<Input label="Nama ulangan" hint="Nama ini terlihat oleh siswa." bind:value={name} maxlength={120} required disabled={busy} />
@@ -148,6 +153,7 @@
 	.choice { display: inline-flex; align-items: center; gap: var(--spacing-related); min-height: 2.5rem; padding: .375rem var(--spacing-compact); border: 1px solid var(--border-control); border-radius: .625rem; cursor: pointer; font-size: var(--text-sm); font-weight: 500; color: var(--text-secondary); }
 	.choice input { width: 1rem; height: 1rem; accent-color: var(--accent); }
 	.chosen { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+	.facts { margin-top: calc(var(--spacing-related) - var(--spacing-field)); }
 	.kkm { max-width: 8rem; }
 	.note { border-radius: .625rem; padding: .75rem 1rem; font-size: var(--text-sm); color: var(--status-warning); background: var(--status-warning-soft); overflow-wrap: anywhere; }
 	@media (pointer: coarse) { .choice { min-height: 2.75rem; } }

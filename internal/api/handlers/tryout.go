@@ -234,6 +234,10 @@ type tryoutPackage struct {
 	Teacher   string `json:"teacher,omitempty"`
 	ClassIDs  []int  `json:"class_ids,omitempty"`
 	Scored    bool   `json:"scored"`
+	// What iSpring says about the questions. A student may get only some of them.
+	Questions  int `json:"questions"`
+	PerStudent int `json:"questions_per_student,omitempty"`
+	Minutes    int `json:"minutes,omitempty"`
 }
 
 // tryoutOptions lists what a tryout can be made of.
@@ -271,7 +275,8 @@ func tryoutOptions(c *fiber.Ctx) error {
 	}
 	rows, err := db.DB.QueryContext(ctx, `SELECT p.id,p.nama,COALESCE(tp.subject_id,0),COALESCE(t.name,''),
  COALESCE((SELECT json_group_array(pc.class_id) FROM teaching_package_class pc WHERE pc.package_id=p.id),'[]'),
- p.answer_key_status NOT IN ('',?)
+ p.answer_key_status NOT IN ('',?),`+packageQuestionCount+`,
+ COALESCE(json_extract(p.grading_summary_json,'$.questions_per_student'),0),COALESCE(json_extract(p.grading_summary_json,'$.minutes'),0)
  FROM soal_package p LEFT JOIN teaching_package tp ON tp.package_id=p.id LEFT JOIN teacher_account t ON t.id=tp.teacher_id
  WHERE p.tenant_id=? AND p.deleted_at IS NULL AND NOT `+packageReplaced+` AND NOT `+packageTransfer+` ORDER BY p.id DESC`, ispring.AnswerKeyNone, tenant)
 	if err != nil {
@@ -281,7 +286,7 @@ func tryoutOptions(c *fiber.Ctx) error {
 	for rows.Next() {
 		var p tryoutPackage
 		var classes string
-		if err := rows.Scan(&p.ID, &p.Name, &p.SubjectID, &p.Teacher, &classes, &p.Scored); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.SubjectID, &p.Teacher, &classes, &p.Scored, &p.Questions, &p.PerStudent, &p.Minutes); err != nil {
 			return tryoutError(c, err)
 		}
 		if err := json.Unmarshal([]byte(classes), &p.ClassIDs); err != nil {

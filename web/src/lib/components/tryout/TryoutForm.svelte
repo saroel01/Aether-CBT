@@ -7,6 +7,7 @@
 	import { getErrorMessage } from '#lib/utils/errors.js';
 	import { localInputToRFC3339, schoolZoneLabel, toLocalDateTimeInput, type SchoolTimezone } from '#lib/utils/format.js';
 	import { ENTRY_SLACK, MAX_MINUTES, MIN_MINUTES, readMinutes } from '#lib/utils/quiz.js';
+	import { describeFacts, suggestMinutes, type PackageFacts } from '#lib/utils/packageFacts.js';
 	import { arrange, nextStart, overlaps, packageOptions, type PartRow, type TryoutBook, type TryoutOptions } from '#lib/utils/tryout.js';
 	import LoadIssue from '#lib/components/admin/LoadIssue.svelte';
 	import Button from '#lib/components/ui/Button.svelte';
@@ -71,12 +72,22 @@
 		} catch (e) { loadError = getErrorMessage(e, 'Formulir tryout belum dapat dimuat.'); }
 	}
 
+	function factsOf(id: number): PackageFacts | undefined {
+		const pkg = options?.packages.find((p) => p.id === id);
+		return pkg && { questions: pkg.questions ?? 0, perStudent: pkg.questions_per_student ?? 0, minutes: pkg.minutes ?? 0 };
+	}
+
+	function pickPackage(row: PartRow): void {
+		row.minutes = suggestMinutes(factsOf(row.package_id), row.minutes, MIN_MINUTES, MAX_MINUTES);
+	}
+
 	/** The only questions of a subject need no choosing. */
 	function pickSubject(row: PartRow): void {
 		if (!options) return;
 		const usable = packageOptions(options, row.subject_id, classes).filter((p) => !p.disabled);
 		const own = usable.filter((p) => options?.packages.some((o) => o.id === p.value && o.subject_id === row.subject_id));
 		row.package_id = own.length === 1 ? own[0]!.value : usable.length === 1 ? usable[0]!.value : 0;
+		pickPackage(row);
 	}
 
 	async function save(e: SubmitEvent): Promise<void> {
@@ -149,6 +160,7 @@
 				<ol>
 					{#each rows as row, i (row.key)}
 						{@const other = clash.get(row.key)}
+						{@const facts = row.begun ? '' : describeFacts(factsOf(row.package_id))}
 						{@const label = subjectName(row.subject_id) || `Mapel ${i + 1}`}
 						<li class="part">
 							{#if row.begun}
@@ -163,7 +175,7 @@
 								<div class="fields">
 									<div class="subject"><Select label="Mapel" placeholder="Pilih mapel" bind:value={row.subject_id} disabled={saving} onchange={() => pickSubject(row)}
 										options={options.subjects.filter((s) => s.id === row.subject_id || !rows.some((o) => o.subject_id === s.id)).map((s) => ({ value: s.id, label: s.name }))} /></div>
-									<div class="questions"><Select label="Soal" placeholder={row.subject_id ? 'Pilih soal' : 'Pilih mapel dulu'} bind:value={row.package_id} disabled={saving || !row.subject_id}
+									<div class="questions"><Select label="Soal" placeholder={row.subject_id ? 'Pilih soal' : 'Pilih mapel dulu'} bind:value={row.package_id} disabled={saving || !row.subject_id} onchange={() => pickPackage(row)}
 										options={packageOptions(options, row.subject_id, classes)} /></div>
 									<div class="start"><Input label={`Mulai (${schoolZoneLabel(zone)})`} type="datetime-local" bind:value={row.start} required disabled={saving} /></div>
 									<div class="minutes"><Input label="Lama (menit)" type="text" inputmode="numeric" maxlength={3} bind:value={row.minutes} required disabled={saving}
@@ -173,6 +185,7 @@
 										<Button size="sm" variant="ghost" aria-label={`Hapus ${label}`} disabled={saving || rows.length === 1} onclick={() => (rows = rows.filter((r) => r.key !== row.key))}><Icon name="x" size={16} />Hapus</Button>
 									</div>
 								</div>
+								{#if facts}<p class="facts">{facts}</p>{/if}
 								{#if other}
 									<p class="issue" role="alert">Waktunya berimpit dengan {subjectName(other.subject_id) || 'mapel lain'}. Undurkan jam mulainya.</p>
 								{:else if row.minutes && readMinutes(row.minutes) === null}
@@ -209,6 +222,7 @@
 	.subject, .questions, .foot { grid-column: 1 / -1; }
 	.foot { display: flex; align-items: center; justify-content: space-between; gap: .5rem; min-height: 2.75rem; }
 	.elective { display: inline-flex; align-items: center; gap: .5rem; min-height: 2.75rem; cursor: pointer; font-size: var(--text-sm); font-weight: 500; }
+	.facts { margin-top: .625rem; font-size: var(--text-sm); color: var(--text-secondary); }
 	.issue { margin-top: .625rem; font-size: var(--text-sm); font-weight: 500; color: var(--status-danger); }
 	.add { padding: 1rem 1.25rem; border-top: 1px solid var(--border-default); }
 	.note { padding: .875rem 1.125rem; border-radius: .75rem; font-size: var(--text-sm); background: var(--accent-soft); }

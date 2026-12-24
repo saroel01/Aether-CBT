@@ -6,6 +6,7 @@
 	import { toastState } from '#lib/stores/toast.svelte.js';
 	import { EXAM_KIND_LABEL, type Exam, type ExamKind, type SoalPackage, type Subject } from '#lib/types/api.js';
 	import { getErrorMessage } from '#lib/utils/errors.js';
+	import { describeFacts, packageFacts, suggestMinutes } from '#lib/utils/packageFacts.js';
 	import Button from '#lib/components/ui/Button.svelte';
 	import ConfirmDialog from '#lib/components/ui/ConfirmDialog.svelte';
 	import EmptyState from '#lib/components/ui/EmptyState.svelte';
@@ -44,6 +45,8 @@
 
 	const mapelMap = $derived(new Map(subjects.map((m) => [m.id, m.nama_mapel])));
 	const pkgMap = $derived(new Map(packages.map((p) => [p.id, p.nama])));
+
+	const facts = $derived(packageFacts(packages.find((p) => p.id === formPackageId)?.grading_summary));
 
 	const tingkatOptions: ReadonlyArray<SelectOption<string>> = [
 		{ value: '', label: 'Tidak ditentukan' },
@@ -95,7 +98,7 @@
 		formMapelId = subjects.length === 1 ? subjects[0]?.id ?? 0 : 0;
 		formPackageId = packages.length === 1 ? packages[0]?.id ?? 0 : 0;
 		formTingkat = 'XII';
-		formDurasi = '90';
+		formDurasi = suggestMinutes(facts, '90', 1, 1440);
 		formKkm = '75';
 		showModal = true;
 	}
@@ -179,6 +182,7 @@
 			}
 			openCreate();
 			formPackageId = id;
+			formDurasi = suggestMinutes(facts, formDurasi, 1, 1440);
 			const subjectId = Number(query.get('mapel_id'));
 			if (subjectId && subjects.some(subject => subject.id === subjectId)) {
 				formMapelId = subjectId;
@@ -279,11 +283,11 @@
 			Kelas dipilih saat membuat jadwal.
 		</p>
 
-		<Select label="Soal" options={packageOptions} bind:value={formPackageId} />
+		<Select label="Soal" options={packageOptions} bind:value={formPackageId} onchange={() => (formDurasi = suggestMinutes(facts, formDurasi, 1, 1440))} />
 		{#if !formPackageId}
 			<p class="t-sm text-[var(--status-warning)]">Tanpa soal, ujian disimpan sebagai draf dan belum bisa dijadwalkan.</p>
 		{:else}
-			<p class="t-sm text-[var(--text-muted)]">Urutan soal dan pilihan jawaban mengikuti pengaturan di iSpring.</p>
+			<p class="t-sm text-[var(--text-muted)]">{facts ? describeFacts(facts) + ' ' : ''}Urutan soal dan pilihan jawaban mengikuti pengaturan di iSpring.</p>
 		{/if}
 
 		<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">

@@ -67,6 +67,8 @@ func TestCheckPackage(t *testing.T) {
 		{name: "penalty", edits: []string{`"pt":5`, `"pt":5,"p":-2`}, code: "penalty", severity: SeverityWarning, question: 1},
 		{name: "result sending unknown", edits: []string{`"ss":{"e":true}`, `"ss":{}`}},
 		{name: "draw exceeds pool", edits: []string{`"rs":1`, `"rs":10`}, code: "draw_exceeds_pool", severity: SeverityWarning},
+		{name: "drawn questions with other points", edits: []string{`"pt":5`, `"pt":8`}, code: "draw_points_differ", severity: SeverityWarning},
+		{name: "other points without a draw", edits: []string{`"pt":5`, `"pt":8`, `"st":"randomSelection","rs":1`, `"st":"allQuestions","rs":1`}},
 		{name: "all questions ignores draw count", edits: []string{`"st":"randomSelection","rs":1`, `"st":"allQuestions","rs":10`}},
 		{name: "repeated option", edits: []string{"Salah", "rahasiabenar"}, code: "option_repeated", severity: SeverityWarning, question: 1},
 		{name: "empty option", edits: []string{`"d":["Salah"]`, `"d":[]`}, code: "option_empty", severity: SeverityWarning, question: 1},
