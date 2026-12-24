@@ -25,7 +25,7 @@
  let mode = $state<'single'|'both'>('single');
  const me = $derived(group.supervisors?.find(s=>s.id===group.submitter_id));
  const peer = $derived(group.supervisors?.find(s=>s.id!==group.submitter_id));
- const dual = $derived(!!me && !cosign && kind==='report' && mode==='both');
+ const dual = $derived(!!me && !!peer && !cosign && kind==='report' && mode==='both');
  let partnerStrokes = $state<Stroke[]>([]);
  let partnerDrawing = $state(false);
  // Start from the notes already signed, so that an update only needs the new signature.
@@ -42,7 +42,7 @@
  const present = $derived(students.filter(s=>s.present===true).length);
  const unmarked = $derived(students.filter(s=>s.present===null).length);
  const absent = $derived(students.length-present-unmarked);
- const ready = $derived(!stale && !!group.staffing_hash && !!me && !!peer && (kind==='attendance'
+ const ready = $derived(!stale && !!group.staffing_hash && !!me && (kind==='attendance'
   ? students.length>0 && !unmarked
   : incident==='none' || (incident==='note' && !!notes.trim())));
  function inkReady(ink:Stroke[]) {
@@ -164,7 +164,7 @@
  {:else if stale}
   <p role="alert">{error}</p>
   <Button onclick={() => onclose(undefined,true)}>Muat ulang dokumen</Button>
- {:else if !group.staffing_hash || !me || !peer}
+ {:else if !group.staffing_hash || !me}
   <p role="alert">Penugasan pengawas belum lengkap. Periksa jadwal dengan panitia.</p>
   <Button onclick={() => onclose(undefined,true)}>Muat ulang dokumen</Button>
  {:else if preview}
@@ -207,9 +207,9 @@
      {#if dual}<p class="muted">Tanda tangani secara bergantian di kolom nama masing-masing.</p>{/if}
     </div>
     <OwnSignature name={me.name} bind:strokes bind:typed bind:drawing disabled={busy || !!request || partnerDrawing} />
-    {#if dual}
+    {#if dual && peer}
      <SignaturePad label={peer.name} bind:strokes={partnerStrokes} bind:drawing={partnerDrawing} disabled={busy || !!request || drawing} />
-    {:else if kind==='report' && !cosign}
+    {:else if peer && kind==='report' && !cosign}
      <p class="muted">{peer.name} bisa menyusul tanda tangan dari akunnya sendiri.</p>
     {/if}
     {#if kind==='attendance' && latest(group,'report')}
@@ -281,7 +281,7 @@
    </section>
    <section class="panel space-y-4">
     <p class="muted">{dateTime(group.start,zone)}</p>
-    {#if kind==='report'}
+    {#if kind==='report' && peer}
      <fieldset class="space-y-3">
       <legend class="font-semibold">Siapa yang menandatangani?</legend>
       <div class="flex flex-wrap gap-2">
@@ -294,6 +294,7 @@
      </fieldset>
     {:else}
      <div><h2 class="font-semibold">Pengawas yang menandatangani</h2><p>{me.name}</p></div>
+     {#if kind==='report' && signed && !signed.unsigned?.length}<p class="text-sm text-[var(--status-warning)]">Tanda tangan sebelumnya tidak ikut ke versi baru.</p>{/if}
     {/if}
     {#if error}<p class="error" role="alert">{error}</p>{/if}
     <Button loading={busy} fullWidth disabled={!ready} onclick={submit}>Pratinjau <Icon name="arrow-right" size={16}/></Button>

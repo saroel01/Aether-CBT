@@ -808,6 +808,7 @@ func buildFiberApp(
 	protected.Post("/admin/students/import-csv", adminOnly, handlers.ImportStudentsCSV)
 	protected.Get("/admin/students/import-template", adminOnly, handlers.DownloadStudentsCSVTemplate)
 	protected.Get("/admin/results", adminOnly, handlers.ListExamResults)
+	protected.Get("/admin/results/progress", adminOnly, handlers.ResultProgress)
 	protected.Get("/admin/results/export/:format", adminOnly, handlers.ExportResultsByFormat)
 	protected.Get("/admin/results/export-csv", adminOnly, handlers.ExportResultsCSV)
 	protected.Get("/admin/results/export-essay/:format", adminOnly, handlers.ExportEssayResults)

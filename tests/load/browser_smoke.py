@@ -37,6 +37,12 @@ def smoke(browser, db):
     row.get_by_role("button", name="Aktifkan", exact=True).wait_for(state="detached")
     row.get_by_role("button", name="Salin token").wait_for()
     print("Admin activated scheduled wave.")
+    monitor = admin.context.new_page()
+    monitor.goto(row.get_by_role("link", name="Pantau", exact=True).get_attribute("href"))
+    monitor.get_by_text("Peserta 0001", exact=True).first.wait_for()
+    monitor.get_by_role("button", name="Tampilkan token").wait_for()
+    monitor.close()
+    print("Admin monitored every student of the wave.")
     teacher = login(browser, "/teacher/login", "lt-teacher-1", "siswa123")
     teacher.get_by_role("button", name="Buka ruang", exact=True).click()
     teacher.get_by_text("Peserta 0001", exact=True).first.wait_for()
@@ -89,6 +95,7 @@ def smoke(browser, db):
     assert len(entries) == 1, "Expected only the synthetic participant in the recap"
     row = entries[0]
     assert row["NO_ID"] == "LT0001" and row["NAMA_PESERTA"] == "Peserta 0001", "Wrong participant in recap"
+    assert row["JENIS"] == "Ujian semester" and row["NAMA_UJIAN"], "Kind or name of the exam missing in recap"
     assert row["GELOMBANG"] == "Gelombang LT", "Wrong wave in recap"
     assert float(row["NILAI"].replace(",", ".")) == 100, "CSV grade differs from Results or the stored grade"
     print("Admin saw the final grade and downloaded the result recap.")

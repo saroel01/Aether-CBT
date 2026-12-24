@@ -245,6 +245,12 @@ func TestTeachingPackagesAndAnalysisScopes(t *testing.T) {
 	if _, body := getRaw(t, teacher, "/teacher/teaching/analysis-filters?for=scores"); !strings.Contains(body, `"name":"X"`) {
 		t.Fatalf("score filters while the exam runs: %s", body)
 	}
+	if _, body := getRaw(t, teacher, scoresPath+"/progress?session_id=1"); !strings.Contains(body, `"submitted":1,"expected":`) {
+		t.Fatalf("progress of own class: %s", body)
+	}
+	if _, body := getRaw(t, otherTeacher, scoresPath+"/progress?session_id=1"); !strings.Contains(body, `"submitted":0,"expected":0`) {
+		t.Fatalf("progress of a class someone else teaches: %s", body)
+	}
 	// The analysis opens when the time is up, before an admin closes the exam.
 	exec(`UPDATE exam_session SET waktu_selesai=datetime('now','-1 minute') WHERE id=1`)
 	if _, body := getRaw(t, teacher, analysis+"?session_id=1"); !strings.Contains(body, "Larutan") {

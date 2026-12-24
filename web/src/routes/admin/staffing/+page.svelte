@@ -50,6 +50,7 @@ import { dutySubject } from '#lib/utils/subject.js';
  let suggestError = $state('');
  let suggestion = $state<SuggestResponse | null>(null);
  let unavailableIds = $state<number[]>([]);
+ let perRoom = $state<'1' | '2'>('2');
  const suggestionRequest = latestStaffingRequest();
  const canApplySuggestion = $derived(!suggestLoading && !!suggestion &&
   suggestion.summary.rooms_proposed > 0 && suggestion.summary.rooms_with_conflict === 0);
@@ -62,7 +63,8 @@ import { dutySubject } from '#lib/utils/subject.js';
  const published = $derived(selected.some(r => r.published_before || r.state === 'published'));
  const stale = $derived(published && selected.some(r => r.stale || r.state !== 'published'));
  const over = $derived(!!wave && isOver(wave,now));
- const filled = $derived(selected.filter(r => r.teacher1_id && r.teacher2_id).length);
+ const filled = $derived(selected.filter(r => r.teacher1_id || r.teacher2_id).length);
+ const alone = $derived(selected.filter(r => !r.teacher1_id !== !r.teacher2_id).length);
  const taken = $derived(new Set(selected.flatMap(r => [r.teacher1_id,r.teacher2_id]).filter(Boolean)));
  const inactive = $derived(teachers.filter(t => !t.active && taken.has(t.id)));
  const missingCodeCount = $derived(teachers.filter(t => t.active && !t.code).length);
@@ -77,8 +79,8 @@ import { dutySubject } from '#lib/utils/subject.js';
   for (const t of teachers) counts.set(t.name, (counts.get(t.name) ?? 0) + 1);
   return counts;
  });
- function teacherOptions(id: number) {
-  return [{value:0,label:'Pilih guru'}, ...teachers.filter(t => t.active || t.id === id).map(t => ({
+ function teacherOptions(id: number, none: string) {
+  return [{value:0,label:none}, ...teachers.filter(t => t.active || t.id === id).map(t => ({
    value:t.id,
    label:(t.code ? '[' + t.code + '] ' : '') + t.name + ((teacherNames.get(t.name) ?? 0) > 1 ? ' (' + t.username + ')' : '') + (t.active ? '' : ' · Nonaktif'),
    disabled: !t.active || (taken.has(t.id) && id !== t.id)
@@ -152,6 +154,8 @@ import { dutySubject } from '#lib/utils/subject.js';
  function openSuggest() {
   invalidateSuggestion();
   unavailableIds = [];
+  // Once every room has somebody, only a second supervisor can still be added.
+  perRoom = filled === selected.length || activeTeachers.length >= 2 * selected.length ? '2' : '1';
   suggestOpen = true;
   void runSuggest();
  }
@@ -172,6 +176,7 @@ import { dutySubject } from '#lib/utils/subject.js';
     method: 'POST',
     body: {
      session_id: session,
+     supervisors_per_room: Number(perRoom),
      unavailable_teacher_ids: unavailableIds,
      locked_rooms: listings
     }
@@ -274,11 +279,11 @@ import { dutySubject } from '#lib/utils/subject.js';
      </div>
     </div>
     <div class="flex flex-wrap items-center gap-3">
-     <span class="t-sm text-[var(--text-secondary)]">{filled} dari {selected.length} ruang lengkap</span>
+     <span class="t-sm text-[var(--text-secondary)]">{filled} dari {selected.length} ruang ada pengawas{alone && alone < filled ? `, ${alone} dengan satu orang` : ''}</span>
      <StatusBadge tone={over ? 'neutral' : stale || inactive.length ? 'warning' : !pending ? 'success' : 'neutral'}>
       {over ? 'Selesai' : stale ? 'Perlu ditinjau' : inactive.length ? 'Perlu pengganti' : !pending ? 'Terbit' : 'Draf'}
      </StatusBadge>
-     {#if !over && filled < selected.length}
+     {#if !over && (filled < selected.length || alone > 0)}
       <Button size="sm" variant="secondary" disabled={saving} onclick={openSuggest}>
        <Icon name="calendar" size={15} />Isi otomatis
       </Button>
@@ -287,13 +292,13 @@ import { dutySubject } from '#lib/utils/subject.js';
    </div>
    {#if !over}
     {#if stale}
-     <p class="notice">Jadwal ujian berubah. Periksa pasangan pengawas dan terbitkan ulang jadwal.</p>
+     <p class="notice">Jadwal ujian berubah. Periksa pengawasnya dan terbitkan ulang jadwal.</p>
     {:else if inactive.length}
      <p class="notice">Ganti pengawas yang tidak aktif: {inactive.map(t=>t.name).join(', ')}.</p>
     {:else if wave.status === 'draft'}
      <p class="notice">Jadwal dapat diterbitkan setelah <a class="underline" href="/admin/exam-sessions">ujian dijadwalkan</a>.</p>
-    {:else if activeTeachers.length < 2 * selected.length}
-     <p class="notice">Masih perlu {2 * selected.length - activeTeachers.length} guru aktif untuk melengkapi semua ruang.</p>
+    {:else if activeTeachers.length < selected.length}
+     <p class="notice">Masih perlu {selected.length - activeTeachers.length} guru aktif agar setiap ruang punya pengawas.</p>
     {/if}
    {/if}
    {#each selected as r (r.room_id)}
@@ -306,8 +311,8 @@ import { dutySubject } from '#lib/utils/subject.js';
       <p>{#if r.teacher1_code}[{r.teacher1_code}] {/if}{r.teacher1_name || '—'}</p>
       <p>{#if r.teacher2_code}[{r.teacher2_code}] {/if}{r.teacher2_name || '—'}</p>
      {:else}
-      <Select placeholder="Pengawas 1" ariaLabel={'Pengawas 1 · '+r.room_name} class="min-w-0" options={teacherOptions(r.teacher1_id)} bind:value={r.teacher1_id} disabled={locked} />
-      <Select placeholder="Pengawas 2" ariaLabel={'Pengawas 2 · '+r.room_name} class="min-w-0" options={teacherOptions(r.teacher2_id)} bind:value={r.teacher2_id} disabled={locked} />
+      <Select placeholder="Pengawas" ariaLabel={'Pengawas 1 · '+r.room_name} class="min-w-0" options={teacherOptions(r.teacher1_id, 'Pilih pengawas')} bind:value={r.teacher1_id} disabled={locked} />
+      <Select placeholder="Pengawas kedua (opsional)" ariaLabel={'Pengawas 2 · '+r.room_name} class="min-w-0" options={teacherOptions(r.teacher2_id, 'Tanpa pengawas kedua')} bind:value={r.teacher2_id} disabled={locked} />
      {/if}
     </div>
    {/each}
@@ -361,6 +366,8 @@ import { dutySubject } from '#lib/utils/subject.js';
   <p class="text-[var(--text-secondary)]">
    Hanya tempat yang masih kosong yang diisi. Pengawas yang sudah dipilih tidak berubah.
   </p>
+  <SegmentedControl ariaLabel="Pengawas per ruang" value={perRoom} onchange={value => { perRoom = value; invalidateSuggestion(); void runSuggest(); }}
+   options={[{ value: '1', label: 'Satu pengawas' }, { value: '2', label: 'Dua pengawas' }]} />
   <details class="rounded-lg border border-[var(--border-default)] p-3">
    <summary class="cursor-pointer font-medium">Guru yang berhalangan ({unavailableIds.length})</summary>
    <div class="mt-3 grid max-h-40 gap-2 overflow-auto sm:grid-cols-2">
@@ -426,7 +433,7 @@ import { dutySubject } from '#lib/utils/subject.js';
      </tbody>
     </table>
    </div>
-   <p class="t-sm text-[var(--text-muted)]">Aturan sekolah, seperti larangan mengawas mapel sendiri, belum diperhitungkan. Periksa sebelum diterbitkan.</p>
+   <p class="t-sm text-[var(--text-muted)]">Aturan sekolah, seperti batas jam mengawas, belum diperhitungkan. Periksa sebelum diterbitkan.</p>
   {/if}
  </div>
  {#snippet footer()}

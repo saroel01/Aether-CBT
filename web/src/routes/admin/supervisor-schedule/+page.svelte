@@ -293,7 +293,7 @@
             <td rowspan={cSpan} class="text-center code-cell">
              {#if cell}
               <span class="code-line first" title={cell.first} class:missing={!cell.first_code}>{cellLabel(cell.first_display, cell.first_code, cell.first)}</span>
-              <span class="code-line" title={cell.second} class:missing={!cell.second_code}>{cellLabel(cell.second_display, cell.second_code, cell.second)}</span>
+              {#if cell.second}<span class="code-line" title={cell.second} class:missing={!cell.second_code}>{cellLabel(cell.second_display, cell.second_code, cell.second)}</span>{/if}
               {#if cell.needs_replacement}<span class="block text-xs text-[var(--status-danger)]">Ganti</span>{/if}
              {:else}
               <span class="note" aria-hidden="true">—</span><span class="sr-only">Tidak ada penugasan</span>

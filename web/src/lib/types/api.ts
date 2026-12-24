@@ -127,6 +127,14 @@ export interface SoalPackage {
 	created_at: string;
 }
 
+export type ExamKind = 'semester' | 'ulangan' | 'tryout';
+
+export const EXAM_KIND_LABEL: Readonly<Record<ExamKind, string>> = {
+	semester: 'Ujian semester',
+	ulangan: 'Ulangan harian',
+	tryout: 'Tryout'
+};
+
 export interface Exam {
 	id: number;
 	tenant_id: number;
@@ -136,6 +144,7 @@ export interface Exam {
 	question_count?: number;
 	blueprint_count?: number;
 	nama: string;
+	jenis?: ExamKind;
 	tingkat: string;
 	durasi_menit: number;
 	kkm: number;
@@ -173,6 +182,7 @@ export interface ExamSession {
 	effective_status?: string;
 	enterable?: boolean;
 	exam_nama?: string;
+	jenis?: ExamKind;
 	mapel_nama?: string;
 	durasi_menit?: number;
 	has_package?: boolean;
@@ -205,6 +215,8 @@ export interface RoomSessionSummary {
 
 export interface SupervisorRoomStatusData {
 	room_name: string;
+	/** Only for a whole exam: whether the schedule names rooms. */
+	has_rooms?: boolean;
 	has_linked_session: boolean;
 	active_sessions: RoomSessionSummary[];
 	selected_session_id: number;
@@ -223,6 +235,7 @@ export interface ExamResultRow {
 	exam_session_id?: number | null;
 	session_nama: string;
 	exam_nama: string;
+	jenis?: ExamKind | '';
 	nama_mapel: string;
 	skor: number;
 	skor_maks: number;
@@ -249,6 +262,10 @@ export interface LiveStudentStatus {
 	nama_peserta: string;
 	kelas_id: number;
 	nama_kelas: string;
+	/** Only when a whole exam is shown instead of one room. */
+	nama_ruang?: string;
+	ruang_id?: number;
+	placement?: 'no_room' | 'other_room';
 	is_logged_in: boolean;
 	login_time?: string | null;
 	session_id?: number | null;
@@ -311,6 +328,7 @@ export interface ActiveExamInfo {
 	proctor_name: string;
 	footer_text: string;
 	is_exam_active: boolean;
+	timezone?: string;
 }
 
 export interface StartSessionData {

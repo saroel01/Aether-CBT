@@ -7,7 +7,7 @@
 	import { apiDownloadBlob, apiRequest } from '#lib/api/client.js';
 	import { authState } from '#lib/stores/auth.svelte.js';
 	import { toastState } from '#lib/stores/toast.svelte.js';
-	import type { ClassRoom, ExamResultRow, ExamRoom, ExamSession, ResultPagination } from '#lib/types/api.js';
+	import { EXAM_KIND_LABEL, type ClassRoom, type ExamKind, type ExamResultRow, type ExamRoom, type ExamSession, type ResultPagination } from '#lib/types/api.js';
 	import { getErrorMessage } from '#lib/utils/errors.js';
 	import { formatDateTime, formatScore } from '#lib/utils/format.js';
 	import SubmissionFailuresBanner from '#lib/components/domain/SubmissionFailuresBanner.svelte';
@@ -34,11 +34,12 @@
 	let loading = $state(true);
 	let loadError = $state('');
 	let results = $state<ExamResultRow[]>([]);
-	let sessionChoices = $state<SelectOption<number>[]>([]);
+	let sessionChoices = $state<(SelectOption<number> & { kind?: ExamKind })[]>([]);
 	let classChoices = $state<SelectOption<number>[]>([]);
 	let rooms = $state<ExamRoom[]>([]);
 
 	let filterSessionId = $state<number>(0);
+	let filterKind = $state<ExamKind | ''>('');
 	let filterKelasId = $state<number>(0);
 	let filterRuangId = $state<number>(0);
 	let searchQuery = $state('');
@@ -46,6 +47,8 @@
 	let resultRequest = 0;
 	let resultPage = $state<ResultPagination>();
 	let movingPage = $state(false);
+	/** How many students of the chosen exam have handed in, so a running recap is not taken for a full one. */
+	let progress = $state<{ submitted: number; expected: number } | null>(null);
 	const canExport = $derived(!loading && !loadError && results.length > 0 && appliedQuery === buildQueryParams());
 
 	let downloadOpen = $state(false);
@@ -61,9 +64,16 @@
 	];
 
 	const sessionOptions = $derived<ReadonlyArray<SelectOption<number>>>([
-		{ value: 0, label: 'Semua ujian' },
-		...sessionChoices
+		{ value: 0, label: filterKind ? `Semua ${EXAM_KIND_LABEL[filterKind].toLowerCase()}` : 'Semua ujian' },
+		...sessionChoices.filter((s) => !filterKind || s.kind === filterKind)
 	]);
+
+	const kindOptions: ReadonlyArray<SelectOption<ExamKind | ''>> = [
+		{ value: '', label: 'Semua jenis' },
+		...(Object.keys(EXAM_KIND_LABEL) as ExamKind[]).map((value) => ({ value, label: EXAM_KIND_LABEL[value] }))
+	];
+	// Schools that only hold semester exams need no such choice.
+	const showKinds = $derived(filterKind !== '' || new Set(sessionChoices.map((s) => s.kind)).size > 1);
 
 	const classOptions = $derived<ReadonlyArray<SelectOption<number>>>([
 		{ value: 0, label: 'Semua kelas' },
@@ -76,11 +86,12 @@
 	]);
 
 	const hasActiveFilters = $derived(
-		filterSessionId > 0 || filterKelasId > 0 || filterRuangId > 0 || searchQuery.trim().length > 0
+		filterKind !== '' || filterSessionId > 0 || filterKelasId > 0 || filterRuangId > 0 || searchQuery.trim().length > 0
 	);
 
 	function buildQueryParams(): string {
 		const params = new URLSearchParams();
+		if (filterKind) params.set('jenis', filterKind);
 		if (filterSessionId > 0) params.set('session_id', String(filterSessionId));
 		if (filterKelasId > 0) params.set('kelas_id', String(filterKelasId));
 		if (filterRuangId > 0) params.set('ruang_id', String(filterRuangId));
@@ -94,9 +105,9 @@
 		loadError = '';
 		try {
 			if (teacher) {
-				type Choice = { id: number; name: string };
-				const { data } = await apiRequest<{ sessions?: Choice[]; classes?: Choice[] }>('/teacher/teaching/analysis-filters');
-				sessionChoices = (data.sessions ?? []).map(({ id, name }) => ({ value: id, label: name }));
+				type Choice = { id: number; name: string; kind?: ExamKind };
+				const { data } = await apiRequest<{ sessions?: Choice[]; classes?: Choice[] }>('/teacher/teaching/analysis-filters?for=scores');
+				sessionChoices = (data.sessions ?? []).map(({ id, name, kind }) => ({ value: id, label: name, kind }));
 				classChoices = (data.classes ?? []).map(({ id, name }) => ({ value: id, label: name }));
 				await fetchResults();
 				return;
@@ -108,6 +119,7 @@
 			]);
 			sessionChoices = (Array.isArray(sessRes.data) ? sessRes.data : []).map((s) => ({
 				value: s.id,
+				kind: s.jenis,
 				label: s.exam_nama && s.nama && s.exam_nama !== s.nama ? `${s.exam_nama}, ${s.nama}` : s.exam_nama || s.nama
 			}));
 			classChoices = (Array.isArray(clsRes.data) ? clsRes.data : []).map((c) => ({ value: c.id, label: c.nama_kelas }));
@@ -129,6 +141,7 @@
 		params.set('page_size', '20');
 		loading = true;
 		loadError = '';
+		if (!paging) void loadProgress(request);
 		try {
 			const res = await apiRequest<ExamResultRow[]>(`${base}?${params}`);
 			if (request !== resultRequest) return;
@@ -143,7 +156,21 @@
 		}
 	}
 
+	async function loadProgress(request: number): Promise<void> {
+		progress = null;
+		if (filterSessionId <= 0) return;
+		const params = new URLSearchParams({ session_id: String(filterSessionId) });
+		if (filterKelasId > 0) params.set('kelas_id', String(filterKelasId));
+		try {
+			const { data } = await apiRequest<{ submitted: number; expected: number }>(`${base}/progress?${params}`);
+			if (request === resultRequest) progress = data;
+		} catch {
+			// The scores are the point of this page; without the count they still stand.
+		}
+	}
+
 	function resetFilters(): void {
+		filterKind = '';
 		filterSessionId = 0;
 		filterKelasId = 0;
 		filterRuangId = 0;
@@ -237,11 +264,19 @@
 				<Input aria-label="Cari siswa" bind:value={searchQuery} placeholder="Cari nama atau nomor" />
 				<Button type="submit" variant="secondary" aria-label="Cari" class="shrink-0"><Icon name="search" size={16} /></Button>
 			</div>
+			{#if showKinds}<Select ariaLabel="Jenis" options={kindOptions} bind:value={filterKind} onchange={() => { if (sessionChoices.some((s) => s.value === filterSessionId && s.kind !== filterKind) && filterKind) filterSessionId = 0; void fetchResults(); }} />{/if}
 			<Select ariaLabel="Ujian" options={sessionOptions} bind:value={filterSessionId} onchange={() => void fetchResults()} />
 			<Select ariaLabel="Kelas" options={classOptions} bind:value={filterKelasId} onchange={() => void fetchResults()} />
 			{#if !teacher}<Select ariaLabel="Ruang" options={roomOptions} bind:value={filterRuangId} onchange={() => void fetchResults()} />{/if}
 			{#if hasActiveFilters}<Button variant="ghost" onclick={resetFilters} disabled={loading}>Hapus pilihan</Button>{/if}
 		</form>
+		{#if progress && progress.expected > 0}
+			<p class="t-sm border-b border-[var(--border-default)] px-5 py-3 {progress.submitted < progress.expected ? 'text-[var(--status-warning)]' : 'text-[var(--text-secondary)]'}" role="status">
+				{progress.submitted < progress.expected
+					? `${progress.submitted} dari ${progress.expected} siswa sudah mengumpulkan.`
+					: `Semua ${progress.expected} siswa sudah mengumpulkan.`}
+			</p>
+		{/if}
 		{#if loading && !movingPage}
 			<Spinner label="Memuat nilai…" />
 		{:else if loadError}
@@ -260,7 +295,7 @@
 				<EmptyState
 					icon="file-text"
 					title="Belum ada hasil ujian"
-					description={teacher ? 'Nilai kelas Anda muncul setelah jadwal ujiannya ditutup.' : ''}
+					description={teacher ? 'Nilai siswa muncul di sini begitu mereka mengumpulkan jawaban.' : ''}
 				/>
 			{/if}
 		{:else}
@@ -363,6 +398,6 @@
 	.search { display: flex; gap: .5rem; }
 	.search > :global(:first-child) { flex: 1; min-width: 0; }
 	@media (min-width: 64rem) {
-		.filters { grid-template-columns: minmax(12rem, 1.3fr) minmax(0, 1.3fr) minmax(0, .8fr) minmax(0, .8fr) auto; align-items: center; padding-inline: 1.25rem; }
+		.filters { grid-template-columns: minmax(12rem, 1.4fr); grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); align-items: center; padding-inline: 1.25rem; }
 	}
 </style>

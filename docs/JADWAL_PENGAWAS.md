@@ -3,7 +3,7 @@
 ## Sebelum ujian: admin sekolah
 
 1. Di **Pelaksanaan → Jadwal pengawas → Akun guru**, buat satu akun pribadi per guru dan isi **Kode pengawas** (2–4 huruf kapital/angka, unik per sekolah) untuk ditampilkan pada jadwal cetak resmi. Gunakan kata sandi sementara yang unik dan sampaikan langsung kepada guru melalui jalur sekolah yang tepercaya.
-2. Siapkan kelas, ujian, ruang, dan gelombang. Di **Jadwal pengawas**, pilih gelombang lalu isi dua guru berbeda untuk setiap ruang. Admin juga dapat memakai **Usulkan draf** untuk menghitung usulan pasangan pada slot yang masih kosong (pratinjau baca-saja, tidak menimpa penugasan terkunci, dan tidak otomatis terbit). Jika gelombang tidak membatasi ruang, periksa semua ruang yang terisi peserta dari kelas gelombang tersebut.
+2. Siapkan kelas, ujian, ruang, dan gelombang. Di **Jadwal pengawas**, pilih gelombang lalu pilih satu atau dua pengawas untuk setiap ruang. Guru mapel yang diujikan boleh mengawas. Admin juga dapat memakai **Isi otomatis** untuk mengusulkan satu atau dua pengawas per ruang pada tempat yang masih kosong (pratinjau baca-saja, tidak menimpa penugasan terkunci, dan tidak otomatis terbit). Jika gelombang tidak membatasi ruang, periksa semua ruang yang terisi peserta dari kelas gelombang tersebut.
 3. Simpan draf bila belum lengkap. Pilih **Terbitkan jadwal** ketika semua ruang sudah memiliki pasangan pengawas dan tidak ada bentrok. Ini menerbitkan penugasan di akun guru, bukan membuka ujian untuk peserta.
 4. Bila ada pengganti yang benar-benar bertugas, ubah penugasan di gelombang yang masih berjalan, cantumkan alasannya, lalu terbitkan perubahan. Periksa ulang penugasan setelah mengubah waktu, kelas atau ruang ujian. Jangan memakai PDF jadwal lama untuk roster yang sudah berubah.
 

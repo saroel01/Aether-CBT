@@ -13,6 +13,7 @@ func TestGetActiveExamInfoUsesCustomTitleAndActiveFlagWithOptionalFields(t *test
 		DELETE FROM settings WHERE tenant_id=1;
 		INSERT INTO settings (tenant_id, exam_title, token, is_exam_active)
 			VALUES (1, 'Asesmen Akhir Semester', 'ABC234', FALSE);
+		INSERT INTO school_profiles (tenant_id, timezone) VALUES (1, 'Asia/Makassar');
 	`); err != nil {
 		t.Fatal(err)
 	}
@@ -29,13 +30,14 @@ func TestGetActiveExamInfoUsesCustomTitleAndActiveFlagWithOptionalFields(t *test
 			Proctor  string `json:"proctor_name"`
 			Footer   string `json:"footer_text"`
 			IsActive bool   `json:"is_exam_active"`
+			Zone     string `json:"timezone"`
 		} `json:"data"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
 		t.Fatal(err)
 	}
 	if result.Data.Title != "Asesmen Akhir Semester" || result.Data.IsActive ||
-		result.Data.Proctor != "" || result.Data.Footer != "" {
+		result.Data.Proctor != "" || result.Data.Footer != "" || result.Data.Zone != "Asia/Makassar" {
 		t.Fatalf("unexpected active exam settings: %+v", result.Data)
 	}
 }

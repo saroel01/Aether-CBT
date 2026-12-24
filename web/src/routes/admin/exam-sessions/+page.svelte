@@ -28,6 +28,7 @@
 	import EmptyState from '#lib/components/ui/EmptyState.svelte';
 	import Icon from '#lib/components/ui/Icon.svelte';
 	import Input from '#lib/components/ui/Input.svelte';
+	import LinkButton from '#lib/components/ui/LinkButton.svelte';
 	import Modal from '#lib/components/ui/Modal.svelte';
 	import SegmentedControl, { type SegmentOption } from '#lib/components/ui/SegmentedControl.svelte';
 	import Select, { type SelectOption } from '#lib/components/ui/Select.svelte';
@@ -155,6 +156,7 @@
 	function rowActions(s: ExamSession): RowAction[] {
 		return [
 			{ label: 'Ubah jadwal', icon: 'edit', onselect: () => openEdit(s) },
+			...(s.status === 'terjadwal' || s.status === 'aktif' || s.status === 'selesai' ? [{ label: 'Pantau siswa', icon: 'monitor' as const, href: `/admin/exam-sessions/live?session_id=${s.id}` }] : []),
 			{ label: 'Kelas dan ruang', icon: 'users', onselect: () => openLinkModal(s) },
 			...(canShareToken(undefined, s.status) ? [{ label: 'Ganti token', icon: 'key' as const, onselect: () => (toRotate = s) }] : []),
 			{ label: 'Nonaktifkan', icon: 'x', danger: true, onselect: () => (toDelete = s) }
@@ -567,7 +569,7 @@
 											<div class="min-w-0">
 												<h3>{examName}</h3>
 												<p class="meta">
-													{#if s.nama && s.nama.trim() !== examName.trim()}{s.nama}. {/if}{s.kelas_names?.join(', ') || 'Kelas belum dipilih'}{#if s.ruang_names?.length}<span class="mx-1.5" aria-hidden="true">/</span>{s.ruang_names.join(', ')}{/if}
+													{#if s.nama && s.nama.trim() !== examName.trim()}{`${s.nama}, `}{/if}{s.kelas_names?.join(', ') || 'Kelas belum dipilih'}{#if s.ruang_names?.length}<span class="mx-1.5" aria-hidden="true">/</span>{s.ruang_names.join(', ')}{/if}
 												</p>
 												{#if s.blocking_reason}<p class="t-sm mt-0.5 text-[var(--status-danger)]">{s.blocking_reason}</p>{/if}
 												{#if s.package_check_errors}<p class="t-sm mt-0.5 text-[var(--status-danger)]">Soal bermasalah, periksa sebelum ujian</p>{/if}
@@ -593,6 +595,9 @@
 											{/if}
 											{#if view === 'open' && !locked && (s.status === 'terjadwal' || s.status === 'draft') && !s.blocking_reason}
 												<Button variant="secondary" size="sm" disabled={activating !== null} loading={activating === s.id} onclick={() => void setSessionStatus(s, 'aktif')}>Aktifkan</Button>
+											{/if}
+											{#if !transfer && s.status === 'aktif' && view === 'open'}
+												<LinkButton variant="secondary" size="sm" href={`/admin/exam-sessions/live?session_id=${s.id}`}>Pantau</LinkButton>
 											{/if}
 											{#if transfer?.state === 'active' && s.status === 'aktif'}
 												<Button variant="secondary" size="sm" disabled={activating !== null} onclick={() => finishing = s}>Selesaikan</Button>

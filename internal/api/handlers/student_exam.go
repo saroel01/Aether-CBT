@@ -31,6 +31,13 @@ func GetActiveExamInfo(c *fiber.Ctx) error {
 		WHERE tenant_id = ?
 	`, tenantID).Scan(&title, &proctor, &footer, &isActive)
 
+	// Exam times on the student's phone follow the school, not the phone's own zone.
+	var rawZone string
+	if zoneErr := db.DB.QueryRow("SELECT COALESCE(timezone,'') FROM school_profiles WHERE tenant_id=?", tenantID).Scan(&rawZone); zoneErr != nil {
+		rawZone = ""
+	}
+	_, zone, _ := schoolLocation(rawZone)
+
 	if errors.Is(err, sql.ErrNoRows) {
 		// A new school has no configured exam title yet.
 		return utils.SuccessResponse(c, fiber.Map{
@@ -38,6 +45,7 @@ func GetActiveExamInfo(c *fiber.Ctx) error {
 			"proctor_name":   "",
 			"footer_text":    "",
 			"is_exam_active": true,
+			"timezone":       zone,
 		}, "Default settings retrieved")
 	}
 	if err != nil {
@@ -49,6 +57,7 @@ func GetActiveExamInfo(c *fiber.Ctx) error {
 		"proctor_name":   proctor,
 		"footer_text":    footer,
 		"is_exam_active": isActive,
+		"timezone":       zone,
 	}, "Active exam settings retrieved")
 }
 

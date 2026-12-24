@@ -28,6 +28,7 @@ func newSchedulingService() *service.SchedulingService {
 type examSessionDetail struct {
 	models.ExamSession
 	ExamNama           string                        `json:"exam_nama"`
+	Jenis              string                        `json:"jenis"`
 	HasPackage         bool                          `json:"has_package"`
 	AnswerKeyStatus    string                        `json:"answer_key_status,omitempty"`
 	ClientKeyExposure  string                        `json:"client_key_exposure,omitempty"`
@@ -74,7 +75,7 @@ func buildSessionDetails(tenantID int, sessions []models.ExamSession) []examSess
 
 	out := make([]examSessionDetail, 0, len(sessions))
 	for _, s := range sessions {
-		examNama := ""
+		examNama, jenis := "", models.ExamKindSemester
 		hasPackage := false
 		answerKeyStatus := ""
 		clientKeyExposure := ""
@@ -104,6 +105,7 @@ func buildSessionDetails(tenantID int, sessions []models.ExamSession) []examSess
 					}
 				}
 			}
+			jenis = ex.Jenis
 			if ex.Nama != nil && strings.TrimSpace(*ex.Nama) != "" {
 				examNama = strings.TrimSpace(*ex.Nama)
 			} else {
@@ -167,6 +169,7 @@ func buildSessionDetails(tenantID int, sessions []models.ExamSession) []examSess
 		out = append(out, examSessionDetail{
 			ExamSession:        s,
 			ExamNama:           examNama,
+			Jenis:              jenis,
 			HasPackage:         hasPackage,
 			AnswerKeyStatus:    answerKeyStatus,
 			ClientKeyExposure:  clientKeyExposure,

@@ -44,7 +44,12 @@ func GetSessionLive(c *fiber.Ctx) error {
 	if err != nil {
 		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Status siswa belum dapat dimuat.")
 	}
+	var rooms int
+	if err := db.DB.QueryRow(`SELECT COUNT(*) FROM exam_session_ruang WHERE session_id = ?`, id).Scan(&rooms); err != nil {
+		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Ruang ujian belum dapat dimuat.")
+	}
 	return utils.SuccessResponse(c, fiber.Map{
+		"has_rooms":           rooms > 0,
 		"room_name":           summary.ExamNama,
 		"has_linked_session":  true,
 		"active_sessions":     []repository.RoomSessionSummary{summary},

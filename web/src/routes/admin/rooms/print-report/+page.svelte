@@ -188,15 +188,17 @@
 
 				<div class="signatures mt-8 grid grid-cols-2 gap-8 text-center text-sm">
 					<div>
-						<p>Pengawas I,</p>
+						<p>{preview?.supervisors.length === 1 ? 'Pengawas,' : 'Pengawas I,'}</p>
 						<div class="h-20"></div>
 						<p class="font-semibold">{preview?.supervisors[0] || '( ...................................... )'}</p>
 					</div>
+					{#if preview?.supervisors.length !== 1}
 					<div>
 						<p>Pengawas II,</p>
       <div class="h-20"></div>
       <p class="font-semibold">{preview?.supervisors[1] || '( ...................................... )'}</p>
 					</div>
+					{/if}
 				</div>
 			{/if}
 		</div>

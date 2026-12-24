@@ -23,6 +23,7 @@ func RegisterTeachingRoutes(r fiber.Router, adminOnly fiber.Handler) {
 	r.Get("/teacher/teaching/assignments", teacherOnly, listTeachingAssignments)
 	r.Get("/teacher/teaching/team", teacherOnly, listTeamAssignments)
 	r.Get("/teacher/teaching/results", teacherOnly, ListExamResults)
+	r.Get("/teacher/teaching/results/progress", teacherOnly, ResultProgress)
 	r.Get("/teacher/teaching/results/export/:format", teacherOnly, ExportResultsByFormat)
 	r.Get("/teacher/teaching/essays", teacherOnly, GetEssayAnswers)
 	r.Post("/teacher/teaching/essays/grade", teacherOnly, GradeEssayAnswer)

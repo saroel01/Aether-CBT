@@ -5,8 +5,9 @@
 	import { readStudentReceipt, receiptBlocksStart, receiptLabel, type StudentReceipt } from '#lib/exam/studentReceipt.js';
 	import { authState } from '#lib/stores/auth.svelte.js';
 	import { toastState } from '#lib/stores/toast.svelte.js';
-	import type { ActiveExamInfo, ExamSession, StartSessionData } from '#lib/types/api.js';
+	import { EXAM_KIND_LABEL, type ActiveExamInfo, type ExamSession, type StartSessionData } from '#lib/types/api.js';
 	import { getErrorMessage } from '#lib/utils/errors.js';
+	import { normalizeSchoolTimezone } from '#lib/api/school.js';
 	import { formatDateTime, formatTime, toLocalDateTimeInput } from '#lib/utils/format.js';
 	import AccountMenu from '#lib/components/ui/AccountMenu.svelte';
 	import Avatar from '#lib/components/ui/Avatar.svelte';
@@ -50,20 +51,27 @@
 		return authState.attempt?.sessionId === sess.id && authState.attempt?.pesertaId === authState.user?.id;
 	}
 
-	const clock = (iso: string) => formatTime(iso).slice(0, 5);
-	const localDay = (iso: string) => toLocalDateTimeInput(iso).slice(0, 10);
+	// Times follow the school, as on the token card, not the clock setting of the phone.
+	const zone = $derived(normalizeSchoolTimezone(examInfo?.timezone));
+	const clock = (iso: string) => formatTime(iso, zone).slice(0, 5);
+	const localDay = (iso: string) => toLocalDateTimeInput(iso, zone).slice(0, 10);
 
 	function dayName(iso: string): string {
 		const date = new Date();
 		if (localDay(iso) === localDay(date.toISOString())) return 'hari ini';
 		date.setDate(date.getDate() + 1);
 		if (localDay(iso) === localDay(date.toISOString())) return 'besok';
-		return formatDateTime(iso).replace(/(\d{4}).*$/, '$1');
+		return formatDateTime(iso, zone).replace(/(\d{4}).*$/, '$1');
+	}
+
+	// The school's own title names the semester exam; a quiz or tryout must not carry it.
+	function occasion(s: ExamSession): string {
+		return !s.jenis || s.jenis === 'semester' ? (examInfo?.exam_title ?? '') : EXAM_KIND_LABEL[s.jenis];
 	}
 
 	function schedule(sess: ExamSession): string {
-		const end = localDay(sess.waktu_mulai) === localDay(sess.waktu_selesai) ? clock(sess.waktu_selesai) : formatDateTime(sess.waktu_selesai);
-		return `${formatDateTime(sess.waktu_mulai)} – ${end}`;
+		const end = localDay(sess.waktu_mulai) === localDay(sess.waktu_selesai) ? clock(sess.waktu_selesai) : formatDateTime(sess.waktu_selesai, zone);
+		return `${formatDateTime(sess.waktu_mulai, zone)} – ${end}`;
 	}
 
 	// One short reason why an exam cannot be started. Only states what the data says.
@@ -245,8 +253,8 @@
 				<section aria-labelledby="current-exam" class="card overflow-hidden">
 					<div class="lead">
 						<h1 id="current-exam" class="t-section">{sessionTitle(current)}</h1>
-						{#if examInfo?.exam_title && examInfo.exam_title !== current.exam_nama}
-							<p class="mt-1.5">{examInfo.exam_title}</p>
+						{#if occasion(current) && occasion(current) !== current.exam_nama}
+							<p class="mt-1.5">{occasion(current)}</p>
 						{/if}
 						<p class="tabular mt-4 flex flex-wrap items-center gap-x-5 gap-y-1.5">
 							<span class="flex items-center gap-2"><Icon name="calendar" size={16} />{schedule(current)}</span>
