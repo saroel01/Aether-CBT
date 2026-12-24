@@ -4,9 +4,12 @@
 	import { page } from '$app/state';
 	import { portalPaths, teacherReturn, teacherResumeWithFilters, type LoginPortalRole, type TeacherAnalysisFilters } from '#lib/utils/portal.js';
 	import { apiRequest } from '#lib/api/client.js';
-	import { authState } from '#lib/stores/auth.svelte.js';
+	import { authState, type StoredAttempt } from '#lib/stores/auth.svelte.js';
 	import { toastState } from '#lib/stores/toast.svelte.js';
-	import type { StaffLoginData, StudentLoginData } from '#lib/types/api.js';
+	import { isSupersededExamLease } from '#lib/exam/pendingSubmission.js';
+	import { readStudentReceipt } from '#lib/exam/studentReceipt.js';
+	import { unsentExam } from '#lib/exam/unsentExam.js';
+	import type { RemainingTimeData, StaffLoginData, StudentLoginData } from '#lib/types/api.js';
 	import { ApiError, getErrorMessage } from '#lib/utils/errors.js';
 	import AnswerSheetArt from '#lib/components/ui/AnswerSheetArt.svelte';
 	import BrandMark from '#lib/components/ui/BrandMark.svelte';
@@ -35,6 +38,33 @@
 	let showPassword = $state(false);
 	let loading = $state(false);
 	let errorMsg = $state('');
+
+	// The schedule closed while this device was off. Nobody can sign in to that exam any more,
+	// but the answers are here and the server still takes them.
+	let leftover = $state('');
+	async function findLeftover(): Promise<void> {
+		const attempt = authState.attempt;
+		if (!attempt || !authState.isAuthenticated || authState.role !== 'student' || authState.user?.id !== attempt.pesertaId) return;
+		if (!unsentExam(authState.tenantId, attempt)) return;
+		try {
+			const query = new URLSearchParams({ session_id: String(attempt.sessionId), attempt_token: attempt.attemptToken, device_id: authState.getDeviceId() });
+			const { data } = await apiRequest<RemainingTimeData>(`/student/remaining-time?${query}`, { raw401: true });
+			if (data.force_submit && data.remaining_seconds <= 0) leftover = attempt.examLabel || 'ujian terakhir';
+		} catch (err: unknown) {
+			// Moved to another device, closed, or no connection: nothing to offer here. Unless the
+			// server handed in the copy it had, because this device may know more.
+			if (isSupersededExamLease(err) && await copyHandedIn(attempt)) leftover = attempt.examLabel || 'ujian terakhir';
+		}
+	}
+
+	async function copyHandedIn({ sessionId, attemptToken }: StoredAttempt): Promise<boolean> {
+		try {
+			const query = new URLSearchParams({ session_id: String(sessionId), attempt_token: attemptToken });
+			return readStudentReceipt((await apiRequest<unknown>(`/student/submission-status?${query}`, { raw401: true })).data)?.savedCopy ?? false;
+		} catch {
+			return false;
+		}
+	}
 
 	const staffRoles = [
 		{ value: 'teacher', label: 'Guru' },
@@ -170,6 +200,7 @@
 
 	onMount(() => {
 		const params = new URLSearchParams(window.location.search);
+		if (initialRole === 'student') void findLeftover();
 		const qToken = params.get('token');
 		const qNoId = params.get('no_id');
 
@@ -206,6 +237,13 @@
 					</label>
 				{/each}
 			</fieldset>
+		{/if}
+
+		{#if leftover && activeRole === 'student'}
+			<div role="status" class="mt-5 rounded-xl bg-[var(--status-warning-soft)] px-field py-compact">
+				<p class="t-body text-[var(--status-warning)]">Jawaban <strong class="font-semibold">{authState.user?.nama_peserta ?? authState.user?.no_id}</strong> untuk {leftover} masih ada di perangkat ini dan belum terkirim.</p>
+				<div class="mt-3"><Button onclick={() => goto('/student/exam')}>Kirim jawaban</Button></div>
+			</div>
 		{/if}
 
 		{#if errorMsg}

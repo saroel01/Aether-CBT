@@ -105,7 +105,7 @@ type lanAttemptExpectation struct {
 	JWTToken     string
 	ContentToken string
 	AttemptToken string
-	Right        int // position of the right option on this student's screen
+	Right        []soal.Answer // every question answered, the way this student sees them
 	ReceiptID    string
 	PayloadHash  string
 	ACKed        bool
@@ -120,34 +120,47 @@ func pickFreePort() (int, error) {
 	return ln.Addr().(*net.TCPAddr).Port, nil
 }
 
-func buildMockISpringHTMLWithKey() (string, string) {
+// The exam of the simulation. The browser test keeps to one question.
+const (
+	loadChoices = 60
+	loadEssays  = 5
+	essayLength = 1000
+)
+
+func buildMockISpringHTMLWithKey(choices, essays int) (string, string) {
+	points := func(n float64) map[string]any { return map[string]any{"t": "byQuestion", "pt": n} }
+	option := func(text string, right bool) map[string]any {
+		return map[string]any{"t": map[string]any{"d": []any{text}}, "c": right}
+	}
+	questions := []any{}
+	for i := 1; i <= choices; i++ {
+		q := map[string]any{
+			"i":  fmt.Sprintf("q%d", i),
+			"tp": "MultipleChoice",
+			"D":  map[string]any{"d": []any{fmt.Sprintf("Soal %d: ibu kota Indonesia?", i)}},
+			"s":  map[string]any{"s": true, "e": points(10)},
+			"C":  map[string]any{"chs": []any{option("Jakarta", true), option("Bandung", false)}},
+		}
+		if i == 1 {
+			q["D"] = map[string]any{"d": []any{"Ibu kota Indonesia?"}}
+			q["at"] = map[string]any{"a": map[string]any{"a": "storage://sounds/a.mp3"}}
+		}
+		questions = append(questions, q)
+	}
+	for i := 1; i <= essays; i++ {
+		questions = append(questions, map[string]any{
+			"i": fmt.Sprintf("e%d", i), "tp": "Essay", "v": true,
+			"s": map[string]any{"ee": true, "e": points(10)},
+			"D": map[string]any{"d": []any{fmt.Sprintf("Esai %d: jelaskan alasannya.", i)}},
+		})
+	}
 	playerData := map[string]any{
 		"rs": map[string]any{"a": map[string]any{"storage://sounds/a.mp3": map[string]any{"s": "data/listening.mp3"}}},
-		"d": map[string]any{
-			"sl": map[string]any{
-				"g": []any{
-					map[string]any{
-						"T": "Bagian 1",
-						"s": map[string]any{"st": "allQuestions"},
-						"S": []any{
-							map[string]any{
-								"i":  "q1",
-								"tp": "MultipleChoice",
-								"D":  map[string]any{"d": []any{"Ibu kota Indonesia?"}},
-								"at": map[string]any{"a": map[string]any{"a": "storage://sounds/a.mp3"}},
-								"s":  map[string]any{"s": true, "e": map[string]any{"t": "byQuestion", "pt": 10.0}},
-								"C": map[string]any{
-									"chs": []any{
-										map[string]any{"t": map[string]any{"d": []any{"Jakarta"}}, "c": true},
-										map[string]any{"t": map[string]any{"d": []any{"Bandung"}}, "c": false},
-									},
-								},
-							},
-						},
-					},
-				},
-			},
-		},
+		"d": map[string]any{"sl": map[string]any{"g": []any{map[string]any{
+			"T": "Bagian 1",
+			"s": map[string]any{"st": "allQuestions"},
+			"S": questions,
+		}}}},
 	}
 	rawJSON, _ := json.Marshal(playerData)
 	b64 := base64.StdEncoding.EncodeToString(rawJSON)
@@ -221,7 +234,11 @@ func runLanReadinessScenario(cfg readinessOptions) error {
 		return err
 	}
 
-	indexHTML, keyJSON := buildMockISpringHTMLWithKey()
+	choices, essays := loadChoices, loadEssays
+	if cfg.browserSmoke != nil {
+		choices, essays = 1, 0
+	}
+	indexHTML, keyJSON := buildMockISpringHTMLWithKey(choices, essays)
 	if err := os.WriteFile(filepath.Join(soalDir, "default", "pkg-load-1", "index.html"), []byte(indexHTML), 0o644); err != nil {
 		return err
 	}
@@ -524,14 +541,49 @@ func runLanReadinessScenario(cfg readinessOptions) error {
 
 			if idx < reconnectCutoff {
 				t1 := time.Now()
-				resumedTok, _, okRes := doStudentStart(httpClient, baseURL, st.JWTToken, st.PesertaID, 1, "LAN357", st.DeviceID)
+				resumedTok, contentTok, okRes := doStudentStart(httpClient, baseURL, st.JWTToken, st.PesertaID, 1, "LAN357", st.DeviceID)
 				metrics.add("reconnect_resume", time.Since(t1), okRes && resumedTok == st.AttemptToken)
+				if okRes {
+					st.ContentToken = contentTok // a new login gets a new cookie
+				}
 			}
 		}(i)
 	}
 	pollWG.Wait()
 
-	fmt.Printf("  [Phase 3] %d concurrent final submissions + duplicate/conflict checks + SIGKILL restart mid-drain...\n", concurrency)
+	// Every device sends all its answers about every ten seconds. A small class goes faster,
+	// so that the check in CI stays short; the load per second is that of the real pace.
+	period := min(10*time.Second, time.Duration(concurrency)*30*time.Millisecond)
+	fmt.Printf("  [Phase 3] %d students save full answers: two rounds of %v, then all at once...\n", concurrency, period)
+	saveCopies := func(name string, rev int, spread time.Duration) {
+		var saveWG sync.WaitGroup
+		for i := range students {
+			saveWG.Add(1)
+			go func(idx int) {
+				defer saveWG.Done()
+				st := &students[idx]
+				time.Sleep(spread * time.Duration(idx) / time.Duration(concurrency))
+				t0 := time.Now()
+				ok := doSaveCopy(httpClient, baseURL, st.AttemptToken, rev, st.Right)
+				metrics.add(name, time.Since(t0), ok)
+			}(i)
+		}
+		saveWG.Wait()
+	}
+	saveCopies("answer_copy_paced", 1, period)
+	saveCopies("answer_copy_paced", 2, period)
+	saveCopies("answer_copy_burst", 3, 0)
+	// What another device would get: the full copy, with the newest revision.
+	for i := range students {
+		if i%35 != 0 {
+			continue
+		}
+		t0 := time.Now()
+		complete := copyIsComplete(httpClient, baseURL, &students[i], 3)
+		metrics.add("answer_copy_read", time.Since(t0), complete)
+	}
+
+	fmt.Printf("  [Phase 4] %d concurrent final submissions + duplicate/conflict checks + SIGKILL restart mid-drain...\n", concurrency)
 
 	var ackedCount int64
 	var dupOKCount int64
@@ -570,7 +622,7 @@ func runLanReadinessScenario(cfg readinessOptions) error {
 			// 5% conflicting overwrite attempt (must return 409).
 			if ok && idx%20 == 1 {
 				t2 := time.Now()
-				cCode, _, _ := doSubmit(httpClient, baseURL, st.NoID, st.AttemptToken, 1-st.Right)
+				cCode, _, _ := doSubmit(httpClient, baseURL, st.NoID, st.AttemptToken, wrongAnswers(st.Right))
 				cOK := cCode == http.StatusConflict
 				metrics.add("conflict_overwrite_409", time.Since(t2), cOK)
 				if cOK {
@@ -643,7 +695,7 @@ func runLanReadinessScenario(cfg readinessOptions) error {
 		return fmt.Errorf("timed out stopping test server")
 	}
 
-	// Phase 4: Strict per-attempt reconciliation directly on SQLite.
+	// Phase 5: Strict per-attempt reconciliation directly on SQLite.
 	auditDB, err := sql.Open("sqlite", db.DSN(dbPath))
 	if err != nil {
 		return fmt.Errorf("open audit db: %w", err)
@@ -679,15 +731,21 @@ func runLanReadinessScenario(cfg readinessOptions) error {
 		if storedReceipt != st.ReceiptID || storedHash != st.PayloadHash {
 			hashMismatch++
 		}
-		if storedStatus != "submitted" || storedSource != "server" || storedScore != 10.0 {
+		if storedStatus != "submitted" || storedSource != ispring.ScoreSourceMixed || storedScore != 10*loadChoices {
 			scoreMismatch++
 		}
 	}
 
 	duplicateRows := totalHasil - distinctValidasi
+	// The copies are gone once the answers are graded.
+	var leftCopies int
+	if err := auditDB.QueryRow(`SELECT COUNT(*) FROM exam_answer_copy`).Scan(&leftCopies); err != nil {
+		return err
+	}
 	summary := metrics.summarize([]string{
 		"student_login", "student_start", "questions", "media_range_206", "media_full_1MiB",
 		"supervisor_cockpit", "student_poll", "reconnect_resume",
+		"answer_copy_paced", "answer_copy_burst", "answer_copy_read",
 		"final_submit", "idempotent_retry", "conflict_overwrite_409",
 	})
 
@@ -704,6 +762,8 @@ func runLanReadinessScenario(cfg readinessOptions) error {
 		fmt.Fprintf(&report, "- **RSS puncak proses server**: %.1f MiB (Linux VmHWM, tidak termasuk proksi dan penguji).\n", float64(peakRSS)/1024)
 	}
 	fmt.Fprintf(&report, "- **Fase masuk, mulai, memuat paket dan media**: %v (maks. 32 login bersamaan; masing-masing memuat soal, 16 KiB range, 1 MiB audio).\n", phase1.Round(time.Millisecond))
+	fmt.Fprintf(&report, "- **Isi ujian**: %d pilihan ganda dan %d esai @%d huruf, semua dijawab; salinan jawaban %.1f KB per kiriman, dua putaran masing-masing %v lalu sekali serentak.\n",
+		loadChoices, loadEssays, essayLength, float64(len(copyBody(3, students[0].Right)))/1000, period)
 	fmt.Fprintf(&report, "- **ACKed final submissions**: %d / %d\n", ackedCount, concurrency)
 	fmt.Fprintf(&report, "- **Identical retry verified**: %d\n", dupOKCount)
 	fmt.Fprintf(&report, "- **Conflicting overwrite rejected (409)**: %d\n", conflictRejectedCount)
@@ -711,8 +771,8 @@ func runLanReadinessScenario(cfg readinessOptions) error {
 	fmt.Fprintf(&report, "- **Post-SIGKILL restart + drain**: restart+drain=%v, drain=%v (pending=%d processing=%d failed=%d done=%d)\n",
 		restartTotal.Round(time.Millisecond), drainDuration.Round(time.Millisecond), finalPending, finalProcessing, finalFailed, finalDone)
 	fmt.Fprintf(&report, "- **Peak SQLite WAL size**: %.2f MB\n", float64(peakWALBytes)/(1024*1024))
-	fmt.Fprintf(&report, "- **Per-attempt reconciliation**: lost_acked=%d, duplicate_rows=%d, receipt_or_hash_mismatch=%d, score_or_source_mismatch=%d, failed_intake=%d\n\n",
-		missingACK, duplicateRows, hashMismatch, scoreMismatch, failedIntake)
+	fmt.Fprintf(&report, "- **Per-attempt reconciliation**: lost_acked=%d, duplicate_rows=%d, receipt_or_hash_mismatch=%d, score_or_source_mismatch=%d, failed_intake=%d, leftover_copies=%d\n\n",
+		missingACK, duplicateRows, hashMismatch, scoreMismatch, failedIntake, leftCopies)
 	fmt.Fprintf(&report, "| Endpoint | Count | Errors | P50 | P95 | P99 | Max |\n")
 	fmt.Fprintf(&report, "|---|---:|---:|---:|---:|---:|---:|\n")
 	for _, s := range summary {
@@ -736,6 +796,7 @@ func runLanReadinessScenario(cfg readinessOptions) error {
 		"student_login": concurrency, "student_start": concurrency, "questions": concurrency,
 		"media_range_206": concurrency, "media_full_1MiB": concurrency, "student_poll": concurrency,
 		"supervisor_cockpit": numRooms * 3, "reconnect_resume": reconnectCutoff,
+		"answer_copy_paced": 2 * concurrency, "answer_copy_burst": concurrency, "answer_copy_read": (concurrency + 34) / 35,
 		"final_submit": concurrency, "idempotent_retry": (concurrency + 9) / 10, "conflict_overwrite_409": (concurrency + 18) / 20,
 	}
 	for _, row := range summary {
@@ -751,9 +812,9 @@ func runLanReadinessScenario(cfg readinessOptions) error {
 	}
 	if int(ackedCount) != concurrency || !drained || finalFailed > 0 || finalDone != concurrency ||
 		totalHasil != concurrency || totalIntake != concurrency || distinctReceipt != concurrency ||
-		missingACK > 0 || duplicateRows > 0 || hashMismatch > 0 || scoreMismatch > 0 || failedIntake > 0 {
-		return fmt.Errorf("reconciliation failed: acked=%d/%d results=%d intake=%d unique_receipts=%d lost=%d dup=%d hash_err=%d score_err=%d failed=%d drained=%v",
-			ackedCount, concurrency, totalHasil, totalIntake, distinctReceipt, missingACK, duplicateRows, hashMismatch, scoreMismatch, failedIntake+finalFailed, drained)
+		missingACK > 0 || duplicateRows > 0 || hashMismatch > 0 || scoreMismatch > 0 || failedIntake > 0 || leftCopies > 0 {
+		return fmt.Errorf("reconciliation failed: acked=%d/%d results=%d intake=%d unique_receipts=%d lost=%d dup=%d hash_err=%d score_err=%d failed=%d leftover_copies=%d drained=%v",
+			ackedCount, concurrency, totalHasil, totalIntake, distinctReceipt, missingACK, duplicateRows, hashMismatch, scoreMismatch, failedIntake+finalFailed, leftCopies, drained)
 	}
 	return nil
 }
@@ -936,34 +997,97 @@ func doRemainingTime(c *http.Client, baseURL, jwtTok string, pesertaID, sessionI
 	return resp.StatusCode == http.StatusOK
 }
 
-// doQuestions loads the exam sheet and returns where the right option was put.
-func doQuestions(c *http.Client, baseURL, contentTok string) (int, bool) {
+type loadedSheet struct {
+	Data struct {
+		Sheet soal.Sheet `json:"sheet"`
+		Saved *struct {
+			Rev     int           `json:"rev"`
+			Answers []soal.Answer `json:"answers"`
+		} `json:"saved"`
+	} `json:"data"`
+}
+
+func readSheet(c *http.Client, baseURL, contentTok string) (*loadedSheet, bool) {
 	req, _ := http.NewRequest(http.MethodGet, baseURL+"/api/exam/content/questions", nil)
 	req.Header.Set("Cookie", "aether_exam="+contentTok)
 	resp, err := c.Do(req)
 	if err != nil {
-		return 0, false
+		return nil, false
 	}
 	defer resp.Body.Close()
-	var out struct {
-		Data struct {
-			Sheet soal.Sheet `json:"sheet"`
-		} `json:"data"`
-	}
-	if resp.StatusCode != http.StatusOK || json.NewDecoder(resp.Body).Decode(&out) != nil || len(out.Data.Sheet.Questions) != 1 {
-		return 0, false
-	}
-	for i, option := range out.Data.Sheet.Questions[0].Options {
-		if strings.Contains(option.HTML, "Jakarta") {
-			return i, true
-		}
-	}
-	return 0, false
+	var out loadedSheet
+	ok := resp.StatusCode == http.StatusOK && json.NewDecoder(resp.Body).Decode(&out) == nil
+	return &out, ok
 }
 
-func doSubmit(c *http.Client, baseURL, noID, attemptToken string, pick int) (int, string, string) {
+// doQuestions loads the exam sheet and answers every question on it, the choices rightly.
+func doQuestions(c *http.Client, baseURL, contentTok string) ([]soal.Answer, bool) {
+	out, ok := readSheet(c, baseURL, contentTok)
+	if !ok || len(out.Data.Sheet.Questions) != loadChoices+loadEssays {
+		return nil, false
+	}
+	answers := make([]soal.Answer, len(out.Data.Sheet.Questions))
+	for i, q := range out.Data.Sheet.Questions {
+		if q.Type == soal.TypeEssay {
+			answers[i].Text = strings.Repeat("alasan ", essayLength/7+1)[:essayLength]
+			continue
+		}
+		for n, option := range q.Options {
+			if strings.Contains(option.HTML, "Jakarta") {
+				answers[i].Picks = []int{n}
+			}
+		}
+		if answers[i].Picks == nil {
+			return nil, false
+		}
+	}
+	return answers, true
+}
+
+func wrongAnswers(right []soal.Answer) []soal.Answer {
+	wrong := append([]soal.Answer(nil), right...)
+	for i := range wrong {
+		if len(wrong[i].Picks) == 1 {
+			wrong[i].Picks = []int{1 - wrong[i].Picks[0]}
+		}
+	}
+	return wrong
+}
+
+func copyBody(rev int, answers []soal.Answer) []byte {
 	body, _ := json.Marshal(map[string]any{
-		"attempt_token": attemptToken, "no_id": noID, "answers": []map[string]any{{"picks": []int{pick}}},
+		"rev": rev, "answers": answers, "unsure": make([]bool, len(answers)), "index": len(answers) - 1, "answered": len(answers), "total": len(answers),
+	})
+	return body
+}
+
+// doSaveCopy sends the answers of a running exam, as the device does every few seconds.
+func doSaveCopy(c *http.Client, baseURL, attemptToken string, rev int, answers []soal.Answer) bool {
+	req, _ := http.NewRequest(http.MethodPost, baseURL+"/api/exam/answers", bytes.NewReader(copyBody(rev, answers)))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Aether-Attempt", attemptToken)
+	resp, err := c.Do(req)
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, resp.Body)
+	return resp.StatusCode == http.StatusOK
+}
+
+func copyIsComplete(c *http.Client, baseURL string, st *lanAttemptExpectation, rev int) bool {
+	out, ok := readSheet(c, baseURL, st.ContentToken)
+	if !ok || out.Data.Saved == nil || out.Data.Saved.Rev != rev {
+		return false
+	}
+	got, _ := json.Marshal(out.Data.Saved.Answers)
+	want, _ := json.Marshal(st.Right)
+	return bytes.Equal(got, want)
+}
+
+func doSubmit(c *http.Client, baseURL, noID, attemptToken string, answers []soal.Answer) (int, string, string) {
+	body, _ := json.Marshal(map[string]any{
+		"attempt_token": attemptToken, "no_id": noID, "answers": answers,
 	})
 	req, _ := http.NewRequest(http.MethodPost, baseURL+"/api/exam/submit", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")

@@ -9,6 +9,10 @@ import (
 	"github.com/saroel01/aether-cbt/internal/utils"
 )
 
+// roomAfterEnd is how long a supervisor still sees the room after the exam ended: until the
+// answers of devices that never handed in were collected, and late ones could be decided.
+const roomAfterEnd = 15 * time.Minute
+
 // The client only chooses an assignment, never the actor, tenant, venue, or wave.
 // A teacher's user_id continues to identify the person in action/audit records.
 func StaffingAccess(documents bool) fiber.Handler {
@@ -38,7 +42,7 @@ func StaffingAccess(documents bool) fiber.Handler {
 			return denied()
 		}
 		now := time.Now()
-		if !documents && (status == "selesai" || now.Before(start) || !now.Before(end)) {
+		if !documents && (status == "selesai" || now.Before(start) || !now.Before(end.Add(roomAfterEnd))) {
 			return denied()
 		}
 		c.Locals("staffing_id", id)

@@ -73,7 +73,14 @@ func GetExamQuestions(c *fiber.Ctx) error {
 		return utils.ErrorResponse(c, fiber.StatusUnprocessableEntity, "Soal ini tidak bisa ditampilkan. Hubungi pengawas.")
 	}
 	sheet.Title = ctx.Title
-	return utils.SuccessResponse(c, fiber.Map{"attempt_key": ctx.AttemptKey, "sheet": sheet}, "Soal ujian")
+	// The answers saved so far, for a device that has none or older ones. Without them it would
+	// start empty and replace them, so a failure here is a failure of the whole request.
+	saved, err := submission.ReadCopy(c.UserContext(), db.DB, ctx.AttemptID)
+	if err != nil && !errors.Is(err, submission.ErrNoCopy) {
+		log.Printf("[EXAM] saved answers of attempt %s: %v", ctx.AttemptKey, err)
+		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Jawaban yang tersimpan belum bisa dibaca. Muat ulang soal.")
+	}
+	return utils.SuccessResponse(c, fiber.Map{"attempt_key": ctx.AttemptKey, "epoch": ctx.Epoch, "sheet": sheet, "saved": saved}, "Soal ujian")
 }
 
 // GetExamFile serves a picture, sound or video of the student's own questions by number.

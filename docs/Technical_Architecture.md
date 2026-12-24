@@ -106,6 +106,7 @@ Prefix seluruh endpoint API: `/api`. Route non-`/api` dilayani oleh SPA fallback
 - `GET /api/exam/content/questions` — Soal untuk satu siswa, tanpa kunci (cookie `aether_exam`, opsional SEB).
 - `GET /api/exam/content/files/:file` — Gambar, suara, dan video soal itu.
 - `POST /api/exam/submit` — Penerima jawaban siswa.
+- `POST /api/exam/answers` — Salinan jawaban ujian yang berjalan, sekitar 10 detik setelah berubah. Pemegangnya ditentukan header `X-Aether-Attempt`; `409` berarti perangkat lain sudah mengambil alih, `403` berarti waktunya habis. Setiap 20 detik server mengumpulkan dan menilai salinan yang waktunya lewat 5 menit tanpa kiriman dari perangkat (`RunCopyCollector`), dan membukanya lagi bila waktu ditambah.
 
 ### B. Autentikasi & Profil (5)
 - `POST /api/auth/login` — Login `admin` / `superadmin`.
@@ -131,8 +132,9 @@ Guru memilih penugasan dari `GET /api/teacher/schedule`. Header `X-Staffing-ID` 
 - `GET /api/supervisor/room-status` — Status ruang peserta *(kontrak test-pinned)*.
 - `GET /api/supervisor/settings` — Pengaturan terbatas untuk admin.
 - `POST /api/supervisor/unlock` — Membuka kunci peserta yang **Terkunci**.
-- `POST /api/supervisor/reset` — Mereset ikatan perangkat sesi peserta.
-- `POST /api/supervisor/force-submit` — Kirim paksa 2 mode (`mode: "trigger"` | `"close"`).
+- `POST /api/supervisor/transfer-device` — Memindahkan ujian ke perangkat lain; jawaban di server ikut.
+- `POST /api/supervisor/reset` — Mengulang ujian peserta dari awal tanpa jawabannya.
+- `POST /api/supervisor/force-submit` — Mengumpulkan atau menutup ujian peserta (`mode: "trigger"` | `"saved"` | `"close"`).
 - `GET /api/supervisor/submission-failures` — Daftar pengiriman gagal permanen (`submission_failure`).
 
 ### E. Hasil, Koreksi Esai, Ekspor, & Analisis (8)

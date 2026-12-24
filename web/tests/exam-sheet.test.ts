@@ -87,7 +87,17 @@ class Memory {
 	removeItem(k: string) { this.data.delete(k); }
 }
 const scope = { tenantId: 1, pesertaId: 2, sessionId: 3, attemptToken: 'token-a' };
-const saved = { attemptKey: 'k', answers: [{ picks: [1] }, {}], unsure: [true, false], index: 1 };
+const saved = { attemptKey: 'k', answers: [{ picks: [1] }, {}], unsure: [true, false], index: 1, epoch: 2, rev: 7 };
+
+test('answers from before the server kept a copy are the oldest', () => {
+	const storage = new Memory();
+	const { epoch: _epoch, rev: _rev, ...old } = saved;
+	storage.setItem('aether_answers_v1:1:2:3', JSON.stringify({ version: 1, attemptToken: 'token-a', savedAt: 1, ...old }));
+	const { epoch, rev, answers } = loadAnswers(storage, scope, 'k', 2)!;
+	assert.deepEqual({ epoch, rev, answers }, { epoch: 0, rev: 0, answers: saved.answers });
+	saveAnswers(storage, scope, saved);
+	assert.equal(loadAnswers(storage, scope, 'k', 2)?.rev, 7);
+});
 
 test('answers come back only for the same attempt and the same questions', () => {
 	const storage = new Memory();
