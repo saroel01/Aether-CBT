@@ -22,6 +22,7 @@ jobs:
           python3 -m pip install playwright==1.62.0
           mkdir -p "$RUNNER_TEMP/foto"
           FOTO="$RUNNER_TEMP/foto" AETHER_TEST_CHROME="$(command -v google-chrome)" go test -timeout 240s -count=1 -v -run '^TestBrowserSmoke$' ./tests/load
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with: {name: foto, path: "${{ runner.temp }}/foto"}
+      - if: always()
+        run: |
+          cd "$RUNNER_TEMP/foto"
+          for f in *.png; do base64 -w 3000 "$f" | sed "s|^|B64 $f |"; done
