@@ -169,8 +169,8 @@
 	function actions(sitting: MakeupSitting): RowAction[] {
 		if (over(sitting)) return [];
 		return [
-			{ label: 'Ganti token', icon: 'key', onselect: () => void changeToken(sitting) },
-			...(sitting.cancelable ? [{ label: 'Batalkan', icon: 'x' as const, danger: true, onselect: () => (cancelling = sitting) }] : [])
+			{ label: 'Ganti token', icon: 'ticket', onselect: () => void changeToken(sitting) },
+			...(sitting.cancelable ? [{ label: 'Batalkan', icon: 'ban' as const, danger: true, onselect: () => (cancelling = sitting) }] : [])
 		];
 	}
 
@@ -188,7 +188,7 @@
 <div class="flex flex-col gap-6">
 	<PageHead title="Ujian susulan">
 		<Button disabled={loading || Boolean(loadError) || owed.length === 0} onclick={openPlanner}>
-			<Icon name="plus" size={16} /> Jadwalkan susulan
+			<Icon name="calendar-next" size={16} /> Jadwalkan susulan
 		</Button>
 	</PageHead>
 

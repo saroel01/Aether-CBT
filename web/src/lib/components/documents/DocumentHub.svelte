@@ -181,7 +181,7 @@ import { dutySubject } from '#lib/utils/subject.js';
        {@const doc = latest(g,'attendance')}
        <div class="doc">
         <div>
-         <h3 class="flex items-center gap-2 font-medium"><Icon name="users" size={17} class="text-[var(--text-muted)]" />Daftar hadir</h3>
+         <h3 class="flex items-center gap-2 font-medium"><Icon name="clipboard-check" size={17} class="text-[var(--text-muted)]" />Daftar hadir</h3>
          {#if doc}<p class="muted">Kehadiran ditandai {doc.signer}, {dateTime(doc.signed_at,zone)}</p>
          {:else if g.empty}<p class="muted">Belum ada siswa</p>
          {:else}<p class="muted">Dicetak untuk ditandatangani siswa. Kehadiran dicatat otomatis dari ujian.</p>{/if}
@@ -227,9 +227,9 @@ import { dutySubject } from '#lib/utils/subject.js';
         <div class="flex flex-wrap items-center gap-2">
          {#if supervisor && g.report?.open && !g.archived}
           {#if g.report.can_cosign}
-           <Button size="sm" disabled={busy || !!downloading || !!paperInProgress} onclick={() => open(g,'report',true)}><Icon name="edit" size={16} /> Tanda tangani</Button>
+           <Button size="sm" disabled={busy || !!downloading || !!paperInProgress} onclick={() => open(g,'report',true)}><Icon name="signature" size={16} /> Tanda tangani</Button>
           {:else if !doc || g.report_stale}
-           <Button size="sm" disabled={busy || !!downloading || !!paperInProgress} onclick={() => open(g,'report')}><Icon name="edit" size={16} /> {doc ? 'Perbarui' : 'Isi dan tanda tangani'}</Button>
+           <Button size="sm" disabled={busy || !!downloading || !!paperInProgress} onclick={() => open(g,'report')}><Icon name="signature" size={16} /> {doc ? 'Perbarui' : 'Isi dan tanda tangani'}</Button>
           {/if}
          {/if}
          {#if doc}

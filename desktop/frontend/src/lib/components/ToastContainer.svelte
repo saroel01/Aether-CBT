@@ -3,7 +3,7 @@
 	import Icon, { type IconName } from './Icon.svelte';
 
 	const iconByKind: Record<ToastKind, IconName> = {
-		info: 'activity',
+		info: 'info',
 		success: 'check-circle',
 		warning: 'alert',
 		error: 'x-circle'

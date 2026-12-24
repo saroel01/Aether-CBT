@@ -207,10 +207,10 @@
 			{#if hasFilters}
 				<Button variant="ghost" size="sm" onclick={resetFilters}>Hapus filter</Button>
 			{/if}
-			{#if essays}<LinkButton href={essays} variant="secondary"><Icon name="edit" size={16} />Koreksi esai</LinkButton>{/if}
+			{#if essays}<LinkButton href={essays} variant="secondary"><Icon name="essay" size={16} />Koreksi esai</LinkButton>{/if}
 			{#if !teacher && !legacy && data.packages.length}
 				<Button variant="secondary" size="sm" disabled={loading} onclick={openBlueprint}>
-					<Icon name="book" size={16} /> Isi kisi-kisi
+					<Icon name="blueprint" size={16} /> Isi kisi-kisi
 				</Button>
 			{/if}
 		</div>
@@ -232,7 +232,7 @@
 		<LoadIssue message={loadError} retry={loadAnalysis} />
 	{:else if selectedItems.length === 0}
 		<div class="panel">
-			<EmptyState icon="bar-chart" title={teacher && packageId && !selectedPackage
+			<EmptyState icon="analysis" title={teacher && packageId && !selectedPackage
 				? 'Belum ada hasil untuk soal ini' : hasFilters ? 'Tidak ada hasil untuk pilihan ini'
 					: teacher ? 'Belum ada hasil ujian yang selesai' : 'Belum ada hasil ujian'} />
 		</div>

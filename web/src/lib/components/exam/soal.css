@@ -3,7 +3,7 @@
    way and a desktop. Colours come from app.css. */
 .soal{--lift:0 1px 2px rgba(18,28,56,.10),0 4px 10px -4px rgba(18,28,56,.14);container:exam/size;contain:layout;position:relative;height:100%;width:100%;min-height:0;overflow:hidden;background:var(--bg-surface);color:var(--text-primary);font-size:15px;line-height:1.5;-webkit-text-size-adjust:100%;overscroll-behavior:none;caret-color:var(--accent-vivid);
 	*{min-width:0}
-	svg.i{width:20px;height:20px;flex:none;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+	svg.i{width:20px;height:20px;flex:none;fill:none;stroke:currentColor;stroke-width:1.2;stroke-linecap:round;stroke-linejoin:round}
 	button,label,.piece{touch-action:manipulation;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
 	:focus-visible{outline:2px solid var(--accent-vivid);outline-offset:2px}
 	.num{font-variant-numeric:tabular-nums}
@@ -86,7 +86,7 @@
 	.banyakan p{display:flex;align-items:center;gap:8px;padding:6px 12px 6px 10px;border-radius:9px;background:var(--accent);color:var(--accent-fg);font-weight:600}
 	.banyakan svg{flex:none;width:18px;height:18px}
 	.banyakan span{color:var(--text-secondary);font-weight:500}
-	.mk svg{width:17px;height:17px;stroke-width:2.75;display:none}
+	.mk svg{width:17px;height:17px;stroke-width:1.85;display:none}
 	.tx{flex:1;overflow-wrap:break-word}
 	:has(>input:checked)>.mk,:has(>input:checked) .mk{background:var(--accent);box-shadow:none;color:var(--accent-fg)}
 	.multi :has(>input:checked) .mk svg{display:block}
@@ -160,7 +160,7 @@
 	.ml .mi+.mi{border-top:1px solid var(--border-default)}
 	.mi>span{flex:1}
 	.mi small{display:block;font-size:13.5px;color:var(--text-muted);font-weight:400}
-	.mi>svg{color:var(--accent);stroke-width:2.5}
+	.mi>svg{color:var(--accent);stroke-width:1.7}
 	.mi[aria-selected=true]{background:var(--accent-soft);font-weight:500}
 	.mi:focus-visible{outline-offset:-3px;border-radius:12px}
 	.mg{display:grid;grid-template-columns:1fr 1fr;gap:10px}
@@ -276,7 +276,7 @@
 	.done h2{font-size:26px;font-weight:600;letter-spacing:-.02em;line-height:1.2;margin:18px 0 10px;text-wrap:balance}
 	.done p{color:var(--text-secondary);margin-bottom:24px}
 	.done .ck{width:56px;height:56px;border-radius:50%;background:var(--status-success);color:var(--bg-surface);display:inline-grid;place-items:center}
-	.done .ck svg{width:28px;height:28px;stroke-width:2.5}
+	.done .ck svg{width:28px;height:28px;stroke-width:1.7}
 
 	/* isi buatan guru: tebal, warna, gambar di dalam tulisan, tabel */
 	.baris{display:contents}
@@ -348,7 +348,7 @@
 	.tulisan:empty{display:none}
 	.vonis{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;padding:12px 20px;font-size:14.5px;line-height:1.4;border-bottom:1px solid var(--border-default)}
 	.vonis b{display:inline-flex;align-items:center;gap:7px;font-weight:600}
-	.vonis b svg{width:18px;height:18px;stroke-width:2.5}
+	.vonis b svg{width:18px;height:18px;stroke-width:1.7}
 	.vonis .seg{margin-left:auto}
 	.vonis .seg button{min-height:38px;color:var(--text-secondary)}
 	.vonis .seg [aria-pressed=true]{background:var(--accent-soft);color:var(--accent)}
@@ -361,7 +361,7 @@
 	.cell.wrong{background:var(--status-danger-soft);color:var(--status-danger);box-shadow:none;font-weight:600}
 	.cell.kini{outline:2px solid var(--accent);outline-offset:1px}
 	.cell sup{position:absolute;right:4px;top:3px;line-height:0}
-	.cell sup svg{width:11px;height:11px;stroke-width:3.5}
+	.cell sup svg{width:11px;height:11px;stroke-width:2.35}
 	.leg .right{background:var(--status-success-soft);box-shadow:inset 0 0 0 1px var(--status-success)}
 	.leg .partial{background:var(--status-warning-soft);box-shadow:inset 0 0 0 1px var(--status-warning)}
 	.leg .wrong{background:var(--status-danger-soft);box-shadow:inset 0 0 0 1px var(--status-danger)}

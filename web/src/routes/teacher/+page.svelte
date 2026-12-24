@@ -37,11 +37,11 @@ import { dutySubject } from '#lib/utils/subject.js';
  import EmptyState from '#lib/components/ui/EmptyState.svelte';
 
  const tabs = [
-  {id: 'mengawas', label: 'Mengawas', icon: 'calendar', href: '/teacher'},
-  {id: 'mengajar', label: 'Mengajar', icon: 'book', href: '/teacher?tab=mengajar'},
-  {id: 'ulangan', label: 'Ulangan', icon: 'edit', href: '/teacher?tab=ulangan'},
-  {id: 'nilai', label: 'Nilai', icon: 'file-text', href: '/teacher?tab=nilai'},
-  {id: 'analisis', label: 'Analisis', icon: 'bar-chart', href: '/teacher?tab=analisis'}
+  {id: 'mengawas', label: 'Mengawas', icon: 'watch', href: '/teacher'},
+  {id: 'mengajar', label: 'Mengajar', icon: 'teacher', href: '/teacher?tab=mengajar'},
+  {id: 'ulangan', label: 'Ulangan', icon: 'quiz', href: '/teacher?tab=ulangan'},
+  {id: 'nilai', label: 'Nilai', icon: 'bar-chart', href: '/teacher?tab=nilai'},
+  {id: 'analisis', label: 'Analisis', icon: 'analysis', href: '/teacher?tab=analisis'}
  ] as const;
  const tab = $derived(tabs.find(t => t.id === page.url.searchParams.get('tab')) ?? tabs[0]!);
  const tryoutView = $derived(tab.id === 'nilai' && page.url.searchParams.get('view') === 'tryout');

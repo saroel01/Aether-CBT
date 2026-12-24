@@ -188,8 +188,8 @@
 					{#if activeLanUrl}
 						<button type="button" class="light pressable ui-transition" onclick={handleCopyUrl}><Icon name={copiedUrl ? 'check' : 'copy'} size={16} />{copiedUrl ? 'Tersalin' : 'Salin alamat'}</button>
 					{/if}
-					<button type="button" class="ghost pressable ui-transition" disabled={!!busyAction} onclick={() => (confirmServerAction = 'restart')}><Icon name="refresh" size={16} />Nyalakan ulang</button>
-					<button type="button" class="ghost pressable ui-transition" disabled={!!busyAction} onclick={() => (confirmServerAction = 'stop')}><Icon name="square" size={15} />Matikan</button>
+					<button type="button" class="ghost pressable ui-transition" disabled={!!busyAction} onclick={() => (confirmServerAction = 'restart')}><Icon name="restart" size={16} />Nyalakan ulang</button>
+					<button type="button" class="ghost pressable ui-transition" disabled={!!busyAction} onclick={() => (confirmServerAction = 'stop')}><Icon name="stop" size={15} />Matikan</button>
 				</div>
 			</div>
 			{#if activeLanUrl}
@@ -213,7 +213,7 @@
 		<dl class="stats">
 			<div class="card"><dt><Icon name="users" size={16} />Siswa mengerjakan</dt><dd>{status.activeStudents}</dd></div>
 			<div class="card"><dt><Icon name="laptop" size={16} />Perangkat terhubung</dt><dd>{status.lanDevices}</dd></div>
-			<div class="card"><dt><Icon name="activity" size={16} />Lama menyala</dt><dd>{formatUptime(status.uptimeSeconds)}</dd></div>
+			<div class="card"><dt><Icon name="clock" size={16} />Lama menyala</dt><dd>{formatUptime(status.uptimeSeconds)}</dd></div>
 		</dl>
 	{/if}
 

@@ -214,7 +214,7 @@
 		{:else if loadError}
 			<LoadIssue message={loadError} retry={() => void loadPackages()} />
 		{:else if packages.length === 0}
-			<EmptyState icon="archive" title="Belum ada soal" />
+			<EmptyState icon="question" title="Belum ada soal" />
 		{:else}
 			<PageWindow items={packages} unit="berkas soal" placeholder="Cari soal"
 				searchText={(row) => [row.nama, row.ispring_version].join(' ')}>
@@ -240,9 +240,9 @@
 										<td data-label="Kunci jawaban" class="t-sm py-3 text-[var(--text-secondary)]">{exposureLabel(pkg.client_key_exposure)}</td>
 										<td class="row-menu py-2 text-right">
 											<RowMenu label={pkg.nama} actions={[
-												{ label: 'Periksa soal', icon: 'search', onselect: () => (inspecting = pkg) },
-												{ label: 'Kisi-kisi', icon: 'book', onselect: () => (target = pkg) },
-												{ label: 'Hapus', icon: 'x', danger: true, onselect: () => (toDelete = pkg) }
+												{ label: 'Periksa soal', icon: 'inspect', onselect: () => (inspecting = pkg) },
+												{ label: 'Kisi-kisi', icon: 'blueprint', onselect: () => (target = pkg) },
+												{ label: 'Hapus', icon: 'trash', danger: true, onselect: () => (toDelete = pkg) }
 											]} />
 										</td>
 									</tr>

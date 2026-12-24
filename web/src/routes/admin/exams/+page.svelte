@@ -253,8 +253,8 @@
 										<td class="row-menu py-2 text-right">
 											<RowMenu label={ex.nama} actions={[
 												{ label: 'Ubah ujian', icon: 'edit', onselect: () => openEdit(ex) },
-												...(ex.soal_package_id && ex.mapel_id ? [{ label: 'Buat jadwal', icon: 'calendar' as const, href: `/admin/exam-sessions?exam_id=${ex.id}` }] : []),
-												{ label: 'Nonaktifkan', icon: 'x', danger: true, onselect: () => (toDelete = ex) }
+												...(ex.soal_package_id && ex.mapel_id ? [{ label: 'Buat jadwal', icon: 'calendar-plus' as const, href: `/admin/exam-sessions?exam_id=${ex.id}` }] : []),
+												{ label: 'Nonaktifkan', icon: 'ban', danger: true, onselect: () => (toDelete = ex) }
 											]} />
 										</td>
 									</tr>

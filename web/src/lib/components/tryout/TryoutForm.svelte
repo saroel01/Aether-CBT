@@ -161,7 +161,7 @@
 		<section class="card"><Spinner label="Menyiapkan formulir…" /></section>
 	{:else if !options.classes.length || !options.packages.length}
 		<section class="card px-field">
-			<EmptyState icon="file-text" title={options.classes.length ? 'Belum ada soal' : 'Belum ada kelas'}
+			<EmptyState icon="question" title={options.classes.length ? 'Belum ada soal' : 'Belum ada kelas'}
 				description={options.classes.length ? 'Unggah soal lebih dulu, atau minta guru mengunggahnya di menu Mengajar.' : 'Tambahkan kelas dan siswanya lebih dulu.'}>
 				{#snippet action()}<LinkButton href={options?.classes.length ? '/admin/soal-packages' : '/admin/classes'}>{options?.classes.length ? 'Buka menu Soal' : 'Buka menu Kelas'}</LinkButton>{/snippet}
 			</EmptyState>
@@ -232,11 +232,11 @@
 										{#if sequential}
 											<span class="t-sm tabular text-[var(--text-secondary)]">{times[i] ? `${times[i].start.slice(11).replace(':', '.')} – ${times[i].end.slice(11).replace(':', '.')}` : ''}</span>
 											<span class="ml-auto flex">
-												<Button size="sm" variant="ghost" aria-label={`Naikkan ${label}`} disabled={saving || i === 0 || rows[i - 1]?.begun} onclick={() => move(i, -1)}><Icon name="chevron-down" size={16} class="rotate-180" /></Button>
+												<Button size="sm" variant="ghost" aria-label={`Naikkan ${label}`} disabled={saving || i === 0 || rows[i - 1]?.begun} onclick={() => move(i, -1)}><Icon name="chevron-up" size={16} /></Button>
 												<Button size="sm" variant="ghost" aria-label={`Turunkan ${label}`} disabled={saving || i === rows.length - 1} onclick={() => move(i, 1)}><Icon name="chevron-down" size={16} /></Button>
 											</span>
 										{:else}<label class="elective"><input type="checkbox" bind:checked={row.elective} disabled={saving} /><span>Mapel pilihan</span></label>{/if}
-										<Button size="sm" variant="ghost" aria-label={`Hapus ${label}`} disabled={saving || rows.length === 1} onclick={() => (rows = rows.filter((r) => r.key !== row.key))}><Icon name="x" size={16} />Hapus</Button>
+										<Button size="sm" variant="ghost" aria-label={`Hapus ${label}`} disabled={saving || rows.length === 1} onclick={() => (rows = rows.filter((r) => r.key !== row.key))}><Icon name="trash" size={16} />Hapus</Button>
 									</div>
 								</div>
 								{#if facts}<p class="facts">{facts}</p>{/if}

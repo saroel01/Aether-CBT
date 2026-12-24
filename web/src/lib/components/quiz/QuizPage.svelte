@@ -157,7 +157,7 @@
 			{#if left}<strong class="font-semibold">{left}</strong>{/if}<span class="text-[var(--text-secondary)]">{formatDateTime(quiz.start_at, zone)} – {formatTime(quiz.end_at, zone).slice(0, 5)} {schoolZoneLabel(zone)}, {quiz.minutes} menit mengerjakan</span>
 		</p>
 		<div class="acts">
-			{#if quiz.state !== 'over'}<Button size="sm" variant="secondary" disabled={!!error} onclick={() => (adding = true)}><Icon name="clock" size={16} />Tambah waktu</Button>{/if}
+			{#if quiz.state !== 'over'}<Button size="sm" variant="secondary" disabled={!!error} onclick={() => (adding = true)}><Icon name="clock-plus" size={16} />Tambah waktu</Button>{/if}
 			{#if quiz.state === 'running'}<Button size="sm" variant="secondary" disabled={!!error} onclick={() => (ending = true)}>Akhiri</Button>{/if}
 			{#if quiz.id === quiz.root_id}<Button size="sm" variant="secondary" disabled={!!error} onclick={() => (renaming = true)}><Icon name="edit" size={16} />Ubah</Button>{/if}
 			{#if !opened && !(quiz.id === quiz.root_id && detail.family.length > 1)}<Button size="sm" variant="ghost" disabled={!!error} onclick={() => (removing = true)}><span class="text-[var(--status-danger)]">Hapus</span></Button>{/if}

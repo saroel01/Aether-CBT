@@ -61,7 +61,7 @@
 		},
 		{ label: 'Siswa', icon: 'users', items: [{ href: '/admin/students', label: 'Siswa' }] },
 		{
-			label: 'Guru', icon: 'book',
+			label: 'Guru', icon: 'teacher',
 			items: [
 				{ href: '/admin/teaching', label: 'Tugas mengajar' },
 				{ href: '/admin/staffing', label: 'Jadwal pengawas' }
@@ -166,7 +166,7 @@
 				aria-current={single && open ? 'page' : undefined} onclick={() => (mobileNavOpen = false)}>
 				<Icon name={section.icon} size={18} />
 				{section.label}
-				{#if !single}<Icon name="chevron-down" size={15} class={'ml-auto opacity-60 ' + (open ? '' : '-rotate-90')} />{/if}
+				{#if !single}<Icon name={open ? 'chevron-down' : 'chevron-right'} size={15} class="ml-auto opacity-60" />{/if}
 			</a>
 			{#if open && !single}
 				<div class="children" role="group" aria-label={section.label}>

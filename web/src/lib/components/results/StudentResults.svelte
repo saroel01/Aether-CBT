@@ -98,7 +98,7 @@
 			</div>
 		{:else if !list.length}
 			<h1 class="sr-only">Hasil tryout</h1>
-			<EmptyState icon="file-text" title="Belum ada hasil yang ditampilkan" description="Hasil muncul di sini setelah panitia menampilkannya.">
+			<EmptyState icon="bar-chart" title="Belum ada hasil yang ditampilkan" description="Hasil muncul di sini setelah panitia menampilkannya.">
 				{#snippet action()}<Button variant="secondary" onclick={() => void load()}>Muat ulang</Button>{/snippet}
 			</EmptyState>
 		{:else if !tryout}
@@ -108,7 +108,7 @@
 					<li>
 						<a class="pick" href={`/student/results?id=${t.id}`}>
 							<span class="min-w-0"><span class="t-body block font-semibold">{t.name}</span><span class="t-sm block text-[var(--text-muted)]">{days(t)}, {t.parts.length} {partWord(t.sequential)}</span></span>
-							<Icon name="arrow-right" size={18} />
+							<Icon name="chevron-right" size={18} />
 						</a>
 					</li>
 				{/each}
@@ -152,7 +152,7 @@
 						{/if}
 						{#if irtNote(p)}<p class="t-sm mt-4 text-[var(--text-muted)]">{irtNote(p)}</p>{/if}
 						{#if p.review === 'open'}
-							<div class="mt-5"><Button variant="secondary" fullWidth onclick={() => (reading = p)}><Icon name="book" size={16} />Lihat pembahasan</Button></div>
+							<div class="mt-5"><Button variant="secondary" fullWidth onclick={() => (reading = p)}><Icon name="eye" size={16} />Lihat pembahasan</Button></div>
 						{:else if reviewNote(p)}<p class="t-sm mt-4 text-[var(--text-muted)]">{reviewNote(p)}</p>{/if}
 					{/if}
 				</section>
