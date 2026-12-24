@@ -626,7 +626,7 @@ func bootstrapInitialAdmin(database *sql.DB, cfg *config.Config, emit func(level
 
 	setupPW := strings.TrimSpace(os.Getenv("SETUP_ADMIN_PASSWORD"))
 	if setupPW == "" {
-		emit("warn", "security", "Belum ada akun admin di database. Buat akun admin pertama melalui menu Pemeliharaan atau perintah create-admin.")
+		emit("warn", "security", "Belum ada akun admin di database. Buat akun admin pertama di menu Data dan akun, atau dengan perintah create-admin.")
 		return nil
 	}
 
