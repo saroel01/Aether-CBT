@@ -244,6 +244,9 @@ func StartExamSession(c *fiber.Ctx) error {
 	if err != nil {
 		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Gagal menyiapkan akses soal.")
 	}
+	if err := releaseEndedAttempt(tenantID, req.PesertaID, req.SessionID); err != nil {
+		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Ujian sebelumnya belum bisa ditutup. Tekan Mulai ujian sekali lagi.")
+	}
 	startRes, err := cekRepo.StartWithContent(tenantID, req.PesertaID, req.SessionID, req.DeviceID, "att_"+attemptID, attemptToken, contentToken)
 	if err != nil {
 		if errors.Is(err, repository.ErrAttemptLocked) {
@@ -259,7 +262,7 @@ func StartExamSession(c *fiber.Ctx) error {
 			return utils.ErrorResponse(c, fiber.StatusForbidden, "Sesi ujian ini sudah ditutup atau digantikan.")
 		}
 		if errors.Is(err, repository.ErrConflict) {
-			return utils.ErrorResponse(c, fiber.StatusConflict, "You already have an active exam session; submit or have it reset first")
+			return utils.ErrorResponse(c, fiber.StatusConflict, "Masih ada ujian lain yang Anda buka. Kumpulkan dulu ujian itu, atau hubungi pengawas.")
 		}
 		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to register exam session")
 	}

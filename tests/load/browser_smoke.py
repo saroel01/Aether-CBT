@@ -116,6 +116,26 @@ def smoke(browser, db):
         assert data.read(5) == b"%PDF-"
     print("Admin downloaded the attendance PDF for manual signatures.")
 
+    teacher.goto("/teacher?tab=mengajar")
+    teacher.get_by_role("button", name="Adakan ulangan", exact=True).click()
+    form = teacher.get_by_role("dialog", name="Adakan ulangan")
+    form.get_by_label("Nama ulangan").fill("Ulangan Bab 1")
+    form.get_by_role("checkbox", name="XII-LT").check()
+    form.get_by_role("button", name="Mulai ulangan").click()
+    teacher.get_by_role("heading", name="Ulangan Bab 1", exact=True).wait_for()
+    token = teacher.locator(".token-card .code").inner_text()
+    student = login(browser, "/student/login", "LT0001", "siswa123", token)
+    student.get_by_role("button", name="Mulai ujian").click()
+    student.get_by_text("Jakarta", exact=True).click()
+    student.get_by_role("button", name="Selesai").click()
+    student.get_by_role("dialog").get_by_role("button", name="Kumpulkan").click()
+    student.get_by_role("dialog").get_by_text("Kode tanda terima:").wait_for(state="attached")
+    teacher.get_by_role("button", name="Akhiri", exact=True).click()
+    teacher.get_by_role("button", name="Akhiri ulangan").click()
+    score = teacher.get_by_role("row").filter(has_text="Peserta 0001")
+    expect(score.locator(".final")).to_have_text("100,0", timeout=12000)
+    print("Teacher held a quiz without the admin and saw the grade.")
+
 
 if __name__ == "__main__":
     base, database = sys.argv[1:]

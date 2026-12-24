@@ -170,7 +170,7 @@ func applyMigrationFileOnce(database *sql.DB, mf migrationFile) error {
 	if mf.name == retireRoomLogin {
 		return rebuildRooms(database, mf)
 	}
-	if mf.name == flexibleStaffing {
+	if mf.name == flexibleStaffing || mf.name == roomlessStudents {
 		return rebuildTables(database, mf, nil)
 	}
 	tx, err := database.Begin()

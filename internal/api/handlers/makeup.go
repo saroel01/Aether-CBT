@@ -89,6 +89,9 @@ func RegularSessionOnly(c *fiber.Ctx) error {
 		return c.Next()
 	}
 	session, err := repository.NewExamSessionRepository(db.DB).GetByID(c.Locals("tenant_id").(int), id)
+	if err == nil && session.GuruID != nil {
+		return utils.ErrorResponse(c, fiber.StatusConflict, "Ulangan ini diatur oleh guru yang mengadakannya.")
+	}
 	if err == nil && session.SusulanID != nil {
 		return utils.ErrorResponse(c, fiber.StatusConflict, "Atur jadwal ini di halaman Ujian susulan.")
 	}

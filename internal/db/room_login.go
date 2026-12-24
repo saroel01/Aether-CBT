@@ -10,6 +10,7 @@ import (
 const (
 	retireRoomLogin  = "055_retire_room_login.sql"
 	flexibleStaffing = "072_single_supervisor.sql"
+	roomlessStudents = "074_named_students_without_room.sql"
 )
 
 // SQLite's DROP TABLE invokes ON DELETE cascades when foreign keys are

@@ -194,6 +194,8 @@ export interface ExamSession {
 	blocking_reason?: string;
 	/** Set for a makeup exam: the first session of the same sitting. */
 	susulan_id?: number;
+	/** The teacher who holds this quiz without an admin. */
+	guru_nama?: string;
 	/** Named students of a makeup exam. */
 	peserta_ids?: number[];
 	created_at?: string;

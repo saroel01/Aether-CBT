@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
-	import { snapshot } from '$app/navigation';
+	import { goto, snapshot } from '$app/navigation';
 	import type { Teacher } from '#lib/types/staffing.js';
 	import { apiRequest } from '#lib/api/client.js';
 	import { toastState } from '#lib/stores/toast.svelte.js';
@@ -26,6 +26,8 @@
 	import { checkStatus } from '#lib/utils/packageCheck.js';
 	import PackageInspection from './PackageInspection.svelte';
 	import RowMenu, { type RowAction } from '#lib/components/ui/RowMenu.svelte';
+	import HoldQuiz from '#lib/components/quiz/HoldQuiz.svelte';
+	import { quizChoice, type QuizChoice } from '#lib/utils/quiz.js';
 	import AddClasses from './AddClasses.svelte';
 	import PackageHistory from './PackageHistory.svelte';
 	import PackageQuestions from './PackageQuestions.svelte';
@@ -55,6 +57,7 @@
 	let replacing = $state.raw<TeacherPackage>();
 	let history = $state.raw<TeacherPackage>();
 	let extending = $state.raw<{ pkg: TeacherPackage; choices: ClassChoice[] }>();
+	let holding = $state.raw<QuizChoice>();
 	let uploaded = $state(false);
 	let workspace: HTMLDivElement;
 	const pageSize = 8;
@@ -219,6 +222,7 @@
 				<ul>
 					{#each group.packages as pkg (pkg.id)}
 						{@const source = origin(pkg)}
+						{@const quiz = admin ? null : quizChoice(group, pkg)}
 						{@const reminder = blueprintReminder(pkg.blueprint_count, pkg.question_count)}
 						<li class="line">
 							<div class="package">
@@ -230,6 +234,7 @@
 								</div>
 							</div>
 							<div class="actions">
+								{#if quiz}<Button size="sm" variant="secondary" onclick={() => holding = quiz}><Icon name="plus" size={16} />Adakan ulangan</Button>{/if}
 								<Button size="sm" variant="secondary" onclick={() => reading = pkg}><Icon name="eye" size={16} />Lihat soal</Button>
 								<Button size="sm" variant="secondary" data-package-id={pkg.id} onclick={() => blueprint = pkg}>
 									<Icon name={pkg.viewer ? 'book' : pkg.blueprint_locked ? 'lock' : 'edit'} size={16} />
@@ -339,6 +344,11 @@
 	{/if}
 {:else if upload}
 	<UploadPackage {admin} group={upload} choices={classChoices(upload, team)} {packages} {packageBase} oncancel={() => upload = undefined} onsaved={saved} />
+{:else if holding}
+	<HoldQuiz choices={[holding]} onclose={() => holding = undefined} oncreated={id => {
+		toastState.success('Ulangan dibuat.');
+		void goto('/teacher?tab=ulangan&id=' + id);
+	}} />
 {:else if inspecting}
 	<PackageInspection path={packageBase + '/' + inspecting.id} name={inspecting.nama} onchecked={() => void load()} onclose={closeInspection}
 		onblueprint={uploaded ? fillBlueprint : undefined} />

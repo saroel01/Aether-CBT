@@ -47,9 +47,11 @@ func (a timeSpan) overlaps(start, end time.Time) bool {
 
 // regularSessions are waves whose results live on this server. A wave handed to
 // another server has no results here yet, so nobody in it can be called missing.
+// tracked leaves out quizzes, whose teacher follows them up, and tryouts, which nobody owes.
 const regularSessions = `SELECT s.id, s.exam_id, unixepoch(s.waktu_mulai) AS start_at, unixepoch(s.waktu_selesai) AS end_at,
   (s.status='selesai' OR unixepoch(s.waktu_selesai) <= ?) AS ended,
-  (SELECT COUNT(*) FROM exam_session_ruang r WHERE r.session_id=s.id) AS rooms
+  (SELECT COUNT(*) FROM exam_session_ruang r WHERE r.session_id=s.id) AS rooms,
+  (s.guru_id IS NULL AND EXISTS(SELECT 1 FROM exam e WHERE e.id=s.exam_id AND e.jenis<>'tryout')) AS tracked
  FROM exam_session s
  WHERE s.tenant_id=? AND s.deleted_at IS NULL AND s.susulan_id IS NULL
   AND s.status IN ('terjadwal','aktif','selesai')
@@ -113,7 +115,7 @@ func (s *MakeupService) missing(ctx context.Context, q makeupReader, tenantID in
  FROM base b JOIN exam_session_kelas sk ON sk.session_id=b.id
  JOIN kelas k ON k.id=sk.kelas_id AND k.deleted_at IS NULL
  JOIN peserta p ON p.kelas_id=k.id AND p.tenant_id=? AND p.deleted_at IS NULL
- WHERE (b.ended=0 OR b.start_at>=?)
+ WHERE (b.ended=0 OR (b.tracked AND b.start_at>=?))
   AND (b.rooms=0 OR (b.rooms=1 AND COALESCE(p.ruang_id,0)=0)
    OR EXISTS(SELECT 1 FROM exam_session_ruang r WHERE r.session_id=b.id AND r.ruang_id=p.ruang_id))
  ORDER BY b.start_at DESC, b.id DESC, k.nama_kelas, p.no_id, p.id`, cutoff, tenantID, tenantID, now.Add(-makeupPeriod).Unix())
@@ -205,7 +207,7 @@ func readUpcomingMakeup(
 ) error {
 	rows, err := q.QueryContext(ctx, `SELECT s.exam_id, sp.peserta_id, unixepoch(s.waktu_mulai), unixepoch(s.waktu_selesai)
  FROM exam_session s JOIN exam_session_peserta sp ON sp.session_id=s.id
- WHERE s.tenant_id=? AND s.susulan_id IS NOT NULL AND s.deleted_at IS NULL
+ WHERE s.tenant_id=? AND (s.susulan_id IS NOT NULL OR s.asal_id IS NOT NULL) AND s.deleted_at IS NULL
   AND s.status IN ('terjadwal','aktif') AND unixepoch(s.waktu_selesai) > ?`, tenantID, cutoff)
 	if err != nil {
 		return fmt.Errorf("read upcoming makeup exams: %w", err)

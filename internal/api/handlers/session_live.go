@@ -81,6 +81,13 @@ func fetchSessionStatus(tenantID, sessionID int) ([]LiveStudentStatus, error) {
 	}
 	all := []LiveStudentStatus{}
 	if len(sitting) == 0 {
+		var owned bool
+		if err := db.DB.QueryRow(`SELECT guru_id IS NOT NULL FROM exam_session WHERE id = ? AND tenant_id = ?`, sessionID, tenantID).Scan(&owned); err != nil {
+			return nil, err
+		}
+		if owned { // The teacher who holds a quiz watches all of it, so rooms do not matter.
+			return queryRoomStatus(tenantID, 0, sessionID, `EXISTS(SELECT 1 FROM exam_session s WHERE s.id = ? AND `+quizRoster+`)`, []any{sessionID})
+		}
 		list, err := queryRoomStatus(tenantID, 0, sessionID, `EXISTS (
 			SELECT 1 FROM exam_session_kelas sk JOIN kelas lk ON lk.id = sk.kelas_id AND lk.deleted_at IS NULL
 			WHERE sk.session_id = ? AND sk.kelas_id = p.kelas_id)`, []any{sessionID})

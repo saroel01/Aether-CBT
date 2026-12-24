@@ -99,13 +99,13 @@ func ListSubmissionReviews(c *fiber.Ctx) error {
 	}
 
 	if role == "teacher" {
-		room, sid := teacherRoom(c)
-		if sid <= 0 || room <= 0 {
+		sid, students, members, ok := teacherStudents(c)
+		if !ok {
 			return utils.ErrorResponse(c, 403, "Pilih ruang dari jadwal Anda.")
 		}
-		query += " AND si.session_id IN " + sittingSessions + teacherMembership
+		query += " AND si.session_id IN " + sittingSessions + students
 		args = append(args, sid, sid)
-		args = append(args, membershipArgs(sid, room)...)
+		args = append(args, members...)
 	}
 	query += ` ORDER BY si.created_at DESC, si.id DESC LIMIT 200`
 

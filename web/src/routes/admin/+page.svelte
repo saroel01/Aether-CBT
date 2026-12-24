@@ -55,7 +55,7 @@
 		const eligible = sessions.filter(
 			(s) =>
 				(s.status === 'aktif' || s.status === 'terjadwal') &&
-				!s.blocking_reason && Date.parse(s.waktu_selesai) > now &&
+				!s.blocking_reason && !s.guru_nama && Date.parse(s.waktu_selesai) > now &&
 				s.has_package !== false &&
 				(Boolean(s.susulan_id) || (s.kelas_ids?.length ?? 0) > 0)
 		);

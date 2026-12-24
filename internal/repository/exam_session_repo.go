@@ -57,24 +57,21 @@ func NewExamSessionRepository(db *sql.DB) *ExamSessionRepository {
 	return &ExamSessionRepository{db: db}
 }
 
-const examSessionColumns = `id, tenant_id, exam_id, nama, waktu_mulai, waktu_selesai, token, status, COALESCE(key_exposure_policy, 'unspecified'), susulan_id, durasi_menit, created_at, updated_at, deleted_at`
+const examSessionColumns = `id, tenant_id, exam_id, nama, waktu_mulai, waktu_selesai, token, status, COALESCE(key_exposure_policy, 'unspecified'), susulan_id, guru_id, asal_id, durasi_menit, created_at, updated_at, deleted_at`
 
 func scanExamSession(s scanner) (*models.ExamSession, error) {
 	ss := &models.ExamSession{}
 	var nama sql.NullString
-	var susulan, durasi sql.NullInt64
+	var susulan, guru, asal, durasi sql.NullInt64
 	var deletedAt sql.NullTime
 	if err := s.Scan(
 		&ss.ID, &ss.TenantID, &ss.ExamID, &nama, &ss.WaktuMulai, &ss.WaktuSelesai, &ss.Token, &ss.Status,
-		&ss.KeyExposurePolicy, &susulan, &durasi, &ss.CreatedAt, &ss.UpdatedAt, &deletedAt,
+		&ss.KeyExposurePolicy, &susulan, &guru, &asal, &durasi, &ss.CreatedAt, &ss.UpdatedAt, &deletedAt,
 	); err != nil {
 		return nil, err
 	}
 	ss.Nama = nullString(nama)
-	if susulan.Valid {
-		id := int(susulan.Int64)
-		ss.SusulanID = &id
-	}
+	ss.SusulanID, ss.GuruID, ss.AsalID = nullInt(susulan), nullInt(guru), nullInt(asal)
 	if durasi.Valid {
 		minutes := int(durasi.Int64)
 		ss.DurasiMenit = &minutes
@@ -705,6 +702,7 @@ func (r *ExamSessionRepository) ListActiveForRoom(tenantID, ruangID int) ([]Room
 		WHERE es.tenant_id = ?
 		  AND es.deleted_at IS NULL
 		  AND es.status IN ('aktif', 'terjadwal')
+		  AND es.guru_id IS NULL
 		  AND e.soal_package_id IS NOT NULL
 		  AND (es.susulan_id = es.id OR EXISTS (SELECT 1 FROM exam_session_kelas esk WHERE esk.session_id = es.id))
 		  AND (
@@ -780,7 +778,7 @@ func (r *ExamSessionRepository) TokenOverlaps(tenantID int, token string, mulai,
 // also expose id/tenant_id.
 func (r *ExamSessionRepository) SessionsForPeserta(tenantID, pesertaID int) ([]models.ExamSession, error) {
 	rows, err := r.db.Query(`
-		SELECT DISTINCT es.id, es.tenant_id, es.exam_id, es.nama, es.waktu_mulai, es.waktu_selesai, es.token, es.status, COALESCE(es.key_exposure_policy, 'unspecified'), es.susulan_id, es.durasi_menit, es.created_at, es.updated_at, es.deleted_at
+		SELECT DISTINCT es.id, es.tenant_id, es.exam_id, es.nama, es.waktu_mulai, es.waktu_selesai, es.token, es.status, COALESCE(es.key_exposure_policy, 'unspecified'), es.susulan_id, es.guru_id, es.asal_id, es.durasi_menit, es.created_at, es.updated_at, es.deleted_at
 		FROM exam_session es
 		JOIN peserta p ON p.tenant_id = es.tenant_id
 		WHERE es.tenant_id = ? AND p.id = ? AND p.tenant_id = ? AND p.deleted_at IS NULL

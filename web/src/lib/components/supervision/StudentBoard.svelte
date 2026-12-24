@@ -23,6 +23,8 @@
 	interface Props {
 		students: ReadonlyArray<LiveStudentStatus>;
 		sessionId: number;
+		/** Where the actions go: the supervisor's room, or the quiz of a teacher. */
+		base?: string;
 		/** In a makeup exam the students sit different subjects. */
 		makeup?: boolean;
 		/** Names the room of each student, when more than one room is shown. */
@@ -39,6 +41,7 @@
 	let {
 		students,
 		sessionId,
+		base = '/supervisor',
 		makeup = false,
 		showRoom = false,
 		canAct,
@@ -171,7 +174,7 @@
 		const { type, student } = confirmAction;
 		actionLoading = true;
 		try {
-			const endpoint = type === 'unlock' ? '/supervisor/unlock' : '/supervisor/reset';
+			const endpoint = base + (type === 'unlock' ? '/unlock' : '/reset');
 			await apiRequest(endpoint, {
 				method: 'POST',
 				body: {
@@ -212,7 +215,7 @@
 		}
 		actionLoading = true;
 		try {
-			await apiRequest('/supervisor/transfer-device', {
+			await apiRequest(base + '/transfer-device', {
 				method: 'POST',
 				body: {
 					peserta_id: transferTarget.id,
@@ -246,7 +249,7 @@
 		}
 		actionLoading = true;
 		try {
-			const res = await apiRequest<ForceSubmitResponseData>('/supervisor/force-submit', {
+			const res = await apiRequest<ForceSubmitResponseData>(base + '/force-submit', {
 				method: 'POST',
 				body: {
 					peserta_id: forceSubmitTarget.id,

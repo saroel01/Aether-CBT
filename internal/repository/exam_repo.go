@@ -135,10 +135,12 @@ func (r *ExamRepository) GetByID(tenantID, id int) (*models.Exam, error) {
 	return e, nil
 }
 
-// List returns every exam definition in the tenant, newest first (Requirement 2.4).
+// List returns every exam definition in the tenant, newest first (Requirement 2.4). The ones
+// behind a teacher's own quiz belong to that teacher and are left out.
 func (r *ExamRepository) List(tenantID int) ([]models.Exam, error) {
 	rows, err := r.db.Query(
-		`SELECT `+examColumns+` FROM exam WHERE tenant_id = ? AND deleted_at IS NULL ORDER BY created_at DESC`,
+		`SELECT `+examColumns+` FROM exam WHERE tenant_id = ? AND deleted_at IS NULL
+		 AND NOT EXISTS (SELECT 1 FROM exam_session q WHERE q.exam_id = exam.id AND q.guru_id IS NOT NULL) ORDER BY created_at DESC`,
 		tenantID,
 	)
 	if err != nil {
