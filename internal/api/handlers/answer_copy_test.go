@@ -390,3 +390,30 @@ func TestClosingKeepsTheSavedAnswersForADecision(t *testing.T) {
 		t.Fatalf("%d copies wait", n)
 	}
 }
+
+func TestUnreadableCopyIsNotTakenForAnEmptyOne(t *testing.T) {
+	s := newCopySchool(t)
+	a := s.start("dev-A")
+	s.save(a, 5, 1)
+	// The device would start with an empty sheet and replace the copy with it.
+	s.exec(`UPDATE exam_answer_copy SET answers='{"not":"a list"}'`)
+	if code, _, _ := s.call("GET", "/api/exam/content/questions", "", "Cookie", "aether_exam="+a.cookie); code < 500 {
+		t.Fatalf("questions without the saved answers: %d", code)
+	}
+}
+
+func TestLostQuestionsOfTheLastExamDoNotBlockTheNextOne(t *testing.T) {
+	s := newCopySchool(t)
+	s.save(s.start("dev-A"), 1, 1)
+	SetSoalStorageDir(t.TempDir())
+	s.exec(`UPDATE exam_session SET waktu_mulai=datetime('now','-3 hours'),waktu_selesai=datetime('now','-10 minutes')`)
+	if err := releaseEndedAttempt(context.Background(), 1, 101, 2); err != nil {
+		t.Fatal(err)
+	}
+	if n := s.count(`SELECT count(*) FROM cek_login`); n != 0 {
+		t.Fatal("the last exam still blocks the next one")
+	}
+	if n := s.count(`SELECT count(*) FROM exam_answer_copy`); n != 1 {
+		t.Fatal("the answers must stay on the server")
+	}
+}

@@ -58,19 +58,20 @@ func fileCopy(ctx context.Context, saved *submission.UnsentCopy) (*submission.In
 
 // keepUnsentAnswers files the saved answers of an attempt that is about to be closed without
 // a submission, so that they wait for a decision instead of disappearing. It reports whether
-// there were any.
-func keepUnsentAnswers(ctx context.Context, tenant, student, session int) (bool, error) {
+// there were any. Answers that cannot be filed stay in their table; they must not keep the
+// attempt open, because a student with an open attempt cannot start the next exam.
+func keepUnsentAnswers(ctx context.Context, tenant, student, session int) bool {
 	if SubmissionIntake == nil {
-		return false, nil
+		return false
 	}
 	saved, err := submission.OpenCopy(ctx, db.DB, tenant, student, session)
 	if err == nil {
 		_, err = fileCopy(ctx, saved)
 	}
-	if errors.Is(err, submission.ErrNoCopy) || errors.Is(err, submission.ErrReviewWaiting) || errors.Is(err, submission.ErrOverwriteRejected) {
-		return false, nil
+	if err != nil && !errors.Is(err, submission.ErrNoCopy) && !errors.Is(err, submission.ErrReviewWaiting) && !errors.Is(err, submission.ErrOverwriteRejected) {
+		log.Printf("[EXAM] keep answers of student %d in session %d: %v", student, session, err)
 	}
-	return err == nil, err
+	return err == nil
 }
 
 // CollectUnsentCopies files the saved answers of every attempt whose time and grace are over

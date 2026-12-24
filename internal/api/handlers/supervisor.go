@@ -3,7 +3,6 @@ package handlers
 import (
 	"database/sql"
 	"errors"
-	"log"
 	"strings"
 	"time"
 
@@ -455,11 +454,7 @@ func ForceSubmitStudentSession(c *fiber.Ctx) error {
 	}
 	if mode == "close" {
 		// Closing gives up on the device, not on the answers that already arrived.
-		kept, err := keepUnsentAnswers(c.UserContext(), tenantID, req.PesertaID, req.SessionID)
-		if err != nil {
-			log.Printf("[EXAM] keep answers of student %d: %v", req.PesertaID, err)
-			return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to close student session")
-		}
+		kept := keepUnsentAnswers(c.UserContext(), tenantID, req.PesertaID, req.SessionID)
 		res, closeErr := repository.NewCekLoginRepository(db.DB).ForceClose(
 			tenantID, req.PesertaID, req.SessionID, actorID, role, req.Reason,
 		)
