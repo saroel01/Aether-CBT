@@ -24,7 +24,7 @@ Dokumen ini menjadi gerbang evaluasi teknis dan operasional sebelum Aether CBT d
 - [ ] Komputer server menggunakan **SSD** (NVMe untuk >60 peserta) dan tersambung melalui **kabel LAN Ethernet** (bukan Wi-Fi).
 - [ ] Mode Sleep/Hibernate/Screen Lock komputer server dimatikan.
 - [ ] *AP Isolation / Client Isolation* di seluruh Access Point Wi-Fi **nonaktif**; DHCP pool mencukupi jumlah peserta + pengawas.
-- [ ] Port server (default `3000/TCP`) terbuka di firewall (verifikasi via tab **Jaringan & Klien** Panel Proktor Desktop atau uji akses dari 1 HP peserta).
+- [ ] Port server (default `3000/TCP`) terbuka di firewall (uji dengan 1 HP peserta; kartu **Kesiapan** di Panel Proktor Desktop menulis **Perangkat lain sudah bisa masuk**).
 - [ ] Jam sistem & zona waktu komputer server akurat.
 
 ### Keamanan & Kredensial
@@ -36,16 +36,16 @@ Dokumen ini menjadi gerbang evaluasi teknis dan operasional sebelum Aether CBT d
 - [ ] Jika menggunakan Safe Exam Browser, `SEB_REQUIRED_CONFIG_KEY_HASH` sudah diuji dengan berkas `.seb` resmi sekolah.
 
 ### Data Ujian & Paket Soal
-- [ ] Diagnostik `aether-cbt doctor` (atau tab **Pemeliharaan** Panel Desktop) seluruhnya berstatus `OK` / `Baik`.
-- [ ] Semua 5 tahap kesiapan di tab **Ringkasan** Panel Proktor Desktop dan 7 langkah persiapan Dasbor Admin sudah hijau hingga menampilkan **Kartu Serah Terima (tahap ke-8)**.
+- [ ] Diagnostik `aether-cbt doctor` (atau **Data dan akun → Pemeriksaan sistem** di Panel Desktop) seluruhnya berstatus `OK` / `Baik`.
+- [ ] Semua baris kartu **Kesiapan** di **Beranda** Panel Proktor Desktop dan 7 langkah persiapan Dasbor Admin sudah hijau hingga menampilkan **Kartu Serah Terima (tahap ke-8)**.
 - [ ] Semua paket soal iSpring di `/admin/soal-packages` menampilkan status kunci jawaban terdeteksi (bukan *"Tanpa kunci — unggah ulang"*) dan telah diuji submit 1 kali end-to-end dengan paket asli sekolah.
 - [ ] Saklar **`Izinkan login peserta baru`** di `/admin/settings` dalam kondisi aktif saat ujian dimulai.
 - [ ] Kartu Peserta (QR tanpa token), Daftar Hadir, dan Berita Acara ruang sudah dicetak.
 
 ### Backup & Pemulihan
 - [ ] Antrean awal bersih (`GET /api/debug/queue`: `pending=0`, `processing=0`, `failed=0`) dan panel **Pengiriman gagal** di `/admin/results` kosong.
-- [ ] Latihan backup (`aether-cbt backup` atau Backup arsip `.tar.gz` Desktop) dan latihan restore sudah pernah dicoba di mesin target sebelum hari-H.
-- [ ] Autostart server / systemd service aktif jika mesin tidak diawasi langsung.
+- [ ] Latihan backup (`aether-cbt backup` atau **Buat cadangan** di Panel Desktop) dan latihan restore sudah pernah dicoba di mesin target sebelum hari-H.
+- [ ] Server menyala sendiri setelah komputer dihidupkan ulang (sakelar di **Pengaturan** panel, atau systemd service).
 
 ---
 

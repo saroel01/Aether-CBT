@@ -83,6 +83,14 @@ OutFile "..\..\bin\${INFO_PROJECTNAME}-${ARCH}-installer.exe" # Name of the inst
 !endif # Default installing folder ($PROGRAMFILES is Program Files folder).
 ShowInstDetails show # This will always show the installation details.
 
+## Without this rule Windows Firewall keeps student phones out. A block rule that Windows made
+## when somebody closed its question would win over it, so every inbound rule of this program goes
+## first. The panel uses the same rule name, see desktop/internal/sysops/firewall_windows.go.
+!macro removeFirewallRules
+    nsExec::Exec '"$SYSDIR\netsh.exe" advfirewall firewall delete rule name=all dir=in program="$INSTDIR\${PRODUCT_EXECUTABLE}"'
+    Pop $0
+!macroend
+
 Function .onInit
    !insertmacro wails.checkArchitecture
 FunctionEnd
@@ -99,6 +107,10 @@ Section
     CreateShortcut "$SMPROGRAMS\${INFO_PRODUCTNAME}.lnk" "$INSTDIR\${PRODUCT_EXECUTABLE}"
     CreateShortCut "$DESKTOP\${INFO_PRODUCTNAME}.lnk" "$INSTDIR\${PRODUCT_EXECUTABLE}"
 
+    !insertmacro removeFirewallRules
+    nsExec::Exec '"$SYSDIR\netsh.exe" advfirewall firewall add rule name="Aether CBT Proctor" dir=in action=allow program="$INSTDIR\${PRODUCT_EXECUTABLE}" protocol=TCP profile=any enable=yes'
+    Pop $0 # a refusal is not a reason to stop: the panel shows it and offers to try again
+
     !insertmacro wails.associateFiles
     !insertmacro wails.associateCustomProtocols
 
@@ -109,6 +121,8 @@ Section "uninstall"
     !insertmacro wails.setShellContext
 
     RMDir /r "$AppData\${PRODUCT_EXECUTABLE}" # Remove the WebView2 DataPath
+
+    !insertmacro removeFirewallRules
 
     RMDir /r $INSTDIR
 

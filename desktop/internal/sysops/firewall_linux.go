@@ -12,32 +12,9 @@ import (
 	"time"
 )
 
-// GetPrivilegeStatus inspects whether the process runs as root and whether pkexec is available.
+// GetPrivilegeStatus reports whether the process runs as root. Without it, pkexec asks per action.
 func GetPrivilegeStatus() PrivilegeStatus {
-	elevated := os.Geteuid() == 0
-	_, pkexecErr := exec.LookPath("pkexec")
-	hasPkexec := pkexecErr == nil
-
-	detail := "Berjalan sebagai pengguna standar (non-root). Aksi firewall & IP statis akan meminta otorisasi sistem (pkexec)."
-	if elevated {
-		detail = "Berjalan dengan hak akses root."
-	} else if !hasPkexec {
-		detail = "Berjalan sebagai pengguna standar dan pkexec tidak ditemukan. Gunakan perintah manual yang disediakan."
-	}
-	return PrivilegeStatus{
-		OS:            "linux",
-		IsElevated:    elevated,
-		CanElevateGUI: hasPkexec,
-		Detail:        detail,
-	}
-}
-
-// RelaunchElevated is a no-op helper on Linux where pkexec handles per-action elevation cleanly.
-func RelaunchElevated() ActionResult {
-	return ActionResult{
-		Success: false,
-		Message: "Di Linux, aplikasi tidak perlu dijalankan penuh sebagai root; izin diminta otomatis per aksi melalui dialog sistem (pkexec).",
-	}
+	return PrivilegeStatus{OS: "linux", IsElevated: os.Geteuid() == 0}
 }
 
 // GetFirewallStatus inspects UFW or firewalld on Linux for the configured exam TCP port.
@@ -60,27 +37,21 @@ func GetFirewallStatus(ctx context.Context, port int) FirewallStatus {
 			OpenCommand:  fmt.Sprintf("sudo ufw allow %s comment 'Aether CBT'", portSpec),
 			CloseCommand: fmt.Sprintf("sudo ufw delete allow %s", portSpec),
 		}
-		out, runErr := exec.CommandContext(probeCtx, ufwBin, "status").CombinedOutput()
-		text := string(out)
-		lower := strings.ToLower(text)
-		switch {
-		case runErr != nil && (strings.Contains(lower, "root") || strings.Contains(lower, "permission")):
-			st.NeedsElevation = true
-			st.Detail = "UFW terdeteksi. Status detail memerlukan otorisasi administrator saat membuka/menutup port."
-		case strings.Contains(lower, "status: inactive"):
-			st.Active = false
-			st.Detail = "Firewall UFW tidak aktif — port ujian dapat diakses dari jaringan LAN."
-		case strings.Contains(lower, "status: active"):
-			st.Active = true
-			if strings.Contains(lower, portSpec) && strings.Contains(lower, "allow") {
-				st.RuleExists = true
-				st.Detail = fmt.Sprintf("UFW aktif dan port %d/tcp sudah diizinkan.", port)
-			} else {
-				st.Detail = fmt.Sprintf("UFW aktif dan port %d/tcp belum memiliki aturan izin.", port)
-			}
-		default:
-			st.Detail = "UFW terdeteksi. Klik Buka Port untuk memastikan akses LAN peserta terbuka."
+		if !ufwEnabled(ufwConfPath) {
+			st.Open = true
+			st.Detail = "Firewall komputer ini tidak aktif, jadi HP dan komputer lain boleh membuka ujian."
+			return st
 		}
+		st.Active = true
+		// Only root may read the rules; a standard user has to try with a phone.
+		out, runErr := exec.CommandContext(probeCtx, ufwBin, "status").CombinedOutput()
+		if runErr != nil {
+			st.Detail = "Firewall aktif, tetapi izinnya tidak dapat dibaca tanpa kata sandi administrator. Tekan Izinkan, atau pindai kode QR dengan satu HP."
+			return st
+		}
+		st.RuleExists = ufwAllows(string(out), port)
+		st.Open = st.RuleExists
+		st.Detail = firewallDetail(st.Open)
 		return st
 	}
 
@@ -95,31 +66,62 @@ func GetFirewallStatus(ctx context.Context, port int) FirewallStatus {
 		}
 		stateOut, stateErr := exec.CommandContext(probeCtx, fwBin, "--state").CombinedOutput()
 		if stateErr != nil || !strings.Contains(strings.ToLower(string(stateOut)), "running") {
-			st.Active = false
-			st.Detail = "Firewalld terpasang tetapi tidak sedang aktif."
+			st.Open = true
+			st.Detail = "Firewall komputer ini tidak aktif, jadi HP dan komputer lain boleh membuka ujian."
 			return st
 		}
 		st.Active = true
 		queryOut, _ := exec.CommandContext(probeCtx, fwBin, "--query-port="+portSpec).CombinedOutput()
-		if strings.TrimSpace(strings.ToLower(string(queryOut))) == "yes" {
-			st.RuleExists = true
-			st.Detail = fmt.Sprintf("Firewalld aktif dan port %d/tcp sudah terbuka.", port)
-		} else {
-			st.Detail = fmt.Sprintf("Firewalld aktif dan port %d/tcp belum terbuka.", port)
-		}
+		st.RuleExists = strings.TrimSpace(strings.ToLower(string(queryOut))) == "yes"
+		st.Open = st.RuleExists
+		st.Detail = firewallDetail(st.Open)
 		return st
 	}
 
 	return FirewallStatus{
 		Backend:      "none",
-		Available:    false,
-		Active:       false,
+		Open:         true,
 		Port:         port,
 		RuleName:     ruleName,
 		OpenCommand:  fmt.Sprintf("sudo ufw allow %s", portSpec),
 		CloseCommand: fmt.Sprintf("sudo ufw delete allow %s", portSpec),
-		Detail:       "Tidak ada firewall UFW/firewalld aktif yang terdeteksi.",
+		Detail:       "Komputer ini tidak memakai firewall, jadi HP dan komputer lain boleh membuka ujian.",
 	}
+}
+
+const ufwConfPath = "/etc/ufw/ufw.conf"
+
+// ufwEnabled reads the setting every user may read. Unsure means enabled, so nobody relies on a guess.
+func ufwEnabled(path string) bool {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return true
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		if key, value, ok := strings.Cut(strings.TrimSpace(line), "="); ok && strings.EqualFold(key, "ENABLED") {
+			return !strings.EqualFold(strings.Trim(value, `"' `), "no")
+		}
+	}
+	return true
+}
+
+// ufwAllows looks for "3000/tcp  ALLOW ..." or "3000  ALLOW ..." for any sender.
+func ufwAllows(status string, port int) bool {
+	for _, line := range strings.Split(status, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) >= 3 && (fields[0] == strconv.Itoa(port) || fields[0] == strconv.Itoa(port)+"/tcp") &&
+			fields[1] == "ALLOW" && strings.Contains(line, "Anywhere") {
+			return true
+		}
+	}
+	return false
+}
+
+func firewallDetail(open bool) string {
+	if open {
+		return "HP dan komputer lain di jaringan ini boleh membuka ujian."
+	}
+	return "Firewall belum mengizinkan HP dan komputer lain membuka ujian. Tekan Izinkan."
 }
 
 // OpenFirewallPort opens inbound TCP traffic on port using ufw or firewall-cmd via pkexec (or direct root).
@@ -146,7 +148,7 @@ func manageLinuxFirewallPort(ctx context.Context, port int, allow bool) ActionRe
 	if !st.Available {
 		return ActionResult{
 			Success:       false,
-			Message:       "Firewall UFW atau firewalld tidak terpasang di sistem ini.",
+			Message:       "Komputer ini tidak memakai firewall, jadi tidak ada izin yang perlu diubah.",
 			ManualCommand: manual,
 		}
 	}
@@ -212,17 +214,14 @@ func runPrivilegedLinux(ctx context.Context, args []string, manualCmd string, al
 		return ActionResult{
 			Success:        false,
 			NeedsElevation: true,
-			Message:        fmt.Sprintf("Gagal memperbarui aturan firewall (%s). Anda dapat menyalin perintah manual di bawah.", msg),
+			Message:        fmt.Sprintf("Izin belum berubah (%s).", msg),
 			ManualCommand:  manualCmd,
 		}
 	}
 
-	verb := "dibuka"
+	message := "HP dan komputer lain sekarang boleh membuka ujian."
 	if !allow {
-		verb = "ditutup"
+		message = "Izin dicabut. Perangkat lain tidak bisa membuka ujian."
 	}
-	return ActionResult{
-		Success: true,
-		Message: fmt.Sprintf("Port %d/tcp berhasil %s pada firewall.", port, verb),
-	}
+	return ActionResult{Success: true, Message: message}
 }

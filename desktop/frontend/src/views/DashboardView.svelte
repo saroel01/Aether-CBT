@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { connectionName, lanAdapters, serverChecks, serverLabels } from '../lib/utils/readiness';
+	import { connectionName, isLocalOnly, lanAdapters, readinessSteps, serverLabels } from '../lib/utils/readiness';
 	import Button from '../lib/components/Button.svelte';
 	import ConfirmDialog from '../lib/components/ConfirmDialog.svelte';
 	import PageHead from '../lib/components/PageHead.svelte';
@@ -23,6 +23,13 @@
 		adminStatus: AdminStatus | null;
 		safety: SafetyStatus | null;
 		busyAction: string;
+		/** The address students use, and what became of it when this computer got another one. */
+		address: string;
+		moved: { from: string; to: string } | null;
+		onAddress: (ip: string) => void;
+		/** Another port that works, or 0. */
+		freePort: number;
+		onFreePort: () => Promise<void>;
 		onStart: () => Promise<void>;
 		onStop: () => Promise<void>;
 		onRestart: () => Promise<void>;
@@ -36,6 +43,11 @@
 		adminStatus,
 		safety,
 		busyAction,
+		address,
+		moved,
+		onAddress,
+		freePort,
+		onFreePort,
 		onStart,
 		onStop,
 		onRestart,
@@ -43,25 +55,15 @@
 		onNavigate
 	}: Props = $props();
 
-	let selectedLanIp = $state('');
 	let qrDataUrl = $state('');
 	let qrLoading = $state(false);
 	let copiedUrl = $state(false);
-	const localOnly = $derived(status.host === 'localhost' || status.host.startsWith('127.'));
+	const localOnly = $derived(isLocalOnly(status));
 	const portals: {role: PortalRole; label: string}[] = [
 		{role:'admin', label:'Halaman admin'}, {role:'teacher', label:'Halaman guru'},
 		{role:'student', label:'Halaman siswa'}
 	];
 	const isRunning = $derived(status.state === 'running');
-
-	const checks = $derived(serverChecks(status, network, adminStatus));
-
-	interface Step { ok: boolean; label: string; go?: NavTab }
-	const steps = $derived<Step[]>([
-		{ ok: checks.server, label: checks.server ? 'Server menyala' : isRunning ? 'Data ujian tidak dapat dibaca' : 'Server belum menyala', ...(isRunning ? { go: 'maintenance' as const } : {}) },
-		{ ok: checks.account, label: checks.account ? 'Akun admin tersedia' : 'Belum ada akun admin', go: 'maintenance' },
-		{ ok: checks.lan, label: checks.lan ? 'Perangkat lain diizinkan masuk' : 'Izin perangkat lain belum pasti', go: localOnly ? 'settings' : 'network' }
-	]);
 
 	let refreshingReadiness = $state(false);
 	let confirmServerAction = $state<'none' | 'stop' | 'restart'>('none');
@@ -85,8 +87,9 @@
 		}))
 	);
 
-	const currentIp = $derived(lanOptions.some(item => item.value === selectedLanIp)
-		? selectedLanIp : lanOptions[0]?.value ?? '');
+	const currentIp = $derived(lanOptions.some(item => item.value === address)
+		? address : lanOptions[0]?.value ?? '');
+	const steps = $derived(readinessSteps(status, network, adminStatus, safety, currentIp));
 	const activeLanUrl = $derived(currentIp ? `http://${currentIp}:${status.port}` : '');
 
 	$effect(() => {
@@ -168,7 +171,22 @@
 			Ruang disk hampir penuh, tersisa {formatBytes(safety.diskFreeBytes)}. Hapus berkas yang tidak dipakai supaya jawaban siswa tetap tersimpan.
 		</p>
 	{/if}
-	{#if status.lastError}<p class="notice danger" role="alert">{status.lastError}</p>{/if}
+	{#if status.lastError}
+		<div class="notice danger flex flex-wrap items-center justify-between gap-3" role="alert">
+			<p>{status.lastError}</p>
+			{#if freePort}<Button variant="secondary" size="sm" disabled={!!busyAction} onclick={onFreePort}>Pakai port {freePort}</Button>{/if}
+		</div>
+	{/if}
+	{#if moved}
+		<div class="notice danger flex flex-wrap items-center justify-between gap-3" role="alert">
+			{#if moved.to}
+				<p class="min-w-0 flex-1">Alamat ujian berubah dari {moved.from} menjadi {moved.to}. Bagikan alamat atau kode QR yang baru, karena alamat lama tidak bisa dibuka lagi.</p>
+				<Button variant="secondary" size="sm" onclick={() => onAddress(moved.to)}>Sudah dibagikan</Button>
+			{:else}
+				<p>Alamat {moved.from} tidak ada lagi di komputer ini, jadi siswa terputus. Periksa Wi-Fi atau kabel LAN.</p>
+			{/if}
+		</div>
+	{/if}
 
 	<section class="hero">
 		{#if isRunning}
@@ -178,7 +196,7 @@
 					<p class="mt-4 t-sm text-[var(--night-muted)]">Alamat untuk siswa dan pengawas</p>
 					<p class="address tabular">{activeLanUrl}</p>
 					{#if lanOptions.length > 1}
-						<div class="mt-3 w-64"><Select ariaLabel="Jaringan yang dipakai siswa" options={lanOptions} value={currentIp} onchange={(ip) => (selectedLanIp = ip)} size="sm" /></div>
+						<div class="mt-3 w-64"><Select ariaLabel="Jaringan yang dipakai siswa" options={lanOptions} value={currentIp} onchange={onAddress} size="sm" /></div>
 					{/if}
 				{:else}
 					<p class="address">{localOnly ? 'Hanya bisa dibuka di komputer ini' : 'Komputer belum terhubung ke jaringan'}</p>
@@ -211,7 +229,7 @@
 
 	{#if isRunning}
 		<dl class="stats">
-			<div class="card"><dt><Icon name="users" size={16} />Siswa mengerjakan</dt><dd>{status.activeStudents}</dd></div>
+			<div class="card"><dt><Icon name="users" size={16} />Siswa terhubung</dt><dd>{status.activeStudents}</dd></div>
 			<div class="card"><dt><Icon name="laptop" size={16} />Perangkat terhubung</dt><dd>{status.lanDevices}</dd></div>
 			<div class="card"><dt><Icon name="clock" size={16} />Lama menyala</dt><dd>{formatUptime(status.uptimeSeconds)}</dd></div>
 		</dl>
@@ -223,9 +241,9 @@
 				<h2 class="card-title">Kesiapan</h2>
 				<span class="muted tabular">{steps.filter((step) => step.ok).length} dari {steps.length}</span>
 			</div>
-			<div class="bar" aria-hidden="true">{#each steps as step (step.label)}<i class:ok={step.ok}></i>{/each}</div>
+			<div class="bar" aria-hidden="true">{#each steps as step (step.id)}<i class:ok={step.ok}></i>{/each}</div>
 			<ul class="checks">
-				{#each steps as step (step.label)}
+				{#each steps as step (step.id)}
 					<li>
 						<span class="icon" class:ok={step.ok}><Icon name={step.ok ? 'check' : 'alert'} size={14} /></span>
 						<span class="min-w-0 flex-1" class:font-medium={!step.ok}>{step.label}</span>
@@ -233,6 +251,7 @@
 					</li>
 				{/each}
 			</ul>
+			{#if isRunning && safety?.power.hasBattery}<p class="mt-2 t-sm text-[var(--text-secondary)]">Jangan tutup layar laptop selama ujian.</p>{/if}
 		</section>
 
 		<section class="card overflow-hidden">
@@ -289,7 +308,7 @@
 	open={confirmServerAction === 'stop'}
 	title="Matikan server ujian?"
 	message={status.activeStudents > 0
-		? `${status.activeStudents} siswa sedang mengerjakan ujian. Semua perangkat siswa dan pengawas akan terputus.`
+		? `${status.activeStudents} siswa masih terhubung. Semua perangkat siswa dan pengawas akan terputus.`
 		: 'Ujian tidak dapat dibuka sampai server dinyalakan lagi.'}
 	confirmLabel="Matikan server"
 	danger
@@ -302,7 +321,7 @@
 	open={confirmServerAction === 'restart'}
 	title="Nyalakan ulang server ujian?"
 	message={status.activeStudents > 0
-		? `${status.activeStudents} siswa sedang mengerjakan ujian. Semua perangkat akan terputus sebentar.`
+		? `${status.activeStudents} siswa masih terhubung. Semua perangkat akan terputus sebentar.`
 		: 'Semua perangkat akan terputus sebentar.'}
 	confirmLabel="Nyalakan ulang"
 	loading={busyAction === 'restart'}

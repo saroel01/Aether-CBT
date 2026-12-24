@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "test": "node --test src/lib/utils/*.test.ts",
     "check": "svelte-check --tsconfig ./tsconfig.json --threshold error",
     "preview": "vite preview --host 127.0.0.1 --port 4173"
   },

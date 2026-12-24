@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
-	import { serverLabels } from './lib/utils/readiness';
+	import { addressChange, lanAdapters, serverLabels } from './lib/utils/readiness';
 	import ConfirmDialog from './lib/components/ConfirmDialog.svelte';
 	import BrandMark from './lib/components/BrandMark.svelte';
 	import Icon, { type IconName } from './lib/components/Icon.svelte';
@@ -12,7 +12,6 @@
 	import { toastState } from './lib/stores/toast.svelte';
 	import type {
 		AdminStatus,
-		AutostartStatus,
 		ConnectedClientsSnapshot,
 		DoctorCheck,
 		LogEntry,
@@ -23,6 +22,7 @@
 		ServerStatus
 	} from './lib/types';
 	import { getErrorMessage } from './lib/utils/format';
+	import ClientsView from './views/ClientsView.svelte';
 	import DashboardView from './views/DashboardView.svelte';
 	import LogsView from './views/LogsView.svelte';
 	import MaintenanceView from './views/MaintenanceView.svelte';
@@ -71,11 +71,13 @@
 		soalDir: '',
 		autoStartServer: false,
 		theme: 'system',
+		backupCopyDir: '',
 		configPath: ''
 	});
 
 	let network = $state<NetworkOverview | null>(null);
-	let autostart = $state<AutostartStatus | null>(null);
+	/** The app opens and turns the server on when the computer starts. Null until known. */
+	let startsItself = $state<boolean | null>(null);
 	let doctorChecks = $state<DoctorCheck[]>([]);
 	let adminStatus = $state<AdminStatus | null>(null);
 	let safety = $state<SafetyStatus | null>(null);
@@ -97,10 +99,35 @@
 	let startupError = $state('');
 	let clientError = $state(false);
 	let themeBusy = $state(false);
+	let sharedIp = $state('');
+	let addressPicked = $state(false);
+	const moved = $derived(addressChange(sharedIp, status, network));
+	const addresses = $derived(lanAdapters(status, network).map((iface) => iface.ipv4));
+	/** Another port that works, while the server cannot start on the chosen one. */
+	let freePort = $state(0);
 	let statusVersion = 0;
 	let networkVersion = 0;
 	let clientVersion = 0;
 	let dataVersion = 0;
+
+	// The first address stands until the proctor picks or confirms another one, also after a restart.
+	// Until somebody uses the server it follows the connection that leads to the router.
+	$effect(() => {
+		const best = addresses[0];
+		if (best && (!sharedIp || (!addressPicked && !moved && status.lanDevices === 0))) sharedIp = best;
+	});
+
+	$effect(() => {
+		if (status.state !== 'error') {
+			freePort = 0;
+			return;
+		}
+		let current = true;
+		void desktopApi.checkPort(config.host, config.port)
+			.then((check) => { if (current) freePort = check.available ? 0 : check.suggestedPort; })
+			.catch(() => {});
+		return () => { current = false; };
+	});
 
 	async function loadAll(): Promise<void> {
 		runtimeConnected = isWailsRuntime();
@@ -114,7 +141,7 @@
 			await refreshStatus();
 			const results = await Promise.allSettled([
 				refreshNetwork(), refreshClients(), refreshMaintenance(),
-				desktopApi.getAutostartStatus().then(value => { autostart = value; }),
+				desktopApi.getStartsItself().then(value => { startsItself = value; }),
 				desktopApi.getLogs().then(list => {
 					const known = new Set(list.map(entry => entry.id));
 					logs = [...list, ...logs.filter(item => !known.has(item.id))].slice(-500);
@@ -190,8 +217,8 @@
 		}
 		themeBusy = true;
 		try {
-			const { host, port, dataDir, soalDir, autoStartServer } = config;
-			const saved = await desktopApi.saveConfig({ host, port, dataDir, soalDir, autoStartServer, theme: pref });
+			const { host, port, dataDir, soalDir } = config;
+			const saved = await desktopApi.saveConfig({ host, port, dataDir, soalDir, theme: pref });
 			config.theme = saved.theme;
 		} catch (err) {
 			themeState.set(config.theme);
@@ -215,6 +242,17 @@
 		}
 	}
 
+	async function handleFreePort(): Promise<void> {
+		const { host, dataDir, soalDir, theme } = config;
+		try {
+			config = await desktopApi.saveConfig({ host, port: freePort, dataDir, soalDir, theme });
+		} catch (err) {
+			toastState.error(getErrorMessage(err, 'Port belum diganti.'));
+			return;
+		}
+		await handleStart();
+	}
+
 	async function handleStop(): Promise<void> {
 		busyAction = 'stop';
 		try {
@@ -235,6 +273,7 @@
 			toastState.success('Server ujian sudah menyala kembali.');
 			await Promise.all([refreshNetwork(), refreshClients(), refreshMaintenance()]).catch(reportFailure);
 		} catch (err) {
+			await refreshStatus().catch(reportFailure);
 			toastState.error(getErrorMessage(err, 'Gagal memulai ulang server.'));
 		} finally {
 			busyAction = '';
@@ -260,7 +299,7 @@
 		}
 		logs = logs.filter(entry => entry.id > lastId);
 		unreadErrorLogs = 0;
-		toastState.success('Catatan server dihapus.');
+		toastState.success('Tampilan catatan dikosongkan.');
 	}
 
 	function selectTab(tab: NavTab): void {
@@ -307,6 +346,12 @@
 			closeRequested = true;
 		});
 
+		const offNetwork = desktopApi.onNetworkChanged(() => {
+			void refreshNetwork().then(() => {
+				if (moved) toastState.warning(moved.to ? 'Alamat ujian berubah. Lihat Beranda.' : 'Jaringan terputus. Lihat Beranda.');
+			}).catch(reportFailure);
+		});
+
 		// Refresh when the proctor comes back from the browser.
 		const onWindowFocus = () => {
 			if (isWailsRuntime() && !initialLoading && !startupError) {
@@ -323,12 +368,13 @@
 
 		const safetyTimer = setInterval(() => {
 			if (isWailsRuntime() && !initialLoading) void desktopApi.getSafetyStatus().then((next) => (safety = next)).catch(() => {});
-		}, 60_000);
+		}, 10_000);
 
 		return () => {
 			offLog();
 			offStatus();
 			offClose();
+			offNetwork();
 			clearInterval(safetyTimer);
 			window.removeEventListener('focus', onWindowFocus);
 			clearInterval(timer);
@@ -392,34 +438,38 @@
 						{adminStatus}
 						{safety}
 						{busyAction}
+						{moved}
+						{freePort}
+						address={moved ? moved.to : sharedIp}
+						onAddress={(ip) => { sharedIp = ip; addressPicked = true; }}
+						onFreePort={handleFreePort}
 						onStart={handleStart}
 						onStop={handleStop}
 						onRestart={handleRestart}
 						onRefreshAll={refreshReadinessAndStatus}
 						onNavigate={selectTab}
 					/>
-				{:else if activeTab === 'network' || activeTab === 'clients'}
+				{:else if activeTab === 'clients'}
+					<ClientsView {clients} {clientError} {status} onRefresh={refreshClients} />
+				{:else if activeTab === 'network'}
 					<NetworkView
-						section={activeTab}
 						{switcher}
 						{network}
-						{clients}
-						{clientError}
+						{safety}
 						{status}
 						serverPort={status.port || config.port || 3000}
 						onRefreshNetwork={refreshNetwork}
-						onRefreshClients={refreshClients}
 					/>
 				{:else if activeTab === 'settings'}
 					<SettingsView
 						{config}
-						{autostart}
+						{startsItself}
 						{network}
 						serverRunning={['starting', 'running', 'stopping'].includes(status.state)}
 						{themeBusy}
 						bind:dirty={settingsDirty}
 						onConfigSaved={handleConfigSaved}
-						onAutostartChanged={(next) => (autostart = next)}
+						onStartsItself={(next) => (startsItself = next)}
 					/>
 				{:else if activeTab === 'maintenance'}
 					<MaintenanceView
@@ -427,10 +477,12 @@
 						{status}
 						{adminStatus}
 						{safety}
+						{config}
+						onConfig={(next) => (config = next)}
 						onRefreshMaintenance={refreshMaintenance}
 					/>
 				{:else if activeTab === 'logs'}
-					<LogsView {logs} {switcher} onClear={handleClearLogs} />
+					<LogsView {logs} {switcher} logFile={safety?.logFile ?? ''} onClear={handleClearLogs} />
 				{/if}
 			</div>
 		</main>
@@ -452,9 +504,9 @@
 
 <ConfirmDialog
 	open={closeRequested}
-	title="Tutup aplikasi dan matikan server?"
-	message={status.activeStudents > 0
-		? `${status.activeStudents} siswa sedang mengerjakan ujian. Semua perangkat siswa dan pengawas akan terputus.`
+	title={quitting ? 'Menutup aplikasi' : 'Tutup aplikasi dan matikan server?'}
+	message={quitting ? 'Server dimatikan, lalu cadangan terakhir dibuat. Jendela ini menutup sendiri.' : status.activeStudents > 0
+		? `${status.activeStudents} siswa masih terhubung. Semua perangkat siswa dan pengawas akan terputus.`
 		: 'Ujian tidak dapat dibuka sampai aplikasi ini dibuka dan server dinyalakan lagi.'}
 	confirmLabel="Tutup dan matikan" danger
 	loading={quitting}

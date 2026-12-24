@@ -47,12 +47,11 @@ type NetworkOverview struct {
 
 // SaveConfigInput holds user-editable settings sent from the frontend.
 type SaveConfigInput struct {
-	Host            string `json:"host"`
-	Port            int    `json:"port"`
-	DataDir         string `json:"dataDir"`
-	SoalDir         string `json:"soalDir"`
-	AutoStartServer bool   `json:"autoStartServer"`
-	Theme           string `json:"theme"`
+	Host    string `json:"host"`
+	Port    int    `json:"port"`
+	DataDir string `json:"dataDir"`
+	SoalDir string `json:"soalDir"`
+	Theme   string `json:"theme"`
 }
 
 // App is the Wails v2 bound controller exposing proctor operations to the Svelte frontend.
@@ -69,9 +68,21 @@ type App struct {
 	tickerWG   sync.WaitGroup
 
 	awake            sysops.KeepAwake
-	awakeFailed      bool // used only by the heartbeat goroutine
+	awakeFailed      atomic.Bool
 	quitConfirmed    atomic.Bool
 	autoBackupFailed atomic.Bool
+	backupCopy       atomic.Value // one of the copy… constants
+	otherDeviceSeen  atomic.Bool
+	openedPort       atomic.Int64 // the port that Izinkan opened in this session
+	provenSince      atomic.Int64 // only devices seen from this moment count
+	addresses        *[]string    // used only by the heartbeat goroutine
+	daily            *loghub.Daily
+
+	background   sync.WaitGroup // backups and copies that nobody waits for
+	backupMu     sync.Mutex     // taken after operations, never before it
+	backedUpDB   string         // the rest is guarded by backupMu
+	backedUp     dataMark
+	newestBackup string
 }
 
 // NewApp constructs the Wails App with persistent local settings, bounded log hub,
@@ -90,13 +101,24 @@ func NewApp() *App {
 	hub := loghub.New(loghub.DefaultCapacity)
 	log.SetOutput(hub.StdLogWriter(os.Stderr))
 
-	return &App{
+	app := &App{
 		store:      store,
 		cfg:        cfg,
 		engine:     server.NewEngine(),
 		logs:       hub,
 		stopTicker: make(chan struct{}),
 	}
+	app.daily = loghub.NewDaily(app.logDir)
+	hub.KeepDaily(app.daily)
+	if cfg.BackupCopyDir != "" {
+		app.setCopyState(copyWaiting)
+	}
+	return app
+}
+
+func (a *App) logDir() string {
+	dbPath, _, _ := a.storagePaths()
+	return filepath.Join(filepath.Dir(dbPath), "logs")
 }
 
 func (a *App) startup(ctx context.Context) {
@@ -116,7 +138,7 @@ func (a *App) startup(ctx context.Context) {
 		defer a.tickerWG.Done()
 		ticker := time.NewTicker(2 * time.Second)
 		defer ticker.Stop()
-		for {
+		for beat := 0; ; beat++ {
 			select {
 			case <-a.stopTicker:
 				return
@@ -124,6 +146,10 @@ func (a *App) startup(ctx context.Context) {
 				return
 			case <-ticker.C:
 				a.keepAwake()
+				a.noteOtherDevices()
+				if beat%3 == 0 {
+					a.watchNetwork(ctx)
+				}
 				if a.engine.IsRunning() {
 					wailsRuntime.EventsEmit(ctx, "server:status", a.GetServerStatus())
 				}
@@ -140,7 +166,7 @@ func (a *App) startup(ctx context.Context) {
 	if autoStart {
 		go func() {
 			if _, err := a.StartServer(); err != nil {
-				a.logs.Add("error", "desktop", fmt.Sprintf("Auto-start server gagal: %v", err))
+				a.logs.Add("error", "desktop", fmt.Sprintf("Server tidak menyala sendiri: %v", err))
 			}
 		}()
 	}
@@ -159,6 +185,10 @@ func (a *App) shutdown(ctx context.Context) {
 		if err := a.engine.Stop(stopCtx); err != nil {
 			log.Printf("shutdown stop server warning: %v", err)
 		}
+	}
+	a.waitForBackup(time.Minute)
+	if a.daily != nil {
+		a.daily.Close()
 	}
 }
 
@@ -193,32 +223,51 @@ func (a *App) GetServerStatus() server.StatusSnapshot {
 func (a *App) StartServer() (server.StatusSnapshot, error) {
 	a.operations.Lock()
 	defer a.operations.Unlock()
-	opts := a.buildEngineOptions()
-	if err := a.engine.Start(context.Background(), opts); err != nil {
-		return a.GetServerStatus(), err
-	}
-	return a.GetServerStatus(), nil
-}
-
-func (a *App) StopServer() (server.StatusSnapshot, error) {
-	a.operations.Lock()
-	defer a.operations.Unlock()
-	stopCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if err := a.engine.Stop(stopCtx); err != nil {
-		return a.GetServerStatus(), err
-	}
-	return a.GetServerStatus(), nil
+	return a.startServerLocked(a.engine.Start)
 }
 
 func (a *App) RestartServer() (server.StatusSnapshot, error) {
 	a.operations.Lock()
 	defer a.operations.Unlock()
-	opts := a.buildEngineOptions()
-	if err := a.engine.Restart(context.Background(), opts); err != nil {
-		return a.GetServerStatus(), err
+	return a.startServerLocked(a.engine.Restart)
+}
+
+func (a *App) startServerLocked(start func(context.Context, server.Options) error) (server.StatusSnapshot, error) {
+	a.forgetOtherDevices(time.Now())
+	err := start(context.Background(), a.buildEngineOptions())
+	status := a.GetServerStatus()
+	if err != nil && status.LastError != "" {
+		err = errors.New(status.LastError) // the same words as on the status card
 	}
-	return a.GetServerStatus(), nil
+	return status, err
+}
+
+// StopServer also makes a backup in the background: an exam has usually just ended.
+func (a *App) StopServer() (server.StatusSnapshot, error) {
+	status, err := a.stopServer()
+	if err == nil {
+		a.backupSoon()
+	}
+	return status, err
+}
+
+func (a *App) stopServer() (server.StatusSnapshot, error) {
+	a.operations.Lock()
+	defer a.operations.Unlock()
+	err := a.stopServerLocked()
+	return a.GetServerStatus(), err
+}
+
+// stopServerLocked reports only a server that is still on. Trouble on the way down is for the log.
+func (a *App) stopServerLocked() error {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	err := a.engine.Stop(ctx)
+	if err != nil && a.engine.Status().State == server.StateStopped {
+		a.logs.Add("warn", "server", fmt.Sprintf("Server sudah mati, dengan kendala: %v", err))
+		return nil
+	}
+	return err
 }
 
 func (a *App) OpenPortal(role string) error {
@@ -267,6 +316,14 @@ func (a *App) SaveConfig(input SaveConfigInput) (settings.PublicConfig, error) {
 	a.operations.Lock()
 	defer a.operations.Unlock()
 	running := a.engine.IsRunning()
+	a.mu.RLock()
+	moves := strings.TrimSpace(input.DataDir) != a.cfg.DataDir || strings.TrimSpace(input.SoalDir) != a.cfg.SoalDir
+	a.mu.RUnlock()
+	if moves && !running {
+		// Let a running backup finish with the folders that it started with.
+		a.backupMu.Lock()
+		defer a.backupMu.Unlock()
+	}
 	a.mu.Lock()
 	next := a.cfg
 	next.Host = strings.TrimSpace(input.Host)
@@ -277,7 +334,6 @@ func (a *App) SaveConfig(input SaveConfigInput) (settings.PublicConfig, error) {
 		a.mu.Unlock()
 		return settings.PublicConfig{}, errors.New("hentikan server sebelum mengganti folder")
 	}
-	next.AutoStartServer = input.AutoStartServer
 	if input.Theme != "" {
 		next.Theme = input.Theme
 	}
@@ -308,15 +364,26 @@ func (a *App) CheckPort(host string, port int) PortCheckResult {
 			Port:       port,
 			Available:  true,
 			UsedBySelf: true,
-			Message:    fmt.Sprintf("Port %d sedang digunakan oleh server Aether CBT ini.", port),
+			Message:    fmt.Sprintf("Port %d sedang dipakai server ini.", port),
 		}
 	}
 
 	if err := server.CheckPortAvailable(host, port); err != nil {
+		if errors.Is(err, server.ErrAddressGone) {
+			// Another port does not help here.
+			return PortCheckResult{Port: port, Message: fmt.Sprintf("Alamat %s tidak ada lagi di komputer ini.", host)}
+		}
 		suggested := server.SuggestAvailablePort(host, port)
 		msg := fmt.Sprintf("Port %d sedang dipakai aplikasi lain.", port)
+		if errors.Is(err, server.ErrPortNotAllowed) {
+			suggested = 3000
+			if server.CheckPortAvailable(host, suggested) != nil {
+				suggested = server.SuggestAvailablePort(host, suggested)
+			}
+			msg = fmt.Sprintf("Port %d tidak boleh dipakai di komputer ini.", port)
+		}
 		if suggested > 0 {
-			msg = fmt.Sprintf("Port %d sedang dipakai aplikasi lain. Port %d tersedia sebagai alternatif.", port, suggested)
+			msg += fmt.Sprintf(" Port %d bisa dipakai.", suggested)
 		}
 		return PortCheckResult{
 			Port:          port,
@@ -329,7 +396,7 @@ func (a *App) CheckPort(host string, port int) PortCheckResult {
 	return PortCheckResult{
 		Port:      port,
 		Available: true,
-		Message:   fmt.Sprintf("Port %d tersedia dan siap digunakan.", port),
+		Message:   fmt.Sprintf("Port %d bisa dipakai.", port),
 	}
 }
 
@@ -374,10 +441,16 @@ func (a *App) GetNetworkOverview() NetworkOverview {
 		primaryURL = fmt.Sprintf("http://%s:%d", ifaces[0].IPv4, port)
 	}
 
+	firewall := sysops.GetFirewallStatus(ctx, port)
+	if firewall.Backend == "ufw" && !firewall.Open && a.openedPort.Load() == int64(port) {
+		// UFW hides its rules from a standard user, but this one was just made here.
+		firewall.Open, firewall.RuleExists = true, true
+		firewall.Detail = "HP dan komputer lain di jaringan ini boleh membuka ujian."
+	}
 	return NetworkOverview{
 		Interfaces: ifaces,
 		Privilege:  sysops.GetPrivilegeStatus(),
-		Firewall:   sysops.GetFirewallStatus(ctx, port),
+		Firewall:   firewall,
 		PrimaryURL: primaryURL,
 	}
 }
@@ -410,9 +483,12 @@ func (a *App) GetConnectedClients() server.ConnectedClientsSnapshot {
 // --- 4. Firewall & OS Privileges ---
 
 func (a *App) OpenFirewallPort(port int) sysops.ActionResult {
-	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	res := sysops.OpenFirewallPort(ctx, port)
+	if res.Success {
+		a.openedPort.Store(int64(port))
+	}
 	level := "info"
 	if !res.Success {
 		level = "warn"
@@ -422,9 +498,13 @@ func (a *App) OpenFirewallPort(port int) sysops.ActionResult {
 }
 
 func (a *App) CloseFirewallPort(port int) sysops.ActionResult {
-	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	res := sysops.CloseFirewallPort(ctx, port)
+	if res.Success {
+		a.openedPort.Store(0)
+		a.forgetOtherDevices(time.Now())
+	}
 	level := "info"
 	if !res.Success {
 		level = "warn"
@@ -433,22 +513,10 @@ func (a *App) CloseFirewallPort(port int) sysops.ActionResult {
 	return res
 }
 
-func (a *App) RelaunchAsAdmin() sysops.ActionResult {
-	res := sysops.RelaunchElevated()
-	if res.Success && a.ctx != nil {
-		a.logs.Add("info", "system", "Menjalankan ulang aplikasi sebagai Administrator...")
-		go func() {
-			time.Sleep(300 * time.Millisecond)
-			a.ConfirmQuit()
-		}()
-	}
-	return res
-}
-
 // --- 5. Safe Static IP & Revert to DHCP ---
 
 func (a *App) ApplyStaticIP(cfg sysops.StaticIPConfig) sysops.ActionResult {
-	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	res := sysops.ApplyStaticIP(ctx, cfg)
 	level := "info"
@@ -460,7 +528,7 @@ func (a *App) ApplyStaticIP(cfg sysops.StaticIPConfig) sysops.ActionResult {
 }
 
 func (a *App) RevertToDHCP(ifaceName string) sysops.ActionResult {
-	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	res := sysops.RevertToDHCP(ctx, ifaceName)
 	level := "info"
@@ -471,24 +539,39 @@ func (a *App) RevertToDHCP(ifaceName string) sysops.ActionResult {
 	return res
 }
 
-// --- 6. Autostart ---
+// --- 6. Start by itself ---
 
-func (a *App) GetAutostartStatus() sysops.AutostartStatus {
-	return sysops.GetAutostartStatus()
+// GetStartsItself tells whether the exam comes back on its own after the computer was restarted:
+// the app opens with the computer, and turns the server on.
+func (a *App) GetStartsItself() bool {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.cfg.AutoStartServer && sysops.GetAutostartStatus().Enabled
 }
 
-func (a *App) SetAutostart(enabled bool) (sysops.AutostartStatus, error) {
-	st, err := sysops.SetAutostart(enabled)
+func (a *App) SetStartsItself(on bool) (bool, error) {
+	if _, err := sysops.SetAutostart(on); err != nil {
+		a.logs.Add("error", "system", fmt.Sprintf("Menyala sendiri tidak dapat diubah: %v", err))
+		return a.GetStartsItself(), errors.New("komputer ini menolak perubahan itu")
+	}
+	a.mu.Lock()
+	next := a.cfg
+	next.AutoStartServer = on
+	err := a.store.Save(next)
+	if err == nil {
+		a.cfg = next
+	}
+	a.mu.Unlock()
 	if err != nil {
-		a.logs.Add("error", "system", fmt.Sprintf("Gagal mengubah autostart: %v", err))
-		return st, err
+		_, _ = sysops.SetAutostart(!on) // both or neither
+		return a.GetStartsItself(), err
 	}
-	stateText := "dinonaktifkan"
-	if st.Enabled {
-		stateText = "diaktifkan"
+	if on {
+		a.logs.Add("info", "system", "Aplikasi dan server menyala sendiri saat komputer dihidupkan.")
+	} else {
+		a.logs.Add("info", "system", "Aplikasi dan server tidak lagi menyala sendiri.")
 	}
-	a.logs.Add("info", "system", fmt.Sprintf("Autostart saat komputer menyala berhasil %s.", stateText))
-	return st, nil
+	return on, nil
 }
 
 // --- 7. Maintenance (Doctor, Admin Account, Backup/Restore .tar.gz) & Logs ---
@@ -587,12 +670,12 @@ func (a *App) RestoreArchiveDialog() (*ops.ArchiveRestoreResult, error) {
 	wasRunning := a.engine.IsRunning()
 	if wasRunning {
 		a.logs.Add("info", "restore", "Menghentikan server sementara sebelum proses restore...")
-		stopCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		if err := a.engine.Stop(stopCtx); err != nil {
-			return nil, fmt.Errorf("gagal menghentikan server sebelum restore: %w", err)
+		if err := a.stopServerLocked(); err != nil {
+			return nil, fmt.Errorf("server belum bisa dimatikan, jadi data tidak diubah: %w", err)
 		}
 	}
+	a.backupMu.Lock()
+	defer a.backupMu.Unlock()
 
 	res, err := ops.RestoreArchive(srcPath, dbPath, soalDir)
 	if err != nil {
@@ -664,6 +747,9 @@ func (a *App) buildEngineOptions() server.Options {
 		AppVersion:  AppVersion,
 		DesktopMode: true,
 		OnLog: func(ev server.LogEvent) {
+			if ev.Level == "http" {
+				return // successful visits would push out what matters within seconds
+			}
 			a.logs.Add(ev.Level, ev.Source, ev.Message)
 		},
 		OnStatusChange: func(snap server.StatusSnapshot) {

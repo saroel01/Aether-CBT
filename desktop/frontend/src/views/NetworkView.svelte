@@ -4,36 +4,31 @@
 	import ConfirmDialog from '../lib/components/ConfirmDialog.svelte';
 	import Icon from '../lib/components/Icon.svelte';
 	import PageHead from '../lib/components/PageHead.svelte';
-	import StatusBadge from '../lib/components/StatusBadge.svelte';
+	import StatusBadge, { type StatusTone } from '../lib/components/StatusBadge.svelte';
 	import { connectionName } from '../lib/utils/readiness';
-	import { subjectHue } from '../lib/utils/subject';
 	import Input from '../lib/components/Input.svelte';
-	import SegmentedControl, { type SegmentOption } from '../lib/components/SegmentedControl.svelte';
 	import Select, { type SelectOption } from '../lib/components/Select.svelte';
 	import { desktopApi } from '../lib/bridge';
 	import { toastState } from '../lib/stores/toast.svelte';
 	import type {
 		ActionResult,
 		ServerStatus,
-		ConnectedClientsSnapshot,
 		NetworkOverview,
-		RouterTestResult
+		RouterTestResult,
+		SafetyStatus
 	} from '../lib/types';
-	import { copyToClipboard, formatRelativeSeconds, getErrorMessage } from '../lib/utils/format';
+	import { copyToClipboard, getErrorMessage } from '../lib/utils/format';
 
 	interface Props {
 		switcher: Snippet;
-		section: 'clients' | 'network';
 		network: NetworkOverview | null;
-		clients: ConnectedClientsSnapshot;
+		safety: SafetyStatus | null;
 		serverPort: number;
-		clientError: boolean;
 		status: ServerStatus;
 		onRefreshNetwork: () => Promise<void>;
-		onRefreshClients: () => Promise<void>;
 	}
 
-	let { section, switcher, network, clients, clientError, serverPort, status, onRefreshNetwork, onRefreshClients }: Props = $props();
+	let { switcher, network, safety, serverPort, status, onRefreshNetwork }: Props = $props();
 
 	let refreshing = $state(false);
 	let testingGateway = $state('');
@@ -51,7 +46,7 @@
 	let staticDnsSecondary = $state('');
 	let staticBusy = $state(false);
 	let editing = $state(false);
-	let confirmMode = $state<'none' | 'static' | 'dhcp' | 'close-port' | 'open-port' | 'relaunch'>('none');
+	let confirmMode = $state<'none' | 'static' | 'dhcp' | 'close-port' | 'open-port'>('none');
 	let updatedIp = $state('');
 	const updatedLanUrl = $derived(updatedIp && status.state === 'running' &&
 		(!status.host || status.host === '0.0.0.0' || status.host === updatedIp) &&
@@ -60,25 +55,13 @@
 	const currentIface = $derived(network?.interfaces.find(it => it.name === selectedIface));
 	let copiedNewUrl = $state(false);
 
-	// Connected clients tab
-	let clientTab = $state<'sessions' | 'devices'>('sessions');
-	let query = $state('');
-	let pageIndex = $state(0);
-	const filter = $derived(query.trim().toLowerCase());
-	const sessions = $derived(clients.activeSessions.filter(row => [
-		row.noId, row.fullName, row.className, row.roomName, row.sessionName, row.subjectName,
-		row.locked ? 'terkunci' : row.tabSwitchCount ? 'keluar layar' : 'mengerjakan'
-	].join(' ').toLowerCase().includes(filter)));
-	const devices = $derived(clients.lanDevices.filter(row =>
-		[row.ip, row.clientLabel, row.lastPath].join(' ').toLowerCase().includes(filter)));
-	const rowCount = $derived(clientTab === 'sessions' ? sessions.length : devices.length);
-	const pageCount = $derived(Math.ceil(rowCount / 10));
-	const page = $derived(Math.max(0, Math.min(pageCount - 1, pageIndex)));
-	const clientTabs: ReadonlyArray<SegmentOption<'sessions' | 'devices'>> = [
-		{ value: 'sessions', label: 'Siswa', icon: 'users' },
-		{ value: 'devices', label: 'Perangkat', icon: 'laptop' }
-	];
-
+	const firewall = $derived(network?.firewall);
+	const access = $derived<{ tone: StatusTone; label: string; detail: string }>(
+		!firewall ? { tone: 'neutral', label: 'Belum dapat dibaca', detail: 'Tekan Muat ulang untuk mencoba lagi.' }
+		: safety?.otherDeviceSeen ? { tone: 'success', label: 'Sudah terbukti', detail: 'HP atau komputer lain sudah berhasil membuka ujian dari komputer ini.' }
+		: firewall.blocked ? { tone: 'danger', label: 'Diblokir', detail: firewall.detail }
+		: firewall.open ? { tone: 'success', label: 'Diizinkan', detail: firewall.detail }
+		: { tone: 'warning', label: 'Belum pasti', detail: firewall.detail });
 	const prefixOptions: ReadonlyArray<SelectOption<string>> = Array.from({length:23}, (_, i) => {
 		const bits = i + 8;
 		const mask = [0,8,16,24].map(start => 256 - 2 ** (8 - Math.min(8,Math.max(0, bits - start))));
@@ -117,7 +100,7 @@
 	async function handleRefreshAll(): Promise<void> {
 		refreshing = true;
 		try {
-			await Promise.all([onRefreshNetwork(), onRefreshClients()]);
+			await onRefreshNetwork();
 		} catch (err) {
 			toastState.error(getErrorMessage(err, 'Jaringan tidak dapat diperbarui.'));
 		} finally {
@@ -161,19 +144,6 @@
 			toastState.error(getErrorMessage(err, 'Izin perangkat lain belum berubah.'));
 		} finally {
 			firewallBusy = false;
-		}
-	}
-
-	async function handleRelaunchAdmin(): Promise<void> {
-		try {
-			const res = await desktopApi.relaunchAsAdmin();
-			if (res.success) {
-				toastState.success(res.message);
-			} else {
-				toastState.warning(res.message);
-			}
-		} catch (err) {
-			toastState.error(getErrorMessage(err, 'Gagal menjalankan ulang sebagai Administrator.'));
 		}
 	}
 
@@ -250,75 +220,13 @@
 {/snippet}
 
 <div class="flex flex-col gap-5">
-	<PageHead title={section === 'clients' ? 'Siswa terhubung' : 'Bantuan teknis'}>
+	<PageHead title="Bantuan teknis">
 		<Button variant="secondary" loading={refreshing} onclick={handleRefreshAll}>
 			<Icon name="refresh" size={16} /> Muat ulang
 		</Button>
 	</PageHead>
-	{#if section === 'network'}{@render switcher()}{/if}
+	{@render switcher()}
 
-	{#if section === 'clients'}
-		<section class="card overflow-hidden">
-			<div class="flex flex-wrap items-center gap-3 px-5 py-4">
-				<div class="w-72"><Input aria-label="Cari" bind:value={query} oninput={() => (pageIndex = 0)}
-					placeholder={clientTab === 'sessions' ? 'Cari nama, ruang, atau kelas' : 'Cari alamat atau peramban'} /></div>
-				<SegmentedControl options={clientTabs} value={clientTab} ariaLabel="Yang ditampilkan" compact
-					onchange={(next) => { clientTab = next; query = ''; pageIndex = 0; }} />
-				{#if !clientError}<span class="muted tabular ml-auto">{rowCount} {clientTab === 'sessions' ? 'siswa' : 'perangkat'}</span>{/if}
-			</div>
-
-			{#if clientError}
-				<p class="notice mx-5 mb-5">Daftar terbaru belum dapat dibaca. Muat ulang untuk mencoba lagi.</p>
-			{:else if !rowCount}
-				<p class="empty">
-					{#if filter}Tidak ada yang cocok dengan “{query}”.
-					{:else if status.state !== 'running'}Server belum menyala.
-					{:else if clientTab === 'sessions'}Belum ada siswa yang mengerjakan ujian.
-					{:else}Belum ada perangkat yang membuka ujian dalam 10 menit terakhir.{/if}
-				</p>
-			{:else if clientTab === 'sessions'}
-				<table>
-					<thead><tr><th>Siswa</th><th>Ruang</th><th>Ujian</th><th>Dijawab</th><th>Status</th></tr></thead>
-					<tbody>
-						{#each sessions.slice(10 * page, 10 * page + 10) as row (row.noId + row.sessionName)}
-							<tr>
-								<td><strong>{row.fullName}</strong><span>{row.noId}, {row.className}</span></td>
-								<td>{row.roomName}</td>
-								<td><i class="subject-tint" style:--hue={subjectHue(row.subjectName)}>{row.subjectName}</i></td>
-								<td class="tabular">{row.answeredCount} dari {row.totalQuestions}</td>
-								<td>
-									{#if row.locked}<StatusBadge tone="danger">Terkunci</StatusBadge><span class="mt-1 block">{row.tabSwitchCount} kali keluar layar</span>
-									{:else if row.tabSwitchCount > 0}<StatusBadge tone="warning">{row.tabSwitchCount} kali keluar layar</StatusBadge>
-									{:else}<StatusBadge tone="accent">Mengerjakan</StatusBadge>{/if}
-								</td>
-							</tr>
-						{/each}
-					</tbody>
-				</table>
-			{:else}
-				<table>
-					<thead><tr><th>Alamat perangkat</th><th>Peramban</th><th>Halaman terakhir</th><th>Terakhir aktif</th></tr></thead>
-					<tbody>
-						{#each devices.slice(10 * page, 10 * page + 10) as dev (dev.ip)}
-							<tr>
-								<td class="tabular"><strong>{dev.ip}</strong></td>
-								<td>{dev.clientLabel}</td>
-								<td>{dev.lastPath}</td>
-								<td class="tabular">{formatRelativeSeconds(dev.lastSeenUnix)}</td>
-							</tr>
-						{/each}
-					</tbody>
-				</table>
-			{/if}
-			{#if pageCount > 1 && !clientError}
-				<div class="flex items-center justify-end gap-3 border-t border-[var(--border-default)] px-5 py-3">
-					<Button size="sm" variant="secondary" disabled={page === 0} onclick={() => (pageIndex = page - 1)}>Sebelumnya</Button>
-					<span class="muted tabular">{page + 1} dari {pageCount}</span>
-					<Button size="sm" variant="secondary" disabled={page + 1 >= pageCount} onclick={() => (pageIndex = page + 1)}>Berikutnya</Button>
-				</div>
-			{/if}
-		</section>
-	{:else}
 		<section class="card overflow-hidden">
 			<h2 class="card-title px-5 py-4">Sambungan komputer ini</h2>
 			{#each network?.interfaces ?? [] as iface (iface.name + iface.ipv4)}
@@ -346,25 +254,17 @@
 			<section class="card grid gap-4 p-5">
 				<div class="flex items-center justify-between gap-3">
 					<h2 class="card-title">Izin perangkat lain</h2>
-					{#if network}
-						<StatusBadge tone={network.firewall.ruleExists ? 'success' : 'warning'}>{network.firewall.ruleExists ? 'Diizinkan' : 'Belum pasti'}</StatusBadge>
-					{/if}
+					<StatusBadge tone={access.tone}>{access.label}</StatusBadge>
 				</div>
-				<p class="t-sm text-[var(--text-secondary)]">{network ? network.firewall.detail : 'Status belum dapat dibaca.'}</p>
-				<div class="flex flex-wrap gap-2">
-					{#if !network?.firewall.ruleExists}<Button loading={firewallBusy} disabled={!network || staticBusy} onclick={() => (confirmMode = 'open-port')}>Izinkan</Button>{/if}
-					<Button variant="secondary" loading={firewallBusy} disabled={!network || staticBusy} onclick={() => (confirmMode = 'close-port')}>Cabut izin</Button>
-				</div>
-				{#if network?.privilege.os === 'windows' && !network.privilege.isElevated}
-					<div class="note-box flex flex-wrap items-center justify-between gap-3">
-						<p class="t-sm">Windows meminta hak administrator untuk mengubah izin.</p>
-						<Button variant="secondary" size="sm" onclick={() => (confirmMode = 'relaunch')}>Buka sebagai administrator</Button>
-					</div>
-				{/if}
-				{#if network?.firewall.openCommand}
+				<p class="t-sm text-[var(--text-secondary)]">{access.detail}</p>
+				{#if firewall && (firewall.ruleExists || !firewall.open && !safety?.otherDeviceSeen)}<div class="flex flex-wrap gap-2">
+					{#if !firewall.open && !safety?.otherDeviceSeen}<Button loading={firewallBusy} disabled={staticBusy} onclick={() => (confirmMode = 'open-port')}>Izinkan</Button>{/if}
+					{#if firewall.ruleExists}<Button variant="secondary" loading={firewallBusy} disabled={staticBusy} onclick={() => (confirmMode = 'close-port')}>Cabut izin</Button>{/if}
+				</div>{/if}
+				{#if firewall?.openCommand && !firewall.open}
 					<details>
 						<summary class="text-link">Atur lewat terminal</summary>
-						<div class="mt-2">{@render command('Perintah izin', network.firewall.openCommand)}</div>
+						<div class="mt-2">{@render command('Perintah izin', firewall.openCommand)}</div>
 					</details>
 				{/if}
 			</section>
@@ -398,23 +298,12 @@
 				</details>
 			</section>
 		</div>
-	{/if}
 </div>
 
 <style>
 	.empty { padding: 2.5rem 1.25rem; border-top: 1px solid var(--border-default); text-align: center; color: var(--text-muted); }
 	.iface { display: flex; align-items: center; gap: .875rem; padding: .875rem 1.25rem; border-top: 1px solid var(--border-default); }
 	.mark { display: grid; place-items: center; width: 2.375rem; height: 2.375rem; flex-shrink: 0; border-radius: .625rem; color: var(--accent); background: var(--accent-soft); }
-	table { width: 100%; border-collapse: collapse; text-align: left; font-size: var(--text-sm); overflow-wrap: break-word; }
-	th { padding: .625rem .75rem; font-weight: 500; color: var(--text-muted); background: var(--bg-canvas); }
-	td { padding: .625rem .75rem; color: var(--text-secondary); }
-	th, td { border-top: 1px solid var(--border-default); }
-	th, td:nth-child(4) { white-space: nowrap; }
-	th:first-child, td:first-child { padding-left: 1.25rem; }
-	th:last-child, td:last-child { padding-right: 1.25rem; }
-	td strong { display: block; font-size: var(--text-body); font-weight: 500; color: var(--text-primary); }
-	td span { color: var(--text-muted); }
-	td i { display: inline-block; padding: .0625rem .5rem; border-radius: .375rem; font-style: normal; font-weight: 500; }
 </style>
 
 <ConfirmDialog
@@ -451,17 +340,8 @@
 <ConfirmDialog
 	open={confirmMode === 'open-port'}
 	title="Izinkan perangkat lain masuk?"
-	message={`Perangkat di jaringan ini dapat membuka ujian lewat port ${serverPort}. Pastikan komputer tersambung ke jaringan sekolah.`}
+	message={`HP dan komputer lain di jaringan ini dapat membuka ujian. ${network?.privilege.os === 'windows' ? 'Windows akan bertanya sekali, pilih Ya.' : 'Kata sandi komputer ini akan diminta.'}`}
 	confirmLabel="Izinkan"
 	onconfirm={() => { confirmMode = 'none'; void handleFirewallAction(true); }}
-	oncancel={() => (confirmMode = 'none')}
-/>
-
-<ConfirmDialog
-	open={confirmMode === 'relaunch'}
-	title="Buka sebagai administrator?"
-	message="Aplikasi ini akan ditutup dan server mati. Perangkat siswa dan pengawas akan terputus."
-	confirmLabel="Buka ulang" danger
-	onconfirm={() => { confirmMode = 'none'; void handleRelaunchAdmin(); }}
 	oncancel={() => (confirmMode = 'none')}
 />

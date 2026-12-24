@@ -17,31 +17,31 @@ export function ClearLogs():Promise<void>;
 
 export function CloseFirewallPort(arg1:number):Promise<sysops.ActionResult>;
 
+export function ConfirmQuit():Promise<void>;
+
 export function GenerateQRDataURL(arg1:string):Promise<string>;
 
 export function GetAdminStatus():Promise<ops.AdminStatus>;
-
-export function GetAutostartStatus():Promise<sysops.AutostartStatus>;
 
 export function GetConfig():Promise<settings.PublicConfig>;
 
 export function GetConnectedClients():Promise<server.ConnectedClientsSnapshot>;
 
-export function GetExamReadiness():Promise<ops.ExamReadiness>;
-
 export function GetLogs():Promise<Array<loghub.Entry>>;
 
 export function GetNetworkOverview():Promise<main.NetworkOverview>;
 
+export function GetSafetyStatus():Promise<main.SafetyStatus>;
+
 export function GetServerStatus():Promise<server.StatusSnapshot>;
+
+export function GetStartsItself():Promise<boolean>;
 
 export function OpenFirewallPort(arg1:number):Promise<sysops.ActionResult>;
 
 export function OpenPortal(arg1:string):Promise<void>;
 
 export function PickDirectory(arg1:string,arg2:string):Promise<string>;
-
-export function RelaunchAsAdmin():Promise<sysops.ActionResult>;
 
 export function RestartServer():Promise<server.StatusSnapshot>;
 
@@ -55,7 +55,9 @@ export function SaveAdminAccount(arg1:ops.AdminAccountInput):Promise<ops.AdminAc
 
 export function SaveConfig(arg1:main.SaveConfigInput):Promise<settings.PublicConfig>;
 
-export function SetAutostart(arg1:boolean):Promise<sysops.AutostartStatus>;
+export function SetBackupCopyDir(arg1:string):Promise<settings.PublicConfig>;
+
+export function SetStartsItself(arg1:boolean):Promise<boolean>;
 
 export function StartServer():Promise<server.StatusSnapshot>;
 

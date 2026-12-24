@@ -300,7 +300,7 @@ Verifikasi:
 - [ ] Litestream aktif (jika dipakai) atau jadwal `./aether-cbt backup` siap.
 - [ ] Queue aktif bersih: `pending_count = 0`, `processing_count = 0`, `failed_count = 0`, dan panel **Pengiriman gagal** di `/admin/results` kosong.
 - [ ] Rate limiter webhook (`WEBHOOK_RATE_LIMIT_PER_MIN`) cukup longgar untuk jam ujian.
-- [ ] Log monitoring aktif (tab **Log Server** di Panel Proktor Desktop atau `journalctl`).
+- [ ] Log monitoring aktif (**Bantuan teknis → Catatan server** di Panel Proktor Desktop atau `journalctl`).
 
 ## Checklist Setelah Ujian
 

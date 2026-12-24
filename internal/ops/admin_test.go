@@ -83,6 +83,12 @@ func TestUpsertAndCheckAdminAccount(t *testing.T) {
 		t.Fatalf("unexpected force result: %+v", res)
 	}
 
+	// A new password from the panel, which no longer asks for a role, keeps the role.
+	res, err = UpsertAdminAccount(dbPath, AdminAccountInput{Username: "admin", Password: "Sekolah#2026Lagi", Force: true})
+	if err != nil || res.Role != "superadmin" {
+		t.Fatalf("role after a new password: %+v %v", res, err)
+	}
+
 	st, err = CheckAdminStatus(dbPath)
 	if err != nil {
 		t.Fatalf("CheckAdminStatus after create: %v", err)

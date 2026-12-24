@@ -1,12 +1,16 @@
 package main
 
 import (
+	"net"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/saroel01/aether-cbt/desktop/internal/loghub"
 	"github.com/saroel01/aether-cbt/desktop/internal/settings"
+	"github.com/saroel01/aether-cbt/desktop/internal/sysops"
 	"github.com/saroel01/aether-cbt/internal/ops"
 	"github.com/saroel01/aether-cbt/internal/server"
 )
@@ -26,13 +30,16 @@ func newTestDesktopApp(t *testing.T) *App {
 	if err := store.Save(cfg); err != nil {
 		t.Fatalf("save config: %v", err)
 	}
-	return &App{
+	app := &App{
 		store:      store,
 		cfg:        cfg,
 		engine:     server.NewEngine(),
 		logs:       loghub.New(loghub.DefaultCapacity),
 		stopTicker: make(chan struct{}),
 	}
+	// Backups that StopServer starts in the background must end before the folder is removed.
+	t.Cleanup(func() { app.waitForBackup(time.Minute) })
+	return app
 }
 
 func TestApp_ConfigAndQRCode(t *testing.T) {
@@ -44,17 +51,16 @@ func TestApp_ConfigAndQRCode(t *testing.T) {
 	}
 
 	saved, err := app.SaveConfig(SaveConfigInput{
-		Host:            "127.0.0.1",
-		Port:            3099,
-		DataDir:         cfg.DataDir,
-		SoalDir:         cfg.SoalDir,
-		AutoStartServer: true,
-		Theme:           "dark",
+		Host:    "127.0.0.1",
+		Port:    3099,
+		DataDir: cfg.DataDir,
+		SoalDir: cfg.SoalDir,
+		Theme:   "dark",
 	})
 	if err != nil {
 		t.Fatalf("SaveConfig: %v", err)
 	}
-	if saved.Port != 3099 || saved.Theme != "dark" || !saved.AutoStartServer {
+	if saved.Port != 3099 || saved.Theme != "dark" {
 		t.Fatalf("unexpected saved config: %+v", saved)
 	}
 
@@ -152,5 +158,44 @@ func TestPortalPaths(t *testing.T) {
 		if got := portalPath(role); got != want {
 			t.Errorf("portalPath(%q) = %q, want %q", role, got, want)
 		}
+	}
+}
+
+func TestStartsItselfTurnsBothOnTogether(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("writes to the registry of this computer")
+	}
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	app := newTestDesktopApp(t)
+	for _, on := range []bool{true, false} {
+		if got, err := app.SetStartsItself(on); err != nil || got != on {
+			t.Fatalf("SetStartsItself(%v) = %v, %v", on, got, err)
+		}
+		if app.GetStartsItself() != on || app.GetConfig().AutoStartServer != on || sysops.GetAutostartStatus().Enabled != on {
+			t.Fatalf("app and server disagree after %v", on)
+		}
+	}
+
+	// When the setting cannot be saved, the app must not open by itself with the server off.
+	app.store = settings.NewStore(filepath.Join(app.cfg.DataDir, "not", "\x00", "x.json"))
+	if _, err := app.SetStartsItself(true); err == nil || app.GetStartsItself() || sysops.GetAutostartStatus().Enabled {
+		t.Fatal("left half on")
+	}
+}
+
+func TestStartServerExplainsABusyPort(t *testing.T) {
+	busy, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer busy.Close()
+	app := newTestDesktopApp(t)
+	app.cfg.Port = busy.Addr().(*net.TCPAddr).Port
+	status, err := app.StartServer()
+	if err == nil || status.State != server.StateError || err.Error() != status.LastError || !strings.Contains(err.Error(), "dipakai aplikasi lain") {
+		t.Fatalf("status %+v, error %v", status, err)
+	}
+	if res := app.CheckPort(app.cfg.Host, app.cfg.Port); res.Available || res.SuggestedPort == 0 {
+		t.Fatalf("no other port suggested: %+v", res)
 	}
 }

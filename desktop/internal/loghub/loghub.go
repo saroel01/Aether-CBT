@@ -28,6 +28,7 @@ type Hub struct {
 	capacity int
 	seq      atomic.Int64
 	listener func(Entry)
+	daily    *Daily
 }
 
 // New creates a Hub with the specified maximum ring-buffer capacity.
@@ -48,6 +49,13 @@ func (h *Hub) SetListener(fn func(Entry)) {
 	h.mu.Unlock()
 }
 
+// KeepDaily also writes every note to a file per day.
+func (h *Hub) KeepDaily(daily *Daily) {
+	h.mu.Lock()
+	h.daily = daily
+	h.mu.Unlock()
+}
+
 // Add appends a structured log entry and emits it to the active listener.
 func (h *Hub) Add(level, source, message string) Entry {
 	msg := strings.TrimSpace(message)
@@ -61,9 +69,10 @@ func (h *Hub) Add(level, source, message string) Entry {
 		source = "system"
 	}
 
+	now := time.Now()
 	entry := Entry{
 		ID:        h.seq.Add(1),
-		Timestamp: time.Now().Format("15:04:05"),
+		Timestamp: now.Format("15:04:05"),
 		Level:     level,
 		Source:    source,
 		Message:   msg,
@@ -76,9 +85,12 @@ func (h *Hub) Add(level, source, message string) Entry {
 	} else {
 		h.entries = append(h.entries, entry)
 	}
-	cb := h.listener
+	cb, daily := h.listener, h.daily
 	h.mu.Unlock()
 
+	if daily != nil {
+		daily.write(entry, now)
+	}
 	if cb != nil {
 		cb(entry)
 	}

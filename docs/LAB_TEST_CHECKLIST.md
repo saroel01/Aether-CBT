@@ -8,9 +8,12 @@ Lembar periksa singkat pendamping [LAB_TEST_GUIDE.md](./LAB_TEST_GUIDE.md). Cent
 - [ ] Komputer server memakai SSD dan terhubung via kabel LAN Ethernet (bukan Wi-Fi).
 - [ ] Mode Sleep/Hibernate dimatikan; jam & zona waktu server akurat.
 - [ ] Aplikasi `aether-cbt-proctor` (atau `./aether-cbt serve`) berjalan normal.
-- [ ] Seluruh item **Diagnostik sistem** (`Periksa ulang` / `aether-cbt doctor`) berstatus **Baik** / `OK`.
-- [ ] Port `3000/TCP` terbuka di firewall & perangkat peserta di Wi-Fi lab bisa membuka `http://<IP-SERVER>:3000`.
-- [ ] Perangkat klien yang mengakses server terlihat di tab **Jaringan & Klien** → **Perangkat LAN terhubung**.
+- [ ] **Data dan akun → Pemeriksaan sistem** bertuliskan **Semua baik** (atau `aether-cbt doctor` semuanya `OK`).
+- [ ] Satu HP di Wi-Fi lab bisa membuka `http://<IP-SERVER>:3000`, dan kartu **Kesiapan** menulis **Perangkat lain sudah bisa masuk**.
+- [ ] Semua baris di kartu **Kesiapan** sudah bertanda centang, termasuk jam komputer dan pengisi daya.
+- [ ] **Nyalakan ulang** dan **Matikan** selesai dalam beberapa detik walaupun ada HP yang masih membuka halaman ujian.
+- [ ] Setelah komputer dihidupkan ulang, server menyala sendiri (jika sakelarnya dinyalakan di **Pengaturan**).
+- [ ] Cadangan otomatis tersalin ke flashdisk.
 
 ## 2. Portal Admin Sekolah (`/admin`)
 - [ ] Akun admin aktif menggunakan sandi kuat minimal 8 karakter.

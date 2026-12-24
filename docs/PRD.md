@@ -30,8 +30,8 @@ Aether CBT adalah platform Computer-Based Testing (CBT) mandiri, ringan, dan mul
 
 ### A. Panel Proktor Desktop (Wails v2)
 - Menjalankan mesin server HTTP Go secara *in-process* (tanpa proses eksternal) dan mencegah dua instance berjalan bersamaan (`SingleInstanceLock`).
-- Menyediakan 5 tab operasional: **Ringkasan** (dengan checklist kesiapan 5 tahap), **Jaringan & Klien**, **Pengaturan**, **Pemeliharaan** (`Doctor`, manajemen admin, backup/restore `.tar.gz`), dan **Log Server** real-time.
-- Mendukung Windows 10/11 (UAC relaunch, `netsh` tersembunyi tanpa flash CMD, Registry autostart) dan Linux (`pkexec`, `ufw`/`firewalld`, `nmcli`, XDG autostart).
+- Menyediakan 5 menu: **Beranda** (dengan kartu **Kesiapan**), **Siswa terhubung**, **Data dan akun** (akun admin, cadangan `.tar.gz` manual dan otomatis, `Doctor`), **Pengaturan**, dan **Bantuan teknis** (jaringan, izin firewall, catatan server).
+- Mendukung Windows 10/11 (hak administrator diminta per tindakan tanpa menutup server, `netsh` tersembunyi tanpa flash CMD, Registry autostart) dan Linux (`pkexec`, `ufw`/`firewalld`, `nmcli`, XDG autostart).
 
 ### B. Administrasi & Persiapan Ujian Terpandu
 - Dasbor Admin menampilkan **7 langkah persiapan berurutan** hingga otomatis berganti ke **tahap ke-8 (Kartu Serah Terima / Siap Ujian)** begitu minimal satu gelombang aktif/terjadwal memiliki paket soal dan ≥ 1 kelas tertaut.

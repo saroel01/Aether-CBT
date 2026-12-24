@@ -23,28 +23,30 @@ Panduan langkah demi langkah untuk menjalankan ujian berbasis komputer di sekola
 
 Gunakan aplikasi **Aether CBT Proctor** (Windows 10/11 atau Linux) di komputer server sekolah.
 
-### Menyiapkan & Menyalakan Server
+### Menyiapkan dan menyalakan server
 1. Buka aplikasi **Aether CBT Proctor**.
-2. Buka tab **Pemeliharaan**:
-   - Pada bagian **Diagnostik sistem**, pastikan seluruh pemeriksaan berstatus **Baik** (klik **Periksa ulang** jika perlu).
-   - Jika belum ada akun admin, isi formulir **Akun admin dan reset kata sandi** (sandi minimal 8 karakter) lalu klik **Buat akun admin**.
-3. *(Opsional)* Buka tab **Pengaturan** untuk memeriksa port (default `3000`, klik **Periksa port**), memilih folder penyimpanan data/paket soal, serta menyalakan **Jalankan otomatis saat komputer menyala** dan **Otomatis nyalakan server saat panel dibuka**.
-4. Buka tab **Ringkasan**, lalu klik **Mulai server ujian**.
-5. Pantau daftar **Alur persiapan hingga ujian berjalan** (5 tahap):
-   - Server lokal aktif
-   - Akun admin sekolah tersedia
-   - Koneksi LAN & port firewall terbuka (klik tombol **Buka port** bila port masih tertutup)
-   - Kelengkapan data ujian di Portal Admin
-   - Alamat LAN, QR akses, dan token ujian siap dibagikan
-6. Buka tab **Jaringan & Klien** untuk menguji koneksi ke router (**Uji router**), mengatur IP statis komputer server (tersedia tombol **Kembalikan ke DHCP**), atau memantau peserta aktif dan perangkat LAN yang terhubung.
-7. Buka tab **Log Server** bila perlu memeriksa aktivitas atau menyalin log saat terjadi kendala.
+2. Kalau belum ada akun admin, buka **Data dan akun**, isi **Akun admin** (kata sandi minimal 8 karakter), lalu tekan **Buat akun**. Untuk mengganti kata sandi akun yang sudah ada, nyalakan **Ganti kata sandi akun yang sudah ada** dan tekan **Simpan akun**.
+3. Buka **Beranda**, lalu tekan **Nyalakan server**. Bagikan alamat atau kode QR yang muncul.
+4. Lihat kartu **Kesiapan**. Yang bertanda peringatan punya tombol **Perbaiki** atau penjelasan singkat:
+   - **Perangkat lain**: kalau diblokir atau belum pasti, buka **Bantuan teknis** dan tekan **Izinkan**. Bukti terbaik adalah satu HP yang berhasil membuka alamat ujian: tulisannya berubah menjadi **Perangkat lain sudah bisa masuk**.
+   - **Alamat ujian**: alamat dari router bisa berubah saat router dinyalakan ulang. Supaya tidak berubah, atur **Alamat tetap** di **Bantuan teknis**.
+   - **Pengisi daya** dan **Jam komputer**: laptop harus terhubung ke listrik, dan jamnya harus benar karena jadwal ujian memakai jam komputer ini.
+5. Supaya server menyala lagi sendiri setelah listrik padam, nyalakan **Buka aplikasi dan nyalakan server sendiri** di **Pengaturan**. Aplikasi terbuka setelah masuk ke Windows atau Linux.
 
-### Backup & Restore Data
-1. Buka tab **Pemeliharaan** → bagian **Backup dan restore arsip (.tar.gz)**.
-2. Klik **Buat backup lengkap (.tar.gz)** untuk menyimpan salinan database dan seluruh paket soal ke lokasi pilihan Anda (aman dijalankan saat server menyala).
-3. Untuk memulihkan cadangan, klik **Pulihkan dari arsip backup** lalu pilih file `.tar.gz` atau `.db`. Server akan dijeda sementara secara otomatis, menyimpan salinan pengaman data saat ini, lalu menyala kembali setelah pemulihan selesai.
+### Selama ujian
+- Jangan tutup layar laptop. Menutup layar atau menekan tombol daya tetap membuat komputer tidur.
+- **Siswa terhubung** menunjukkan siapa yang tersambung dan siapa yang **Terputus**, beserta kapan terakhir terlihat. Daftarnya 20 baris per halaman. Tekan judul kolom untuk mengurutkan (misalnya **Status**, supaya yang terkunci dan terputus berada di atas), dan pilih ruang, kelas, ujian, atau status untuk menyaringnya. Data diperbarui sendiri tanpa memindahkan baris yang sedang Anda baca; bila urutannya sudah berubah, muncul **Urutkan ulang**.
+- Kalau alamat komputer berubah, **Beranda** menampilkan alamat lama dan yang baru. Bagikan yang baru, lalu tekan **Sudah dibagikan**.
+- Kalau port sedang dipakai aplikasi lain, tekan **Pakai port …** di **Beranda**, lalu bagikan alamat yang baru.
+- Kejadian di server dapat dibaca di **Bantuan teknis → Catatan server**. Catatan lengkap tiap hari tersimpan sebagai berkas di folder `logs` di dalam folder data, selama 30 hari.
 
-> Jangan menyalin file `data/cbt_aether.db` secara manual saat server sedang menyala. Selalu gunakan tombol backup di Panel Desktop atau perintah `aether-cbt backup`.
+### Cadangan data
+1. Cadangan otomatis dibuat setelah data berubah dan tidak ada perangkat lain yang terhubung, juga saat server dimatikan dan saat aplikasi ditutup. Yang disimpan cadangan terbaru dari tiap hari, untuk tujuh hari.
+2. Di **Data dan akun → Salinan di luar komputer**, pilih flashdisk atau folder lain supaya cadangan otomatis ikut disalin ke sana, di folder bernama **Cadangan Aether CBT** dan nama komputernya. Kalau flashdisk dicabut, penyalinan dilanjutkan saat dipasang lagi.
+3. Tekan **Buat cadangan** untuk menyimpan cadangan ke tempat pilihan Anda. Ini aman dilakukan saat server menyala.
+4. Untuk memulihkan, tekan **Pulihkan dari cadangan** lalu pilih berkas `.tar.gz` atau `.db`. Server mati sebentar, data sekarang disimpan dulu sebagai pengaman, lalu server menyala lagi setelah pemulihan berhasil.
+
+> Jangan menyalin file `data/cbt_aether.db` secara manual saat server sedang menyala. Selalu gunakan tombol **Buat cadangan** di panel atau perintah `aether-cbt backup`.
 
 ---
 

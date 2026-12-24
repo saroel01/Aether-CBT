@@ -23,26 +23,25 @@ type RouterTestResult struct {
 	Message   string `json:"message"`
 }
 
-// PrivilegeStatus reports OS elevation state and privilege escalation capabilities.
+// PrivilegeStatus reports the system and whether this process has administrator rights.
 type PrivilegeStatus struct {
-	OS            string `json:"os"`
-	IsElevated    bool   `json:"isElevated"`
-	CanElevateGUI bool   `json:"canElevateGui"` // true on Windows (UAC) or Linux with pkexec
-	Detail        string `json:"detail"`
+	OS         string `json:"os"`
+	IsElevated bool   `json:"isElevated"`
 }
 
 // FirewallStatus summarizes whether the exam TCP port is open in the OS firewall.
 type FirewallStatus struct {
-	Backend        string `json:"backend"` // "windows-advfirewall", "ufw", "firewalld", "none"
-	Available      bool   `json:"available"`
-	Active         bool   `json:"active"`
-	Port           int    `json:"port"`
-	RuleExists     bool   `json:"ruleExists"`
-	RuleName       string `json:"ruleName"`
-	NeedsElevation bool   `json:"needsElevation"`
-	OpenCommand    string `json:"openCommand"`
-	CloseCommand   string `json:"closeCommand"`
-	Detail         string `json:"detail"`
+	Backend      string `json:"backend"` // "windows-advfirewall", "ufw", "firewalld", "none"
+	Available    bool   `json:"available"`
+	Active       bool   `json:"active"`
+	Port         int    `json:"port"`
+	RuleExists   bool   `json:"ruleExists"`
+	Open         bool   `json:"open"`    // nothing on this computer keeps other devices out
+	Blocked      bool   `json:"blocked"` // a rule keeps other devices out, whatever else allows them
+	RuleName     string `json:"ruleName"`
+	OpenCommand  string `json:"openCommand"`
+	CloseCommand string `json:"closeCommand"`
+	Detail       string `json:"detail"`
 }
 
 // ActionResult reports the outcome of a privileged or OS-level action.
@@ -61,6 +60,13 @@ type StaticIPConfig struct {
 	Gateway       string `json:"gateway"`
 	DNSPrimary    string `json:"dnsPrimary"`
 	DNSSecondary  string `json:"dnsSecondary"`
+}
+
+// PowerStatus tells a laptop on battery from one that is plugged in.
+type PowerStatus struct {
+	HasBattery bool `json:"hasBattery"`
+	OnBattery  bool `json:"onBattery"`
+	Percent    int  `json:"percent"`
 }
 
 // AutostartStatus reports whether the app starts automatically on user login.

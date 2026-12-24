@@ -8,7 +8,7 @@
 
 ## Sebelum ujian
 
-1. Untuk instalasi lokal melalui Panel Proktor Desktop, buka **Pemeliharaan** untuk menyiapkan akun admin, lalu buka **Ringkasan → Mulai server ujian**. Untuk instalasi CLI, ikuti [Quickstart](QUICKSTART.md).
+1. Untuk instalasi lokal melalui Panel Proktor Desktop, buka **Data dan akun** untuk menyiapkan akun admin, lalu buka **Beranda → Nyalakan server** dan ikuti kartu **Kesiapan**. Untuk instalasi CLI, ikuti [Quickstart](QUICKSTART.md).
 2. Mintalah pengelola jaringan memastikan perangkat peserta dan guru dapat menjangkau server. Batasi akses administrasi dan pengaturan jaringan kepada petugas yang berwenang. Pada instalasi lokal, bagikan alamat akses melalui saluran internal sekolah.
 3. Masuk sebagai admin. Siapkan mata pelajaran, kelas, ruang dan peserta. Unggah paket soal, buat ujian, lalu atur waktu, kelas dan ruang pada **Jadwal dan gelombang**.
 4. Di **Jadwal pengawas → Akun guru**, buat akun pribadi guru. Di **Penugasan**, pilih dua guru per ruang dan gelombang, lalu terbitkan jadwal. Pengawas masuk melalui **Guru** dan memilih ruang dari **Mengawas → Jadwal saya**.

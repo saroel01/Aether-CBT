@@ -5,7 +5,6 @@
 	import PageHead from '../lib/components/PageHead.svelte';
 	import StatusBadge from '../lib/components/StatusBadge.svelte';
 	import Input from '../lib/components/Input.svelte';
-	import Select, { type SelectOption } from '../lib/components/Select.svelte';
 	import Switch from '../lib/components/Switch.svelte';
 	import { desktopApi } from '../lib/bridge';
 	import { toastState } from '../lib/stores/toast.svelte';
@@ -15,7 +14,8 @@
 		ServerStatus,
 		ArchiveBackupResult,
 		ArchiveRestoreResult,
-		DoctorCheck
+		DoctorCheck,
+		PublicConfig
 	} from '../lib/types';
 	import { formatBytes, getErrorMessage } from '../lib/utils/format';
 
@@ -24,30 +24,32 @@
 		doctorChecks: DoctorCheck[];
 		adminStatus: AdminStatus | null;
 		status: ServerStatus;
+		config: PublicConfig;
+		onConfig: (next: PublicConfig) => void;
 		onRefreshMaintenance: () => Promise<void>;
 	}
 
-	let { safety, doctorChecks, adminStatus, status, onRefreshMaintenance }: Props = $props();
+	let { safety, doctorChecks, adminStatus, status, config, onConfig, onRefreshMaintenance }: Props = $props();
 
 	let checkingDoctor = $state(false);
 
 	// Admin creation/reset form
 	let adminUsername = $state('admin');
 	let adminFullName = $state('Administrator Sekolah');
-	let adminRole = $state<'admin' | 'superadmin'>('admin');
 	let adminPassword = $state('');
 	let adminPasswordConfirm = $state('');
 	let adminForce = $state(false);
 	let adminBusy = $state(false);
 
-	const roleOptions: ReadonlyArray<SelectOption<'admin' | 'superadmin'>> = [
-		{ value: 'admin', label: 'Admin Sekolah' },
-		{ value: 'superadmin', label: 'Superadmin' }
-	];
-
 	// Backup & Restore state
 	let backupBusy = $state(false);
 	let restoreBusy = $state(false);
+	let copyBusy = $state(false);
+	const copyText = {
+		'': '', ok: 'Cadangan terbaru sudah disalin.', waiting: 'Cadangan berikutnya akan disalin ke sini.',
+		missing: 'Folder ini tidak ditemukan. Pasang lagi flashdisknya, lalu cadangan disalin sendiri.',
+		failed: 'Cadangan terbaru belum bisa disalin. Periksa sisa ruang di folder ini.'
+	};
 	let confirmRestoreOpen = $state(false);
 	let lastBackup = $state<ArchiveBackupResult | null>(null);
 	let lastRestore = $state<ArchiveRestoreResult | null>(null);
@@ -97,18 +99,14 @@
 				username: adminUsername.trim(),
 				password: adminPassword,
 				fullName: adminFullName.trim(),
-				role: adminRole,
+				role: '',
 				tenantId: 1,
 				force: adminForce
 			});
 			adminPassword = '';
 			adminPasswordConfirm = '';
 			adminForce = false;
-			toastState.success(
-				res.updated
-					? `Akun ${res.username} berhasil diperbarui.`
-					: `Akun admin ${res.username} berhasil dibuat.`
-			);
+			toastState.success(res.updated ? `Kata sandi akun ${res.username} sudah diganti.` : `Akun ${res.username} sudah dibuat.`);
 			await refresh();
 		} catch (err) {
 			toastState.error(getErrorMessage(err, 'Gagal menyimpan akun admin.'));
@@ -135,6 +133,28 @@
 			toastState.error(getErrorMessage(err, 'Cadangan belum dibuat.'));
 		} finally {
 			backupBusy = false;
+		}
+	}
+
+	async function chooseCopyDir(): Promise<void> {
+		copyBusy = true;
+		try {
+			const dir = await desktopApi.pickDirectory('Pilih flashdisk atau folder lain', config.backupCopyDir);
+			if (dir) await setCopyDir(dir, 'Cadangan akan disalin ke folder itu.');
+		} catch (err) {
+			toastState.error(getErrorMessage(err, 'Folder belum dipilih.'));
+		} finally {
+			copyBusy = false;
+		}
+	}
+
+	async function setCopyDir(dir: string, done: string): Promise<void> {
+		try {
+			onConfig(await desktopApi.setBackupCopyDir(dir));
+			toastState.success(done);
+			await refresh();
+		} catch (err) {
+			toastState.error(getErrorMessage(err, 'Folder belum diganti.'));
 		}
 	}
 
@@ -183,12 +203,10 @@
 
 			<form class="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2" onsubmit={handleSaveAdmin}>
 				<Input label="Nama pengguna" oninput={() => (adminForce = false)} bind:value={adminUsername} placeholder="admin" required />
-				<Select label="Peran akun" options={roleOptions} bind:value={adminRole} />
 				<Input
 					label="Nama lengkap"
 					bind:value={adminFullName}
 					placeholder="Administrator Sekolah"
-					class="sm:col-span-2"
 				/>
 				<Input
 					label="Kata sandi baru"
@@ -207,8 +225,8 @@
 				<div class="sm:col-span-2">
 					<Switch
 						checked={adminForce}
-						label="Ganti akun jika nama pengguna sudah ada"
-						description="Nama, peran, dan kata sandinya diganti."
+						label="Ganti kata sandi akun yang sudah ada"
+						description="Nama lengkapnya ikut diganti."
 						onchange={(next) => (adminForce = next)}
 					/>
 				</div>
@@ -250,9 +268,23 @@
 				<p class="mt-4 t-sm {safety?.autoBackupFailed ? 'text-[var(--status-danger)]' : 'text-[var(--text-secondary)]'}">
 					{#if safety?.autoBackupFailed}Cadangan otomatis gagal dibuat. Periksa ruang disk, lalu buat cadangan sendiri.
 					{:else if safety?.lastAutoBackup}Cadangan otomatis terakhir {backupTime(safety.lastAutoBackup)}.
-					{:else}Cadangan otomatis dibuat setiap hari saat ujian tidak dipakai.{/if}
+					{:else}Cadangan otomatis dibuat setelah data berubah dan tidak ada perangkat lain yang terhubung.{/if}
 				</p>
 				{#if safety?.lastAutoBackup}<p class="mt-1 t-dense break-all text-[var(--text-muted)]">{safety.autoBackupDir}</p>{/if}
+
+				<div class="mt-5 border-t border-[var(--border-default)] pt-4">
+					<h3 class="font-medium">Salinan di luar komputer</h3>
+					{#if config.backupCopyDir}
+						<p class="mt-1 t-dense break-all text-[var(--text-muted)]">{config.backupCopyDir}</p>
+						<p class="mt-1 t-sm {['missing', 'failed'].includes(safety?.backupCopyState ?? '') ? 'text-[var(--status-warning)]' : 'text-[var(--text-secondary)]'}">{copyText[safety?.backupCopyState ?? '']}</p>
+					{:else}
+						<p class="mt-1 t-sm text-[var(--text-secondary)]">Cadangan otomatis bisa ikut disalin ke flashdisk, supaya data tetap ada kalau komputer ini rusak.</p>
+					{/if}
+					<div class="mt-3 flex flex-wrap gap-2">
+						<Button variant="secondary" size="sm" loading={copyBusy} onclick={chooseCopyDir}><Icon name="folder" size={15} />{config.backupCopyDir ? 'Ganti folder' : 'Pilih folder'}</Button>
+						{#if config.backupCopyDir}<Button variant="secondary" size="sm" disabled={copyBusy} onclick={() => setCopyDir('', 'Cadangan tidak lagi disalin.')}>Berhenti menyalin</Button>{/if}
+					</div>
+				</div>
 
 				{#if lastBackup}
 					<div class="mt-4 note-box">
@@ -304,7 +336,7 @@
 <ConfirmDialog
 	open={confirmRestoreOpen}
 	title="Pulihkan data dari cadangan?"
-	message={`${status.activeStudents ? status.activeStudents + " siswa sedang mengerjakan ujian. " : ""}Semua data ujian saat ini diganti dengan isi cadangan, dan server mati sebentar. Buat cadangan terbaru lebih dulu.`}
+	message={`${status.activeStudents ? status.activeStudents + " siswa masih terhubung. " : ""}Semua data ujian saat ini diganti dengan isi cadangan, dan server mati sebentar. Buat cadangan terbaru lebih dulu.`}
 	confirmLabel="Pilih berkas"
 	danger
 	loading={restoreBusy}
@@ -315,7 +347,7 @@
 <ConfirmDialog
 	open={confirmAccount}
 	title="Ganti akun yang sudah ada?"
-	message={`Jika akun "${adminUsername.trim()}" sudah ada, nama, peran, dan kata sandi akan diganti. Pemilik akun harus masuk lagi. Jika belum ada, akun baru dibuat.`}
+	message={`Jika akun "${adminUsername.trim()}" sudah ada, nama dan kata sandinya diganti. Pemilik akun harus masuk lagi. Jika belum ada, akun baru dibuat.`}
 	confirmLabel="Simpan akun" danger
 	onconfirm={saveAccount}
 	oncancel={() => (confirmAccount = false)}

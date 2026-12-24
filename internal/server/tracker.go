@@ -11,6 +11,8 @@ import (
 const (
 	maxTrackedDevices  = 500
 	deviceRetentionTTL = 10 * time.Minute
+	// studentConnectedFor covers three missed checks: an exam page asks for the time every 15 seconds.
+	studentConnectedFor = time.Minute
 )
 
 // LANDevice represents a network device that recently accessed the Aether CBT server.
@@ -38,6 +40,8 @@ type ActiveParticipant struct {
 	Locked         bool   `json:"locked"`
 	LoginTime      string `json:"loginTime"`
 	LastActivity   string `json:"lastActivity"`
+	Connected      bool   `json:"connected"`
+	LastSeenUnix   int64  `json:"lastSeenUnix"` // 0 when not seen since the server started
 }
 
 // ConnectedClientsSnapshot summarizes active exam participants and recent LAN devices.
@@ -56,18 +60,20 @@ type trackedDevice struct {
 
 // ClientTracker keeps a bounded in-memory view of recent client IPs hitting the server.
 type ClientTracker struct {
-	mu      sync.RWMutex
-	devices map[string]*trackedDevice
-	maxSize int
-	ttl     time.Duration
+	mu       sync.RWMutex
+	devices  map[string]*trackedDevice
+	students map[int]time.Time
+	maxSize  int
+	ttl      time.Duration
 }
 
 // NewClientTracker initializes a bounded tracker with default capacity and retention.
 func NewClientTracker() *ClientTracker {
 	return &ClientTracker{
-		devices: make(map[string]*trackedDevice),
-		maxSize: maxTrackedDevices,
-		ttl:     deviceRetentionTTL,
+		devices:  make(map[string]*trackedDevice),
+		students: make(map[int]time.Time),
+		maxSize:  maxTrackedDevices,
+		ttl:      deviceRetentionTTL,
 	}
 }
 
@@ -141,6 +147,37 @@ func (t *ClientTracker) Reset() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.devices = make(map[string]*trackedDevice)
+	t.students = make(map[int]time.Time)
+}
+
+// RecordStudent notes that this student's page reached the server.
+func (t *ClientTracker) RecordStudent(id int, now time.Time) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.students[id] = now
+}
+
+func (t *ClientTracker) connectedStudents(ids []int, now time.Time) int {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	count := 0
+	for _, id := range ids {
+		if seen, ok := t.students[id]; ok && now.Sub(seen) < studentConnectedFor {
+			count++
+		}
+	}
+	return count
+}
+
+func (t *ClientTracker) markConnected(rows []ActiveParticipant, now time.Time) {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	for i := range rows {
+		if seen, ok := t.students[rows[i].ParticipantID]; ok {
+			rows[i].LastSeenUnix = seen.Unix()
+			rows[i].Connected = now.Sub(seen) < studentConnectedFor
+		}
+	}
 }
 
 func (t *ClientTracker) evictLocked(now time.Time) {
@@ -207,6 +244,28 @@ func classifyEndpointPath(path string) string {
 	}
 }
 
+// ongoingExam leaves out students who never handed in before their exam was closed: their
+// sign-in stays for the records, but nobody is working on it any more.
+const ongoingExam = `COALESCE(es.status, 'aktif') IN ('terjadwal', 'aktif')`
+
+func activeStudentIDs(database *sql.DB) ([]int, error) {
+	rows, err := database.Query(`SELECT cl.peserta_id FROM cek_login cl
+		LEFT JOIN exam_session es ON es.id = cl.session_id WHERE ` + ongoingExam)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []int
+	for rows.Next() {
+		var id int
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
 // QueryActiveExamSessions lists active exam sessions from cek_login joined with participant details.
 func QueryActiveExamSessions(database *sql.DB) ([]ActiveParticipant, error) {
 	if database == nil {
@@ -236,6 +295,7 @@ func QueryActiveExamSessions(database *sql.DB) ([]ActiveParticipant, error) {
 		LEFT JOIN exam_session es ON es.id = cl.session_id
 		LEFT JOIN exam e ON e.id = es.exam_id
 		LEFT JOIN mapel em ON em.id = e.mapel_id
+		WHERE ` + ongoingExam + `
 		ORDER BY COALESCE(cl.last_activity, cl.login_time) DESC, cl.id ASC
 	`
 
