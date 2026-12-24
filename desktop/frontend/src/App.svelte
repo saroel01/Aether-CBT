@@ -22,6 +22,7 @@
 		ServerStatus
 	} from './lib/types';
 	import { getErrorMessage } from './lib/utils/format';
+	import ClientsView from './views/ClientsView.svelte';
 	import DashboardView from './views/DashboardView.svelte';
 	import LogsView from './views/LogsView.svelte';
 	import MaintenanceView from './views/MaintenanceView.svelte';
@@ -448,18 +449,16 @@
 						onRefreshAll={refreshReadinessAndStatus}
 						onNavigate={selectTab}
 					/>
-				{:else if activeTab === 'network' || activeTab === 'clients'}
+				{:else if activeTab === 'clients'}
+					<ClientsView {clients} {clientError} {status} onRefresh={refreshClients} />
+				{:else if activeTab === 'network'}
 					<NetworkView
-						section={activeTab}
 						{switcher}
 						{network}
 						{safety}
-						{clients}
-						{clientError}
 						{status}
 						serverPort={status.port || config.port || 3000}
 						onRefreshNetwork={refreshNetwork}
-						onRefreshClients={refreshClients}
 					/>
 				{:else if activeTab === 'settings'}
 					<SettingsView

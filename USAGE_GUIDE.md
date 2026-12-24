@@ -35,7 +35,7 @@ Gunakan aplikasi **Aether CBT Proctor** (Windows 10/11 atau Linux) di komputer s
 
 ### Selama ujian
 - Jangan tutup layar laptop. Menutup layar atau menekan tombol daya tetap membuat komputer tidur.
-- **Siswa terhubung** menunjukkan siapa yang tersambung dan siapa yang **Terputus**, beserta kapan terakhir terlihat.
+- **Siswa terhubung** menunjukkan siapa yang tersambung dan siapa yang **Terputus**, beserta kapan terakhir terlihat. Daftarnya 20 baris per halaman. Tekan judul kolom untuk mengurutkan (misalnya **Status**, supaya yang terkunci dan terputus berada di atas), dan pilih ruang, kelas, ujian, atau status untuk menyaringnya. Data diperbarui sendiri tanpa memindahkan baris yang sedang Anda baca; bila urutannya sudah berubah, muncul **Urutkan ulang**.
 - Kalau alamat komputer berubah, **Beranda** menampilkan alamat lama dan yang baru. Bagikan yang baru, lalu tekan **Sudah dibagikan**.
 - Kalau port sedang dipakai aplikasi lain, tekan **Pakai port …** di **Beranda**, lalu bagikan alamat yang baru.
 - Kejadian di server dapat dibaca di **Bantuan teknis → Catatan server**. Catatan lengkap tiap hari tersimpan sebagai berkas di folder `logs` di dalam folder data, selama 30 hari.

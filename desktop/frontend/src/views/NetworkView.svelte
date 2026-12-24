@@ -6,36 +6,29 @@
 	import PageHead from '../lib/components/PageHead.svelte';
 	import StatusBadge, { type StatusTone } from '../lib/components/StatusBadge.svelte';
 	import { connectionName } from '../lib/utils/readiness';
-	import { subjectHue } from '../lib/utils/subject';
 	import Input from '../lib/components/Input.svelte';
-	import SegmentedControl, { type SegmentOption } from '../lib/components/SegmentedControl.svelte';
 	import Select, { type SelectOption } from '../lib/components/Select.svelte';
 	import { desktopApi } from '../lib/bridge';
 	import { toastState } from '../lib/stores/toast.svelte';
 	import type {
 		ActionResult,
 		ServerStatus,
-		ConnectedClientsSnapshot,
 		NetworkOverview,
 		RouterTestResult,
 		SafetyStatus
 	} from '../lib/types';
-	import { copyToClipboard, formatRelativeSeconds, getErrorMessage } from '../lib/utils/format';
+	import { copyToClipboard, getErrorMessage } from '../lib/utils/format';
 
 	interface Props {
 		switcher: Snippet;
-		section: 'clients' | 'network';
 		network: NetworkOverview | null;
 		safety: SafetyStatus | null;
-		clients: ConnectedClientsSnapshot;
 		serverPort: number;
-		clientError: boolean;
 		status: ServerStatus;
 		onRefreshNetwork: () => Promise<void>;
-		onRefreshClients: () => Promise<void>;
 	}
 
-	let { section, switcher, network, safety, clients, clientError, serverPort, status, onRefreshNetwork, onRefreshClients }: Props = $props();
+	let { switcher, network, safety, serverPort, status, onRefreshNetwork }: Props = $props();
 
 	let refreshing = $state(false);
 	let testingGateway = $state('');
@@ -62,18 +55,6 @@
 	const currentIface = $derived(network?.interfaces.find(it => it.name === selectedIface));
 	let copiedNewUrl = $state(false);
 
-	// Connected clients tab
-	let clientTab = $state<'sessions' | 'devices'>('sessions');
-	let query = $state('');
-	let pageIndex = $state(0);
-	const filter = $derived(query.trim().toLowerCase());
-	const sessions = $derived(clients.activeSessions.filter(row => [
-		row.noId, row.fullName, row.className, row.roomName, row.sessionName, row.subjectName,
-		row.connected ? 'mengerjakan' : 'terputus', row.locked ? 'terkunci' : '', row.tabSwitchCount ? 'keluar layar' : ''
-	].join(' ').toLowerCase().includes(filter)));
-	const connected = $derived(sessions.filter((row) => row.connected).length);
-	// Old packages do not report how far a student is.
-	const hasProgress = $derived(clients.activeSessions.some((row) => row.totalQuestions > 0));
 	const firewall = $derived(network?.firewall);
 	const access = $derived<{ tone: StatusTone; label: string; detail: string }>(
 		!firewall ? { tone: 'neutral', label: 'Belum dapat dibaca', detail: 'Tekan Muat ulang untuk mencoba lagi.' }
@@ -81,16 +62,6 @@
 		: firewall.blocked ? { tone: 'danger', label: 'Diblokir', detail: firewall.detail }
 		: firewall.open ? { tone: 'success', label: 'Diizinkan', detail: firewall.detail }
 		: { tone: 'warning', label: 'Belum pasti', detail: firewall.detail });
-	const devices = $derived(clients.lanDevices.filter(row =>
-		[row.ip, row.clientLabel, row.lastPath].join(' ').toLowerCase().includes(filter)));
-	const rowCount = $derived(clientTab === 'sessions' ? sessions.length : devices.length);
-	const pageCount = $derived(Math.ceil(rowCount / 10));
-	const page = $derived(Math.max(0, Math.min(pageCount - 1, pageIndex)));
-	const clientTabs: ReadonlyArray<SegmentOption<'sessions' | 'devices'>> = [
-		{ value: 'sessions', label: 'Siswa', icon: 'users' },
-		{ value: 'devices', label: 'Perangkat', icon: 'laptop' }
-	];
-
 	const prefixOptions: ReadonlyArray<SelectOption<string>> = Array.from({length:23}, (_, i) => {
 		const bits = i + 8;
 		const mask = [0,8,16,24].map(start => 256 - 2 ** (8 - Math.min(8,Math.max(0, bits - start))));
@@ -129,7 +100,7 @@
 	async function handleRefreshAll(): Promise<void> {
 		refreshing = true;
 		try {
-			await Promise.all([onRefreshNetwork(), onRefreshClients()]);
+			await onRefreshNetwork();
 		} catch (err) {
 			toastState.error(getErrorMessage(err, 'Jaringan tidak dapat diperbarui.'));
 		} finally {
@@ -249,77 +220,13 @@
 {/snippet}
 
 <div class="flex flex-col gap-5">
-	<PageHead title={section === 'clients' ? 'Siswa terhubung' : 'Bantuan teknis'}>
+	<PageHead title="Bantuan teknis">
 		<Button variant="secondary" loading={refreshing} onclick={handleRefreshAll}>
 			<Icon name="refresh" size={16} /> Muat ulang
 		</Button>
 	</PageHead>
-	{#if section === 'network'}{@render switcher()}{/if}
+	{@render switcher()}
 
-	{#if section === 'clients'}
-		<section class="card overflow-hidden">
-			<div class="flex flex-wrap items-center gap-3 px-5 py-4">
-				<div class="w-72"><Input aria-label="Cari" bind:value={query} oninput={() => (pageIndex = 0)}
-					placeholder={clientTab === 'sessions' ? 'Cari nama, ruang, atau kelas' : 'Cari alamat atau peramban'} /></div>
-				<SegmentedControl options={clientTabs} value={clientTab} ariaLabel="Yang ditampilkan" compact
-					onchange={(next) => { clientTab = next; query = ''; pageIndex = 0; }} />
-				{#if !clientError}<span class="muted tabular ml-auto">{clientTab === 'sessions' ? `${connected} terhubung, ${rowCount - connected} terputus` : `${rowCount} perangkat`}</span>{/if}
-			</div>
-
-			{#if clientError}
-				<p class="notice mx-5 mb-5">Daftar terbaru belum dapat dibaca. Muat ulang untuk mencoba lagi.</p>
-			{:else if !rowCount}
-				<p class="empty">
-					{#if filter}Tidak ada yang cocok dengan “{query}”.
-					{:else if status.state !== 'running'}Server belum menyala.
-					{:else if clientTab === 'sessions'}Belum ada siswa yang mengerjakan ujian.
-					{:else}Belum ada perangkat yang membuka ujian dalam 10 menit terakhir.{/if}
-				</p>
-			{:else if clientTab === 'sessions'}
-				<table>
-					<thead><tr><th>Siswa</th><th>Ruang</th><th>Ujian</th>{#if hasProgress}<th>Dijawab</th>{/if}<th>Status</th></tr></thead>
-					<tbody>
-						{#each sessions.slice(10 * page, 10 * page + 10) as row (row.noId + row.sessionName)}
-							<tr>
-								<td><strong>{row.fullName}</strong><span>{row.noId}, {row.className}</span></td>
-								<td>{row.roomName}</td>
-								<td><i class="subject-tint" style:--hue={subjectHue(row.subjectName)}>{row.subjectName}</i></td>
-								{#if hasProgress}<td class="tabular whitespace-nowrap">{row.totalQuestions ? `${row.answeredCount} dari ${row.totalQuestions}` : '-'}</td>{/if}
-								<td>
-									{#if !row.connected}<StatusBadge tone="neutral">Terputus</StatusBadge>
-									{:else if row.locked}<StatusBadge tone="danger">Terkunci</StatusBadge>
-									{:else}<StatusBadge tone="accent">Mengerjakan</StatusBadge>{/if}
-									{#if !row.connected && row.lastSeenUnix}<span class="mt-1 block">Terakhir {formatRelativeSeconds(row.lastSeenUnix).toLowerCase()}</span>{/if}
-									{#if row.tabSwitchCount > 0}<span class="mt-1 block">{row.tabSwitchCount} kali keluar layar</span>{/if}
-								</td>
-							</tr>
-						{/each}
-					</tbody>
-				</table>
-			{:else}
-				<table>
-					<thead><tr><th>Alamat perangkat</th><th>Peramban</th><th>Halaman terakhir</th><th>Terakhir aktif</th></tr></thead>
-					<tbody>
-						{#each devices.slice(10 * page, 10 * page + 10) as dev (dev.ip)}
-							<tr>
-								<td class="tabular"><strong>{dev.ip}</strong></td>
-								<td>{dev.clientLabel}</td>
-								<td>{dev.lastPath}</td>
-								<td class="tabular">{formatRelativeSeconds(dev.lastSeenUnix)}</td>
-							</tr>
-						{/each}
-					</tbody>
-				</table>
-			{/if}
-			{#if pageCount > 1 && !clientError}
-				<div class="flex items-center justify-end gap-3 border-t border-[var(--border-default)] px-5 py-3">
-					<Button size="sm" variant="secondary" disabled={page === 0} onclick={() => (pageIndex = page - 1)}>Sebelumnya</Button>
-					<span class="muted tabular">{page + 1} dari {pageCount}</span>
-					<Button size="sm" variant="secondary" disabled={page + 1 >= pageCount} onclick={() => (pageIndex = page + 1)}>Berikutnya</Button>
-				</div>
-			{/if}
-		</section>
-	{:else}
 		<section class="card overflow-hidden">
 			<h2 class="card-title px-5 py-4">Sambungan komputer ini</h2>
 			{#each network?.interfaces ?? [] as iface (iface.name + iface.ipv4)}
@@ -391,23 +298,12 @@
 				</details>
 			</section>
 		</div>
-	{/if}
 </div>
 
 <style>
 	.empty { padding: 2.5rem 1.25rem; border-top: 1px solid var(--border-default); text-align: center; color: var(--text-muted); }
 	.iface { display: flex; align-items: center; gap: .875rem; padding: .875rem 1.25rem; border-top: 1px solid var(--border-default); }
 	.mark { display: grid; place-items: center; width: 2.375rem; height: 2.375rem; flex-shrink: 0; border-radius: .625rem; color: var(--accent); background: var(--accent-soft); }
-	table { width: 100%; border-collapse: collapse; text-align: left; font-size: var(--text-sm); overflow-wrap: break-word; }
-	th { padding: .625rem .75rem; font-weight: 500; color: var(--text-muted); background: var(--bg-canvas); }
-	td { padding: .625rem .75rem; color: var(--text-secondary); }
-	th, td { border-top: 1px solid var(--border-default); }
-	th, td:nth-child(4) { white-space: nowrap; }
-	th:first-child, td:first-child { padding-left: 1.25rem; }
-	th:last-child, td:last-child { padding-right: 1.25rem; }
-	td strong { display: block; font-size: var(--text-body); font-weight: 500; color: var(--text-primary); }
-	td span { color: var(--text-muted); }
-	td i { display: inline-block; padding: .0625rem .5rem; border-radius: .375rem; font-style: normal; font-weight: 500; }
 </style>
 
 <ConfirmDialog

@@ -102,10 +102,11 @@ Seluruh komponen menggunakan **Svelte 5 Runes** (`$state`, `$derived`, `$effect`
 
 ## 4. Inventaris UI Panel Proktor Desktop (`desktop/frontend/src/`)
 
-- **10 Komponen (`src/lib/components/`)**: `BrandMark`, `Button`, `ConfirmDialog`, `Icon` (35 ikon aktif), `Input`, `SegmentedControl`, `Select`, `Switch`, `ThemeToggle`, `ToastContainer`.
-- **5 View Utama (`src/views/`)**:
+- **Komponen (`src/lib/components/`)**: `BrandMark`, `Button`, `ConfirmDialog`, `DataTable` (halaman, urutan, pencarian, dan filter; aturannya di `utils/listing.ts`), `Icon`, `Input`, `SegmentedControl`, `Select`, `Switch`, `ThemeToggle`, `ToastContainer`.
+- **6 View Utama (`src/views/`)**:
   1. `DashboardView.svelte` — Nyala/mati server, alamat & QR, pemberitahuan alamat berubah atau port terpakai, tiga angka, dan kartu **Kesiapan** (`readinessSteps` di `utils/readiness.ts`, dites dengan `npm test`).
-  2. `NetworkView.svelte` — Dipakai dua menu: **Siswa terhubung** (siswa tersambung/terputus, perangkat) dan **Bantuan teknis → Jaringan** (uji router, izin perangkat lain, alamat tetap).
-  3. `SettingsView.svelte` — Siapa yang bisa membuka ujian, port + **Periksa**, folder data/soal, dan satu sakelar supaya aplikasi dan server menyala sendiri.
-  4. `MaintenanceView.svelte` — Akun admin, cadangan dan pemulihan `.tar.gz`, folder salinan kedua, dan pemeriksaan sistem.
-  5. `LogsView.svelte` — Catatan server (500 baris terakhir) dengan filter, pencarian, gulir otomatis, salin, dan letak berkas harian.
+  2. `ClientsView.svelte` — **Siswa terhubung**: siswa tersambung/terputus dan perangkat, 20 baris per halaman, bisa diurutkan dan difilter. Pembaruan data tidak memindahkan baris yang sedang dilihat (`keepOrder`).
+  3. `NetworkView.svelte` — **Bantuan teknis → Jaringan** (uji router, izin perangkat lain, alamat tetap).
+  4. `SettingsView.svelte` — Siapa yang bisa membuka ujian, port + **Periksa**, folder data/soal, dan satu sakelar supaya aplikasi dan server menyala sendiri.
+  5. `MaintenanceView.svelte` — Akun admin, cadangan dan pemulihan `.tar.gz`, folder salinan kedua, dan pemeriksaan sistem.
+  6. `LogsView.svelte` — Catatan server (500 baris terakhir) dengan filter, pencarian, gulir otomatis, salin, dan letak berkas harian.
