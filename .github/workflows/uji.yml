@@ -70,6 +70,7 @@ jobs:
               a=json.load(open(r'C:\sebelum.json')); r={k:a[k]==o[k] for k in a}; print(r); print('migrasi',c.execute('select count(*) from schema_migrations').fetchone()); sys.exit(0 if all(r.values()) else 1)
           '@ | Set-Content -Encoding utf8 C:\cek.py
           "=== A. pasang bersih"
+          Remove-Item -Recurse -Force $app -ErrorAction SilentlyContinue # membangun paket ikut membuat pengaturan bawaan
           Start-Process -Wait $baru /S; Get-ChildItem $dir | Format-Table Name,Length
           Aturan; Nyala 'rc.3 bersih'; "halaman siswa: $((Invoke-WebRequest http://127.0.0.1:3000/ -UseBasicParsing).StatusCode)"
           Tutup; Start-Process -Wait "$dir\uninstall.exe" "/S _?=$dir"; "data tersisa setelah dicopot: $(Test-Path "$app\data\cbt_aether.db")"
