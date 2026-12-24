@@ -54,6 +54,7 @@ func (a *App) beforeClose(ctx context.Context) bool {
 // ConfirmQuit closes the app after the proctor agreed that the server will stop. The last
 // backup is made first, while the window still shows what is happening.
 func (a *App) ConfirmQuit() {
+	a.background.Add(1) // the app may already be closing, and waits for this backup
 	a.quitConfirmed.Store(true)
 	if a.engine.IsRunning() {
 		if _, err := a.stopServer(); err != nil {
@@ -61,9 +62,18 @@ func (a *App) ConfirmQuit() {
 		}
 	}
 	a.autoBackup(time.Now())
+	a.background.Done()
 	if a.ctx != nil {
 		wailsRuntime.Quit(a.ctx)
 	}
+}
+
+// quitWhenTold closes the app in order when the system tells it to stop, as Linux does when the
+// computer is turned off or somebody logs out. The question about the server would only wait
+// until the system kills the app.
+func (a *App) quitWhenTold(stop <-chan os.Signal) {
+	<-stop
+	a.ConfirmQuit()
 }
 
 // backupSoon makes a backup in the background, if one is needed.
