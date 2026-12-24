@@ -12,7 +12,10 @@ import (
 	"golang.org/x/sys/windows/registry"
 )
 
-const firewallRulesKey = `SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\FirewallRules`
+const (
+	firewallPolicyKey = `SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy`
+	firewallRulesKey  = firewallPolicyKey + `\FirewallRules`
+)
 
 // GetPrivilegeStatus inspects the current Windows process token for administrator rights.
 func GetPrivilegeStatus() PrivilegeStatus {
@@ -41,7 +44,14 @@ func GetFirewallStatus(_ context.Context, port int) FirewallStatus {
 		return path
 	})
 	st.Open = st.RuleExists && !st.Blocked
+	off, blocksAll := firewallSwitches()
 	switch {
+	case off:
+		st.Active, st.Open, st.Blocked = false, true, false
+		st.Detail = "Firewall Windows tidak aktif, jadi HP dan komputer lain boleh membuka ujian."
+	case blocksAll:
+		st.Open, st.Blocked = false, true
+		st.Detail = "Windows diatur memblokir semua sambungan masuk. Di Keamanan Windows, buka Firewall dan matikan pilihan itu."
 	case st.Blocked:
 		st.Detail = "Windows memblokir aplikasi ini, jadi HP siswa tidak bisa masuk. Tekan Izinkan."
 	case st.Open:
@@ -50,6 +60,26 @@ func GetFirewallStatus(_ context.Context, port int) FirewallStatus {
 		st.Detail = "Windows belum mengizinkan HP dan komputer lain membuka ujian. Tekan Izinkan."
 	}
 	return st
+}
+
+// firewallSwitches tells whether the firewall is off for home and public networks, and whether
+// either of them refuses every connection, also those with an allow rule.
+func firewallSwitches() (off, blocksAll bool) {
+	off = true
+	for _, profile := range []string{"StandardProfile", "PublicProfile"} {
+		key, err := registry.OpenKey(registry.LOCAL_MACHINE, firewallPolicyKey+`\`+profile, registry.QUERY_VALUE)
+		if err != nil {
+			return false, false
+		}
+		enabled, _, enabledErr := key.GetIntegerValue("EnableFirewall")
+		noExceptions, _, _ := key.GetIntegerValue("DoNotAllowExceptions")
+		key.Close()
+		if enabledErr != nil || enabled != 0 {
+			off = false
+			blocksAll = blocksAll || noExceptions == 1
+		}
+	}
+	return off, blocksAll
 }
 
 func readFirewallRules() ([]string, error) {

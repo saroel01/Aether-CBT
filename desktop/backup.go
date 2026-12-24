@@ -265,6 +265,7 @@ func (a *App) copyNewestLocked() {
 		a.setCopyState(copyWaiting)
 		return
 	}
+	target = filepath.Join(target, backupCopyFolder())
 	newest := backups[len(backups)-1].path
 	// After the clock was turned back, the backup made last is not the one with the latest name.
 	if slices.ContainsFunc(backups, func(file autoBackupFile) bool { return file.path == a.newestBackup }) {
@@ -285,6 +286,21 @@ func (a *App) copyNewestLocked() {
 	}
 }
 
+// backupCopyFolder keeps computers apart that share one flash drive. Otherwise each of them
+// would tidy up the backups of the others.
+func backupCopyFolder() string {
+	host, err := os.Hostname()
+	if err != nil || host == "" {
+		return "Cadangan Aether CBT"
+	}
+	return "Cadangan Aether CBT " + strings.Map(func(r rune) rune {
+		if strings.ContainsRune(`<>:"/\|?*`, r) || r < ' ' {
+			return '-'
+		}
+		return r
+	}, host)
+}
+
 // copyBackup copies through a temporary name, so a drive pulled out halfway never leaves a
 // broken file that looks complete.
 func copyBackup(source, dir string) (copied bool, err error) {
@@ -295,6 +311,9 @@ func copyBackup(source, dir string) (copied bool, err error) {
 	target := filepath.Join(dir, filepath.Base(source))
 	if existing, err := os.Stat(target); err == nil && existing.Size() == info.Size() {
 		return false, nil
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return false, err
 	}
 	removeLeftovers(dir, ".salinan-*.tmp")
 	in, err := os.Open(source)

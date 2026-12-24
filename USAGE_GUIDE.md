@@ -42,7 +42,7 @@ Gunakan aplikasi **Aether CBT Proctor** (Windows 10/11 atau Linux) di komputer s
 
 ### Cadangan data
 1. Cadangan otomatis dibuat setelah data berubah dan tidak ada perangkat lain yang terhubung, juga saat server dimatikan dan saat aplikasi ditutup. Yang disimpan cadangan terbaru dari tiap hari, untuk tujuh hari.
-2. Di **Data dan akun → Salinan di luar komputer**, pilih flashdisk atau folder lain supaya cadangan otomatis ikut disalin ke sana. Kalau flashdisk dicabut, penyalinan dilanjutkan saat dipasang lagi.
+2. Di **Data dan akun → Salinan di luar komputer**, pilih flashdisk atau folder lain supaya cadangan otomatis ikut disalin ke sana, di folder bernama **Cadangan Aether CBT** dan nama komputernya. Kalau flashdisk dicabut, penyalinan dilanjutkan saat dipasang lagi.
 3. Tekan **Buat cadangan** untuk menyimpan cadangan ke tempat pilihan Anda. Ini aman dilakukan saat server menyala.
 4. Untuk memulihkan, tekan **Pulihkan dari cadangan** lalu pilih berkas `.tar.gz` atau `.db`. Server mati sebentar, data sekarang disimpan dulu sebagai pengaman, lalu server menyala lagi setelah pemulihan berhasil.
 

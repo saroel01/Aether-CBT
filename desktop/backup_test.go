@@ -131,7 +131,7 @@ func TestAutoBackupKeepsSevenDays(t *testing.T) {
 	target := t.TempDir()
 	app.cfg.BackupCopyDir = target
 	app.copyNewestBackup()
-	if copies := listAutoBackups(target); len(copies) != 1 || copies[0].at.Format(time.DateOnly) != back.Format(time.DateOnly) {
+	if copies := listAutoBackups(filepath.Join(target, backupCopyFolder())); len(copies) != 1 || copies[0].at.Format(time.DateOnly) != back.Format(time.DateOnly) {
 		t.Fatalf("copied %+v, want the backup made last", copies)
 	}
 }
@@ -167,7 +167,17 @@ func TestSecondBackupFolder(t *testing.T) {
 	if err := os.Mkdir(drive, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	leftover := filepath.Join(drive, ".salinan-1.tmp")
+	copies := filepath.Join(drive, backupCopyFolder())
+	other := filepath.Join(drive, "Cadangan Aether CBT LAB-2", "cadangan-otomatis-20260101-080000.tar.gz")
+	for _, dir := range []string{copies, filepath.Dir(other)} {
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(other, []byte("komputer lain"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	leftover := filepath.Join(copies, ".salinan-1.tmp")
 	if err := os.WriteFile(leftover, []byte("terpotong"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +187,7 @@ func TestSecondBackupFolder(t *testing.T) {
 	app.waitForBackup(time.Minute)
 
 	app.autoBackup(time.Now())
-	if len(listAutoBackups(drive)) != 1 || app.copyState() != copyOK {
+	if len(listAutoBackups(copies)) != 1 || app.copyState() != copyOK {
 		t.Fatalf("not copied, state %q", app.copyState())
 	}
 	if _, err := os.Stat(leftover); !os.IsNotExist(err) {
@@ -198,11 +208,14 @@ func TestSecondBackupFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	app.copyNewestBackup()
-	mine, copies := listAutoBackups(app.autoBackupDir()), listAutoBackups(drive)
-	if app.copyState() != copyOK || filepath.Base(copies[len(copies)-1].path) != filepath.Base(mine[len(mine)-1].path) {
-		t.Fatalf("state %q, copies %+v, own %+v", app.copyState(), copies, mine)
+	mine, copied := listAutoBackups(app.autoBackupDir()), listAutoBackups(copies)
+	if app.copyState() != copyOK || filepath.Base(copied[len(copied)-1].path) != filepath.Base(mine[len(mine)-1].path) {
+		t.Fatalf("state %q, copies %+v, own %+v", app.copyState(), copied, mine)
 	}
 
+	if _, err := os.Stat(other); err != nil {
+		t.Fatal("the backup of another computer was removed")
+	}
 	if _, err := app.SetBackupCopyDir(""); err != nil || app.copyState() != copyOff {
 		t.Fatalf("still copying: %v", err)
 	}

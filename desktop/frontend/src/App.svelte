@@ -99,6 +99,7 @@
 	let clientError = $state(false);
 	let themeBusy = $state(false);
 	let sharedIp = $state('');
+	let addressPicked = $state(false);
 	const moved = $derived(addressChange(sharedIp, status, network));
 	const addresses = $derived(lanAdapters(status, network).map((iface) => iface.ipv4));
 	/** Another port that works, while the server cannot start on the chosen one. */
@@ -109,8 +110,10 @@
 	let dataVersion = 0;
 
 	// The first address stands until the proctor picks or confirms another one, also after a restart.
+	// Until somebody uses the server it follows the connection that leads to the router.
 	$effect(() => {
-		if (!sharedIp && addresses[0]) sharedIp = addresses[0];
+		const best = addresses[0];
+		if (best && (!sharedIp || (!addressPicked && !moved && status.lanDevices === 0))) sharedIp = best;
 	});
 
 	$effect(() => {
@@ -437,7 +440,7 @@
 						{moved}
 						{freePort}
 						address={moved ? moved.to : sharedIp}
-						onAddress={(ip) => (sharedIp = ip)}
+						onAddress={(ip) => { sharedIp = ip; addressPicked = true; }}
 						onFreePort={handleFreePort}
 						onStart={handleStart}
 						onStop={handleStop}

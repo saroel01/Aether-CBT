@@ -442,8 +442,8 @@ func (a *App) GetNetworkOverview() NetworkOverview {
 	}
 
 	firewall := sysops.GetFirewallStatus(ctx, port)
-	if !firewall.Open && !firewall.Blocked && a.openedPort.Load() == int64(port) {
-		// Linux hides the rules from a standard user, but this one was just made here.
+	if firewall.Backend == "ufw" && !firewall.Open && a.openedPort.Load() == int64(port) {
+		// UFW hides its rules from a standard user, but this one was just made here.
 		firewall.Open, firewall.RuleExists = true, true
 		firewall.Detail = "HP dan komputer lain di jaringan ini boleh membuka ujian."
 	}
