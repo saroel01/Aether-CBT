@@ -39,6 +39,8 @@ export interface TryoutScore {
 	score?: number;
 	/** Score without the essays, only while one waits for correction. */
 	provisional?: number;
+	/** Practice IRT score, once calculated. */
+	irt?: number;
 }
 
 export interface TryoutStudent {
@@ -54,6 +56,20 @@ export interface TryoutStudent {
 	average?: number;
 	class_rank?: number;
 	rank?: number;
+	/** Average IRT score, once every part has one. */
+	irt?: number;
+}
+
+export type IrtState = 'ready' | 'few_participants' | 'few_questions';
+
+export interface TryoutResults {
+	calculations: { session_id: number; state: IrtState; participants: number; questions: number; calculated_at: string; stale: boolean }[];
+	shown_at?: string;
+	/** Students may read the questions and the keys as well. */
+	review: boolean;
+	visible: boolean;
+	/** Students who still work or whose answers are being graded. */
+	waiting: number;
 }
 
 export interface TryoutBook {
@@ -62,6 +78,7 @@ export interface TryoutBook {
 	students: TryoutStudent[];
 	mixed_electives: boolean;
 	ranked: number;
+	results: TryoutResults;
 }
 
 export interface TryoutPackage extends Named {

@@ -337,6 +337,35 @@
 	.layar{color:#fff}
 	.ttl b,.ttl small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
+	/* pembahasan untuk siswa: jawaban sendiri di samping kunci */
+	.ulas .mine .jwb{display:block;font-style:normal;font-weight:600;font-size:13.5px;line-height:1.4;margin-top:2px;color:var(--status-danger)}
+	.ulas .mine:has(input:checked) .jwb,.ulas.netral .jwb{color:var(--status-success)}
+	.ulas.netral .jwb{color:var(--text-secondary)}
+	.ulas .mine:not(:has(input:checked)){background:var(--status-danger-soft)}
+	.ulas.netral .mine:not(:has(input:checked)){background:var(--bg-subtle)}
+	.ulas .opt:has(input:disabled:not(:checked)) .tx{color:inherit}
+	.tulisan{white-space:pre-wrap;overflow-wrap:anywhere;padding:14px 16px;border-radius:12px;box-shadow:inset 0 0 0 1px var(--border-strong);font-size:calc(16.5px*var(--fs,1));line-height:1.6}
+	.tulisan:empty{display:none}
+	.vonis{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;padding:12px 20px;font-size:14.5px;line-height:1.4;border-bottom:1px solid var(--border-default)}
+	.vonis b{display:inline-flex;align-items:center;gap:7px;font-weight:600}
+	.vonis b svg{width:18px;height:18px;stroke-width:2.5}
+	.vonis .seg{margin-left:auto}
+	.vonis .seg button{min-height:38px;color:var(--text-secondary)}
+	.vonis .seg [aria-pressed=true]{background:var(--accent-soft);color:var(--accent)}
+	.vonis .catat{flex-basis:100%;color:var(--text-secondary)}
+	.right b{color:var(--status-success)}
+	.partial b{color:var(--status-warning)}
+	.wrong b{color:var(--status-danger)}
+	.cell.right{background:var(--status-success-soft);color:var(--status-success);box-shadow:none;font-weight:600}
+	.cell.partial{background:var(--status-warning-soft);color:var(--status-warning);box-shadow:none;font-weight:600}
+	.cell.wrong{background:var(--status-danger-soft);color:var(--status-danger);box-shadow:none;font-weight:600}
+	.cell.kini{outline:2px solid var(--accent);outline-offset:1px}
+	.cell sup{position:absolute;right:4px;top:3px;line-height:0}
+	.cell sup svg{width:11px;height:11px;stroke-width:3.5}
+	.leg .right{background:var(--status-success-soft);box-shadow:inset 0 0 0 1px var(--status-success)}
+	.leg .partial{background:var(--status-warning-soft);box-shadow:inset 0 0 0 1px var(--status-warning)}
+	.leg .wrong{background:var(--status-danger-soft);box-shadow:inset 0 0 0 1px var(--status-danger)}
+
 	/* layar guru */
 	.nilai{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
 	.nilai input{width:96px;min-height:44px;border:0;border-radius:10px;padding:0 12px;background:var(--bg-surface);box-shadow:inset 0 0 0 1px var(--border-control);font-size:16px}

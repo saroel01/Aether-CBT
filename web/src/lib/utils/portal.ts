@@ -3,7 +3,8 @@ import type { UserRole } from '#lib/types/api.js';
 export const portalPaths = {
 	student: '/student/login',
 	teacher: '/teacher/login',
-	admin: '/admin'
+	admin: '/admin',
+	results: '/student/results'
 } as const;
 
 export type LoginPortalRole = keyof typeof portalPaths;

@@ -719,6 +719,7 @@ func buildFiberApp(
 
 	auth.Post("/login", loginIPLimiter, loginLimiter, handlers.Login)
 	auth.Post("/student-login", sebGuard, studentLoginIPLimiter, loginLimiter, handlers.StudentLogin)
+	auth.Post("/student-results-login", studentLoginIPLimiter, loginLimiter, handlers.StudentResultsLogin)
 	auth.Post("/teacher-login", loginIPLimiter, loginLimiter, handlers.TeacherLogin)
 
 	api.Get("/qrcode", handlers.GetTokenQRCode)
@@ -787,6 +788,7 @@ func buildFiberApp(
 	handlers.RegisterTeachingRoutes(protected, adminOnly)
 	handlers.RegisterQuizRoutes(protected)
 	handlers.RegisterTryoutRoutes(protected)
+	handlers.RegisterStudentResultRoutes(protected)
 	handlers.RegisterSchoolRoutes(protected, adminOnly)
 	handlers.RegisterHandoffRoutes(protected, adminOnly, true, service.HandoffCoordinator{
 		DB: db.DB, PackageRoot: cfg.SoalDir, QueueRoot: cfg.QueueDir,

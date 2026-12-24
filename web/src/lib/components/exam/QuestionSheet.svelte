@@ -32,9 +32,11 @@
 		files: QuestionFiles;
 		desktop: boolean;
 		solution?: Solution;
+		/** What the student answered, shown next to the key when they read their result. */
+		mine?: Answer;
 		info?: Snippet;
 	}
-	const { question: q, number, answer: given, onanswer, files, desktop, solution, info }: Props = $props();
+	const { question: q, number, answer: given, onanswer, files, desktop, solution, mine, info }: Props = $props();
 
 	const uid = $props.id();
 	const teacher = $derived(!onanswer);
@@ -356,7 +358,8 @@
 		{#each q.options ?? [] as o, i (i)}
 			{@const on = answer?.picks?.includes(i) ?? false}
 			{@const pic = optionPicture(o)}
-			<label class={tiles ? 'tile' : 'opt'}>
+			{@const chosen = mine?.picks?.includes(i) ?? false}
+			<label class={tiles ? 'tile' : 'opt'} class:mine={chosen}>
 				<input type={several ? 'checkbox' : 'radio'} name="{uid}-p" value={i} checked={on} disabled={teacher || (!on && isFull(q, answer))}
 					onchange={e => { set(pick(q, answer, i)); e.currentTarget.checked = answer?.picks?.includes(i) ?? false; }} />
 				{#if tiles}
@@ -365,7 +368,7 @@
 				<span class={tiles ? 'cap' : 'baris'}>
 					<span class="mk">{#if several}<Glyph name="check" />{:else}{letter(i)}{/if}</span>
 					{#if several}<b class="hrf">{letter(i)}</b>{/if}
-					<span class="tx">{@render rich(optionHtml(q, o))}{@render sounds(o)}</span>
+					<span class="tx">{@render rich(optionHtml(q, o))}{@render sounds(o)}{#if chosen}<em class="jwb">Jawaban Anda</em>{/if}</span>
 					{#if teacher && solution?.scores?.length}<span class="poin num">{points.format(solution.scores[i] ?? 0)}</span>{/if}
 					{#if pic}<button type="button" class="zoom" aria-label="Perbesar gambar {letter(i)}" onclick={e => { e.preventDefault(); enlarge(pic.file); }}><Glyph name="big" /></button>{/if}
 				</span>
@@ -457,7 +460,8 @@
 					value={answer?.text ?? ''} oninput={type} onkeydown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} />
 			{/if}
 		{:else if q.type === 'essay'}
-			{#if teacher}{@render accepted(undefined, 'Dibaca dan dinilai oleh guru')}
+			{#if teacher && mine}<div class="tulisan">{mine.text ?? ''}</div>
+			{:else if teacher}{@render accepted(undefined, 'Dibaca dan dinilai oleh guru')}
 			{:else}
 				<textarea class="field" aria-label="Jawaban esai" placeholder="Tulis jawabanmu di sini" maxlength="20000" value={answer?.text ?? ''} oninput={type}></textarea>
 				<p class="count num">{wordCount(answer?.text)}</p>
@@ -520,7 +524,8 @@
 								{/each}
 							{/each}
 						</svg>
-					{:else if !teacher}{#each answer?.points ?? [] as p, i (i)}<i class="pin" style:left="{p[0] * 100}%" style:top="{p[1] * 100}%"></i>{/each}{/if}
+					{/if}
+					{#if !teacher || mine}{#each (mine ?? answer)?.points ?? [] as p, i (i)}<i class="pin" style:left="{p[0] * 100}%" style:top="{p[1] * 100}%"></i>{/each}{/if}
 				</span>
 			</div>
 			<div class="tools">

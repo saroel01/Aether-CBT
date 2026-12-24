@@ -21,6 +21,7 @@ type tryoutScore struct {
 	// Score is final; Provisional counts everything but essays that wait for correction.
 	Score       *float64 `json:"score,omitempty"`
 	Provisional *float64 `json:"provisional,omitempty"`
+	IRT         *int     `json:"irt,omitempty"` // for practice, once calculated
 }
 
 type tryoutStudent struct {
@@ -35,6 +36,7 @@ type tryoutStudent struct {
 	Average   *float64 `json:"average,omitempty"`
 	ClassRank int      `json:"class_rank,omitempty"`
 	Rank      int      `json:"rank,omitempty"`
+	IRT       *int     `json:"irt,omitempty"` // average of the parts, once each has a score
 }
 
 type tryoutBook struct {
@@ -44,6 +46,8 @@ type tryoutBook struct {
 	// Ranked students took different electives, so their averages are not quite alike.
 	MixedElectives bool `json:"mixed_electives"`
 	Ranked         int  `json:"ranked"`
+
+	Results tryoutResults `json:"results"`
 }
 
 func readTryoutBook(ctx context.Context, tenant, teacher, id int) (*tryoutBook, error) {
@@ -72,6 +76,9 @@ func readTryoutBook(ctx context.Context, tenant, teacher, id int) (*tryoutBook, 
 		}
 	}
 	rankTryout(book)
+	if err := book.addResults(ctx); err != nil {
+		return nil, err
+	}
 	if teacher != 0 {
 		if err := book.limit(ctx, tenant, teacher); err != nil {
 			return nil, err
@@ -198,9 +205,27 @@ func exportTryoutScores(c *fiber.Ctx) error {
 		head = append(head, SanitizeFormulaField(p.Subject))
 	}
 	head = append(head, "RATA-RATA", "PERINGKAT KELAS", "PERINGKAT SEMUA PESERTA", "KETERANGAN")
+	ordinary := len(head)
+	irtColumn := map[int]int{}
+	for _, calculated := range book.Results.Calculations {
+		if calculated.State != irtReady {
+			continue
+		}
+		i := slices.IndexFunc(book.Tryout.Parts, func(p tryoutPart) bool { return p.SessionID == calculated.SessionID })
+		if i >= 0 {
+			irtColumn[calculated.SessionID] = len(head)
+			head = append(head, SanitizeFormulaField("SKOR IRT LATIHAN "+book.Tryout.Parts[i].Subject))
+		}
+	}
+	if len(irtColumn) > 1 {
+		head = append(head, "RATA-RATA SKOR IRT LATIHAN")
+	}
 	about := "Peringkat hanya untuk siswa yang nilainya lengkap di semua mapelnya."
 	if book.MixedElectives {
 		about += " Mapel pilihan siswa berbeda-beda, jadi rata-ratanya tidak sepenuhnya sebanding."
+	}
+	if len(irtColumn) > 0 {
+		about += " Skor IRT latihan (200 sampai 800, rata-rata peserta 500) bukan perkiraan nilai TKA atau UTBK, dan tidak dipakai untuk peringkat."
 	}
 	rows := [][]any{{SanitizeFormulaField(book.Tryout.Name)}, {about}, {}, head}
 	states := map[string]string{"absent": "Tidak ikut", "scheduled": "Belum mulai", "working": "Mengerjakan", "grading": "Sedang dinilai", "essay": "Esai belum dikoreksi"}
@@ -219,8 +244,14 @@ func exportTryoutScores(c *fiber.Ctx) error {
 			} else {
 				row[column[score.SessionID]] = states[score.State]
 			}
+			if at, ok := irtColumn[score.SessionID]; ok && score.IRT != nil {
+				row[at] = *score.IRT
+			}
 		}
-		n := len(head)
+		if len(irtColumn) > 1 && s.IRT != nil {
+			row[len(head)-1] = *s.IRT
+		}
+		n := ordinary
 		if s.Average != nil {
 			row[n-4], row[n-3], row[n-2] = *s.Average, s.ClassRank, s.Rank
 		} else {
@@ -236,6 +267,9 @@ func exportTryoutScores(c *fiber.Ctx) error {
 		widths = append(widths, 18)
 	}
 	widths = append(widths, 12, 18, 26, 30)
+	for range len(head) - ordinary {
+		widths = append(widths, 30)
+	}
 	if err := writeSheet(f, "Sheet1", sheet, rows, widths, 4); err != nil {
 		return tryoutError(c, err)
 	}
@@ -250,7 +284,7 @@ func exportTryoutScores(c *fiber.Ctx) error {
 		if err != nil {
 			return tryoutError(c, err)
 		}
-		last, _ := excelize.ColumnNumberToName(len(head) - 3)
+		last, _ := excelize.ColumnNumberToName(ordinary - 3)
 		_ = f.SetCellStyle(sheet, "D5", fmt.Sprintf("%s%d", last, len(rows)), scores)
 	}
 	return sendWorkbook(c, f, "rekap_tryout")

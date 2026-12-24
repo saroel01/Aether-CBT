@@ -160,6 +160,10 @@ def smoke(browser, db):
     expect(score.get_by_role("cell").nth(1)).to_have_text("100,0", timeout=20000)
     print("Admin held a tryout and saw the average.")
 
+    results = login(browser, "/student/results", "LT0001", "siswa123")
+    results.get_by_role("heading", name="Belum ada hasil yang ditampilkan").wait_for()
+    print("Student signed in without a token, and sees no results before the committee shows them.")
+
 
 if __name__ == "__main__":
     base, database = sys.argv[1:]

@@ -21,6 +21,7 @@
 	import Spinner from '#lib/components/ui/Spinner.svelte';
 	import StatusBadge from '#lib/components/ui/StatusBadge.svelte';
 	import SubjectMark from '#lib/components/ui/SubjectMark.svelte';
+	import TryoutResults from './TryoutResults.svelte';
 	import TryoutScores from './TryoutScores.svelte';
 
 	/** Mount it again for another tryout. */
@@ -161,6 +162,11 @@
 		</section>
 		{#if series && !over}<TokenCard session={series} label={tryout.name} {zone} disabled={Boolean(error)} />{/if}
 	</div>
+
+	{#if over && (opened || book.results.visible)}
+		<h2 class="card-title mt-8 mb-3">Hasil untuk siswa</h2>
+		<TryoutResults {book} {base} {zone} {teacher} onchange={load} />
+	{/if}
 
 	<div class="mt-8 mb-3 flex flex-wrap items-center justify-between gap-3">
 		<h2 class="card-title">Nilai</h2>

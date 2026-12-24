@@ -1,6 +1,7 @@
 package ispring
 
 import (
+	"math"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -68,6 +69,24 @@ func TestTeacherPackages(t *testing.T) {
 				}
 				if len(paper.Items) != tt.perStudent || points != tt.points {
 					t.Fatalf("%d questions worth %v", len(paper.Items), points)
+				}
+				// The key a student is shown afterwards is an answer worth full points.
+				answers := make([]soal.Answer, len(paper.Items))
+				for i, item := range paper.Items {
+					q := &doc.Questions[item.Question]
+					k, _ := key.Question(q.ID)
+					answers[i] = Solve(q, k).Shown(item, q).Answer
+				}
+				detail, refused, err := soal.Compose(doc, paper, answers)
+				if err != nil || len(refused) > 0 {
+					t.Fatal(refused, err)
+				}
+				sent, err := ParseDetailedResults(detail)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := Grade(key, sent); math.Abs(got.Score-tt.points) > 1e-9 {
+					t.Fatalf("the key earns %v of %v", got.Score, tt.points)
 				}
 			}
 		})

@@ -50,68 +50,71 @@ func StudentLogin(c *fiber.Ctx) error {
 		return utils.ErrorResponse(c, fiber.StatusUnauthorized, "Invalid exam token")
 	}
 
-	var pesertaID int
-	var storedNoID string
-	var storedPassword string
-	var namaPeserta string
-	var kelasID int
-	var ruangID int
-	var tokenVersion int
-	rawNoID := strings.TrimSpace(req.NoID)
-	sanitizedNoID := SanitizeFormulaField(rawNoID)
-	err = db.DB.QueryRow(`
+	student, status, message := checkStudent(tenantID, req.NoID, req.Password)
+	if message != "" {
+		return utils.ErrorResponse(c, status, message)
+	}
+
+	// A makeup sitting shares one token between exams; enter this student's own.
+	session := resolved.sessionFor(tenantID, student.id)
+
+	return student.enter(c, fiber.Map{"session_id": session.ID, "exam_id": session.ExamID})
+}
+
+type studentIdentity struct {
+	id, tenant, class, room, tokenVersion int
+	number, name                          string
+}
+
+// checkStudent verifies number and password. A message means that the student is refused.
+func checkStudent(tenant int, number, password string) (s studentIdentity, status int, message string) {
+	s.tenant = tenant
+	number = strings.TrimSpace(number)
+	var hash string
+	err := db.DB.QueryRow(`
 		SELECT id, no_id, password, COALESCE(nama_peserta, no_id), COALESCE(kelas_id, 0), COALESCE(ruang_id, 0), token_version
 		FROM peserta
 		WHERE (no_id = ? OR no_id = ?) AND tenant_id = ? AND deleted_at IS NULL
 		LIMIT 1
-	`, rawNoID, sanitizedNoID, tenantID).Scan(
-		&pesertaID,
-		&storedNoID,
-		&storedPassword,
-		&namaPeserta,
-		&kelasID,
-		&ruangID,
-		&tokenVersion,
-	)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return utils.ErrorResponse(c, fiber.StatusUnauthorized, "Student ID not found")
-		}
-		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to verify student credentials")
+	`, number, SanitizeFormulaField(number), tenant).Scan(&s.id, &s.number, &hash, &s.name, &s.class, &s.room, &s.tokenVersion)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return s, fiber.StatusUnauthorized, "Student ID not found"
+	case err != nil:
+		return s, fiber.StatusInternalServerError, "Failed to verify student credentials"
+	case !utils.CheckPasswordHash(password, hash):
+		return s, fiber.StatusUnauthorized, "Incorrect student password"
 	}
+	return s, 0, ""
+}
 
-	if !utils.CheckPasswordHash(req.Password, storedPassword) {
-		return utils.ErrorResponse(c, fiber.StatusUnauthorized, "Incorrect student password")
-	}
-
-	// A makeup sitting shares one token between exams; enter this student's own.
-	session := resolved.sessionFor(tenantID, pesertaID)
-
-	jwtToken, err := utils.GenerateTokenWithVersion(pesertaID, tenantID, "student", tokenVersion)
+// enter answers a login with a fresh token and who the student is.
+func (s studentIdentity) enter(c *fiber.Ctx, extra fiber.Map) error {
+	token, err := utils.GenerateTokenWithVersion(s.id, s.tenant, "student", s.tokenVersion)
 	if err != nil {
 		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to generate student session token")
 	}
-
 	resp := fiber.Map{
-		"peserta_id":   pesertaID,
-		"no_id":        storedNoID,
-		"nama_peserta": namaPeserta,
-		"kelas_id":     kelasID,
-		"ruang_id":     ruangID,
-		"tenant_id":    tenantID,
-		"token":        jwtToken,
-		"session_id":   session.ID,
-		"exam_id":      session.ExamID,
+		"peserta_id":   s.id,
+		"no_id":        s.number,
+		"nama_peserta": s.name,
+		"kelas_id":     s.class,
+		"ruang_id":     s.room,
+		"tenant_id":    s.tenant,
+		"token":        token,
 		"user": fiber.Map{
-			"id":           pesertaID,
-			"username":     storedNoID,
-			"no_id":        storedNoID,
-			"nama_peserta": namaPeserta,
-			"kelas_id":     kelasID,
-			"ruang_id":     ruangID,
+			"id":           s.id,
+			"username":     s.number,
+			"no_id":        s.number,
+			"nama_peserta": s.name,
+			"kelas_id":     s.class,
+			"ruang_id":     s.room,
 			"role":         "student",
-			"tenant_id":    tenantID,
+			"tenant_id":    s.tenant,
 		},
+	}
+	for key, value := range extra {
+		resp[key] = value
 	}
 	return utils.SuccessResponse(c, resp, "Login successful")
 }

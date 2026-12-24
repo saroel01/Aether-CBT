@@ -9,6 +9,8 @@ Satu tryout berisi beberapa mapel dengan satu token. Nilai semua mapel terkumpul
 3. Bagikan token. Siswa masuk sekali, lalu halamannya membuka mapel yang sedang berjalan untuk siswa itu.
 4. Pantau setiap mapel, tambah waktu, atau ganti token dari halaman tryout.
 5. Unduh rekap Excel berisi semua mapel, rata-rata, dan peringkat.
+6. Setelah semua mapel selesai, buka bagian **Hasil untuk siswa** di halaman tryout. **Hitung skor IRT** menghitung skor latihan, **Tampilkan ke siswa** membuka hasilnya, dan **Lembar hasil** membuat PDF satu halaman per siswa.
+7. Siswa membuka hasilnya lewat **Lihat hasil tryout** di halaman masuk, dengan nomor peserta dan kata sandi, tanpa token.
 
 ## Aturan
 
@@ -21,3 +23,24 @@ Satu tryout berisi beberapa mapel dengan satu token. Nilai semua mapel terkumpul
 - Jika siswa mengambil mapel pilihan yang berbeda, aplikasi mengingatkan bahwa rata-ratanya tidak sepenuhnya sebanding.
 - Peringkat hanya terlihat oleh admin dan guru. Guru melihat siswa di kelas yang diajarnya, di menu **Nilai > Tryout**.
 - Tryout tidak memunculkan daftar susulan, tidak memakai KKM, dan tidak bisa dipindahkan ke server lain.
+
+## Skor IRT latihan
+
+Skor ini mengenalkan siswa pada cara penilaian IRT. Ini bukan perkiraan nilai TKA atau UTBK. Nilai biasa tetap menjadi nilai utama dan tetap menentukan peringkat.
+
+- Skornya 200 sampai 800, dengan rata-rata peserta 500. Dihitung untuk setiap mapel secara terpisah.
+- Sebuah mapel dihitung bila pesertanya paling sedikit 30 dan soalnya paling sedikit 5. Jika kurang, aplikasi menuliskan alasannya.
+- Soal dihitung benar hanya bila benar penuh. Soal yang tidak didapat siswa karena acak dilewati, bukan dianggap salah. Esai tidak ikut dihitung.
+- Rata-rata skor IRT hanya ada bila semua mapel siswa itu punya skor IRT.
+- Jika jawaban atau kunci berubah setelah dihitung, misalnya karena koreksi nilai, aplikasi meminta hitung ulang.
+- Skor dari dua tryout yang berbeda tidak bisa dibandingkan, karena 500 selalu berarti rata-rata peserta tryout itu.
+- Perhitungannya memakai model 2PL dengan patokan awal (marginal MAP), di `internal/irt`. Hasilnya dicocokkan dengan perhitungan terpisah di tes paket itu.
+
+## Yang dilihat siswa
+
+- Siswa melihat nilainya sendiri, jumlah jawaban benar, soal mudah, sedang, dan sulit, serta skor IRT latihan. Peringkat dan nama siswa lain tidak ditampilkan.
+- Hasil baru bisa ditampilkan setelah semua mapel selesai dan semua jawaban diproses. Panitia bisa menyembunyikannya lagi kapan saja.
+- Pembahasan berisi soal, jawaban siswa, dan kunci. Paket iSpring tidak memuat teks pembahasan, jadi aplikasi tidak menampilkan penjelasan langkah demi langkah.
+- Pembahasan bisa dimatikan. Selama soal yang sama masih dipakai ujian lain yang belum selesai, pembahasannya tertutup otomatis.
+- Aplikasi tidak bisa mengenali soal yang sama jika diunggah dua kali sebagai paket yang berbeda. Matikan pembahasan jika soal itu masih akan dipakai.
+- Nilai yang esainya belum dikoreksi ditampilkan sebagai nilai sementara.

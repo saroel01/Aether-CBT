@@ -83,6 +83,24 @@ func TestAnswersFollowTheShownOrder(t *testing.T) {
 		if strings.Join(got, "|") != want {
 			t.Fatalf("answers = %q", got)
 		}
+		// Read back, the stored record stands where the student left it.
+		var again []Answer
+		for i, item := range paper.Items {
+			q := &doc.Questions[item.Question]
+			a := Answer{}
+			for _, row := range d.Questions {
+				if row.ID == q.ID {
+					a = item.Shown(q, q.Restore(row))
+				}
+			}
+			again = append(again, a)
+			if q.Type == TypeOrder && sheet.Questions[i].Options[a.Order[0]].HTML != "dua" {
+				t.Fatalf("first in order = %+v", a)
+			}
+		}
+		if second, _, err := Compose(doc, paper, again); err != nil || second != detail {
+			t.Fatalf("restored answers = %s, %v", second, err)
+		}
 	}
 }
 

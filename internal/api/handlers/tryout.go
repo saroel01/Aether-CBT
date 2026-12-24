@@ -37,6 +37,9 @@ func RegisterTryoutRoutes(r fiber.Router) {
 	a.Post("/:id/token", rotateTryoutToken)
 	a.Post("/:id/parts/:session/extend", extendTryoutPart)
 	a.Get("/:id/scores/xlsx", exportTryoutScores)
+	a.Post("/:id/calculation", calculateTryout)
+	a.Put("/:id/results", showTryoutResults)
+	a.Get("/:id/results/pdf", tryoutResultSheets)
 
 	e := r.Group("/admin/electives", middleware.RequireRoles("admin", "superadmin"), private)
 	e.Get("", listElectives)
@@ -48,6 +51,7 @@ func RegisterTryoutRoutes(r fiber.Router) {
 	t.Get("", listTryouts)
 	t.Get("/:id", tryoutRecap)
 	t.Get("/:id/scores/xlsx", exportTryoutScores)
+	t.Get("/:id/results/pdf", tryoutResultSheets)
 }
 
 func tryoutError(c *fiber.Ctx, err error) error {

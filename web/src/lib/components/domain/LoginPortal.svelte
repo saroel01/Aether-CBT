@@ -44,6 +44,7 @@
 	const headingText = $derived(
 		activeRole === 'student'
 			? 'Masuk ujian'
+			: activeRole === 'results' ? 'Lihat hasil tryout'
 			: activeRole === 'teacher' ? 'Masuk sebagai guru' : 'Masuk sebagai admin'
 	);
 
@@ -72,17 +73,18 @@
 	async function submitStudent(): Promise<void> {
 		const cleanNoId = studentNoId.trim();
 		const cleanToken = studentToken.trim();
-		if (!cleanNoId || !password || !cleanToken) {
-			errorMsg = 'Nomor peserta, kata sandi, dan token wajib diisi.';
+		const results = activeRole === 'results';
+		if (!cleanNoId || !password || (!cleanToken && !results)) {
+			errorMsg = results ? 'Nomor peserta dan kata sandi wajib diisi.' : 'Nomor peserta, kata sandi, dan token wajib diisi.';
 			return;
 		}
 		loading = true;
 		errorMsg = '';
 		try {
-			const res = await apiRequest<StudentLoginData>('/auth/student-login', {
+			const res = await apiRequest<StudentLoginData>(results ? '/auth/student-results-login' : '/auth/student-login', {
 				method: 'POST',
 				raw401: true,
-				body: { no_id: cleanNoId, password, token: cleanToken }
+				body: { no_id: cleanNoId, password, ...(results ? {} : { token: cleanToken }) }
 			});
 			const data = res.data;
 			const pesertaId = data.peserta_id ?? data.user?.id ?? 0;
@@ -101,9 +103,10 @@
 				cleanToken,
 				data.session_id
 			);
-			await goto('/student/select-subject');
+			// The result page takes over by itself once a student is signed in.
+			if (!results) await goto('/student/select-subject');
 		} catch (err: unknown) {
-			errorMsg = getErrorMessage(err, 'Nomor peserta, kata sandi, atau token ujian tidak valid.', 'student_login');
+			errorMsg = getErrorMessage(err, results ? 'Nomor peserta atau kata sandi tidak sesuai.' : 'Nomor peserta, kata sandi, atau token ujian tidak valid.', 'student_login');
 		} finally {
 			loading = false;
 		}
@@ -161,7 +164,7 @@
 	async function handleSubmit(e: SubmitEvent): Promise<void> {
 		e.preventDefault();
 		if (loading) return;
-		if (activeRole === 'student') await submitStudent();
+		if (activeRole === 'student' || activeRole === 'results') await submitStudent();
 		else await submitStaff(activeRole);
 	}
 
@@ -189,7 +192,9 @@
 	<div class="form [overflow-wrap:anywhere]">
 		<h1 class="t-section">{headingText}</h1>
 
-		{#if activeRole !== 'student'}
+		{#if activeRole === 'results'}
+			<p class="t-body mt-2 text-[var(--text-secondary)]">Pakai nomor peserta dan kata sandi yang sama dengan ujian. Token tidak diperlukan.</p>
+		{:else if activeRole !== 'student'}
 			<fieldset class="mt-5 grid grid-cols-2 gap-1 rounded-xl bg-[var(--bg-subtle)] p-1" disabled={loading}>
 				<legend class="sr-only">Pilih peran masuk</legend>
 				{#each staffRoles as role (role.value)}
@@ -211,7 +216,7 @@
 		{/if}
 
 		<form onsubmit={handleSubmit} class="mt-6 flex flex-col gap-field [--field-label-gap:var(--spacing-label)]" aria-busy={loading}>
-			{#if activeRole === 'student'}
+			{#if activeRole === 'student' || activeRole === 'results'}
 				<Input label="Nomor peserta" bind:value={studentNoId} autocomplete="username" autocapitalize="off" spellcheck={false} enterkeyhint="next" required />
 			{:else}
 				<Input label="Nama pengguna" bind:value={username} autocomplete="username" autocapitalize="off" spellcheck={false} enterkeyhint="next" required />
@@ -262,11 +267,17 @@
 			{/if}
 
 			<div class="mt-2">
-				<Button type="submit" variant="primary" size="lg" fullWidth {loading}>Masuk</Button>
+				<Button type="submit" variant="primary" size="lg" fullWidth {loading}>{activeRole === 'results' ? 'Lihat hasil' : 'Masuk'}</Button>
 			</div>
 		</form>
 
-		<p class="mt-4 text-center">
+		<p class="mt-4 flex flex-col items-center">
+			{#if activeRole === 'results'}
+				<a href="/student/login" class="t-sm inline-flex min-h-11 items-center font-medium text-[var(--accent)] underline">Masuk ujian dengan token</a>
+			{:else}
+			{#if activeRole === 'student'}
+				<a href="/student/results" class="t-sm inline-flex min-h-11 items-center font-medium text-[var(--accent)] underline">Lihat hasil tryout</a>
+			{/if}
 			<a
 				href={portalPaths[activeRole === 'student' ? 'teacher' : 'student']}
 				onclick={(e) => handlePortalLink(e, activeRole === 'student' ? 'teacher' : 'student')}
@@ -275,6 +286,7 @@
 			>
 				{activeRole === 'student' ? 'Masuk sebagai guru atau admin' : 'Masuk sebagai siswa'}
 			</a>
+			{/if}
 		</p>
 	</div>
 	</div>

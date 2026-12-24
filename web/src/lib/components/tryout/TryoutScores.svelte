@@ -22,14 +22,18 @@
 		{ label: 'Rata-rata', value: averages.length ? formatScore(averages.reduce((sum, a) => sum + a, 0) / averages.length) : '–' },
 		{ label: 'Tertinggi', value: averages.length ? formatScore(Math.max(...averages)) : '–' }
 	]);
+	const hasIrt = $derived(book.students.some((s) => s.scores.some((x) => x.irt !== undefined)));
 	const scoreOf = (s: TryoutStudent, session: number): TryoutScore | undefined => s.scores.find((x) => x.session_id === session);
 </script>
+
+{#snippet irt(score: number | undefined)}{#if score !== undefined}<span class="faint t-sm block whitespace-nowrap">IRT {score}</span>{/if}{/snippet}
 
 {#snippet value(score: TryoutScore | undefined)}
 	{#if !score}<span class="faint" title="Tidak mengambil mapel ini">–</span>
 	{:else if score.score !== undefined}{formatScore(score.score)}
 	{:else if score.provisional !== undefined}<span class="faint">{formatScore(score.provisional)}<span class="t-dense block">Sementara</span></span>
 	{:else}<span class="t-sm {score.state === 'absent' ? 'text-[var(--status-warning)]' : 'faint'}">{tryoutScoreNote(score)}</span>{/if}
+	{@render irt(score?.irt)}
 {/snippet}
 
 <section class="card overflow-hidden" aria-label="Nilai tryout">
@@ -68,7 +72,7 @@
 							<th scope="row" class="who"><span class="t-body block font-medium">{s.name}</span><span class="t-sm tabular block font-normal text-[var(--text-muted)]">{s.number}, {s.class}</span></th>
 							{#each parts as p (p.session_id)}<td class="num tabular">{@render value(scoreOf(s, p.session_id))}</td>{/each}
 							{#if s.average !== undefined}
-								<td class="num tabular font-semibold">{formatScore(s.average)}</td><td class="num tabular">{s.class_rank}</td><td class="num tabular">{s.rank}</td>
+								<td class="num tabular font-semibold">{formatScore(s.average)}{@render irt(s.irt)}</td><td class="num tabular">{s.class_rank}</td><td class="num tabular">{s.rank}</td>
 							{:else}
 								<td class="num t-sm faint" colspan="3">Belum lengkap, {s.taken} dari {s.scores.length} mapel</td>
 							{/if}
@@ -98,7 +102,7 @@
 			{/each}
 		</ul>
 	{/if}
-	<p class="t-sm border-t border-[var(--border-default)] px-5 py-3 text-[var(--text-muted)]">Peringkat hanya untuk siswa yang nilainya lengkap di semua mapelnya. Nilai yang kosong tidak dihitung nol. Siswa tidak melihat peringkat ini.</p>
+	<p class="t-sm border-t border-[var(--border-default)] px-5 py-3 text-[var(--text-muted)]">Peringkat hanya untuk siswa yang nilainya lengkap di semua mapelnya. Nilai yang kosong tidak dihitung nol. Siswa tidak melihat peringkat ini.{#if hasIrt}{' '}Angka IRT adalah skor latihan antara 200 dan 800 dengan rata-rata peserta 500, bukan perkiraan nilai TKA atau UTBK.{/if}</p>
 </section>
 
 <style>
