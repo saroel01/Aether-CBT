@@ -26,6 +26,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 )
 
 type target struct {
@@ -202,6 +203,23 @@ func copyDir(src, dst string) error {
 	})
 }
 
+func serverReadme(program, copyEnv string) string {
+	return fmt.Sprintf(`AETHER CBT: SERVER TANPA PANEL
+
+Untuk komputer yang dikelola lewat baris perintah. Untuk komputer server
+di sekolah, pakai Aether CBT Proctor.
+
+1. Jalankan: %[2]s
+2. Buka berkas .env, lalu isi JWT_SECRET (acak, minimal 32 huruf) dan
+   SETUP_ADMIN_PASSWORD (minimal 8 huruf).
+3. Jalankan: %[1]s serve
+4. Buka http://localhost:3000/admin dan masuk sebagai admin.
+
+Memperbarui: buat cadangan dengan "%[1]s backup", hentikan server, ganti
+programnya, lalu jalankan lagi. Folder data dan .env tetap dipakai.
+`, program, copyEnv)
+}
+
 func packageZip(dstZip, binPath, binName string) error {
 	out, err := os.Create(dstZip)
 	if err != nil {
@@ -210,6 +228,14 @@ func packageZip(dstZip, binPath, binName string) error {
 	defer out.Close()
 	zw := zip.NewWriter(out)
 	if err := addFileToZip(zw, binPath, binName); err != nil {
+		zw.Close()
+		return err
+	}
+	w, err := zw.Create("BACA_DULU.txt")
+	if err == nil {
+		_, err = io.WriteString(w, strings.ReplaceAll(serverReadme(`aether-cbt.exe`, "copy .env.example .env"), "\n", "\r\n"))
+	}
+	if err != nil {
 		zw.Close()
 		return err
 	}
@@ -255,6 +281,16 @@ func packageTarGz(dstTar, binPath, binName string) error {
 	gw := gzip.NewWriter(out)
 	tw := tar.NewWriter(gw)
 	if err := addFileToTar(tw, binPath, binName, 0o755); err != nil {
+		tw.Close()
+		gw.Close()
+		return err
+	}
+	readme := serverReadme("./aether-cbt", "cp .env.example .env")
+	err = tw.WriteHeader(&tar.Header{Name: "BACA_DULU.txt", Mode: 0o644, Size: int64(len(readme)), ModTime: time.Now()})
+	if err == nil {
+		_, err = io.WriteString(tw, readme)
+	}
+	if err != nil {
 		tw.Close()
 		gw.Close()
 		return err

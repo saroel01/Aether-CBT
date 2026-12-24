@@ -44,4 +44,4 @@ Lembar periksa singkat pendamping [LAB_TEST_GUIDE.md](./LAB_TEST_GUIDE.md). Cent
 - [ ] Penilaian di **Koreksi esai** (`/admin/results/essays`) langsung memperbarui skor total peserta.
 - [ ] **Analisis butir soal** (`/admin/results/analysis`) tampil normal.
 - [ ] Panel **Pengiriman gagal** di `/admin/results` kosong.
-- [ ] **Buat backup lengkap (.tar.gz)** (atau `aether-cbt backup`) dan uji pemulihan berjalan sukses tanpa kehilangan data.
+- [ ] **Buat cadangan** (atau `aether-cbt backup`) dan uji pemulihan berjalan sukses tanpa kehilangan data.
