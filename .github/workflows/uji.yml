@@ -1,0 +1,80 @@
+name: Uji pemasang di Windows (sementara)
+on:
+  push:
+    branches: [sementara/uji-panel-windows]
+permissions:
+  contents: read
+jobs:
+  pemasang:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-go@v5
+        with: { go-version: "1.26.8" }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Bangun rc.3
+        shell: pwsh
+        run: |
+          go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.1
+          if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) { choco install nsis -y --no-progress | Select-Object -Last 2 }
+          $env:PATH += ";C:\Program Files (x86)\NSIS"
+          cd web; npm ci --no-audit --no-fund | Select-Object -Last 1; cd ..
+          go run scripts/build-desktop.go -version 2.0.0-rc.3 -targets windows -deb=false -out dist-uji
+      - name: Data rc.2
+        shell: pwsh
+        run: |
+          git worktree add C:\rc2 v2.0.0-rc.2; cd C:\rc2
+          $f='tests\load\scenario_lan_readiness.go'
+          (Get-Content $f -Raw).Replace('defer os.RemoveAll(workDir)','_ = os.WriteFile("C:/rc2.workdir", []byte(workDir), 0o600)') | Set-Content $f
+          go build -o C:\rc2server.exe ./cmd/server
+          go run ./tests/load -scenario=lan-readiness -concurrency=60 -server-bin=C:\rc2server.exe | Select-Object -Last 3
+          Get-ChildItem -Recurse (Get-Content C:\rc2.workdir) | Select-Object -First 12 -ExpandProperty FullName
+          Invoke-WebRequest https://github.com/saroel01/Aether-CBT/releases/download/v2.0.0-rc.2/aether-cbt-proctor-2.0.0-windows-amd64.zip -OutFile C:\rc2.zip
+          Expand-Archive C:\rc2.zip C:\rc2paket
+      - name: Pasang bersih, lalu perbarui dari rc.2
+        shell: pwsh
+        run: |
+          $dir="C:\Program Files\Aether CBT\Aether CBT Proctor"; $exe="$dir\Aether CBT Proctor.exe"; $app="$env:APPDATA\AetherCBT"
+          New-Item -ItemType Directory C:\rc3paket | Out-Null
+          Expand-Archive (Get-Item dist-uji\*windows*.zip) C:\rc3paket
+          $baru=(Get-ChildItem -Recurse C:\rc3paket -Filter '*installer.exe').FullName; $lama=(Get-ChildItem -Recurse C:\rc2paket -Filter '*installer.exe').FullName
+          function Nyala($nama) {
+            $script:p=Start-Process $exe -PassThru
+            for($i=0;$i -lt 60;$i++){ Start-Sleep 1; try { if((Invoke-WebRequest http://127.0.0.1:3000/api/health -UseBasicParsing -TimeoutSec 2).StatusCode -eq 200){ break } } catch {} }
+            "$nama menyala setelah $i detik, berjalan: $(-not $script:p.HasExited)"; if($i -ge 60){ throw "$nama tidak menyala" }
+          }
+          function Tutup { $script:p.Refresh(); $script:p.CloseMainWindow() | Out-Null; if(-not $script:p.WaitForExit(15000)){ "ditutup paksa"; Stop-Process -Id $script:p.Id -Force }; Start-Sleep 2 }
+          function Aturan { New-Item -ItemType Directory -Force $app | Out-Null; if(-not (Test-Path "$app\desktop-config.json")){ '{"port":3000,"autoStartServer":true}' | Set-Content -Encoding ascii "$app\desktop-config.json" } }
+          @'
+          import sqlite3,sys,json,os
+          c=sqlite3.connect(os.environ['APPDATA']+r'\AetherCBT\data\cbt_aether.db')
+          q=lambda s:[list(map(str,r)) for r in c.execute(s)]
+          o={'peserta':q('select no_id,nama_peserta,kelas_id,ruang_id,password from peserta order by id'),'hasil':q('select id,peserta_id,validasi,skor,skor_maks,status,detail_xml,receipt_id from hasil_tes order by id'),'intake':q('select receipt_id,status,payload_sha256 from submission_intake order by id'),'paket':q('select id,nama,package_uuid from soal_package order by id'),'jadwal':q('select id,nama,token,waktu_mulai,waktu_selesai,status from exam_session order by id'),'admin':q('select username,password_hash from users order by id')}
+          if sys.argv[1]=='simpan':
+              json.dump(o,open(r'C:\sebelum.json','w')); print({k:len(v) for k,v in o.items()})
+          else:
+              a=json.load(open(r'C:\sebelum.json')); r={k:a[k]==o[k] for k in a}; print(r); print('migrasi',c.execute('select count(*) from schema_migrations').fetchone()); sys.exit(0 if all(r.values()) else 1)
+          '@ | Set-Content -Encoding utf8 C:\cek.py
+          "=== A. pasang bersih"
+          Start-Process -Wait $baru /S; Get-ChildItem $dir | Format-Table Name,Length
+          Aturan; Nyala 'rc.3 bersih'; "halaman siswa: $((Invoke-WebRequest http://127.0.0.1:3000/ -UseBasicParsing).StatusCode)"
+          Tutup; Start-Process -Wait "$dir\uninstall.exe" "/S _?=$dir"; "data tersisa setelah dicopot: $(Test-Path "$app\data\cbt_aether.db")"
+          Remove-Item -Recurse -Force $app, $dir -ErrorAction SilentlyContinue
+          "=== B. rc.2"
+          Start-Process -Wait $lama /S; $h2=(Get-FileHash $exe).Hash
+          Aturan; Copy-Item -Recurse "$(Get-Content C:\rc2.workdir)\data" "$app\data"
+          Nyala 'rc.2'; python C:\cek.py simpan; if($LASTEXITCODE){ throw 'simpan gagal' }
+          Tutup
+          "=== C. pasang rc.3 di atas rc.2"
+          Start-Process -Wait $baru /S; "berkas berganti: $((Get-FileHash $exe).Hash -ne $h2)"
+          Nyala 'rc.3'; python C:\cek.py banding; if($LASTEXITCODE){ throw 'data berubah' }
+          $b=@{username='ltadmin';password='adminpass123'} | ConvertTo-Json
+          $r=Invoke-RestMethod http://127.0.0.1:3000/api/auth/login -Method Post -ContentType application/json -Headers @{'X-Tenant-ID'='1'} -Body $b; "admin lama bisa masuk: $($r.success)"
+          reg query HKLM\SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\FirewallRules | Select-String -SimpleMatch 'Aether CBT Proctor'
+          Get-Content "$app\data\logs\*.log" | Select-Object -Last 12
+          "=== D. pemasang dijalankan selagi aplikasi terbuka"
+          $x=Start-Process $baru /S -PassThru; "pemasang selesai: $($x.WaitForExit(60000)), kode $($x.ExitCode)"; "aplikasi masih jalan: $(-not $script:p.HasExited)"
+          Tutup; Nyala 'rc.3 sesudahnya'; Tutup
