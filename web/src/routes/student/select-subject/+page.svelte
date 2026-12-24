@@ -10,8 +10,7 @@
 	import { normalizeSchoolTimezone } from '#lib/api/school.js';
 	import { formatDateTime, formatTime, toLocalDateTimeInput } from '#lib/utils/format.js';
 	import { formatHMS } from '#lib/timer.js';
-	import { loadPendingSubmission } from '#lib/exam/pendingSubmission.js';
-	import { loadByToken } from '#lib/exam/savedAnswers.js';
+	import { unsentExam } from '#lib/exam/unsentExam.js';
 	import { duePart } from '#lib/utils/tryout.js';
 	import AccountMenu from '#lib/components/ui/AccountMenu.svelte';
 	import Avatar from '#lib/components/ui/Avatar.svelte';
@@ -77,14 +76,11 @@
 		void startSession(current);
 	});
 
-	/** Answers of a part that ended while this device was off still have to be sent. */
+	/** Answers of an exam that ended while this device was off still have to be sent. */
 	function unsent(): boolean {
-		const attempt = authState.attempt;
-		const part = attempt && series.find((s) => s.berurutan && wasOpened(s));
-		if (!attempt || !part || part.submitted || Date.parse(part.waktu_selesai) > Date.now() || receiptBlocksStart(receipts[part.id])) return false;
-		const scope = { tenantId: authState.tenantId, pesertaId: attempt.pesertaId, pesertaNoId: attempt.pesertaNoId, sessionId: attempt.sessionId, attemptToken: attempt.attemptToken };
-		try { return Boolean(loadByToken(localStorage, scope)) && !loadPendingSubmission(localStorage, scope).record; }
-		catch { return false; }
+		const exam = sessions.find(wasOpened);
+		if (!exam || exam.submitted || Date.parse(exam.waktu_selesai) > Date.now() || receiptBlocksStart(receipts[exam.id])) return false;
+		return unsentExam(authState.tenantId, authState.attempt);
 	}
 
 	function canEnter(sess: ExamSession): boolean {

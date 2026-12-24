@@ -142,7 +142,7 @@
 	{/if}
 	<LiveLayout sideLabel="Token dan ruang">
 		{#snippet main()}
-			<StudentBoard students={shown} sessionId={id} makeup={session?.susulan === true} showRoom canAct={!error}
+			<StudentBoard students={shown} sessionId={id} makeup={session?.susulan === true} showRoom canAct={!error} {zone}
 				emptyHint="Pilih kelas untuk jadwal ini, lalu pastikan siswanya sudah terdaftar." onchanged={() => load(true)} />
 		{/snippet}
 		{#snippet side()}

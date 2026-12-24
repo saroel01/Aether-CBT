@@ -195,12 +195,12 @@
 		<div class="mt-4"><QuizScores scores={detail.scores} kkm={root.kkm} /></div>
 	{:else if quiz.state === 'over'}
 		<div class="mt-4 grid grid-cols-1 gap-4">
-			<StudentBoard {students} sessionId={id} base={base + '/supervision'} canAct={!error} emptyHint="Pastikan siswa sudah terdaftar di kelasnya." onchanged={() => load(true)} />
+			<StudentBoard {students} sessionId={id} base={base + '/supervision'} canAct={!error} {zone} emptyHint="Pastikan siswa sudah terdaftar di kelasnya." onchanged={() => load(true)} />
 		</div>
 	{:else}
 		<LiveLayout sideLabel="Token ulangan">
 			{#snippet main()}
-				<StudentBoard {students} sessionId={id} base={base + '/supervision'} canAct={!error} emptyHint="Pastikan siswa sudah terdaftar di kelasnya." onchanged={() => load(true)} />
+				<StudentBoard {students} sessionId={id} base={base + '/supervision'} canAct={!error} {zone} emptyHint="Pastikan siswa sudah terdaftar di kelasnya." onchanged={() => load(true)} />
 			{/snippet}
 			{#snippet side()}
 				{#if detail?.session}<TokenCard session={detail.session} {label} zone={zone ?? null} disabled={Boolean(error)} />{/if}

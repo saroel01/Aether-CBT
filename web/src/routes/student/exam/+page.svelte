@@ -18,7 +18,8 @@
 	} from '#lib/exam/pendingSubmission.js';
 	import { QuestionFiles } from '#lib/exam/files.svelte.js';
 	import { answersBody, clearAnswers, dropOldAnswers, loadAnswers, loadByToken, saveAnswers } from '#lib/exam/savedAnswers.js';
-	import type { Answer, Sheet } from '#lib/exam/sheet.js';
+	import { copyOutcome, createAnswerCopy, newestAnswers, readServerCopy, type CopyResult } from '#lib/exam/answerCopy.js';
+	import { progress, type Answer, type Sheet } from '#lib/exam/sheet.js';
 	import { readStudentReceipt } from '#lib/exam/studentReceipt.js';
 	import { authState } from '#lib/stores/auth.svelte.js';
 	import { toastState } from '#lib/stores/toast.svelte.js';
@@ -88,6 +89,14 @@
 	let unsure = $state.raw<boolean[]>([]);
 	let index = $state(0);
 	let answersSaved = $state(true);
+	// How new the answers are: the device that holds the attempt, and the changes made on it.
+	let epoch = 0;
+	let rev = 0;
+	let copyFailing = $state(false);
+	const copier = createAnswerCopy({
+		current: () => rev, send: sendCopy, behind: held => { rev = held + 1; storeAnswers(); }, failing: v => { copyFailing = v; },
+		later: (run, ms) => setTimeout(run, ms), cancel: clearTimeout
+	});
 	let loadError = $state('');
 	let loadingSheet = $state(false);
 
@@ -126,11 +135,15 @@
 		loadError = '';
 		try {
 			const res = await examContent('questions', AbortSignal.timeout(LOAD_TIMEOUT_MS));
-			const { data } = (await res.json()) as { data: { attempt_key: string; sheet: Sheet } };
+			const { data } = (await res.json()) as { data: { attempt_key: string; epoch?: number; sheet: Sheet; saved?: unknown } };
 			if (destroyed) return;
 			const total = data.sheet.questions.length;
-			const known = loadAnswers(submissionStorage(), scope, data.attempt_key, total);
+			const kept = loadAnswers(submissionStorage(), scope, data.attempt_key, total);
+			const copy = readServerCopy(data.saved, total);
+			const known = newestAnswers(kept, copy);
 			attemptKey = data.attempt_key;
+			epoch = data.epoch ?? 1;
+			rev = known?.rev ?? 0;
 			answers = known?.answers ?? Array.from({ length: total }, () => ({}));
 			unsure = known?.unsure ?? [];
 			index = Math.min(Math.max(known?.index ?? 0, 0), total - 1);
@@ -146,7 +159,11 @@
 				? apiUrl('/exam/content/files/' + file)
 				: URL.createObjectURL(await (await examContent('files/' + file, AbortSignal.timeout(60_000))).blob()));
 			sheet = data.sheet;
+			// This device has something the server does not, for example from before a power cut.
+			const ahead = known?.from === 'device' && (!copy || copy.epoch !== known.epoch || copy.rev !== known.rev);
+			if (ahead && countAnswered()) rev = Math.max(rev, 1);
 			storeAnswers();
+			if (ahead) copier.changed();
 			void files.loadAll(data.sheet.files);
 			// Time can run out before the questions have loaded.
 			if (timerReady && remainingSeconds <= 0) triggerForceSubmit();
@@ -158,16 +175,41 @@
 	}
 
 	function storeAnswers(): void {
-		answersSaved = saveAnswers(submissionStorage(), scope, { attemptKey, answers, unsure, index });
+		answersSaved = saveAnswers(submissionStorage(), scope, { attemptKey, answers, unsure, index, epoch, rev });
+	}
+	function changed(): void {
+		rev++;
+		storeAnswers();
+		copier.changed();
+	}
+	const countAnswered = (): number => sheet?.questions.filter((q, i) => progress(q, answers[i]) !== 'empty').length ?? 0;
+
+	/** Gives the server a copy, so that another device can go on from here. */
+	async function sendCopy(rev: number, leaving: boolean): Promise<CopyResult> {
+		const body = JSON.stringify({ rev, answers, unsure, index, answered: countAnswered(), total: answers.length });
+		const res = await fetch(apiUrl('/exam/answers'), {
+			method: 'POST',
+			redirect: 'error',
+			signal: AbortSignal.timeout(10_000),
+			// A page that closes may still finish a small request.
+			keepalive: leaving && body.length < 20_000,
+			headers: { 'Content-Type': 'application/json', 'X-Aether-Attempt': attemptToken },
+			body
+		});
+		const outcome = copyOutcome(res.status);
+		if (outcome === 'stop' && !leaving && !destroyed) void syncRemainingTime();
+		if (outcome !== 'saved') return { outcome };
+		const { data } = (await res.json()) as { data?: { rev?: number } };
+		return { outcome, rev: data?.rev ?? rev };
 	}
 	function setAnswer(i: number, answer: Answer): void {
 		if (resultVisible || locked || forceSubmitSent) return;
 		answers = answers.map((a, n) => (n === i ? answer : a));
-		storeAnswers();
+		changed();
 	}
 	function toggleUnsure(i: number): void {
 		unsure = answers.map((_, n) => (n === i ? !unsure[n] : !!unsure[n]));
-		storeAnswers();
+		changed();
 	}
 	function moveTo(i: number): void {
 		index = i;
@@ -290,6 +332,7 @@
 			clearTimeout(retryTimer);
 			retryTimer = null;
 		}
+		copier.stop();
 		const storage = submissionStorage();
 		clearPendingSubmission(storage, currentScope());
 		clearAnswers(storage, scope);
@@ -524,6 +567,7 @@
 
 	function markSessionSuperseded(err: unknown): void {
 		clearAllTimers();
+		copier.stop();
 		sessionSuperseded = true;
 		supersededMessage =
 			getErrorMessage(err, 'Ujian ini sudah dipindahkan ke perangkat lain atau ditutup pengawas.', 'exam');
@@ -552,6 +596,7 @@
 
 	function handlePageHide(): void {
 		leavingPage = true;
+		copier.flush();
 		// A page that was already hidden has been counted by the visibility change.
 		if (document.visibilityState === 'hidden' || locked || resultVisible) return;
 		try {
@@ -587,6 +632,7 @@
 	function handleVisibilityChange(): void {
 		if (leavingPage) return;
 		if (document.visibilityState === 'hidden') {
+			copier.flush();
 			recordInfraction();
 		} else if (document.visibilityState === 'visible') {
 			void syncRemainingTime();
@@ -712,6 +758,7 @@
 						showReconnectedBanner = false;
 					}, 4000);
 					void flushOfflineInfractions();
+					copier.connected();
 					if (sheet) void files?.loadAll(sheet.files);
 					else if (loadError) void loadSheet();
 					if (submissionPending && pendingPayload && shouldAutoRetry(submissionState)) {
@@ -831,6 +878,8 @@
 
 	onDestroy(() => {
 		destroyed = true;
+		copier.flush();
+		copier.stop();
 		clearAllTimers();
 		files?.close();
 	});
@@ -853,7 +902,7 @@
 	{#if sheet && files && !sheetClosed}
 		<StudentExam {sheet} {files} label={examLabel} student={authState.user?.full_name?.trim() ?? ''} {answers} {unsure} {index}
 			onanswer={setAnswer} onunsure={toggleUnsure} onmove={moveTo} remaining={timerReady ? remainingSeconds : undefined}
-			online={isOnline} reconnected={showReconnectedBanner} timeDelayed={syncDelayed} saved={answersSaved}
+			online={isOnline} reconnected={showReconnectedBanner} timeDelayed={syncDelayed} saved={answersSaved} copied={!copyFailing}
 			blocked={locked || showCheatModal || resultVisible} canFinish={allowFinish} onfinish={triggerForceSubmit} />
 	{:else if !sheetClosed && loadError}
 		<div role="alert" class="grid h-full place-content-center overflow-y-auto px-4 py-6 text-center">

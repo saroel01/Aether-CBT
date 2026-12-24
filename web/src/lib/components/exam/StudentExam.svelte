@@ -27,12 +27,14 @@
 		timeDelayed: boolean;
 		/** False when the device refuses to keep the answers. */
 		saved: boolean;
+		/** False while the server does not take a copy of the answers. */
+		copied: boolean;
 		/** A message lies over the questions. */
 		blocked: boolean;
 		canFinish: boolean;
 		onfinish: () => void;
 	}
-	const { sheet, files, label, student, answers, unsure, index, onanswer, onunsure, onmove, remaining, online, reconnected, timeDelayed, saved,
+	const { sheet, files, label, student, answers, unsure, index, onanswer, onunsure, onmove, remaining, online, reconnected, timeDelayed, saved, copied,
 		blocked, canFinish, onfinish }: Props = $props();
 
 	const SIZE_KEY = 'aether_exam_text_size';
@@ -111,7 +113,7 @@
 {/snippet}
 
 {#snippet saving()}
-	{#if !saved}<Glyph name="alert" />Belum tersimpan{:else if online}<Glyph name="cloud" />Jawaban tersimpan{:else}<Glyph name="off" />Tersimpan di perangkat ini{/if}
+	{#if !saved}<Glyph name="alert" />Belum tersimpan{:else if online && copied}<Glyph name="cloud" />Jawaban tersimpan{:else}<Glyph name="off" />Tersimpan di perangkat ini{/if}
 {/snippet}
 
 {#snippet head()}

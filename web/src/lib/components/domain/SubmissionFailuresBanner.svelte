@@ -5,6 +5,7 @@
 	import type { SubmissionFailure, SubmissionReviewItem } from '#lib/types/api.js';
 	import { getErrorMessage } from '#lib/utils/errors.js';
 	import { formatDateTime, type SchoolTimezone } from '#lib/utils/format.js';
+	import { reviewReason } from '#lib/exam/unsentAnswers.js';
 	import Button from '#lib/components/ui/Button.svelte';
 	import Icon from '#lib/components/ui/Icon.svelte';
 	import Input from '#lib/components/ui/Input.svelte';
@@ -125,7 +126,7 @@
 						{/if}
 					</h3>
 					{#if reviews.some((item) => item.status === 'pending_review')}
-						<p class="t-sm text-[var(--text-secondary)]">Jawaban yang terlambat belum dinilai sebelum disetujui.</p>
+						<p class="t-sm text-[var(--text-secondary)]">Jawaban ini belum dinilai sebelum disetujui.</p>
 					{/if}
 				</div>
 			</div>
@@ -180,7 +181,7 @@
 										</StatusBadge>
 									</td>
 									<td class="t-sm py-2 pr-4 text-[var(--text-secondary)]">
-										{item.quarantine_reason || item.last_error || '-'}
+										{reviewReason(item.quarantine_reason || item.last_error)}
 									</td>
 									<td class="t-sm tabular py-2 pr-4 text-[var(--text-muted)]">{formatDateTime(item.submitted_at, zone)}</td>
 									<td class="t-sm py-2 text-right">
@@ -219,7 +220,7 @@
 							{#each failures as item (item.id)}
 								<tr>
 									<td class="t-sm tabular py-2 pr-4 font-medium text-[var(--text-primary)]">{item.no_id}</td>
-									<td class="t-sm py-2 pr-4 text-[var(--status-warning)]">{item.error_message}</td>
+									<td class="t-sm py-2 pr-4 text-[var(--status-warning)]">{reviewReason(item.error_message)}</td>
 									<td class="t-sm tabular py-2 text-[var(--text-muted)]">{formatDateTime(item.submitted_at, zone)}</td>
 								</tr>
 							{/each}

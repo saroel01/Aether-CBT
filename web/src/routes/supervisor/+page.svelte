@@ -239,7 +239,7 @@
 		{#key selectedSessionId}
 			<LiveLayout sideLabel="Token dan pengawas">
 				{#snippet main()}
-					<StudentBoard {students} sessionId={selectedSessionId} {makeup} {canAct} loading={switching} onchanged={() => fetchLiveRoom(false, selectedSessionId, true)}>
+					<StudentBoard {students} sessionId={selectedSessionId} {makeup} {canAct} {zone} loading={switching} onchanged={() => fetchLiveRoom(false, selectedSessionId, true)}>
 						{#snippet notice()}
 							{#if !roomError}
 								<SubmissionFailuresBanner zone={zone ?? undefined} bind:this={failuresBanner} ondecided={() => void fetchLiveRoom()} />
