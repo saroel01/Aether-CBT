@@ -121,5 +121,5 @@ Setiap koneksi database dibuka melalui `internal/db/sqlite.go` menggunakan DSN b
 
 Jangan pernah menyalin `data/cbt_aether.db` mentah saat server menyala (file `-wal` dan `-shm` bisa membuat salinan korup). Gunakan:
 - **CLI**: `aether-cbt backup --db data/cbt_aether.db` (menjalankan `VACUUM INTO` atomik diikuti verifikasi `PRAGMA integrity_check` dan `PRAGMA foreign_key_check`).
-- **Panel Proktor Desktop**: Tab **Pemeliharaan** → **Backup arsip (.tar.gz)** (mencakup database terverifikasi + folder paket soal).
-- **Restore**: `aether-cbt restore --from <file>.db --yes` atau **Restore arsip** di Panel Proktor Desktop. Lihat [backup-restore.md](./backup-restore.md).
+- **Panel Proktor Desktop**: **Data dan akun → Buat cadangan** (mencakup database terverifikasi + folder paket soal).
+- **Restore**: `aether-cbt restore --from <file>.db --yes` atau **Pulihkan dari cadangan** di Panel Proktor Desktop. Lihat [backup-restore.md](./backup-restore.md).

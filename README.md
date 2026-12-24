@@ -19,7 +19,7 @@ Lihat [panduan verifikasi Atlas](docs/atlas-review.md) untuk cara menjalankan te
 
 | Peran | Antarmuka | Tanggung Jawab |
 | :--- | :--- | :--- |
-| **Proktor Desktop** | Aplikasi Desktop `aether-cbt-proctor` (Windows 10/11 & Linux) | Menyalakan/menghentikan server lokal, memeriksa kesiapan 5 tahap, mengatur IP statis & firewall LAN, membuat/mereset akun admin, memantau perangkat LAN, serta mencadangkan dan memulihkan database dan paket soal (arsip Desktop, tanpa antrean berkas). |
+| **Proktor Desktop** | Aplikasi Desktop `aether-cbt-proctor` (Windows 10/11 & Linux) | Menyalakan/menghentikan server lokal, memeriksa kesiapan komputer, mengatur IP statis & firewall LAN, membuat/mereset akun admin, memantau perangkat LAN, serta mencadangkan dan memulihkan database dan paket soal (arsip Desktop, tanpa antrean berkas). |
 | **Admin Sekolah** | Portal Web `/admin` | Menyiapkan master data (`Mata pelajaran` → `Kelas dan kurikulum` → `Ruang ujian` → `Peserta ujian`), mengunggah `Paket soal` iSpring HTML5, menyusun `Daftar ujian` dan `Jadwal dan gelombang`, mencetak kartu QR/daftar hadir/berita acara, serta mengelola hasil & ekspor di `/admin/results`. |
 | **Guru** | Portal Guru `/teacher/login` | Menyiapkan soal untuk kelas yang ditugaskan, mengoreksi esai dan menganalisis hasil. Di **Mengawas**, guru membuka ruang sesuai jadwal terbit untuk memantau peserta dan mengelola dokumen ujian. |
 | **Peserta** | Portal Peserta `/` atau `/student/login` | Memindai QR kartu peserta (mengisi nomor peserta otomatis) atau mengetik nomor peserta, memasukkan kata sandi & **Token ujian** dari pengawas, lalu mengerjakan ujian iSpring dengan perlindungan anti-cheat dan antrean pengiriman tahan putus koneksi. |
@@ -30,7 +30,8 @@ Lihat [panduan verifikasi Atlas](docs/atlas-review.md) untuk cara menjalankan te
 
 - **Panel Proktor Desktop (Wails v2, Windows 10/11 & Linux)**:
   - Menjalankan mesin server Go secara *in-process* (tanpa sidecar) dengan pengunci *single-instance*.
-  - 5 tab operasional: **Ringkasan** (status server, QR LAN, token gelombang aktif, checklist kesiapan 5 tahap), **Jaringan & Klien** (uji router, buka/tutup port firewall, konfigurator IP statis/DHCP, monitor peserta & perangkat LAN), **Pengaturan** (host, port + cek konflik, folder data/soal, autostart OS, tema Light/Dark/System), **Pemeliharaan** (`Diagnostik sistem`, manajemen akun admin, arsip database dan paket soal), dan **Log Server** real-time.
+  - Lima menu: **Beranda** (nyala/mati, alamat dan QR, kartu **Kesiapan**), **Siswa terhubung** (siapa tersambung dan siapa terputus), **Data dan akun** (akun admin, cadangan, pemeriksaan sistem), **Pengaturan** (siapa yang bisa membuka ujian, port, folder, menyala sendiri), dan **Bantuan teknis** (uji router, izin firewall, alamat tetap, catatan server).
+  - Menjaga ujian tetap jalan: memberi tahu saat alamat komputer berubah, mencadangkan otomatis setelah data berubah (bisa ikut disalin ke flashdisk), menyimpan catatan harian 30 hari, dan mencegah komputer tidur selama server menyala.
 - **Token Ujian Per Gelombang & Saklar Portal**:
   - Setiap **Jadwal dan gelombang** memiliki **Token ujian** sendiri sepanjang **6–7 karakter** (mode `Campuran`, `Huruf saja`, atau `Angka saja`) yang bebas karakter ambigu (`O`, `0`, `I`, `1`).
   - Pengaturan umum (`/admin/settings`) menyediakan saklar **`Izinkan login peserta baru`** untuk membuka atau menahan login peserta baru tanpa mengganggu peserta yang sedang mengerjakan.
@@ -105,8 +106,8 @@ aether-cbt/
 
 1. **Panel Proktor Desktop (Direkomendasikan untuk Lab/LAN Sekolah)**:
    - Jalankan aplikasi `aether-cbt-proctor` (Windows 10/11 atau Linux).
-   - Buka tab **Pemeliharaan** untuk membuat akun Admin pertama jika belum ada.
-   - Klik **Mulai server ujian** di tab **Ringkasan**, buka port firewall di tab **Jaringan & Klien**, lalu bagikan alamat LAN / QR ke perangkat Pengawas dan Peserta.
+   - Buka **Data dan akun** untuk membuat akun Admin pertama jika belum ada.
+   - Tekan **Nyalakan server** di **Beranda**, ikuti kartu **Kesiapan**, lalu bagikan alamat atau kode QR ke perangkat Pengawas dan Peserta.
 2. **Biner Tunggal CLI (`aether-cbt`)**:
    - Ekstrak paket rilis (`npm run release`) yang sudah menyematkan frontend web.
    - Buat akun admin pertama:

@@ -13,14 +13,19 @@ Aplikasi **Aether CBT Proctor** mencadangkan database SQLite terverifikasi beser
 ### Cara Backup
 SQLite sendiri konsisten walaupun layanan aktif, tetapi untuk menjamin kecocokan dengan paket soal, hentikan perubahan paket sebelum cadangan.
 
-1. Buka tab **Pemeliharaan**.
-2. Pada bagian **Cadangkan atau pulihkan data**, klik **Buat cadangan (.tar.gz)**.
+1. Buka **Data dan akun**.
+2. Pada bagian **Cadangan data**, tekan **Buat cadangan**.
 3. Pilih folder tujuan (misalnya flashdisk arsip atau drive cadangan) lalu simpan.
 4. Tunggu hingga muncul konfirmasi berhasil beserta ukuran arsip dan jumlah file paket soal yang dicadangkan.
 
+### Cadangan otomatis
+Panel membuat cadangan sendiri setelah data berubah dan tidak ada perangkat lain yang terhubung, juga saat server dimatikan dan saat aplikasi ditutup. Berkasnya ada di `backups/otomatis` di dalam folder data. Yang disimpan cadangan terbaru dari tiap hari, untuk tujuh hari.
+
+Di **Salinan di luar komputer**, pilih flashdisk atau folder lain, misalnya folder Google Drive di komputer itu, supaya cadangan terbaru ikut disalin. Panel memberi tahu kalau folder itu tidak ditemukan dan menyalin lagi saat sudah terpasang.
+
 ### Cara Restore
-1. Buka tab **Pemeliharaan** → klik **Pulihkan data**.
-2. Klik **Pilih file & pulihkan**, lalu pilih berkas cadangan `.tar.gz` (atau `.db` hasil `aether-cbt backup`).
+1. Buka **Data dan akun** → tekan **Pulihkan dari cadangan**.
+2. Tekan **Pilih berkas**, lalu pilih berkas cadangan `.tar.gz` (atau `.db` hasil `aether-cbt backup`).
 3. Jika server sedang hidup, Panel menghentikannya sementara. Panel menyimpan salinan pengaman, memulihkan dan memverifikasi data, lalu menyalakan kembali server jika sebelumnya memang hidup dan pemulihan berhasil. Jika pemulihan gagal, server tetap berhenti. Periksa cadangan dan data lama sebelum menyalakannya kembali. Pemulihan dari berkas `.db` hanya mengganti SQLite; paket dan antrean bukan bagian dari cadangan ini.
 
 ---
@@ -41,7 +46,7 @@ Dengan lokasi DB bawaan, hasil tersimpan di `data/backups/cbt_aether_<timestamp>
 
 ### Cara Restore
 
-1. **Hentikan server Aether CBT terlebih dahulu** (`systemctl stop aether-cbt`, `Ctrl+C`, atau tombol **Hentikan server** di Panel Desktop).
+1. **Hentikan server Aether CBT terlebih dahulu** (`systemctl stop aether-cbt`, `Ctrl+C`, atau tombol **Matikan** di Beranda Panel Desktop).
 2. Jalankan perintah restore:
    ```bash
    # Linux / macOS

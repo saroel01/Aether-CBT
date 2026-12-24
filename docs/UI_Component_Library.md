@@ -104,8 +104,8 @@ Seluruh komponen menggunakan **Svelte 5 Runes** (`$state`, `$derived`, `$effect`
 
 - **10 Komponen (`src/lib/components/`)**: `BrandMark`, `Button`, `ConfirmDialog`, `Icon` (35 ikon aktif), `Input`, `SegmentedControl`, `Select`, `Switch`, `ThemeToggle`, `ToastContainer`.
 - **5 View Utama (`src/views/`)**:
-  1. `DashboardView.svelte` — Kontrol server, metrik 4 kolom, checklist kesiapan 5 tahap, URL & QR LAN, dan daftar token gelombang aktif.
-  2. `NetworkView.svelte` — Daftar antarmuka jaringan + uji router, firewall Windows/Linux + UAC/pkexec, konfigurator IP statis/DHCP, serta tab **Peserta ujian aktif** & **Perangkat LAN terhubung**.
-  3. `SettingsView.svelte` — Host bind, port + `Periksa port`, picker folder data/soal, autostart OS, auto-start server, tema.
-  4. `MaintenanceView.svelte` — Diagnostik `Doctor`, buat/reset akun admin, dan backup/restore arsip `.tar.gz`.
-  5. `LogsView.svelte` — Stream log real-time 500 baris dengan filter level, pencarian, gulir otomatis, dan salin log.
+  1. `DashboardView.svelte` — Nyala/mati server, alamat & QR, pemberitahuan alamat berubah atau port terpakai, tiga angka, dan kartu **Kesiapan** (`readinessSteps` di `utils/readiness.ts`, dites dengan `npm test`).
+  2. `NetworkView.svelte` — Dipakai dua menu: **Siswa terhubung** (siswa tersambung/terputus, perangkat) dan **Bantuan teknis → Jaringan** (uji router, izin perangkat lain, alamat tetap).
+  3. `SettingsView.svelte` — Siapa yang bisa membuka ujian, port + **Periksa**, folder data/soal, dan satu sakelar supaya aplikasi dan server menyala sendiri.
+  4. `MaintenanceView.svelte` — Akun admin, cadangan dan pemulihan `.tar.gz`, folder salinan kedua, dan pemeriksaan sistem.
+  5. `LogsView.svelte` — Catatan server (500 baris terakhir) dengan filter, pencarian, gulir otomatis, salin, dan letak berkas harian.

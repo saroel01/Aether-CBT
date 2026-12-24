@@ -398,23 +398,23 @@ LANGKAH CEPAT MEMULAI (TERMASUK SETEL PASSWORD ADMIN):
 1. Jalankan aplikasi "Aether CBT Proctor".
    (Jika muncul peringatan Windows SmartScreen, klik "More info" ->
    "Run anyway" karena biner uji coba belum di-code-sign.)
-2. Buka tab "Pemeliharaan" -> panel "Akun admin dan reset kata sandi":
-   - Isi Username (misal: admin), Nama lengkap, dan Kata sandi baru
-     minimal 8 karakter kuat.
-   - Klik "Buat akun admin".
+2. Buka "Data dan akun" -> bagian "Akun admin": isi nama pengguna
+   (misal: admin), nama lengkap, dan kata sandi baru minimal 8 karakter,
+   lalu tekan "Buat akun".
    (Langkah ini tidak memerlukan file .env atau terminal.)
-3. Buka tab "Ringkasan" -> klik "Mulai server ujian".
-4. Jika diakses dari HP/laptop lain di Wi-Fi/LAN yang sama:
-   - Buka tab "Jaringan & Klien" -> klik "Jalankan sebagai Admin (UAC)"
-     bila diminta -> klik "Buka port 3000".
-5. Klik tombol "Buka Portal Admin" (atau buka http://localhost:3000/admin),
+3. Buka "Beranda" -> tekan "Nyalakan server".
+4. Pindai kode QR di Beranda dengan satu HP di Wi-Fi yang sama. Jika HP
+   tidak bisa membuka alamatnya, buka "Bantuan teknis" -> tekan
+   "Izinkan", lalu pilih "Ya" saat Windows bertanya. Pemasang (installer)
+   sudah membuat izin ini sendiri.
+5. Tekan "Halaman admin" (atau buka http://localhost:3000/admin),
    masuk dengan akun admin dari langkah 2, lalu ikuti 7 langkah panduan
    di Dasbor hingga kartu Siap Ujian muncul.
 
 CATATAN DATA & UPGRADE:
 - Konfigurasi & database tersimpan otomatis di folder AppData user
   (%%AppData%%\AetherCBT\). Anda dapat mengganti lokasi folder data
-  kapan saja melalui tab "Pengaturan".
+  kapan saja melalui menu "Pengaturan".
 - Jika melakukan upgrade dari versi lama sebelum memindahkan arsip
   backup antar mesin, pastikan antrean file lama sudah kosong terlebih
   dahulu (status antrean pending=0, processing=0).
@@ -454,20 +454,19 @@ ATAU JALANKAN VERSI PORTABLE:
 
 LANGKAH CEPAT MEMULAI (TERMASUK SETEL PASSWORD ADMIN):
 1. Buka aplikasi "Aether CBT Proctor".
-2. Buka tab "Pemeliharaan" -> panel "Akun admin dan reset kata sandi":
-   - Isi Username (misal: admin), Nama lengkap, dan Kata sandi baru
-     minimal 8 karakter kuat.
-   - Klik "Buat akun admin".
-3. Buka tab "Ringkasan" -> klik "Mulai server ujian".
-4. Jika diakses dari HP/laptop lain di Wi-Fi/LAN yang sama:
-   - Buka tab "Jaringan & Klien" -> klik "Buka port 3000" (pkexec
-     atau salin perintah ufw/firewalld).
-5. Klik "Buka Portal Admin" (http://localhost:3000/admin), masuk
+2. Buka "Data dan akun" -> bagian "Akun admin": isi nama pengguna
+   (misal: admin), nama lengkap, dan kata sandi baru minimal 8 karakter,
+   lalu tekan "Buat akun".
+3. Buka "Beranda" -> tekan "Nyalakan server".
+4. Pindai kode QR di Beranda dengan satu HP di Wi-Fi yang sama. Jika HP
+   tidak bisa membuka alamatnya, buka "Bantuan teknis" -> tekan
+   "Izinkan" dan masukkan kata sandi komputer.
+5. Tekan "Halaman admin" (http://localhost:3000/admin), masuk
    dengan akun admin dari langkah 2, lalu ikuti 7 langkah di Dasbor.
 
 CATATAN DATA & UPGRADE:
 - Konfigurasi & database tersimpan otomatis di ~/.config/AetherCBT/.
-  Anda dapat mengubah lokasi folder data melalui tab "Pengaturan".
+  Anda dapat mengubah lokasi folder data melalui menu "Pengaturan".
 - Jika melakukan upgrade dari versi lama sebelum memindahkan arsip
   backup antar mesin, pastikan antrean file lama sudah kosong terlebih
   dahulu (status antrean pending=0, processing=0).

@@ -16,7 +16,7 @@ Aether CBT adalah platform ujian sekolah berbasis komputer (CBT) lintas sistem o
 
 ## 2. Model Empat Peran & Alur Tugas
 
-1. **Proktor Desktop (`desktop/`)**: 5 tab (`Ringkasan` dengan checklist kesiapan 5 tahap, `Jaringan & Klien`, `Pengaturan`, `Pemeliharaan`, `Log Server`).
+1. **Proktor Desktop (`desktop/`)**: 5 menu (`Beranda` dengan kartu kesiapan, `Siswa terhubung`, `Data dan akun`, `Pengaturan`, `Bantuan teknis` dengan catatan server).
 2. **Admin Sekolah (`/admin`)**: Pengelolaan data sekolah, paket soal, jadwal dan gelombang, penugasan guru, dokumen ujian dan penilaian.
 3. **Guru (`/teacher/login`)**: Tab Mengajar dan Analisis mengikuti tugas mengajar. Dari tab Mengawas, buka ruang (`/supervisor`) atau dokumen (`/supervisor/documents`) sesuai jadwal terbit.
 4. **Peserta (`/`, `/student/login`, `/student/select-subject`, `/student/exam`)**: Login dengan No. peserta + kata sandi + **Token ujian** gelombang (`exam_session.token`), runner iSpring HTML5 responsif, polling server 15 detik, proteksi pindah tab, dan antrean retry `localStorage`.

@@ -17,14 +17,14 @@ Panduan langkah demi langkah untuk melakukan gladi bersih di jaringan lab sekola
 
 ### Tahap 1 — Menyalakan Server & Cek Jaringan (Panel Proktor Desktop)
 1. Buka `aether-cbt-proctor`.
-2. Buka tab **Pemeliharaan**:
-   - Klik **Periksa ulang** pada **Diagnostik sistem** dan pastikan semua pemeriksaan berstatus **Baik**.
+2. Buka **Data dan akun**:
+   - Pastikan **Pemeriksaan sistem** bertuliskan **Semua baik**.
    - Jika belum ada admin, buat akun admin pertama (minimal 8 karakter).
-3. Buka tab **Pengaturan**, lalu klik **Periksa port** pada port `3000` untuk memastikan port bebas konflik.
-4. Buka tab **Jaringan & Klien**:
-   - Pastikan IP LAN server terbaca, lalu klik **Uji router**.
-   - Klik **Buka port 3000** pada bagian Firewall.
-5. Buka tab **Ringkasan**, klik **Mulai server ujian**, lalu pastikan perangkat lain di Wi-Fi lab dapat membuka alamat `http://<IP-SERVER>:3000`.
+   - Di **Salinan di luar komputer**, pilih flashdisk.
+3. Buka **Beranda**, lalu tekan **Nyalakan server**.
+4. Pindai kode QR dengan satu HP di Wi-Fi yang sama. Di kartu **Kesiapan** harus muncul **Perangkat lain sudah bisa masuk**. Jika HP tidak bisa membuka alamatnya, buka **Bantuan teknis** dan tekan **Izinkan**.
+5. Selesaikan baris lain di kartu **Kesiapan** yang masih bertanda peringatan, terutama alamat ujian dan pengisi daya.
+6. Tekan **Nyalakan ulang** selagi HP tadi masih membuka halaman ujian. Server harus menyala lagi dalam beberapa detik dan HP tersambung lagi sendiri.
 
 ### Tahap 2 — Menyiapkan Data Ujian (Portal Admin `/admin`)
 Masuk di `http://<IP-SERVER>:3000/admin` lalu ikuti langkah berikut:
@@ -39,7 +39,7 @@ Masuk di `http://<IP-SERVER>:3000/admin` lalu ikuti langkah berikut:
 6. **Daftar ujian (`/admin/exams`)**: hubungkan mata pelajaran dengan paket soal, atur durasi (misal 15 menit) dan KKM.
 7. **Jadwal dan gelombang (`/admin/exam-sessions`)**:
    - Buat gelombang dari definisi ujian tersebut, tautkan kelas `XII IPA 1`, atur **Token ujian** (6–7 karakter), lalu aktifkan gelombang.
-   - Uji tombol **Acak token ujian** dan pastikan token baru langsung tampil di Dasbor Admin (Kartu Serah Terima) dan tab **Ringkasan** Panel Desktop.
+   - Uji tombol **Acak token ujian** dan pastikan token baru langsung tampil di Dasbor Admin (Kartu Serah Terima).
 8. **Jadwal pengawas (`/admin/staffing`)**: buat dua akun guru simulasi, tetapkan keduanya ke ruang dan gelombang uji, lalu terbitkan jadwal.
 9. **Dokumen cetak**:
    - Buka **Kartu Peserta** (`/admin/students/print-cards`) → periksa pratinjau cetak (hitam-putih jelas, QR memindai ke halaman login dengan nomor peserta terisi otomatis).
@@ -68,7 +68,7 @@ Masuk di `http://<IP-SERVER>:3000/admin` lalu ikuti langkah berikut:
    - Jika paket memiliki soal esai, klik tautan esai menuju **Koreksi esai** (`/admin/results/essays`), beri nilai (kelipatan `0,5`), simpan, lalu pastikan skor total di `/admin/results` terbarui; unduh **Lembar jawaban esai** (XLSX/PDF/CSV).
    - Buka **Analisis butir soal** (`/admin/results/analysis`) dan pastikan tabel analisis muncul normal.
    - Pastikan panel **Pengiriman gagal** di bagian bawah `/admin/results` kosong.
-2. Buka tab **Pemeliharaan** di Panel Proktor Desktop (atau gunakan `./aether-cbt backup` & `./aether-cbt restore`):
-   - Klik **Buat backup lengkap (.tar.gz)** lalu uji **Pulihkan dari arsip backup** dan pastikan semua nilai hasil uji tetap utuh.
+2. Buka **Data dan akun** di Panel Proktor Desktop (atau gunakan `./aether-cbt backup` & `./aether-cbt restore`):
+   - Tekan **Buat cadangan**, lalu uji **Pulihkan dari cadangan** dan pastikan semua nilai hasil uji tetap utuh.
 
 Gunakan [LAB_TEST_CHECKLIST.md](./LAB_TEST_CHECKLIST.md) untuk mencatat hasil centang selama gladi bersih.

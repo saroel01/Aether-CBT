@@ -350,10 +350,10 @@
 					<StatusBadge tone={access.tone}>{access.label}</StatusBadge>
 				</div>
 				<p class="t-sm text-[var(--text-secondary)]">{access.detail}</p>
-				<div class="flex flex-wrap gap-2">
-					{#if firewall && !firewall.open && !safety?.otherDeviceSeen}<Button loading={firewallBusy} disabled={staticBusy} onclick={() => (confirmMode = 'open-port')}>Izinkan</Button>{/if}
-					{#if firewall?.ruleExists}<Button variant="secondary" loading={firewallBusy} disabled={staticBusy} onclick={() => (confirmMode = 'close-port')}>Cabut izin</Button>{/if}
-				</div>
+				{#if firewall && (firewall.ruleExists || !firewall.open && !safety?.otherDeviceSeen)}<div class="flex flex-wrap gap-2">
+					{#if !firewall.open && !safety?.otherDeviceSeen}<Button loading={firewallBusy} disabled={staticBusy} onclick={() => (confirmMode = 'open-port')}>Izinkan</Button>{/if}
+					{#if firewall.ruleExists}<Button variant="secondary" loading={firewallBusy} disabled={staticBusy} onclick={() => (confirmMode = 'close-port')}>Cabut izin</Button>{/if}
+				</div>{/if}
 				{#if firewall?.openCommand && !firewall.open}
 					<details>
 						<summary class="text-link">Atur lewat terminal</summary>
