@@ -859,6 +859,7 @@ func buildFiberApp(
 	protected.Delete("/admin/exams/:id", adminOnly, handlers.DeleteExam)
 	protected.Get("/admin/exam-sessions", adminOnly, handlers.ListExamSessions)
 	protected.Post("/admin/exam-sessions", adminOnly, handlers.CreateExamSession)
+	protected.Get("/admin/exam-sessions/:id/live", adminOnly, handlers.GetSessionLive)
 	protected.Put("/admin/exam-sessions/:id", adminOnly, handlers.RegularSessionOnly, handlers.UpdateExamSession)
 	protected.Put("/admin/exam-sessions/:id/participants", adminOnly, handlers.RegularSessionOnly, handlers.ReplaceSessionParticipants)
 	protected.Delete("/admin/exam-sessions/:id", adminOnly, handlers.RegularSessionOnly, handlers.DeleteExamSession)

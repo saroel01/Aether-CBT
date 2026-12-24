@@ -159,20 +159,22 @@ type GradeEssayRequest struct {
 
 // Derive teacher access from the same historical class/year/subject grant as
 // item analysis, not from live class, invigilation or owning the question bank.
-// classResultScope limits a teacher to the results of their own classes and subjects.
+// classResultScope limits a teacher to the results of their own classes and subjects. A score
+// is theirs as soon as the student hands in; it need not wait for the others.
 func classResultScope(c *fiber.Ctx) (string, []any, error) {
 	if c.Locals("role") != "teacher" {
 		return resultScope(c)
 	}
-	q, args, err := responseScope(c)
+	q, args, err := teachingResultScope(c, sessionHeld)
 	return strings.ReplaceAll(q, "h.", "ht."), args, err
 }
 
-// During a handoff, grading authority follows the closed wave. An offline
-// destination may correct before sealing; the source may do so only on return.
+// An essay may be graded once it is handed in, also while others still work. During a handoff
+// the server that holds the exam grades: an offline destination may correct before sealing,
+// the source may do so only on return.
 // A no-wave legacy result is still correctable by its existing tenant admins.
 const essayGradingAuthority = `ht.status='submitted' AND
- (ht.exam_session_id IS NULL OR (COALESCE(es.status,'')='selesai' AND es.deleted_at IS NULL)) AND NOT EXISTS(
+ (ht.exam_session_id IS NULL OR (COALESCE(es.status,'') IN ('terjadwal','aktif','selesai') AND es.deleted_at IS NULL)) AND NOT EXISTS(
  SELECT 1 FROM exam_handoff eh WHERE eh.tenant_id=ht.tenant_id AND eh.session_id=ht.exam_session_id
  AND NOT ((eh.direction='source' AND eh.state IN ('returned','abandoned'))
        OR (eh.direction='destination' AND eh.state='active')))`
@@ -216,7 +218,7 @@ func GradeEssayAnswer(c *fiber.Ctx) error {
 		return essayUpdateError(c, err)
 	}
 	if !canGrade {
-		return utils.ErrorResponse(c, 409, "Ujian belum selesai atau koreksi harus dilakukan di server pemegang hasil.")
+		return utils.ErrorResponse(c, 409, "Koreksi harus dilakukan di server yang memegang hasil ujian ini.")
 	}
 	var name string
 	if role == "teacher" {

@@ -863,10 +863,16 @@ func (r *ExamSessionRepository) ParticipantEligible(tenantID, pesertaID, session
 					JOIN peserta p ON p.ruang_id = esr.ruang_id
 					WHERE esr.session_id = ? AND p.id = ? AND p.tenant_id = ? AND p.deleted_at IS NULL
 				)
+				-- With one room for the whole exam, a student without a room sits there.
+				OR (
+					(SELECT COUNT(*) FROM exam_session_ruang esr WHERE esr.session_id = ?) = 1
+					AND EXISTS(SELECT 1 FROM peserta p WHERE p.id = ? AND p.tenant_id = ? AND COALESCE(p.ruang_id, 0) = 0 AND p.deleted_at IS NULL)
+				)
 			)
 		AS INTEGER)`,
 		sessionID, pesertaID, tenantID,
 		sessionID, pesertaID, tenantID, sessionID, sessionID, pesertaID, tenantID,
+		sessionID, pesertaID, tenantID,
 	).Scan(&eligible)
 	if err != nil {
 		return false, err

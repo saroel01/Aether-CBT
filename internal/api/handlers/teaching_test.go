@@ -233,8 +233,26 @@ func TestTeachingPackagesAndAnalysisScopes(t *testing.T) {
 	// Move the current student; the class where they sat the exam remains historical.
 	exec(`UPDATE peserta SET kelas_id=2 WHERE id=1`)
 	const analysis = "/teacher/teaching/item-analysis"
+	const scoresPath = "/teacher/teaching/results"
+	exec(`UPDATE exam_session SET waktu_selesai=datetime('now','+1 hour') WHERE id=1`)
 	if _, body := getRaw(t, teacher, analysis+"?session_id=1"); strings.Contains(body, `"name":"X"`) {
 		t.Fatalf("active wave revealed in options: %s", body)
+	}
+	// Scores do not wait for the other students, unlike the analysis.
+	if _, body := getRaw(t, teacher, scoresPath); strings.Count(body, `"nama_kelas":"X"`) != 1 {
+		t.Fatalf("scores while the exam runs: %s", body)
+	}
+	if _, body := getRaw(t, teacher, "/teacher/teaching/analysis-filters?for=scores"); !strings.Contains(body, `"name":"X"`) {
+		t.Fatalf("score filters while the exam runs: %s", body)
+	}
+	// The analysis opens when the time is up, before an admin closes the exam.
+	exec(`UPDATE exam_session SET waktu_selesai=datetime('now','-1 minute') WHERE id=1`)
+	if _, body := getRaw(t, teacher, analysis+"?session_id=1"); !strings.Contains(body, "Larutan") {
+		t.Fatalf("analysis after the time is up: %s", body)
+	}
+	exec(`UPDATE exam_session SET status='dibatalkan' WHERE id=1`)
+	if _, body := getRaw(t, teacher, scoresPath); strings.Contains(body, `"nama_kelas":"X"`) {
+		t.Fatalf("scores of a cancelled exam: %s", body)
 	}
 	exec(`UPDATE exam_session SET status='selesai' WHERE id=1`)
 	if _, body := getRaw(t, teacher, analysis+"?session_id=1"); !strings.Contains(body, "Larutan") || !strings.Contains(body, `"name":"X"`) {

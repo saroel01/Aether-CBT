@@ -200,6 +200,14 @@ type staffChoice struct {
 	Second int    `json:"teacher2_id"`
 }
 
+// seated moves a lone supervisor to the first seat, where every reader expects one.
+func (c staffChoice) seated() staffChoice {
+	if c.First <= 0 {
+		c.First, c.Second = c.Second, 0
+	}
+	return c
+}
+
 func SaveStaffing(c *fiber.Ctx) error {
 	var in struct {
 		Session int           `json:"session_id"`
@@ -247,7 +255,7 @@ func SaveStaffing(c *fiber.Ctx) error {
 		if _, ok := choices[r.Room]; ok {
 			return bad("Setiap ruang hanya boleh muncul satu kali.")
 		}
-		choices[r.Room] = r
+		choices[r.Room] = r.seated()
 	}
 	var published int
 	if tx.QueryRow("SELECT count(*) FROM invigilation WHERE tenant_id=? AND session_id=? AND state='published'", tenant, in.Session).Scan(&published) != nil {
@@ -267,8 +275,8 @@ func SaveStaffing(c *fiber.Ctx) error {
 		if r.State == "published" && !r.Stale && pair.First == r.First && pair.Second == r.Second {
 			keep[r.ID] = true
 		}
-		if in.Publish && (pair.First <= 0 || pair.Second <= 0) {
-			return bad("Pilih dua pengawas untuk " + r.RoomName + ".")
+		if in.Publish && pair.First <= 0 {
+			return bad("Pilih pengawas untuk " + r.RoomName + ".")
 		}
 		for _, who := range []int{pair.First, pair.Second} {
 			if who == 0 {
@@ -294,7 +302,7 @@ func SaveStaffing(c *fiber.Ctx) error {
 	if in.Publish {
 		// Decode datetimes before comparison: RFC3339 offsets and SQLite UTC strings
 		// can sort differently in SQL. Touching half-open intervals do not collide.
-		conflicts, err := tx.Query(`SELECT teacher1_id,teacher2_id,room_name,start_at,end_at FROM invigilation i
+		conflicts, err := tx.Query(`SELECT teacher1_id,coalesce(teacher2_id,0),room_name,start_at,end_at FROM invigilation i
    WHERE i.tenant_id=? AND i.session_id<>? AND i.state='published'
    AND EXISTS(SELECT 1 FROM exam_session s WHERE s.tenant_id=i.tenant_id AND s.id=i.session_id AND s.deleted_at IS NULL AND s.status<>'selesai')`, tenant, in.Session)
 		if err != nil {

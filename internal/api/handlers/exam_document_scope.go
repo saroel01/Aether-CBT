@@ -159,7 +159,7 @@ func (s documentScope) availableWaves(q documentDB, session int, includeFuture b
 		}
 		session = s.session
 	}
-	rows, err := q.Query(`SELECT COALESCE(i.id,0),COALESCE(i.teacher1_id,0),COALESCE(i.teacher1_name,''),COALESCE(i.teacher2_id,0),COALESCE(i.teacher2_name,''),es.id,r.id,t.name,coalesce(nullif(trim(st.exam_title),''),'Ujian Sekolah'),
+	rows, err := q.Query(`SELECT COALESCE(i.id,0),COALESCE(i.teacher1_id,0),COALESCE(i.teacher1_name,''),COALESCE(i.teacher2_id,0),COALESCE(i.teacher2_name,''),es.id,r.id,t.name,CASE e.jenis WHEN 'ulangan' THEN 'Ulangan Harian' WHEN 'tryout' THEN 'Tryout' ELSE coalesce(nullif(trim(st.exam_title),''),'Ujian Sekolah') END,
  r.nama_ruang,CASE WHEN es.susulan_id IS NULL THEN coalesce(nullif(trim(e.nama),''),m.nama_mapel) ELSE 'Ujian susulan' END,
  CASE WHEN es.susulan_id IS NULL THEN m.nama_mapel ELSE coalesce((SELECT group_concat(x.nama_mapel,', ') FROM
  (SELECT DISTINCT gm.nama_mapel FROM exam_session g JOIN exam ge ON ge.id=g.exam_id JOIN mapel gm ON gm.id=ge.mapel_id
@@ -207,7 +207,10 @@ func (s documentScope) availableWaves(q documentDB, session int, includeFuture b
 			return nil, err
 		}
 		if assignment != 0 {
-			w.Supervisors = []documentSupervisor{a, b}
+			w.Supervisors = []documentSupervisor{a}
+			if b.ID != 0 {
+				w.Supervisors = append(w.Supervisors, b)
+			}
 			w.SubmitterID = s.teacher
 			w.StaffingHash = documentHash([]any{assignment, s.teacher, w.Supervisors})
 		}

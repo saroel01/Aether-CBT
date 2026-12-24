@@ -64,11 +64,11 @@ func (s WaveSnapshot) Digest() (string, error) {
 func ReadWaveSnapshot(ctx context.Context, tx *sql.Tx, tenantID, sessionID int64) (WaveSnapshot, SnapshotLocalIDs, error) {
 	s := WaveSnapshot{Version: snapshotVersion, Classes: []HandoffNamedClass{}, Rooms: []string{}, Students: []HandoffStudent{}}
 	ids := SnapshotLocalIDs{Classes: map[string]int64{}, Rooms: map[string]int64{}, Students: map[string]int64{}}
-	var answerKey, status string
+	var answerKey, status, kind string
 	err := tx.QueryRowContext(ctx, `SELECT t.slug,t.name,m.nama_mapel, coalesce(m.kode_mapel,''),
 		coalesce(e.nama,''),coalesce(e.tingkat,''),coalesce(s.nama,''),unixepoch(s.waktu_mulai),unixepoch(s.waktu_selesai),
 		coalesce(s.durasi_menit,e.durasi_menit),e.kkm,e.shuffle_questions,e.shuffle_answers,s.key_exposure_policy,coalesce(p.checksum,''),
-		coalesce(p.answer_key,''),p.client_key_exposure,coalesce(p.answer_key_status,''),s.status,
+		coalesce(p.answer_key,''),p.client_key_exposure,coalesce(p.answer_key_status,''),s.status,e.jenis,
 		e.id,p.id,m.id,p.package_uuid
 		FROM exam_session s
 		JOIN tenants t ON t.id=s.tenant_id AND t.deleted_at IS NULL AND t.is_active=1
@@ -78,12 +78,15 @@ func ReadWaveSnapshot(ctx context.Context, tx *sql.Tx, tenantID, sessionID int64
 		WHERE s.tenant_id=? AND s.id=? AND s.deleted_at IS NULL`, tenantID, sessionID).Scan(
 		&s.School, &s.SchoolName, &s.Subject, &s.SubjectCode, &s.Exam, &s.Level, &s.Wave, &s.Start, &s.End,
 		&s.Minutes, &s.Minimum, &s.ShuffleQuestions, &s.ShuffleAnswers, &s.KeyPolicy, &s.PackageChecksum, &answerKey,
-		&s.KeyExposure, &s.PackageAssurance, &status, &ids.Exam, &ids.Package, &ids.Subject, &ids.PackageUUID)
+		&s.KeyExposure, &s.PackageAssurance, &status, &kind, &ids.Exam, &ids.Package, &ids.Subject, &ids.PackageUUID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return s, ids, fmt.Errorf("%w: ujian dan paket soal harus tersedia", ErrHandoffConflict)
 	}
 	if err != nil {
 		return s, ids, err
+	}
+	if kind != models.ExamKindSemester {
+		return s, ids, fmt.Errorf("%w: hanya ujian semester yang bisa dipindahkan ke server lain", ErrHandoffConflict)
 	}
 	// An absent/unverifiable key uses the legacy fallback path. Do not
 	// mistake a client-provided score for portable evidence.

@@ -131,6 +131,7 @@ func MySessions(c *fiber.Ctx) error {
 	type sessionItem struct {
 		models.ExamSession
 		ExamNama   string `json:"exam_nama"`
+		Jenis      string `json:"jenis"`
 		HasPackage bool   `json:"has_package"`
 		Submitted  bool   `json:"submitted"`
 		Enterable  bool   `json:"enterable"`
@@ -142,10 +143,11 @@ func MySessions(c *fiber.Ctx) error {
 			continue
 		}
 
-		examNama := ""
+		examNama, jenis := "", models.ExamKindSemester
 		hasPackage := false
 		if ex, exErr := examRepo.GetByID(tenantID, sessions[i].ExamID); exErr == nil && ex != nil {
 			hasPackage = ex.SoalPackageID != nil
+			jenis = ex.Jenis
 			minutes := sessions[i].Minutes(ex)
 			sessions[i].DurasiMenit = &minutes
 			if ex.Nama != nil && strings.TrimSpace(*ex.Nama) != "" {
@@ -172,6 +174,7 @@ func MySessions(c *fiber.Ctx) error {
 		out = append(out, sessionItem{
 			ExamSession: sessions[i],
 			ExamNama:    examNama,
+			Jenis:       jenis,
 			HasPackage:  hasPackage,
 			Submitted:   submitted,
 			Enterable:   enterable,

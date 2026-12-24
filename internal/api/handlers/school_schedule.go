@@ -226,7 +226,7 @@ func saveSchoolPiket(c *fiber.Ctx) error {
 
 	// Piket is a separate duty: forbid assigning a teacher who is already
 	// supervising a room during an overlapping published wave.
-	rows, err := tx.Query(`SELECT teacher1_id,teacher2_id,room_name,start_at,end_at FROM invigilation i
+	rows, err := tx.Query(`SELECT teacher1_id,coalesce(teacher2_id,0),room_name,start_at,end_at FROM invigilation i
  WHERE i.tenant_id=? AND i.state='published'
  AND EXISTS(SELECT 1 FROM exam_session s WHERE s.tenant_id=i.tenant_id AND s.id=i.session_id AND s.deleted_at IS NULL AND s.status<>'selesai')`, tenant)
 	if err != nil {

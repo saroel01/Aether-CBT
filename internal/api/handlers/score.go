@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/saroel01/aether-cbt/internal/db"
+	"github.com/saroel01/aether-cbt/internal/models"
 )
 
 // awaitingCorrection tells whether an essay that can still change the score of result ht
@@ -100,17 +101,30 @@ func resultStatusLabel(status string, awaiting bool) string {
 
 // recapRow is one line of the score recap, the same in every file format.
 type recapRow struct {
-	noID, nama, kelas, ruang, session, mapel, status, createdAt, scoreSource string
-	skor, skorMaks                                                           sql.NullFloat64
-	kkm                                                                      float64
-	essays                                                                   essayShare
+	noID, nama, kelas, ruang, jenis, exam, session, mapel, status, createdAt, scoreSource string
+	skor, skorMaks                                                                        sql.NullFloat64
+	kkm                                                                                   float64
+	essays                                                                                essayShare
+}
+
+// kindLabel names the kind of exam for teachers. A result without a session predates the kinds.
+func (r *recapRow) kindLabel() string {
+	switch r.jenis {
+	case models.ExamKindQuiz:
+		return "Ulangan harian"
+	case models.ExamKindTryout:
+		return "Tryout"
+	case models.ExamKindSemester:
+		return "Ujian semester"
+	}
+	return "—"
 }
 
 func (r *recapRow) awaiting() bool { return r.essays.pending > 0 }
 
 const recapQuery = `
 	SELECT p.no_id, p.nama_peserta, COALESCE(k.nama_kelas, '—'), COALESCE(r.nama_ruang, '—'),
-	       COALESCE(es.nama, '—'), COALESCE(m.nama_mapel, '—'),
+	       COALESCE(e.jenis, ''), COALESCE(NULLIF(TRIM(e.nama), ''), m.nama_mapel, '—'), COALESCE(es.nama, '—'), COALESCE(m.nama_mapel, '—'),
 	       ht.skor, ht.skor_maks, COALESCE(ht.status, ''), COALESCE(ht.waktu_selesai, ht.created_at, ''), COALESCE(ht.score_source, 'client'),
 	       COALESCE(e.kkm, 0), ` + essayColumns + `,
 	       COALESCE((SELECT timezone FROM school_profiles WHERE tenant_id = ht.tenant_id), '')
@@ -125,7 +139,7 @@ const recapQuery = `
 
 func (r *recapRow) scan(rows *sql.Rows) error {
 	var timezone string
-	err := rows.Scan(append(append([]any{&r.noID, &r.nama, &r.kelas, &r.ruang, &r.session, &r.mapel,
+	err := rows.Scan(append(append([]any{&r.noID, &r.nama, &r.kelas, &r.ruang, &r.jenis, &r.exam, &r.session, &r.mapel,
 		&r.skor, &r.skorMaks, &r.status, &r.createdAt, &r.scoreSource, &r.kkm}, r.essays.columns()...), &timezone)...)
 	r.createdAt = schoolClock(r.createdAt, timezone)
 	return err

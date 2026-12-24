@@ -327,8 +327,10 @@ func readProctorSlots(tx *sql.Tx, tenant, session, teacher int, loc *time.Locati
 			Remote:   remote, assignment: r.ID, examID: r.examID,
 			Rows: []ProctorRow{
 				{TeacherID: r.First, Name: r.Name1, Code: r.Code1, Status: "unfilled"},
-				{TeacherID: r.Second, Name: r.Name2, Code: r.Code2, Status: "unfilled"},
 			},
+		}
+		if r.Second > 0 {
+			s.Rows = append(s.Rows, ProctorRow{TeacherID: r.Second, Name: r.Name2, Code: r.Code2, Status: "unfilled"})
 		}
 		slots = append(slots, s)
 		if _, ok := waves[r.Session]; !ok {
