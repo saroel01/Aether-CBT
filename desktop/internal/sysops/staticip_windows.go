@@ -6,9 +6,6 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"time"
-
-	"golang.org/x/sys/windows"
 )
 
 // ApplyStaticIP configures a validated static IPv4 address on a Windows 10/11 adapter
@@ -35,62 +32,27 @@ func ApplyStaticIP(ctx context.Context, cfg StaticIPConfig) ActionResult {
 		gw,
 	)
 
-	if !windows.GetCurrentProcessToken().IsElevated() {
-		return ActionResult{
-			Success:        false,
-			NeedsElevation: true,
-			Message:        "Diperlukan hak Administrator (UAC) untuk mengubah pengaturan IP Statis di Windows.",
-			ManualCommand:  manualCmd,
-		}
-	}
+	err := asAdmin(ctx, adminTask{Kind: "static", Static: cfg}, func(ctx context.Context) error { return setStaticIP(ctx, cfg) })
+	return adminResult(err, fmt.Sprintf("Alamat tetap %s sudah dipakai di %s.", ip, cfg.InterfaceName), "Alamat belum berubah.", manualCmd)
+}
 
-	cmdCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
-	defer cancel()
-
-	out, err := hiddenCmd(
-		cmdCtx,
-		"netsh", "interface", "ipv4", "set", "address",
-		"name="+cfg.InterfaceName,
-		"source=static",
-		"addr="+ip,
-		"mask="+mask,
-		"gateway="+gw,
-		"gwmetric=1",
-	).CombinedOutput()
-	if err != nil {
-		return ActionResult{
-			Success:       false,
-			Message:       fmt.Sprintf("Gagal menerapkan IP statis: %s", strings.TrimSpace(string(out))),
-			ManualCommand: manualCmd,
-		}
+func setStaticIP(ctx context.Context, cfg StaticIPConfig) error {
+	if err := netsh(ctx, "interface", "ipv4", "set", "address", "name="+cfg.InterfaceName, "source=static",
+		"addr="+strings.TrimSpace(cfg.IPv4), "mask="+PrefixToSubnetMask(cfg.PrefixLen),
+		"gateway="+strings.TrimSpace(cfg.Gateway), "gwmetric=1"); err != nil {
+		return err
 	}
-
-	if dns1 := strings.TrimSpace(cfg.DNSPrimary); dns1 != "" {
-		_, _ = hiddenCmd(
-			cmdCtx,
-			"netsh", "interface", "ipv4", "set", "dnsservers",
-			"name="+cfg.InterfaceName,
-			"source=static",
-			"addr="+dns1,
-			"register=primary",
-			"validate=no",
-		).CombinedOutput()
-		if dns2 := strings.TrimSpace(cfg.DNSSecondary); dns2 != "" {
-			_, _ = hiddenCmd(
-				cmdCtx,
-				"netsh", "interface", "ipv4", "add", "dnsservers",
-				"name="+cfg.InterfaceName,
-				"addr="+dns2,
-				"index=2",
-				"validate=no",
-			).CombinedOutput()
-		}
+	dns1, dns2 := strings.TrimSpace(cfg.DNSPrimary), strings.TrimSpace(cfg.DNSSecondary)
+	if dns1 == "" {
+		return nil
 	}
-
-	return ActionResult{
-		Success: true,
-		Message: fmt.Sprintf("IP statis %s/%d (gateway %s) berhasil diterapkan pada %s.", ip, cfg.PrefixLen, gw, cfg.InterfaceName),
+	// The exam needs no DNS, so trouble here does not undo the address.
+	_ = netsh(ctx, "interface", "ipv4", "set", "dnsservers", "name="+cfg.InterfaceName, "source=static",
+		"addr="+dns1, "register=primary", "validate=no")
+	if dns2 != "" {
+		_ = netsh(ctx, "interface", "ipv4", "add", "dnsservers", "name="+cfg.InterfaceName, "addr="+dns2, "index=2", "validate=no")
 	}
+	return nil
 }
 
 // RevertToDHCP restores automatic DHCP IP and DNS configuration on Windows 10/11.
@@ -111,43 +73,17 @@ func RevertToDHCP(ctx context.Context, ifaceName string) ActionResult {
 		ifaceName,
 	)
 
-	if !windows.GetCurrentProcessToken().IsElevated() {
-		return ActionResult{
-			Success:        false,
-			NeedsElevation: true,
-			Message:        "Diperlukan hak Administrator (UAC) untuk mengembalikan adapter ke DHCP.",
-			ManualCommand:  manualCmd,
-		}
+	task := adminTask{Kind: "dhcp", Static: StaticIPConfig{InterfaceName: ifaceName}}
+	err := asAdmin(ctx, task, func(ctx context.Context) error { return setDHCP(ctx, ifaceName) })
+	return adminResult(err, fmt.Sprintf("%s sekarang memakai alamat otomatis dari router.", ifaceName), "Alamat belum berubah.", manualCmd)
+}
+
+func setDHCP(ctx context.Context, ifaceName string) error {
+	if err := netsh(ctx, "interface", "ipv4", "set", "address", "name="+ifaceName, "source=dhcp"); err != nil {
+		return err
 	}
-
-	cmdCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
-	defer cancel()
-
-	out, err := hiddenCmd(
-		cmdCtx,
-		"netsh", "interface", "ipv4", "set", "address",
-		"name="+ifaceName,
-		"source=dhcp",
-	).CombinedOutput()
-	if err != nil {
-		return ActionResult{
-			Success:       false,
-			Message:       fmt.Sprintf("Gagal mengembalikan IP ke DHCP: %s", strings.TrimSpace(string(out))),
-			ManualCommand: manualCmd,
-		}
-	}
-
-	_, _ = hiddenCmd(
-		cmdCtx,
-		"netsh", "interface", "ipv4", "set", "dnsservers",
-		"name="+ifaceName,
-		"source=dhcp",
-	).CombinedOutput()
-
-	return ActionResult{
-		Success: true,
-		Message: fmt.Sprintf("Adapter %s berhasil dikembalikan ke DHCP (otomatis).", ifaceName),
-	}
+	_ = netsh(ctx, "interface", "ipv4", "set", "dnsservers", "name="+ifaceName, "source=dhcp")
+	return nil
 }
 
 func interfaceExists(ctx context.Context, name string) bool {

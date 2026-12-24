@@ -379,11 +379,11 @@ func (e *Engine) Start(ctx context.Context, opts Options) error {
 			wasStopping := e.state == StateStopping || e.state == StateStopped
 			if !wasStopping {
 				e.state = StateError
-				e.lastError = serveErr.Error()
+				e.lastError = "Server berhenti sendiri. Nyalakan lagi, lalu lihat Catatan server di Bantuan teknis."
 			}
 			e.mu.Unlock()
 			if !wasStopping {
-				e.emitLog("error", "server", fmt.Sprintf("HTTP server stopped unexpectedly: %v", serveErr))
+				e.emitLog("error", "server", fmt.Sprintf("Server berhenti sendiri: %v", serveErr))
 				e.notifyStatus()
 			}
 		}
@@ -576,6 +576,9 @@ func (e *Engine) ConnectedClients() ConnectedClientsSnapshot {
 		LANDevices:     e.tracker.Snapshot(time.Now()),
 	}
 }
+
+// LANDevices returns the devices that opened the server recently, without asking the database.
+func (e *Engine) LANDevices() []LANDevice { return e.tracker.Snapshot(time.Now()) }
 
 // IsRunning reports whether the engine is currently serving requests.
 func (e *Engine) IsRunning() bool {

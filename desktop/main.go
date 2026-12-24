@@ -3,6 +3,7 @@ package main
 import (
 	"embed"
 	"log"
+	"os"
 
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
@@ -10,6 +11,8 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/options/linux"
 	"github.com/wailsapp/wails/v2/pkg/options/windows"
 	wailsRuntime "github.com/wailsapp/wails/v2/pkg/runtime"
+
+	"github.com/saroel01/aether-cbt/desktop/internal/sysops"
 )
 
 //go:embed all:frontend/dist
@@ -21,6 +24,11 @@ var appIcon []byte
 const singleInstanceUniqueID = "aether-cbt-proctor-desktop-9f4c2b8a-1d3e-4a7b-8c9d-0e1f2a3b4c5d"
 
 func main() {
+	// Windows starts the program again with administrator rights for a single change.
+	if code, ours := sysops.RunAdminTask(os.Args[1:]); ours {
+		os.Exit(code)
+	}
+
 	app := NewApp()
 
 	err := wails.Run(&options.App{

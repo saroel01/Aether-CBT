@@ -20,7 +20,8 @@ type AdminStatus struct {
 	Usernames      []string `json:"usernames"`
 }
 
-// AdminAccountInput carries fields for creating or resetting an admin account.
+// AdminAccountInput carries fields for creating or resetting an admin account. With an empty
+// Role a new account becomes an admin, and an existing admin or superadmin keeps its role.
 type AdminAccountInput struct {
 	Username string `json:"username"`
 	Password string `json:"password"`
@@ -121,7 +122,8 @@ func UpsertAdminAccount(dbPath string, input AdminAccountInput) (*AdminAccountRe
 	}
 
 	role := strings.TrimSpace(strings.ToLower(input.Role))
-	if role == "" {
+	keepRole := role == ""
+	if keepRole {
 		role = "admin"
 	}
 	if role != "admin" && role != "superadmin" {
@@ -167,11 +169,12 @@ func UpsertAdminAccount(dbPath string, input AdminAccountInput) (*AdminAccountRe
 	}
 
 	var existingID int
+	var existingRole string
 	err = conn.QueryRow(
-		`SELECT id FROM users WHERE tenant_id = ? AND username = ?`,
+		`SELECT id, role FROM users WHERE tenant_id = ? AND username = ?`,
 		tenantID,
 		username,
-	).Scan(&existingID)
+	).Scan(&existingID, &existingRole)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("check existing user: %w", err)
 	}
@@ -179,6 +182,9 @@ func UpsertAdminAccount(dbPath string, input AdminAccountInput) (*AdminAccountRe
 	if err == nil {
 		if !input.Force {
 			return nil, fmt.Errorf("akun %q sudah ada; centang opsi reset password untuk memperbarui kata sandi", username)
+		}
+		if keepRole && existingRole == "superadmin" {
+			role = existingRole
 		}
 		_, execErr := conn.Exec(
 			`UPDATE users

@@ -6,177 +6,125 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"strconv"
 	"strings"
-	"time"
 
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 )
 
-// GetPrivilegeStatus inspects the current Windows process token for Administrator elevation.
+const firewallRulesKey = `SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\FirewallRules`
+
+// GetPrivilegeStatus inspects the current Windows process token for administrator rights.
 func GetPrivilegeStatus() PrivilegeStatus {
-	elevated := windows.GetCurrentProcessToken().IsElevated()
-	detail := "Berjalan sebagai pengguna standar. Klik tombol Jalankan sebagai Administrator (UAC) untuk mengubah Firewall atau IP Statis."
-	if elevated {
-		detail = "Berjalan sebagai Administrator (Elevated). Semua aksi Firewall dan IP Statis siap digunakan."
-	}
-	return PrivilegeStatus{
-		OS:            "windows",
-		IsElevated:    elevated,
-		CanElevateGUI: true,
-		Detail:        detail,
-	}
+	return PrivilegeStatus{OS: "windows", IsElevated: windows.GetCurrentProcessToken().IsElevated()}
 }
 
-// RelaunchElevated triggers a Windows UAC elevation prompt to restart the executable as Administrator.
-func RelaunchElevated() ActionResult {
-	exePath, err := os.Executable()
-	if err != nil {
-		return ActionResult{
-			Success: false,
-			Message: fmt.Sprintf("Gagal mendeteksi jalur aplikasi: %v", err),
-		}
-	}
-	verb, err := windows.UTF16PtrFromString("runas")
-	if err != nil {
-		return ActionResult{Success: false, Message: err.Error()}
-	}
-	exe, err := windows.UTF16PtrFromString(exePath)
-	if err != nil {
-		return ActionResult{Success: false, Message: err.Error()}
-	}
-	args, err := windows.UTF16PtrFromString("--elevated")
-	if err != nil {
-		return ActionResult{Success: false, Message: err.Error()}
-	}
-	cwd, _ := os.Getwd()
-	dir, _ := windows.UTF16PtrFromString(cwd)
-
-	if err := windows.ShellExecute(0, verb, exe, args, dir, windows.SW_SHOWNORMAL); err != nil {
-		return ActionResult{
-			Success:        false,
-			NeedsElevation: true,
-			Message:        fmt.Sprintf("Permintaan UAC dibatalkan atau gagal: %v", err),
-		}
-	}
-	return ActionResult{
-		Success: true,
-		Message: "Jendela baru dengan hak Administrator sedang dibuka.",
-	}
-}
-
-// GetFirewallStatus inspects Windows Defender Firewall for our deterministic inbound rule.
-func GetFirewallStatus(ctx context.Context, port int) FirewallStatus {
+// GetFirewallStatus tells whether Windows Defender Firewall lets other devices reach this program.
+func GetFirewallStatus(_ context.Context, port int) FirewallStatus {
 	if err := ValidatePort(port); err != nil {
 		return FirewallStatus{Port: port, Detail: err.Error()}
 	}
-	ruleName := FirewallRuleName(port)
-	elevated := windows.GetCurrentProcessToken().IsElevated()
-	openCmd := fmt.Sprintf(`netsh advfirewall firewall add rule name="%s" dir=in action=allow protocol=TCP localport=%d profile=any`, ruleName, port)
-	closeCmd := fmt.Sprintf(`netsh advfirewall firewall delete rule name="%s"`, ruleName)
-
 	st := FirewallStatus{
-		Backend:        "windows-advfirewall",
-		Available:      true,
-		Active:         true,
-		Port:           port,
-		RuleName:       ruleName,
-		NeedsElevation: !elevated,
-		OpenCommand:    openCmd,
-		CloseCommand:   closeCmd,
+		Backend: "windows-advfirewall", Available: true, Active: true, Port: port, RuleName: FirewallAppRuleName,
+		OpenCommand: openCommandText(port), CloseCommand: closeCommandText(),
 	}
-
-	probeCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
-	defer cancel()
-
-	out, err := hiddenCmd(probeCtx, "netsh", "advfirewall", "firewall", "show", "rule", "name="+ruleName).CombinedOutput()
-	if err == nil && strings.Contains(strings.ToLower(string(out)), strings.ToLower(ruleName)) {
-		st.RuleExists = true
-		st.Detail = fmt.Sprintf("Rule Windows Firewall %q sudah aktif untuk port TCP %d.", ruleName, port)
-	} else {
-		st.RuleExists = false
-		st.Detail = fmt.Sprintf("Rule Windows Firewall untuk port TCP %d belum ditemukan. Buka port agar komputer siswa dapat terhubung.", port)
+	exe, exeErr := os.Executable()
+	rules, err := readFirewallRules()
+	if exeErr != nil || err != nil {
+		st.Detail = "Izin di Windows tidak dapat dibaca. Pindai kode QR dengan satu HP untuk memastikan."
+		return st
+	}
+	st.RuleExists, st.Blocked = evaluateFirewallRules(rules, exe, port, func(path string) string {
+		if expanded, err := registry.ExpandString(path); err == nil {
+			return expanded
+		}
+		return path
+	})
+	st.Open = st.RuleExists && !st.Blocked
+	switch {
+	case st.Blocked:
+		st.Detail = "Windows memblokir aplikasi ini, jadi HP siswa tidak bisa masuk. Tekan Izinkan."
+	case st.Open:
+		st.Detail = "HP dan komputer lain di jaringan ini boleh membuka ujian."
+	default:
+		st.Detail = "Windows belum mengizinkan HP dan komputer lain membuka ujian. Tekan Izinkan."
 	}
 	return st
 }
 
-// OpenFirewallPort adds an inbound TCP allow rule in Windows Defender Firewall (hidden console).
-func OpenFirewallPort(ctx context.Context, port int) ActionResult {
-	if err := ValidatePort(port); err != nil {
-		return ActionResult{Success: false, Message: err.Error()}
-	}
-	ruleName := FirewallRuleName(port)
-	manualCmd := fmt.Sprintf(`netsh advfirewall firewall add rule name="%s" dir=in action=allow protocol=TCP localport=%d profile=any`, ruleName, port)
-
-	if !windows.GetCurrentProcessToken().IsElevated() {
-		return ActionResult{
-			Success:        false,
-			NeedsElevation: true,
-			Message:        "Diperlukan hak Administrator (UAC) untuk menambahkan aturan Windows Firewall.",
-			ManualCommand:  manualCmd,
-		}
-	}
-
-	cmdCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
-	defer cancel()
-
-	// Remove any stale duplicate rule first (best-effort).
-	_, _ = hiddenCmd(cmdCtx, "netsh", "advfirewall", "firewall", "delete", "rule", "name="+ruleName).CombinedOutput()
-
-	out, err := hiddenCmd(
-		cmdCtx,
-		"netsh", "advfirewall", "firewall", "add", "rule",
-		"name="+ruleName,
-		"dir=in",
-		"action=allow",
-		"protocol=TCP",
-		"localport="+strconv.Itoa(port),
-		"profile=any",
-	).CombinedOutput()
+func readFirewallRules() ([]string, error) {
+	key, err := registry.OpenKey(registry.LOCAL_MACHINE, firewallRulesKey, registry.QUERY_VALUE)
 	if err != nil {
-		return ActionResult{
-			Success:       false,
-			Message:       fmt.Sprintf("Gagal membuka port di Windows Firewall: %s", strings.TrimSpace(string(out))),
-			ManualCommand: manualCmd,
+		return nil, fmt.Errorf("open firewall rules: %w", err)
+	}
+	defer key.Close()
+	names, err := key.ReadValueNames(-1)
+	if err != nil {
+		return nil, fmt.Errorf("list firewall rules: %w", err)
+	}
+	rules := make([]string, 0, len(names))
+	for _, name := range names {
+		if value, _, err := key.GetStringValue(name); err == nil {
+			rules = append(rules, value)
 		}
 	}
-
-	return ActionResult{
-		Success: true,
-		Message: fmt.Sprintf("Port TCP %d berhasil dibuka di Windows Firewall (%s).", port, ruleName),
-	}
+	return rules, nil
 }
 
-// CloseFirewallPort deletes our inbound TCP rule in Windows Defender Firewall.
+// OpenFirewallPort lets other devices reach this program, on whatever port it uses.
+func OpenFirewallPort(ctx context.Context, port int) ActionResult {
+	if err := ValidatePort(port); err != nil {
+		return ActionResult{Message: err.Error()}
+	}
+	err := asAdmin(ctx, adminTask{Kind: "allow", Port: port}, func(ctx context.Context) error { return allowThisProgram(ctx, port) })
+	return adminResult(err, "HP dan komputer lain sekarang boleh membuka ujian.", "Izin belum berubah.", openCommandText(port))
+}
+
+// CloseFirewallPort takes the permission back.
 func CloseFirewallPort(ctx context.Context, port int) ActionResult {
 	if err := ValidatePort(port); err != nil {
-		return ActionResult{Success: false, Message: err.Error()}
+		return ActionResult{Message: err.Error()}
 	}
-	ruleName := FirewallRuleName(port)
-	manualCmd := fmt.Sprintf(`netsh advfirewall firewall delete rule name="%s"`, ruleName)
+	err := asAdmin(ctx, adminTask{Kind: "revoke", Port: port}, func(ctx context.Context) error { return revokeThisProgram(ctx, port) })
+	return adminResult(err, "Izin dicabut. Perangkat lain tidak bisa membuka ujian.", "Izin belum berubah.", closeCommandText())
+}
 
-	if !windows.GetCurrentProcessToken().IsElevated() {
-		return ActionResult{
-			Success:        false,
-			NeedsElevation: true,
-			Message:        "Diperlukan hak Administrator (UAC) untuk menghapus aturan Windows Firewall.",
-			ManualCommand:  manualCmd,
-		}
-	}
-
-	cmdCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
-	defer cancel()
-
-	out, err := hiddenCmd(cmdCtx, "netsh", "advfirewall", "firewall", "delete", "rule", "name="+ruleName).CombinedOutput()
+// allowThisProgram replaces every inbound rule of this program, block rules included, with one allow rule.
+func allowThisProgram(ctx context.Context, port int) error {
+	exe, err := os.Executable()
 	if err != nil {
-		return ActionResult{
-			Success:       false,
-			Message:       fmt.Sprintf("Gagal menghapus rule Windows Firewall: %s", strings.TrimSpace(string(out))),
-			ManualCommand: manualCmd,
-		}
+		return err
 	}
-	return ActionResult{
-		Success: true,
-		Message: fmt.Sprintf("Rule Windows Firewall untuk port TCP %d berhasil dihapus.", port),
+	if err := revokeThisProgram(ctx, port); err != nil {
+		return err
 	}
+	return netsh(ctx, "advfirewall", "firewall", "add", "rule", "name="+FirewallAppRuleName,
+		"dir=in", "action=allow", "program="+exe, "protocol=TCP", "profile=any", "enable=yes")
+}
+
+func revokeThisProgram(ctx context.Context, port int) error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	// netsh reports a failure when there is nothing to delete, which is fine here.
+	_ = netsh(ctx, "advfirewall", "firewall", "delete", "rule", "name=all", "dir=in", "program="+exe)
+	_ = netsh(ctx, "advfirewall", "firewall", "delete", "rule", "name="+FirewallRuleName(port), "dir=in")
+	return ctx.Err()
+}
+
+func openCommandText(port int) string {
+	return fmt.Sprintf(`netsh advfirewall firewall add rule name="%s" dir=in action=allow protocol=TCP localport=%d profile=any`, FirewallRuleName(port), port)
+}
+
+func closeCommandText() string {
+	return fmt.Sprintf(`netsh advfirewall firewall delete rule name="%s"`, FirewallAppRuleName)
+}
+
+func netsh(ctx context.Context, args ...string) error {
+	out, err := hiddenCmd(ctx, "netsh", args...).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
 }

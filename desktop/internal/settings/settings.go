@@ -19,7 +19,8 @@ type DesktopConfig struct {
 	DataDir         string `json:"dataDir"`
 	SoalDir         string `json:"soalDir"`
 	AutoStartServer bool   `json:"autoStartServer"`
-	Theme           string `json:"theme"` // "light", "dark", "system"
+	Theme           string `json:"theme"`         // "light", "dark", "system"
+	BackupCopyDir   string `json:"backupCopyDir"` // second place for automatic backups, empty when unused
 	JWTSecret       string `json:"jwtSecret"`
 }
 
@@ -31,6 +32,7 @@ type PublicConfig struct {
 	SoalDir         string `json:"soalDir"`
 	AutoStartServer bool   `json:"autoStartServer"`
 	Theme           string `json:"theme"`
+	BackupCopyDir   string `json:"backupCopyDir"`
 	ConfigPath      string `json:"configPath"`
 }
 
@@ -143,6 +145,7 @@ func (c DesktopConfig) ToPublic(configPath string) PublicConfig {
 		SoalDir:         c.SoalDir,
 		AutoStartServer: c.AutoStartServer,
 		Theme:           c.Theme,
+		BackupCopyDir:   c.BackupCopyDir,
 		ConfigPath:      configPath,
 	}
 }
