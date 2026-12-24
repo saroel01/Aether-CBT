@@ -31,7 +31,7 @@ func GetFirewallStatus(_ context.Context, port int) FirewallStatus {
 		Backend: "windows-advfirewall", Available: true, Active: true, Port: port, RuleName: FirewallAppRuleName,
 		OpenCommand: openCommandText(port), CloseCommand: closeCommandText(),
 	}
-	exe, exeErr := os.Executable()
+	exe, exeErr := thisProgram()
 	rules, err := readFirewallRules()
 	if exeErr != nil || err != nil {
 		st.Detail = "Izin di Windows tidak dapat dibaca. Pindai kode QR dengan satu HP untuk memastikan."
@@ -39,9 +39,9 @@ func GetFirewallStatus(_ context.Context, port int) FirewallStatus {
 	}
 	st.RuleExists, st.Blocked = evaluateFirewallRules(rules, exe, port, func(path string) string {
 		if expanded, err := registry.ExpandString(path); err == nil {
-			return expanded
+			path = expanded
 		}
-		return path
+		return longPath(path)
 	})
 	st.Open = st.RuleExists && !st.Blocked
 	off, blocksAll := firewallSwitches()
@@ -121,7 +121,7 @@ func CloseFirewallPort(ctx context.Context, port int) ActionResult {
 
 // allowThisProgram replaces every inbound rule of this program, block rules included, with one allow rule.
 func allowThisProgram(ctx context.Context, port int) error {
-	exe, err := os.Executable()
+	exe, err := thisProgram()
 	if err != nil {
 		return err
 	}
@@ -133,7 +133,7 @@ func allowThisProgram(ctx context.Context, port int) error {
 }
 
 func revokeThisProgram(ctx context.Context, port int) error {
-	exe, err := os.Executable()
+	exe, err := thisProgram()
 	if err != nil {
 		return err
 	}
@@ -141,6 +141,25 @@ func revokeThisProgram(ctx context.Context, port int) error {
 	_ = netsh(ctx, "advfirewall", "firewall", "delete", "rule", "name=all", "dir=in", "program="+exe)
 	_ = netsh(ctx, "advfirewall", "firewall", "delete", "rule", "name="+FirewallRuleName(port), "dir=in")
 	return ctx.Err()
+}
+
+// thisProgram returns the full path. The firewall refuses short names such as RUNNER~1.
+func thisProgram() (string, error) {
+	exe, err := os.Executable()
+	return longPath(exe), err
+}
+
+func longPath(path string) string {
+	in, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return path
+	}
+	buf := make([]uint16, windows.MAX_LONG_PATH)
+	n, err := windows.GetLongPathName(in, &buf[0], uint32(len(buf)))
+	if err != nil || n == 0 || int(n) > len(buf) {
+		return path // the file may be gone
+	}
+	return windows.UTF16ToString(buf[:n])
 }
 
 func openCommandText(port int) string {
