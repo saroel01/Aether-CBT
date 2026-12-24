@@ -35,6 +35,8 @@ Pilih **Berurutan (UTBK)** di formulir tryout. Formulirnya langsung berisi tujuh
 - Panitia bisa menekan **Atur mulai** untuk memajukan atau mengundurkan bagian berikutnya, dan **Tambah waktu** untuk bagian yang sedang dikerjakan. Bagian sesudahnya ikut bergeser.
 - Setelah listrik padam, **Tambah waktu** juga membuka lagi bagian terakhir yang sempat dikerjakan, selama belum ada siswa yang membuka bagian sesudahnya dan belum lewat dua jam. Kalau server mati sebentar, siswa tetap mengerjakan di perangkatnya dan jawabannya terkirim setelah tersambung.
 - Mapel pilihan tidak tersedia di bentuk ini.
+- Soal dari guru mapel mana pun boleh dipakai untuk sebuah bagian. Aplikasi membuat salinannya untuk bagian itu, jadi soal, kelas, dan mapel gurunya tidak berubah.
+- Halaman **Pantau** admin pindah sendiri ke bagian berikutnya begitu bagian itu mulai.
 
 ## Skor IRT latihan
 
@@ -54,5 +56,5 @@ Skor ini mengenalkan siswa pada cara penilaian IRT. Ini bukan perkiraan nilai TK
 - Hasil baru bisa ditampilkan setelah semua mapel selesai dan semua jawaban diproses. Panitia bisa menyembunyikannya lagi kapan saja.
 - Pembahasan berisi soal, jawaban siswa, dan kunci. Paket iSpring tidak memuat teks pembahasan, jadi aplikasi tidak menampilkan penjelasan langkah demi langkah.
 - Pembahasan bisa dimatikan. Selama soal yang sama masih dipakai ujian lain yang belum selesai, pembahasannya tertutup otomatis.
-- Aplikasi tidak bisa mengenali soal yang sama jika diunggah dua kali sebagai paket yang berbeda. Matikan pembahasan jika soal itu masih akan dipakai.
+- Aplikasi mengenali salinan soal dan berkas ZIP yang sama persis. Soal yang diekspor ulang dari iSpring dianggap soal lain; matikan pembahasan jika soal seperti itu masih akan dipakai.
 - Nilai yang esainya belum dikoreksi ditampilkan sebagai nilai sementara.

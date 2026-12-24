@@ -2,6 +2,7 @@
 	import { onDestroy, onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { apiRequest, apiUrl } from '#lib/api/client.js';
+	import { getErrorMessage } from '#lib/utils/errors.js';
 	import {
 		clearPendingSubmission,
 		isSupersededExamLease,
@@ -525,9 +526,7 @@
 		clearAllTimers();
 		sessionSuperseded = true;
 		supersededMessage =
-			err instanceof Error && err.message
-				? err.message
-				: 'Ujian ini sudah dipindahkan ke perangkat lain atau ditutup pengawas.';
+			getErrorMessage(err, 'Ujian ini sudah dipindahkan ke perangkat lain atau ditutup pengawas.', 'exam');
 	}
 
 	function recordInfraction(): void {

@@ -9,6 +9,7 @@
 	import Modal from '#lib/components/ui/Modal.svelte';
 	import Select from '#lib/components/ui/Select.svelte';
 	import QuizTime from './QuizTime.svelte';
+	import ReservedNote from './ReservedNote.svelte';
 
 	const { root, kind, students, zone, onclose, oncreated }: {
 		root: Quiz;
@@ -76,6 +77,7 @@
 		{#if others.length}
 			<Select label="Soal" bind:value={packageId} disabled={busy} options={[{ value: root.package_id, label: 'Soal yang sama' }, ...others]} />
 		{/if}
+		<ReservedNote {packageId} {zone} />
 		<QuizTime {zone} bind:minutes bind:start disabled={busy} />
 		{#if issue}<p role="alert" class="t-sm text-[var(--status-danger)]">{issue}</p>{/if}
 	</form>

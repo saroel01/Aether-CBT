@@ -336,7 +336,12 @@ func (e *Engine) Start(ctx context.Context, opts Options) error {
 	e.lastError = ""
 	e.mu.Unlock()
 
-	e.wg.Add(2)
+	conn := db.DB
+	e.wg.Add(3)
+	go func() {
+		defer e.wg.Done()
+		service.RunSessionCloser(workerCtx, conn)
+	}()
 	go func() {
 		defer e.wg.Done()
 		worker.Run(workerCtx)

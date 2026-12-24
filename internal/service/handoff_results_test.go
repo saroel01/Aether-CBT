@@ -245,3 +245,26 @@ func TestWaveResultsPreservesMixedWordBank(t *testing.T) {
 		t.Fatal("overwrote existing results")
 	}
 }
+
+func TestSnapshotSeatsStudentsWithoutRoomInTheOnlyRoom(t *testing.T) {
+	db, h, _ := resultWave(t, 8)
+	handoffExec(t, db, `UPDATE peserta SET ruang_id=NULL,nama_peserta='Rani' WHERE id=9`)
+	read := func() (WaveSnapshot, error) {
+		tx, err := db.Begin()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		wave, _, err := ReadWaveSnapshot(t.Context(), tx, 1, h.SessionID)
+		return wave, err
+	}
+	wave, err := read()
+	if err != nil || len(wave.Students) != 2 || wave.Students[1].Room != "A" {
+		t.Fatalf("student without a room must sit in the only room: %+v %v", wave.Students, err)
+	}
+	handoffExec(t, db, `INSERT INTO ruang(id,tenant_id,nama_ruang) VALUES(99,1,'B')`)
+	handoffExec(t, db, `INSERT INTO exam_session_ruang(session_id,ruang_id) VALUES(8,99)`)
+	if _, err := read(); !errors.Is(err, ErrHandoffConflict) || !strings.Contains(err.Error(), "Rani belum punya ruang") {
+		t.Fatalf("with two rooms the student must be named: %v", err)
+	}
+}

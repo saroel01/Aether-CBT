@@ -326,3 +326,51 @@ func TestRemedialScore(t *testing.T) {
 		}
 	}
 }
+
+func TestQuizNameAndReservedQuestions(t *testing.T) {
+	s := newQuizSchool(t)
+	reserved := func() (out []quizClash) {
+		t.Helper()
+		s.want(200)(s.call(s.bu, "GET", fmt.Sprintf("/teacher/quizzes/reserved?package_id=%d", s.pkg), nil, nil, "", &out))
+		return
+	}
+	id, _, _ := s.create(s.bu, nil)
+	if got := reserved(); len(got) != 0 {
+		t.Errorf("a quiz of a teacher is no committee exam: %+v", got)
+	}
+	// The committee schedules the same file, uploaded a second time.
+	s.exec(`INSERT INTO soal_package(id,tenant_id,nama,package_uuid,checksum) SELECT 900,1,'PAS','other',checksum FROM soal_package WHERE id=?`, s.pkg)
+	s.exec(`INSERT INTO exam(id,tenant_id,mapel_id,soal_package_id,nama) VALUES(900,1,2,900,'PAS Matematika')`)
+	s.exec(`INSERT INTO exam_session(id,tenant_id,exam_id,waktu_mulai,waktu_selesai,token,status) VALUES(900,1,900,datetime('now','+7 days'),datetime('now','+7 days','+2 hours'),'PAS900','terjadwal')`)
+	s.exec(`INSERT INTO exam_session_kelas(session_id,kelas_id) VALUES(900,3)`)
+	if got := reserved(); len(got) != 1 || got[0].Name != "PAS Matematika" || len(got[0].Classes) != 1 {
+		t.Errorf("reserved = %+v", got)
+	}
+	s.exec(`UPDATE exam_session SET waktu_mulai=datetime('now','-3 hours'),waktu_selesai=datetime('now','-1 hour') WHERE id=900`)
+	if got := reserved(); len(got) != 0 {
+		t.Errorf("an exam that is over: %+v", got)
+	}
+
+	change := func(want int, app *fiber.App, name string, kkm any) string {
+		t.Helper()
+		return s.want(want)(s.call(app, "PUT", fmt.Sprintf("/teacher/quizzes/%d", id), map[string]any{"name": name, "kkm": kkm}, nil, "", nil))
+	}
+	change(422, s.bu, "  ", 70)
+	change(422, s.bu, "Ulangan", 101)
+	change(400, s.bu, "Ulangan", nil)
+	change(404, s.pak, "Ulangan", 70)
+	change(200, s.bu, " Ulangan  Bab 2 ", 70)
+	if q := s.view(id).Quiz; q.Name != "Ulangan Bab 2" || q.KKM != 70 {
+		t.Errorf("quiz = %+v", q)
+	}
+	s.finish(id)
+	s.result(id, 12, 40)
+	s.want(200)(s.call(s.bu, "POST", fmt.Sprintf("/teacher/quizzes/%d/follow-ups", id), map[string]any{"kind": "remedial", "package_id": s.pkg, "minutes": 30, "start_at": ""}, nil, "", nil))
+	change(409, s.bu, "Ulangan Bab 2", 60)
+	change(200, s.bu, "Ulangan Bab 3", 70)
+	for _, q := range s.view(id).Family {
+		if q.Name != "Ulangan Bab 3" {
+			t.Errorf("family keeps the old name: %+v", q)
+		}
+	}
+}

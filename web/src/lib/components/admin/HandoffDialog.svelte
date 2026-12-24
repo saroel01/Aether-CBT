@@ -78,7 +78,7 @@
 	const receiveLabel = $derived(step?.importState ? imports[step.importState] : '');
 	const preflight = $derived(!wave || transfer ? '' :
 		!step ? 'Hanya jadwal draf atau terjadwal yang dapat dipindahkan.' :
-		!wave.kelas_names?.length || !wave.ruang_names?.length ? 'Tautkan kelas dan ruang terlebih dahulu.' :
+		!wave.kelas_names?.length || !wave.ruang_names?.length ? 'Pilih kelas dan ruangnya dulu lewat menu Kelas dan ruang.' :
 		wave.answer_key_status !== 'full' && wave.answer_key_status !== 'partial' ? 'Paket memerlukan kunci jawaban yang dapat diperiksa.' :
 		wave.blocking_reason || '');
 

@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 
@@ -48,7 +49,12 @@ func GetSessionLive(c *fiber.Ctx) error {
 	if err := db.DB.QueryRow(`SELECT COUNT(*) FROM exam_session_ruang WHERE session_id = ?`, id).Scan(&rooms); err != nil {
 		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Ruang ujian belum dapat dimuat.")
 	}
+	running, err := runningPart(c.UserContext(), id)
+	if err != nil {
+		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Jadwal ujian belum dapat dimuat.")
+	}
 	return utils.SuccessResponse(c, fiber.Map{
+		"running_part":        running,
 		"has_rooms":           rooms > 0,
 		"room_name":           summary.ExamNama,
 		"has_linked_session":  true,
@@ -56,6 +62,21 @@ func GetSessionLive(c *fiber.Ctx) error {
 		"selected_session_id": id,
 		"students":            students,
 	}, "Status ujian")
+}
+
+// runningPart returns the part of a sequential tryout that students are in now, once the
+// given part of it is over.
+func runningPart(ctx context.Context, sessionID int) (*tryoutClass, error) {
+	var part tryoutClass
+	err := db.DB.QueryRowContext(ctx, `SELECT n.id,m.nama_mapel FROM exam_session s JOIN tryout t ON t.id=s.tryout_id AND t.berurutan=1
+ JOIN exam_session n ON n.tryout_id=t.id AND n.id<>s.id AND n.deleted_at IS NULL AND n.status IN ('terjadwal','aktif')
+ JOIN exam e ON e.id=n.exam_id JOIN mapel m ON m.id=e.mapel_id
+ WHERE s.id=? AND unixepoch(s.waktu_selesai)<=unixepoch('now') AND unixepoch(n.waktu_mulai)<=unixepoch('now') AND unixepoch(n.waktu_selesai)>unixepoch('now')
+ ORDER BY n.waktu_mulai DESC LIMIT 1`, sessionID).Scan(&part.ID, &part.Name)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return &part, err
 }
 
 func liveSession(tenantID, sessionID int) (repository.RoomSessionSummary, error) {

@@ -1,9 +1,11 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { apiRequest } from '#lib/api/client.js';
 	import { loadSchoolTimezone } from '#lib/api/school.js';
 	import type { LiveStudentStatus, RoomSessionSummary, SupervisorRoomStatusData } from '#lib/types/api.js';
+	import { toastState } from '#lib/stores/toast.svelte.js';
 	import { getErrorMessage } from '#lib/utils/errors.js';
 	import { formatTime, type SchoolTimezone } from '#lib/utils/format.js';
 	import LoadIssue from '#lib/components/admin/LoadIssue.svelte';
@@ -27,6 +29,10 @@
 	let error = $state('');
 	let lastUpdated = $state('');
 	let room = $state('');
+	/** The part of the tryout that runs now, when this one is over. */
+	let running = $state<{ id: number; name: string } | null>(null);
+	/** Only somebody who watched this part until its end is taken along to the next. */
+	let watched = 0;
 
 	let inFlight = false;
 	let queued = false;
@@ -39,7 +45,8 @@
 	});
 	const roomKey = (s: LiveStudentStatus) => s.placement ?? String(s.ruang_id ?? 0);
 	const shown = $derived(room ? students.filter((s) => roomKey(s) === room) : students);
-	const over = $derived(session?.status === 'selesai');
+	let now = $state(Date.now());
+	const over = $derived(session?.status === 'selesai' || (session !== null && Date.parse(session.waktu_selesai) <= now));
 	const noRoom = $derived(students.filter((s) => s.placement === 'no_room').length);
 	const otherRoom = $derived(students.filter((s) => s.placement === 'other_room').length);
 
@@ -49,18 +56,30 @@
 			return;
 		}
 		inFlight = true;
+		const asked = id;
 		try {
 			const [{ data }, loadedZone] = await Promise.all([
-				apiRequest<SupervisorRoomStatusData>(`/admin/exam-sessions/${id}/live`),
+				apiRequest<SupervisorRoomStatusData>(`/admin/exam-sessions/${asked}/live`),
 				zone ? Promise.resolve(zone) : loadSchoolTimezone()
 			]);
 			zone = loadedZone;
+			if (asked !== id) { queued = true; return; }
+			now = Date.now();
+			running = data.running_part ?? null;
+			if (running && watched === asked) {
+				watched = 0;
+				toastState.success(`Bagian berikutnya sudah mulai: ${running.name}.`);
+				queued = true;
+				await goto(`/admin/exam-sessions/live?session_id=${running.id}`, { replace: true, reset: false });
+				return;
+			}
 			session = data.active_sessions[0] ?? null;
 			hasRooms = Boolean(data.has_rooms);
 			students = [...data.students].sort((a, b) => order.compare(a.no_id, b.no_id));
 			if (room && !students.some((s) => roomKey(s) === room)) room = '';
 			lastUpdated = formatTime(new Date().toISOString(), zone);
 			error = '';
+			if (!over) watched = asked;
 		} catch (err: unknown) {
 			error = getErrorMessage(err, 'Status ujian belum dapat dimuat.');
 		} finally {
@@ -98,6 +117,12 @@
 		<p role="alert" class="t-body mt-4 rounded-xl bg-[var(--status-warning-soft)] p-4 text-[var(--status-warning)]">
 			{error} Data belum diperbarui. Tindakan untuk siswa dijeda.
 		</p>
+	{/if}
+	{#if running}
+		<div class="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-[var(--accent-soft)] px-5 py-4">
+			<p class="t-body">Bagian ini sudah selesai. Yang sedang berjalan: <strong class="font-semibold">{running.name}</strong>.</p>
+			<Button size="sm" onclick={() => running && void goto(`/admin/exam-sessions/live?session_id=${running.id}`).then(() => load(true))}>Pantau bagian ini</Button>
+		</div>
 	{/if}
 	{#if !over && (noRoom || otherRoom)}
 		<div class="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-[var(--status-warning-soft)] px-5 py-4 text-[var(--status-warning)]">

@@ -102,6 +102,21 @@ export function classChoices(group: Group, team: Assignment[]): ClassChoice[] {
 	return [...own, ...unique.map(c => ({ ...c, own: false }))];
 }
 
+/** Where a teacher can use a copy: every semester they teach the subject, the latest first. */
+export function copyTargets(groups: Group[], group: Group): Group[] {
+	return groups.filter(g => g.scope.subject_id === group.scope.subject_id && g.scope.teacher_id === group.scope.teacher_id);
+}
+
+/** A name for a copy that is not taken yet. */
+export function copyName(name: string, taken: string[]): string {
+	const used = new Set(taken.map(n => n.toLowerCase()));
+	const base = name.replace(/ \(salinan(?: \d+)?\)$/, '');
+	for (let n = 1; ; n++) {
+		const next = `${base} (salinan${n > 1 ? ' ' + n : ''})`;
+		if (!used.has(next.toLowerCase())) return next;
+	}
+}
+
 /** All classes when they share one known grade. Several grades need a choice. */
 export function initialClasses(choices: ClassChoice[]): number[] {
 	const [first] = choices;

@@ -12,6 +12,7 @@
 	import Select from '#lib/components/ui/Select.svelte';
 	import Spinner from '#lib/components/ui/Spinner.svelte';
 	import QuizTime from './QuizTime.svelte';
+	import ReservedNote from './ReservedNote.svelte';
 
 	const { choices, onclose, oncreated }: {
 		/** One when opened from the questions themselves. */
@@ -135,6 +136,7 @@
 					{/each}
 				</div>
 			{/if}
+			<ReservedNote {packageId} {zone} />
 			{#if pkg.shared.length}
 				<p class="note">Soal ini juga dipakai kelas {pkg.shared.join(', ')}. Setelah ulangan dimulai, soalnya tidak bisa diganti lagi.</p>
 			{/if}

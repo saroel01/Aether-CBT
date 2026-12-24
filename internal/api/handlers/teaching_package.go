@@ -152,13 +152,8 @@ func persistTeachingPackage(c *fiber.Ctx, in repository.SoalPackageInput, ids []
 	if err != nil {
 		return nil, err
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO teaching_package(package_id,tenant_id,teacher_id,subject_id,academic_year,semester) VALUES(?,?,?,?,?,?)`, pkg.ID, tenant, a.TeacherID, a.SubjectID, a.AcademicYear, a.Semester); err != nil {
+	if err := assignPackage(ctx, tx, c, pkg.ID, a, grants); err != nil {
 		return nil, err
-	}
-	for _, g := range classGrants(grants, a.TeacherID) {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO teaching_package_class(package_id,class_id,assignment_id) VALUES(?,?,?)`, pkg.ID, g.ClassID, g.ID); err != nil {
-			return nil, err
-		}
 	}
 	if attempt != "" {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO teaching_upload_attempt(tenant_id,actor_role,actor_id,attempt,fingerprint,package_id) VALUES (?,?,?,?,?,?)`,
@@ -166,13 +161,24 @@ func persistTeachingPackage(c *fiber.Ctx, in repository.SoalPackageInput, ids []
 			return nil, err
 		}
 	}
-	if err := teachingEvent(ctx, tx, c, a.TeacherID, "upload", nil, pkg.ID, nil); err != nil {
-		return nil, err
-	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
 	return &teachingPackage{SoalPackage: pkg, TeacherID: a.TeacherID, TeacherName: a.TeacherName, SubjectID: a.SubjectID, SubjectName: a.SubjectName, AcademicYear: a.AcademicYear, Semester: a.Semester, AssignmentIDs: ids}, nil
+}
+
+// assignPackage puts new questions in the name of teacher a, for the granted classes.
+func assignPackage(ctx context.Context, tx *sql.Tx, c *fiber.Ctx, id int, a teachingAssignment, grants []teachingAssignment) error {
+	tenant, _, _ := teachingActor(c)
+	if _, err := tx.ExecContext(ctx, `INSERT INTO teaching_package(package_id,tenant_id,teacher_id,subject_id,academic_year,semester) VALUES(?,?,?,?,?,?)`, id, tenant, a.TeacherID, a.SubjectID, a.AcademicYear, a.Semester); err != nil {
+		return err
+	}
+	for _, g := range classGrants(grants, a.TeacherID) {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO teaching_package_class(package_id,class_id,assignment_id) VALUES(?,?,?)`, id, g.ClassID, g.ID); err != nil {
+			return err
+		}
+	}
+	return teachingEvent(ctx, tx, c, a.TeacherID, "upload", nil, id, nil)
 }
 
 // The maker keeps access while one of the maker's own classes in the package is still
@@ -203,9 +209,10 @@ const packageTransfer = `EXISTS(SELECT 1 FROM exam e JOIN exam_session s ON s.ex
  WHERE e.soal_package_id=p.id AND e.tenant_id=p.tenant_id AND eh.state IN ('prepared','assigned','imported','active','sealed'))`
 
 // Labels stay editable before and after an exam, but not while students are working on it.
+// The last answers may arrive a few minutes after the end.
 const teachingBlueprintPending = `(` + packageTransfer + ` OR EXISTS(SELECT 1 FROM exam e
  JOIN exam_session s ON s.exam_id=e.id AND s.tenant_id=e.tenant_id
- WHERE e.soal_package_id=p.id AND e.tenant_id=p.tenant_id AND s.deleted_at IS NULL AND e.deleted_at IS NULL AND ` + sessionBegun + `))`
+ WHERE e.soal_package_id=p.id AND e.tenant_id=p.tenant_id AND s.deleted_at IS NULL AND e.deleted_at IS NULL AND unixepoch(s.waktu_selesai)+300>unixepoch('now') AND ` + sessionBegun + `))`
 
 // Questions are fixed from the first exam on: a finished session, a running one, or any
 // trace of a student in one.

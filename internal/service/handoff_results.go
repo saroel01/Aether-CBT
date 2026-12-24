@@ -122,7 +122,7 @@ func resultContext(ctx context.Context, tx *sql.Tx, h Handoff, ids SnapshotLocal
 	err = tx.QueryRowContext(ctx, `WITH roster AS (
         SELECT p.no_id FROM peserta p
         JOIN exam_session_kelas k ON k.kelas_id=p.kelas_id AND k.session_id=?2
-        JOIN exam_session_ruang r ON r.ruang_id=p.ruang_id AND r.session_id=?2
+        JOIN exam_session_ruang lr ON lr.session_id=?2 AND `+seatedIn+`
         WHERE p.tenant_id=?1 AND p.deleted_at IS NULL
     )
     SELECT answer_key,CASE

@@ -13,13 +13,14 @@ import (
 
 	"github.com/saroel01/aether-cbt/internal/db"
 	"github.com/saroel01/aether-cbt/internal/models"
+	"github.com/saroel01/aether-cbt/internal/service"
 	"github.com/saroel01/aether-cbt/internal/utils"
 )
 
 const (
 	sequenceMaxGap = 60
 	// How long after its end a part can still be given time, when nobody has moved on.
-	sequenceReopen = 2 * time.Hour
+	sequenceReopen = service.SessionGrace
 	sequenceDelay  = 120 // minutes
 	// How long before a part students can sign in and wait for it.
 	sequenceEarly = time.Hour

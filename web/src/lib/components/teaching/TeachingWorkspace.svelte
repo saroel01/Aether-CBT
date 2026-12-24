@@ -6,7 +6,7 @@
 	import { toastState } from '#lib/stores/toast.svelte.js';
 	import { getErrorMessage } from '#lib/utils/errors.js';
 	import { formatDateTime } from '#lib/utils/format.js';
-	import { blueprintReminder, buildGroups, classChoices, detachedTeachingPackages, termLabel, type Assignment, type ClassChoice, type Group, type GroupPackage, type TeacherPackage } from '#lib/utils/teaching.js';
+	import { blueprintReminder, buildGroups, classChoices, copyTargets, detachedTeachingPackages, termLabel, type Assignment, type ClassChoice, type Group, type GroupPackage, type TeacherPackage } from '#lib/utils/teaching.js';
 	import BlueprintDialog from '#lib/components/admin/BlueprintDialog.svelte';
 	import BlueprintDownload from '#lib/components/admin/BlueprintDownload.svelte';
 	import LoadIssue from '#lib/components/admin/LoadIssue.svelte';
@@ -29,6 +29,7 @@
 	import HoldQuiz from '#lib/components/quiz/HoldQuiz.svelte';
 	import { quizChoice, type QuizChoice } from '#lib/utils/quiz.js';
 	import AddClasses from './AddClasses.svelte';
+	import CopyPackage from './CopyPackage.svelte';
 	import PackageHistory from './PackageHistory.svelte';
 	import PackageQuestions from './PackageQuestions.svelte';
 	import ReplacePackage from './ReplacePackage.svelte';
@@ -57,6 +58,7 @@
 	let replacing = $state.raw<TeacherPackage>();
 	let history = $state.raw<TeacherPackage>();
 	let extending = $state.raw<{ pkg: TeacherPackage; choices: ClassChoice[] }>();
+	let copying = $state.raw<{ pkg: TeacherPackage; targets: Group[] }>();
 	let holding = $state.raw<QuizChoice>();
 	let uploaded = $state(false);
 	let workspace: HTMLDivElement;
@@ -170,6 +172,7 @@
 			const choices = pkg.shared ? [] : moreClasses(group, pkg);
 			if (choices.length) list.push({ label: 'Tambah kelas', icon: 'plus', onselect: () => extending = { pkg, choices } });
 		}
+		list.push({ label: 'Salin soal', icon: 'copy', onselect: () => copying = { pkg, targets: copyTargets(groups, group) } });
 		list.push({ label: 'Riwayat', icon: 'clock', onselect: () => history = pkg });
 		return list;
 	}
@@ -363,6 +366,11 @@
 	<AddClasses path={packageBase + '/' + extending.pkg.id} name={extending.pkg.nama} choices={extending.choices} onclose={added => {
 		extending = undefined;
 		if (added) { toastState.success('Kelas ditambahkan.'); void load(); }
+	}} />
+{:else if copying}
+	<CopyPackage path={packageBase + '/' + copying.pkg.id} name={copying.pkg.nama} targets={copying.targets} onclose={saved => {
+		copying = undefined;
+		if (saved) { toastState.success('Soal disalin.'); void load(); }
 	}} />
 {:else if blueprint}
 	<BlueprintDialog {packageBase} packageId={blueprint.id} name={blueprint.nama} onclose={closeBlueprint} />

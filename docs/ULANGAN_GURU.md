@@ -21,3 +21,6 @@ Guru dapat mengadakan ulangan harian sendiri tanpa jadwal dari admin.
 - Ulangan guru tidak memerlukan ruang, pengawas, atau berita acara, dan tidak masuk daftar ujian susulan admin.
 - Admin dapat memantau ulangan guru di **Jadwal ujian**, tetapi tidak mengubahnya.
 - Jadwal bisa dihapus selama belum ada siswa yang membukanya.
+- Nama ulangan bisa diubah kapan saja lewat tombol **Ubah**. KKM juga, sampai remedialnya dibuat.
+- Jika soal yang dipilih masih akan dipakai ujian semester atau tryout, aplikasi mengingatkan, tetapi guru yang memutuskan.
+- **Mengajar > ⋯ > Salin soal** membuat salinan soal untuk kelas atau semester lain, lengkap dengan kisi-kisinya. Soal asli dan nilainya tidak berubah.

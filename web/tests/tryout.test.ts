@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { arrange, chain, duePart, nextStart, overlaps, packageOptions, type PartRow, type TryoutOptions, utbkRows, withSections } from '../src/lib/utils/tryout.ts';
+import { arrange, chain, duePart, needsCopy, nextStart, overlaps, packageOptions, type PartRow, type TryoutOptions, utbkRows, withSections } from '../src/lib/utils/tryout.ts';
 
 const row = (key: number, start: string, minutes: string, more: Partial<PartRow> = {}): PartRow =>
 	({ key, session_id: 0, subject_id: key, package_id: key, start, minutes, elective: false, begun: false, ...more });
@@ -38,6 +38,20 @@ test('questions of another subject are left out and unusable ones say why', () =
 	};
 	assert.deepEqual(packageOptions(options, 3, [1, 2]).map((p) => [p.value, p.disabled]), [[12, false], [10, false], [11, true], [14, true]]);
 	assert.equal(packageOptions(options, 3, [1, 2])[2]!.label, 'Kimia A, Bu A, belum untuk XII IPA 2');
+});
+
+test('a section of a sequence takes the questions of any subject', () => {
+	const packages = [
+		{ id: 11, name: 'Matematika', subject_id: 3, class_ids: [1], scored: true },
+		{ id: 12, name: 'Matematika (Penalaran Umum)', copy_of: 11, scored: true },
+		{ id: 13, name: 'Umum', scored: true }
+	];
+	const options: TryoutOptions = { classes: [{ id: 1, name: 'XII IPA 1' }, { id: 2, name: 'XII IPA 2' }], subjects: [], packages };
+	const offered = (current: number) => packageOptions(options, -1, [1, 2], true, current).map((p) => p.value);
+	assert.deepEqual(offered(0), [11, 13]);
+	assert.deepEqual(offered(12), [11, 12, 13]); // the copy this section already uses
+	assert.deepEqual(packages.map((p) => needsCopy(p, 3, [1])), [false, false, false]);
+	assert.deepEqual([needsCopy(packages[0], 4, [1]), needsCopy(packages[0], 3, [1, 2]), needsCopy(undefined, 3, [1])], [true, true, false]);
 });
 
 test('a student is led to the part that is due', () => {

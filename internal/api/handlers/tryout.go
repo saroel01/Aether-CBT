@@ -246,6 +246,8 @@ type tryoutPackage struct {
 	Teacher   string `json:"teacher,omitempty"`
 	ClassIDs  []int  `json:"class_ids,omitempty"`
 	Scored    bool   `json:"scored"`
+	// Set for a copy that was made for one section of a tryout.
+	CopyOf int `json:"copy_of,omitempty"`
 	// What iSpring says about the questions. A student may get only some of them.
 	Questions  int `json:"questions"`
 	PerStudent int `json:"questions_per_student,omitempty"`
@@ -288,7 +290,8 @@ func tryoutOptions(c *fiber.Ctx) error {
 	rows, err := db.DB.QueryContext(ctx, `SELECT p.id,p.nama,COALESCE(tp.subject_id,0),COALESCE(t.name,''),
  COALESCE((SELECT json_group_array(pc.class_id) FROM teaching_package_class pc WHERE pc.package_id=p.id),'[]'),
  p.answer_key_status NOT IN ('',?),`+packageQuestionCount+`,
- COALESCE(json_extract(p.grading_summary_json,'$.questions_per_student'),0),COALESCE(json_extract(p.grading_summary_json,'$.minutes'),0)
+ COALESCE(json_extract(p.grading_summary_json,'$.questions_per_student'),0),COALESCE(json_extract(p.grading_summary_json,'$.minutes'),0),
+ CASE WHEN tp.package_id IS NULL THEN COALESCE(p.salinan_dari,0) ELSE 0 END
  FROM soal_package p LEFT JOIN teaching_package tp ON tp.package_id=p.id LEFT JOIN teacher_account t ON t.id=tp.teacher_id
  WHERE p.tenant_id=? AND p.deleted_at IS NULL AND NOT `+packageReplaced+` AND NOT `+packageTransfer+` ORDER BY p.id DESC`, ispring.AnswerKeyNone, tenant)
 	if err != nil {
@@ -298,7 +301,7 @@ func tryoutOptions(c *fiber.Ctx) error {
 	for rows.Next() {
 		var p tryoutPackage
 		var classes string
-		if err := rows.Scan(&p.ID, &p.Name, &p.SubjectID, &p.Teacher, &classes, &p.Scored, &p.Questions, &p.PerStudent, &p.Minutes); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.SubjectID, &p.Teacher, &classes, &p.Scored, &p.Questions, &p.PerStudent, &p.Minutes, &p.CopyOf); err != nil {
 			return tryoutError(c, err)
 		}
 		if err := json.Unmarshal([]byte(classes), &p.ClassIDs); err != nil {
@@ -325,6 +328,7 @@ type tryoutPartInput struct {
 	start, end time.Time
 	subject    string
 	fixed      bool // Under way or over: start and end stay as they are.
+	copied     *packageCopy
 }
 
 type tryoutInput struct {
@@ -413,13 +417,28 @@ func (in *tryoutInput) checkOverlap() error {
 
 // checkPackage makes sure the questions fit the subject and every class.
 func (p *tryoutPartInput) checkPackage(ctx context.Context, tx *sql.Tx, tenant int, classes []int) error {
+	otherSubject, otherClass, err := p.packageFit(ctx, tx, tenant, classes)
+	switch {
+	case err != nil:
+		return err
+	case otherSubject:
+		return quizRefuse("Soal yang dipilih untuk " + p.subject + " milik mapel lain.")
+	case otherClass:
+		return quizRefuse("Soal " + p.subject + " belum dipakai untuk semua kelas tryout ini. Tambahkan kelasnya di menu Tugas mengajar.")
+	}
+	return nil
+}
+
+// packageFit refuses questions nobody can use now, and tells whether they belong to
+// another subject or miss one of the classes.
+func (p *tryoutPartInput) packageFit(ctx context.Context, q queryer, tenant int, classes []int) (otherSubject, otherClass bool, err error) {
 	ids, err := json.Marshal(classes)
 	if err != nil {
-		return err
+		return
 	}
 	var keyStatus string
-	var replaced, transferring, otherSubject, otherClass bool
-	err = tx.QueryRowContext(ctx, `SELECT p.answer_key_status,`+packageReplaced+`,`+packageTransfer+`,
+	var replaced, transferring bool
+	err = q.QueryRowContext(ctx, `SELECT p.answer_key_status,`+packageReplaced+`,`+packageTransfer+`,
  EXISTS(SELECT 1 FROM teaching_package tp WHERE tp.package_id=p.id AND tp.subject_id<>?),
  EXISTS(SELECT 1 FROM teaching_package tp JOIN json_each(?) x WHERE tp.package_id=p.id
   AND NOT EXISTS(SELECT 1 FROM teaching_package_class pc WHERE pc.package_id=tp.package_id AND pc.class_id=x.value))
@@ -427,21 +446,16 @@ func (p *tryoutPartInput) checkPackage(ctx context.Context, tx *sql.Tx, tenant i
 		Scan(&keyStatus, &replaced, &transferring, &otherSubject, &otherClass)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		return quizRefuse("Pilih soal untuk " + p.subject + ".")
+		err = quizRefuse("Pilih soal untuk " + p.subject + ".")
 	case err != nil:
-		return err
 	case replaced:
-		return quizRefuse("Soal " + p.subject + " sudah diganti. Pakai soal penggantinya.")
+		err = quizRefuse("Soal " + p.subject + " sudah diganti. Pakai soal penggantinya.")
 	case transferring:
-		return quizRefuse("Soal " + p.subject + " sedang dipakai ujian di server lain.")
+		err = quizRefuse("Soal " + p.subject + " sedang dipakai ujian di server lain.")
 	case keyStatus == "" || keyStatus == ispring.AnswerKeyNone:
-		return quizRefuse("Soal " + p.subject + " belum punya nilai. Isi nilai maksimal soal esainya lebih dulu.")
-	case otherSubject:
-		return quizRefuse("Soal yang dipilih untuk " + p.subject + " milik mapel lain.")
-	case otherClass:
-		return quizRefuse("Soal " + p.subject + " belum dipakai untuk semua kelas tryout ini. Tambahkan kelasnya di menu Tugas mengajar.")
+		err = quizRefuse("Soal " + p.subject + " belum punya nilai. Isi nilai maksimal soal esainya lebih dulu.")
 	}
-	return nil
+	return
 }
 
 func insertTryoutPart(ctx context.Context, tx *sql.Tx, tenant, tryout int, name, token string, classes []int, p *tryoutPartInput) error {
@@ -530,9 +544,16 @@ func createTryout(c *fiber.Ctx) error {
 	if err := in.check(ctx, tenant); err != nil {
 		return tryoutError(c, err)
 	}
+	defer in.discardCopies()
+	if err := in.copyPackages(ctx, tenant); err != nil {
+		return tryoutError(c, err)
+	}
 	start, end := in.span()
 	id, err := saveQuiz(ctx, tenant, func(tx *sql.Tx, token string) (int, error) {
 		if err := in.createSubjects(ctx, tx, tenant); err != nil {
+			return 0, err
+		}
+		if err := in.insertCopies(ctx, tx); err != nil {
 			return 0, err
 		}
 		var id int
@@ -550,6 +571,7 @@ func createTryout(c *fiber.Ctx) error {
 	if err != nil {
 		return tryoutError(c, err)
 	}
+	in.keepCopies()
 	return utils.SuccessResponse(c, fiber.Map{"id": id}, "Tryout dibuat.")
 }
 
@@ -581,6 +603,10 @@ func updateTryout(c *fiber.Ctx) error {
 	}
 	tenant, _, _ := teachingActor(c)
 	ctx := c.UserContext()
+	defer in.discardCopies()
+	if err := in.copyPackages(ctx, tenant); err != nil {
+		return tryoutError(c, err)
+	}
 	err := changeTryout(ctx, tenant, id, func(tx *sql.Tx, old tryoutItem) error {
 		current := map[int]tryoutPart{}
 		for _, p := range old.Parts {
@@ -602,6 +628,9 @@ func updateTryout(c *fiber.Ctx) error {
 			return err
 		}
 		if err := in.createSubjects(ctx, tx, tenant); err != nil {
+			return err
+		}
+		if err := in.insertCopies(ctx, tx); err != nil {
 			return err
 		}
 		start, end := in.span()
@@ -652,6 +681,7 @@ func updateTryout(c *fiber.Ctx) error {
 	if err != nil {
 		return tryoutError(c, err)
 	}
+	in.keepCopies()
 	return utils.SuccessResponse(c, fiber.Map{"id": id}, "Perubahan disimpan.")
 }
 

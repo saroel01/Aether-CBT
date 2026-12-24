@@ -155,8 +155,10 @@
 
 	/** Quizzes of teachers and parts of a tryout open and close by the clock and are changed elsewhere. */
 	const managed = (s: ExamSession) => Boolean(s.guru_nama || s.tryout_id);
-	const shownStatus = (s: ExamSession) => !managed(s) || s.status !== 'terjadwal' ? s.status
-		: Date.parse(s.waktu_selesai) <= now ? 'selesai' : Date.parse(s.waktu_mulai) <= now ? 'aktif' : s.status;
+	/** The server closes a schedule itself some time after its end, so until then the clock decides what is shown. */
+	const shownStatus = (s: ExamSession) => s.status !== 'terjadwal' && s.status !== 'aktif' ? s.status
+		: Date.parse(s.waktu_selesai) <= now ? 'selesai'
+		: managed(s) && Date.parse(s.waktu_mulai) <= now ? 'aktif' : s.status;
 
 	function rowActions(s: ExamSession): RowAction[] {
 		return [
@@ -592,7 +594,7 @@
 											{/if}
 										</div>
 										<div class="state">
-											{#if !locked}<StatusBadge tone={statusTone(shownStatus(s))}>{statusLabel(shownStatus(s))}</StatusBadge>{/if}
+											{#if !locked}{@const state = transfer ? s.status : shownStatus(s)}<StatusBadge tone={statusTone(state)}>{statusLabel(state)}</StatusBadge>{/if}
 											{#if transfer}<p class="meta">{handoffStep(transfer, s.status)?.label}</p>{/if}
 										</div>
 										<div class="act">
