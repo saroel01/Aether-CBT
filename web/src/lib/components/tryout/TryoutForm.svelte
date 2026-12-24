@@ -8,7 +8,7 @@
 	import { localInputToRFC3339, schoolZoneLabel, toLocalDateTimeInput, type SchoolTimezone } from '#lib/utils/format.js';
 	import { ENTRY_SLACK, MAX_MINUTES, MIN_MINUTES, readMinutes } from '#lib/utils/quiz.js';
 	import { describeFacts, suggestMinutes, type PackageFacts } from '#lib/utils/packageFacts.js';
-	import { arrange, chain, nextStart, overlaps, packageOptions, partWord, UTBK_SECTIONS, utbkRows, withSections, type PartRow, type TryoutBook, type TryoutOptions } from '#lib/utils/tryout.js';
+	import { arrange, chain, needsCopy, nextStart, overlaps, packageOptions, partWord, UTBK_SECTIONS, utbkRows, withSections, type PartRow, type TryoutBook, type TryoutOptions } from '#lib/utils/tryout.js';
 	import LoadIssue from '#lib/components/admin/LoadIssue.svelte';
 	import Button from '#lib/components/ui/Button.svelte';
 	import EmptyState from '#lib/components/ui/EmptyState.svelte';
@@ -117,9 +117,9 @@
 	/** The only questions of a subject need no choosing. */
 	function pickSubject(row: PartRow): void {
 		if (!options) return;
-		const usable = packageOptions(options, row.subject_id, classes).filter((p) => !p.disabled);
+		const usable = packageOptions(options, row.subject_id, classes, sequential).filter((p) => !p.disabled);
 		const own = usable.filter((p) => options?.packages.some((o) => o.id === p.value && o.subject_id === row.subject_id));
-		row.package_id = own.length === 1 ? own[0]!.value : usable.length === 1 ? usable[0]!.value : 0;
+		row.package_id = own.length === 1 ? own[0]!.value : !sequential && usable.length === 1 ? usable[0]!.value : sequential ? row.package_id : 0;
 		pickPackage(row);
 	}
 
@@ -224,7 +224,7 @@
 									<div class="subject"><Select label={sequential ? `Bagian ${i + 1}` : 'Mapel'} placeholder={`Pilih ${word}`} bind:value={row.subject_id} disabled={saving} onchange={() => pickSubject(row)}
 										options={options.subjects.filter((s) => s.id === row.subject_id || !rows.some((o) => o.subject_id === s.id)).map((s) => ({ value: s.id, label: s.name }))} /></div>
 									<div class="questions"><Select label="Soal" placeholder={row.subject_id ? 'Pilih soal' : `Pilih ${word} dulu`} bind:value={row.package_id} disabled={saving || !row.subject_id} onchange={() => pickPackage(row)}
-										options={packageOptions(options, row.subject_id, classes)} /></div>
+										options={packageOptions(options, row.subject_id, classes, sequential, row.package_id)} /></div>
 									{#if !sequential}<div class="start"><Input label={`Mulai (${schoolZoneLabel(zone)})`} type="datetime-local" bind:value={row.start} required disabled={saving} /></div>{/if}
 									<div class="minutes"><Input label="Lama (menit)" type="text" inputmode="numeric" maxlength={3} bind:value={row.minutes} required disabled={saving}
 										aria-invalid={row.minutes && readMinutes(row.minutes) === null ? 'true' : undefined} /></div>
@@ -240,6 +240,9 @@
 									</div>
 								</div>
 								{#if facts}<p class="facts">{facts}</p>{/if}
+								{#if sequential && needsCopy(options.packages.find((p) => p.id === row.package_id), row.subject_id, classes)}
+									<p class="facts">Aplikasi membuat salinan soal ini untuk {label}. Soal gurunya tidak berubah.</p>
+								{/if}
 								{#if other}
 									<p class="issue" role="alert">Waktunya berimpit dengan {subjectName(other.subject_id) || 'mapel lain'}. Undurkan jam mulainya.</p>
 								{:else if row.minutes && readMinutes(row.minutes) === null}

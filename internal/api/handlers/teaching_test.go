@@ -215,7 +215,7 @@ func TestTeachingPackagesAndAnalysisScopes(t *testing.T) {
 	if err := d.QueryRow(`SELECT COUNT(*) FROM exam_session_kelas WHERE session_id=1 AND kelas_id<>1`).Scan(&links); err != nil || links != 0 {
 		t.Fatalf("mixed link partially mutated session: %d %v", links, err)
 	}
-	exec(`UPDATE exam_session SET status='aktif' WHERE id=1`)
+	exec(`UPDATE exam_session SET status='aktif',waktu_selesai=datetime('now','+1 hour') WHERE id=1`)
 	wrongPackage := `{"mapel_id":1,"soal_package_id":20}`
 	if r := doJSON(t, admin, "PUT", "/admin/exams/1", strings.NewReader(wrongPackage)); r.StatusCode != 409 {
 		t.Fatalf("active package changed: %d", r.StatusCode)
@@ -229,6 +229,11 @@ func TestTeachingPackagesAndAnalysisScopes(t *testing.T) {
 	}
 	if _, body := getRaw(t, teacher, blueprintPath); !strings.Contains(body, `"blueprint_locked":true`) {
 		t.Fatal(body)
+	}
+	// Nobody has to close the schedule before the kisi-kisi can be finished.
+	exec(`UPDATE exam_session SET waktu_selesai=datetime('now','-10 minutes') WHERE id=1`)
+	if _, body := getRaw(t, teacher, blueprintPath); strings.Contains(body, `"blueprint_locked":true`) {
+		t.Fatalf("still locked after the exam: %s", body)
 	}
 	// Move the current student; the class where they sat the exam remains historical.
 	exec(`UPDATE peserta SET kelas_id=2 WHERE id=1`)

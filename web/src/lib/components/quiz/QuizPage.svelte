@@ -23,6 +23,7 @@
 	import StatusBadge from '#lib/components/ui/StatusBadge.svelte';
 	import FollowUp from './FollowUp.svelte';
 	import QuizScores from './QuizScores.svelte';
+	import RenameQuiz from './RenameQuiz.svelte';
 
 	/** Mount it again for another quiz. */
 	const { id }: { id: number } = $props();
@@ -40,6 +41,7 @@
 	let adding = $state(false);
 	let ending = $state(false);
 	let removing = $state(false);
+	let renaming = $state(false);
 	let planning = $state<QuizKind>();
 	let downloading = $state(false);
 	let banner = $state<SubmissionFailuresBanner>();
@@ -157,6 +159,7 @@
 		<div class="acts">
 			{#if quiz.state !== 'over'}<Button size="sm" variant="secondary" disabled={!!error} onclick={() => (adding = true)}><Icon name="clock" size={16} />Tambah waktu</Button>{/if}
 			{#if quiz.state === 'running'}<Button size="sm" variant="secondary" disabled={!!error} onclick={() => (ending = true)}>Akhiri</Button>{/if}
+			{#if quiz.id === quiz.root_id}<Button size="sm" variant="secondary" disabled={!!error} onclick={() => (renaming = true)}><Icon name="edit" size={16} />Ubah</Button>{/if}
 			{#if !opened && !(quiz.id === quiz.root_id && detail.family.length > 1)}<Button size="sm" variant="ghost" disabled={!!error} onclick={() => (removing = true)}><span class="text-[var(--status-danger)]">Hapus</span></Button>{/if}
 		</div>
 	</div>
@@ -226,6 +229,13 @@
 		onconfirm={() => void act(() => apiRequest(`${base}/end`, { method: 'POST' }), 'Ulangan diakhiri. Jawaban siswa dikumpulkan otomatis.', () => (ending = false))} oncancel={() => (ending = false)} />
 	<ConfirmDialog open={removing} title="Hapus jadwal ini?" confirmLabel="Hapus" variant="danger" loading={busy}
 		message="Belum ada siswa yang membukanya. Soalnya tetap tersimpan di menu Mengajar." onconfirm={() => void remove()} oncancel={() => (removing = false)} />
+	{#if renaming}
+		<RenameQuiz {root} fixedKkm={detail.family.some((q) => q.kind === 'remedial')} onclose={() => (renaming = false)} onsaved={() => {
+			renaming = false;
+			toastState.success('Perubahan disimpan.');
+			void load(true);
+		}} />
+	{/if}
 	{#if planning}
 		<FollowUp {root} kind={planning} students={due[planning]} {zone} onclose={() => (planning = undefined)} oncreated={(next) => {
 			toastState.success(planning === 'susulan' ? 'Susulan dibuat.' : 'Remedial dibuat.');

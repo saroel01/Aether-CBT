@@ -118,6 +118,26 @@ func createSoalPackage(db interface {
 	return scanSoalPackage(db.QueryRow(`SELECT `+soalPackageColumns+` FROM soal_package WHERE id=? AND tenant_id=? AND deleted_at IS NULL`, id, tenantID))
 }
 
+// CopySoalPackageTx stores the metadata of package source again under a new name, for files
+// that were copied to packageUUID.
+func CopySoalPackageTx(tx *sql.Tx, tenantID, source int, packageUUID, name string, uploadedBy *int) (*models.SoalPackage, error) {
+	res, err := tx.Exec(`
+		INSERT INTO soal_package (tenant_id, nama, package_uuid, uploaded_by, salinan_dari, entry_path, ispring_version, total_size, checksum, answer_key, answer_key_status, client_key_exposure, grading_summary_json, check_errors, check_warnings)
+		SELECT tenant_id, ?, ?, ?, id, entry_path, ispring_version, total_size, checksum, answer_key, answer_key_status, client_key_exposure, grading_summary_json, check_errors, check_warnings
+		FROM soal_package WHERE id=? AND tenant_id=? AND deleted_at IS NULL`, name, packageUUID, uploadedBy, source, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return nil, errors.Join(ErrNotFound, err)
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return nil, err
+	}
+	return scanSoalPackage(tx.QueryRow(`SELECT `+soalPackageColumns+` FROM soal_package WHERE id=?`, id))
+}
+
 // GetByID returns the package for the tenant, or ErrNotFound (Requirement 3.9, 15.2).
 func (r *SoalPackageRepository) GetByID(tenantID, id int) (*models.SoalPackage, error) {
 	p, err := scanSoalPackage(r.db.QueryRow(

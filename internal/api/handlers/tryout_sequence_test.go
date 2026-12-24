@@ -117,6 +117,12 @@ func TestSequenceRunsOnOneClock(t *testing.T) {
 
 	// Once somebody has moved on, the part before cannot come back.
 	s.pass(id, 12*time.Minute)
+	if next, err := runningPart(t.Context(), q[0].SessionID); err != nil || next == nil || next.ID != q[1].SessionID || next.Name != "Pemahaman Bacaan" {
+		t.Errorf("whoever watches the first part goes on to %+v, %v", next, err)
+	}
+	if next, err := runningPart(t.Context(), q[1].SessionID); err != nil || next != nil {
+		t.Errorf("the part under way leads away to %+v, %v", next, err)
+	}
 	s.open(q[1].SessionID, 12)
 	act(409, q[0], "extend", 5)
 	act(409, q[1], "start", 5)

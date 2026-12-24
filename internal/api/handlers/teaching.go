@@ -40,6 +40,7 @@ func RegisterTeachingRoutes(r fiber.Router, adminOnly fiber.Handler) {
 		r.Get(path+"/:id/files/:file", scope.role, teachingBlueprintAccess, getPackageFile)
 		r.Put(path+"/:id/essay-points", scope.role, teachingBlueprintAccess, setEssayPoints)
 		r.Get(path+"/:id/history", scope.role, teachingBlueprintAccess, getPackageHistory)
+		r.Post(path+"/:id/copy", scope.role, teachingBlueprintAccess, copyTeachingPackage)
 		r.Post(path+"/:id/classes", scope.role, teachingBlueprintAccess, addPackageClasses)
 		r.Post(path+"/:id/replace", scope.role, teachingBlueprintAccess, stagePackageReplacement)
 		r.Post(path+"/:id/replace/:replacement/confirm", scope.role, teachingBlueprintAccess, confirmPackageReplacement)

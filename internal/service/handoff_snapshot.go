@@ -165,21 +165,29 @@ func ReadWaveSnapshot(ctx context.Context, tx *sql.Tx, tenantID, sessionID int64
 	if len(s.Rooms) == 0 || len(s.Classes) == 0 {
 		return s, ids, fmt.Errorf("%w: tautkan kelas dan ruang terlebih dahulu", ErrHandoffConflict)
 	}
-	var missingRoom bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM peserta p JOIN exam_session_kelas lk
-		ON lk.kelas_id=p.kelas_id AND lk.session_id=? WHERE p.tenant_id=? AND p.deleted_at IS NULL AND coalesce(p.ruang_id,0)=0)`,
-		sessionID, tenantID).Scan(&missingRoom); err != nil {
-		return s, ids, err
-	}
-	if missingRoom {
-		return s, ids, fmt.Errorf("%w: peserta di kelas sesi masih ada yang belum memiliki ruang", ErrHandoffConflict)
+	// With one room there is no doubt where a student without a room sits, just as in the exam itself.
+	if len(s.Rooms) > 1 {
+		var missing []string
+		if err := snapshotRows(ctx, tx, `SELECT p.nama_peserta FROM peserta p JOIN exam_session_kelas lk
+			ON lk.kelas_id=p.kelas_id AND lk.session_id=? WHERE p.tenant_id=? AND p.deleted_at IS NULL AND coalesce(p.ruang_id,0)=0
+			ORDER BY p.nama_peserta COLLATE NOCASE,p.id`, sessionID, tenantID, func(rows *sql.Rows) error {
+			var name string
+			err := rows.Scan(&name)
+			missing = append(missing, name)
+			return err
+		}); err != nil {
+			return s, ids, err
+		}
+		if len(missing) > 0 {
+			return s, ids, fmt.Errorf("%w: %s belum punya ruang. Atur ruangnya di menu Siswa, lalu coba lagi", ErrHandoffConflict, someNames(missing))
+		}
 	}
 	if err := snapshotRows(ctx, tx, `SELECT p.id,p.no_id,p.nama_peserta,k.nama_kelas,r.nama_ruang
 		FROM peserta p
 		JOIN exam_session_kelas lk ON lk.kelas_id=p.kelas_id AND lk.session_id=?
 		JOIN kelas k ON k.id=p.kelas_id AND k.tenant_id=p.tenant_id AND k.deleted_at IS NULL
-		JOIN exam_session_ruang lr ON lr.ruang_id=p.ruang_id AND lr.session_id=lk.session_id
-		JOIN ruang r ON r.id=p.ruang_id AND r.tenant_id=p.tenant_id AND r.deleted_at IS NULL
+		JOIN exam_session_ruang lr ON lr.session_id=lk.session_id AND `+seatedIn+`
+		JOIN ruang r ON r.id=lr.ruang_id AND r.tenant_id=p.tenant_id AND r.deleted_at IS NULL
 		WHERE p.tenant_id=? AND p.deleted_at IS NULL
 		ORDER BY p.no_id COLLATE BINARY LIMIT 5001`, sessionID, tenantID, func(rows *sql.Rows) error {
 		var id int64
@@ -200,6 +208,19 @@ func ReadWaveSnapshot(ctx context.Context, tx *sql.Tx, tenantID, sessionID int64
 		return s, ids, fmt.Errorf("%w: peserta harus berjumlah 1–5000", ErrHandoffConflict)
 	}
 	return s, ids, nil
+}
+
+// seatedIn tells whether student p sits in room lr of a schedule: their own room, or the
+// only room there is when they have none.
+const seatedIn = `(lr.ruang_id=p.ruang_id OR (coalesce(p.ruang_id,0)=0
+ AND (SELECT COUNT(*) FROM exam_session_ruang o WHERE o.session_id=lr.session_id)=1))`
+
+// someNames lists at most five names and counts the rest.
+func someNames(names []string) string {
+	if len(names) > 5 {
+		return fmt.Sprintf("%s, dan %d siswa lain", strings.Join(names[:5], ", "), len(names)-5)
+	}
+	return strings.Join(names, ", ")
 }
 
 func handoffBlueprintRevision(tenantID, packageID int64, packageUUID, checksum, keyHash string) string {

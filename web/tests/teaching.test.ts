@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { blueprintReminder, buildGroups, classChoices, coveringPackages, currentTerm, initialClasses, mixesGrades, validYear, type Assignment, type TeacherPackage } from '../src/lib/utils/teaching.ts';
+import { blueprintReminder, buildGroups, classChoices, copyName, copyTargets, coveringPackages, currentTerm, initialClasses, mixesGrades, validYear, type Assignment, type TeacherPackage } from '../src/lib/utils/teaching.ts';
 
 const base: Assignment = { id:1, subject_id:5, subject_name:'Kimia', teacher_id:2, teacher_name:'Ayu', class_id:11, class_name:'XI-1', academic_year:'2026/2027', semester:1 };
 const other = { ...base, id:2, class_id:13, class_name:'XI-3' };
@@ -23,6 +23,12 @@ describe('Mengajar', () => {
 	it('keeps only assigned classes in partially revoked packages', () => {
 		const [group] = buildGroups([other], [{...pkg, assignment_ids:[1,2]}]);
 		assert.equal(group!.packages[0]!.classNames,'XI-3');
+	});
+	it('copies soal to every semester of the same teacher and subject, under a free name', () => {
+		const groups = buildGroups([base, { ...base, id:3, academic_year:'2027/2028' }, { ...base, id:4, teacher_id:5 }, { ...base, id:5, subject_id:6 }], [pkg]);
+		assert.deepEqual(copyTargets(groups, groups.find(g => g.classes[0]!.id === 1)!).map(g => g.scope.academic_year), ['2027/2028', '2026/2027']);
+		assert.equal(copyName('UAS Kimia', ['UAS Kimia']), 'UAS Kimia (salinan)');
+		assert.equal(copyName('UAS Kimia (salinan)', ['UAS Kimia', 'uas kimia (salinan)']), 'UAS Kimia (salinan 2)');
 	});
 	it('suggests a school year with the July boundary and validates consecutive years', () => {
 		assert.deepEqual(currentTerm(new Date(2027,5,30)), {academic_year:'2026/2027', semester:2});

@@ -109,9 +109,12 @@ const (
 	minForDifficulty = 10
 )
 
+// sameQuestions matches package o with package k when both came from the same iSpring file.
+const sameQuestions = `(o.id=k.id OR (o.tenant_id=k.tenant_id AND o.checksum<>'' AND o.checksum=k.checksum))`
+
 // packageInUse tells whether an exam that is not over yet uses the questions of package k.
 // Their key must not go round before everybody has taken it.
-const packageInUse = `EXISTS(SELECT 1 FROM exam_session u JOIN exam ue ON ue.id=u.exam_id WHERE ue.soal_package_id=k.id AND u.deleted_at IS NULL
+const packageInUse = `EXISTS(SELECT 1 FROM exam_session u JOIN exam ue ON ue.id=u.exam_id JOIN soal_package o ON o.id=ue.soal_package_id WHERE ` + sameQuestions + ` AND u.deleted_at IS NULL
  AND u.status NOT IN ('selesai','dibatalkan') AND unixepoch(u.waktu_selesai)>unixepoch('now'))`
 
 // readStudentTryout reads the result of one student. It does not look at whether the

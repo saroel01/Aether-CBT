@@ -232,6 +232,8 @@ export interface SupervisorRoomStatusData {
 	room_name: string;
 	/** Only for a whole exam: whether the schedule names rooms. */
 	has_rooms?: boolean;
+	/** The part of a sequential tryout that runs now, once the one asked for is over. */
+	running_part?: { id: number; name: string } | null;
 	has_linked_session: boolean;
 	active_sessions: RoomSessionSummary[];
 	selected_session_id: number;

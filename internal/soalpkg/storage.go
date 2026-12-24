@@ -389,6 +389,15 @@ func isWithin(baseDir, target string) bool {
 	return !strings.HasPrefix(rel, "..") && !filepath.IsAbs(rel)
 }
 
+// CopyPackage copies the files of a package to a new folder and returns its uuid.
+func CopyPackage(baseDir, tenantSlug, packageUUID string) (string, error) {
+	id := uuid.NewString()
+	if err := os.CopyFS(filepath.Join(baseDir, tenantSlug, id), os.DirFS(filepath.Join(baseDir, tenantSlug, packageUUID))); err != nil {
+		return "", errors.Join(err, RemovePackage(baseDir, tenantSlug, id))
+	}
+	return id, nil
+}
+
 // RemovePackage deletes a package directory from disk (Requirement 3.10). It is a no-op
 // (returns nil) when the directory is already gone, so callers can invoke it
 // unconditionally after removing the metadata row.

@@ -125,7 +125,7 @@ func buildSessionDetails(tenantID int, sessions []models.ExamSession) []examSess
 
 		policyUnspecified := s.KeyExposurePolicy == "" || s.KeyExposurePolicy == models.KeyExposurePolicyUnspecified
 		if policyUnspecified {
-			warnings = append(warnings, "Kebijakan kerahasiaan kunci sesi belum ditetapkan oleh sekolah.")
+			warnings = append(warnings, "Pilihan Kerahasiaan kunci jawaban belum diisi. Pilih di Ubah jadwal.")
 		}
 
 		kelasIDs, err := sessRepo.GetLinkedClassIDs(tenantID, s.ID)
@@ -179,13 +179,13 @@ func buildSessionDetails(tenantID int, sessions []models.ExamSession) []examSess
 		case s.SusulanID != nil || s.AsalID != nil:
 			// Its students are linked by name, not by class.
 		case !hasPackage && len(kelasIDs) == 0:
-			blocking = "Paket soal belum menempel dan belum ada kelas tertaut"
+			blocking = "Soal dan kelasnya belum dipilih. Pilih soal di Daftar ujian, lalu kelasnya di Ubah jadwal."
 		case !hasPackage:
-			blocking = "Paket soal belum menempel pada definisi ujian"
+			blocking = "Ujian ini belum punya soal. Pilih soalnya di Daftar ujian."
 		case len(kelasIDs) == 0:
-			blocking = "Belum ada kelas yang ditautkan ke gelombang ini"
+			blocking = "Kelasnya belum dipilih. Buka Ubah jadwal, lalu pilih kelas."
 		case s.KeyExposurePolicy == models.KeyExposurePolicyForbidClientKey && clientKeyExposure != models.ClientKeyExposureServerOnly:
-			blocking = "Kebijakan sesi melarang kunci dikirim ke peserta, sedangkan paket iSpring legacy menyematkan kunci pada klien"
+			blocking = "Berkas soal ini belum bisa diperiksa ulang oleh aplikasi, padahal jadwal ini mewajibkan kunci jawaban dirahasiakan. Unggah lagi soalnya."
 		}
 
 		out = append(out, examSessionDetail{
@@ -561,7 +561,7 @@ func mapScheduleError(c *fiber.Ctx, err error) error {
 	case errors.Is(err, service.ErrClassesRequired):
 		return utils.ErrorResponse(c, fiber.StatusBadRequest, "Link at least one class before activating the session")
 	case errors.Is(err, service.ErrClientKeyExposureForbidden):
-		return utils.ErrorResponse(c, fiber.StatusBadRequest, "Kebijakan sesi melarang kunci jawaban dikirim ke perangkat peserta; paket iSpring legacy menyematkan kunci pada berkas klien")
+		return utils.ErrorResponse(c, fiber.StatusBadRequest, "Berkas soal ini belum bisa diperiksa ulang oleh aplikasi, padahal jadwal ini mewajibkan kunci jawaban dirahasiakan. Unggah lagi soalnya.")
 	case errors.Is(err, repository.ErrNotFound):
 		return utils.ErrorResponse(c, fiber.StatusNotFound, "Exam session not found")
 	}

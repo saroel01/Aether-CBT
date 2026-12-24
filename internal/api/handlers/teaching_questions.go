@@ -203,11 +203,12 @@ func setEssayPoints(c *fiber.Ctx) error {
 }
 
 type packageEvent struct {
-	Action string `json:"action"` // upload, replace or share
+	Action string `json:"action"` // upload, copy, replace or share
 	Role   string `json:"actor_role"`
 	Name   string `json:"actor_name"`
 	At     string `json:"at"`
 	Class  string `json:"class_name,omitempty"`
+	Source string `json:"source_name,omitempty"` // the questions a copy was made from
 }
 
 // getPackageHistory lists uploads, replacements and added classes across all versions.
@@ -229,10 +230,10 @@ func getPackageHistory(c *fiber.Ctx) error {
 	const actorName = `CASE ev.actor_role WHEN 'teacher' THEN (SELECT name FROM teacher_account WHERE id=ev.actor_id AND tenant_id=ev.tenant_id)
  ELSE (SELECT COALESCE(NULLIF(trim(full_name),''),username) FROM users WHERE id=ev.actor_id) END`
 	rows, err := tx.QueryContext(ctx, `WITH RECURSIVE line(id) AS (SELECT ?1 UNION SELECT r.old_package_id FROM teaching_replacement r JOIN line ON r.new_package_id=line.id WHERE r.status='done')
- SELECT CASE ev.action WHEN 'assign' THEN 'share' ELSE 'upload' END,ev.actor_role,COALESCE(`+actorName+`,''),strftime('%Y-%m-%dT%H:%M:%SZ',ev.occurred_at) at,COALESCE(k.nama_kelas,'')
- FROM teaching_event ev LEFT JOIN teaching_assignment a ON a.id=ev.assignment_id LEFT JOIN kelas k ON k.id=a.class_id
+ SELECT CASE WHEN ev.action='assign' THEN 'share' WHEN p.salinan_dari IS NOT NULL THEN 'copy' ELSE 'upload' END,ev.actor_role,COALESCE(`+actorName+`,''),strftime('%Y-%m-%dT%H:%M:%SZ',ev.occurred_at) at,COALESCE(k.nama_kelas,''),CASE WHEN ev.action='upload' THEN COALESCE((SELECT nama FROM soal_package WHERE id=p.salinan_dari),'') ELSE '' END
+ FROM teaching_event ev LEFT JOIN teaching_assignment a ON a.id=ev.assignment_id LEFT JOIN kelas k ON k.id=a.class_id LEFT JOIN soal_package p ON p.id=ev.package_id
  WHERE ev.tenant_id=?2 AND ev.package_id IN (SELECT id FROM line) AND ev.action IN ('upload','assign')
- UNION ALL SELECT 'replace',r.actor_role,r.actor_name,strftime('%Y-%m-%dT%H:%M:%SZ',r.finished_at),'' FROM teaching_replacement r
+ UNION ALL SELECT 'replace',r.actor_role,r.actor_name,strftime('%Y-%m-%dT%H:%M:%SZ',r.finished_at),'','' FROM teaching_replacement r
  WHERE r.tenant_id=?2 AND r.status='done' AND r.new_package_id IN (SELECT id FROM line)
  ORDER BY at DESC`, id, tenant)
 	if err != nil {
@@ -242,7 +243,7 @@ func getPackageHistory(c *fiber.Ctx) error {
 	out := []packageEvent{}
 	for rows.Next() {
 		var e packageEvent
-		if err := rows.Scan(&e.Action, &e.Role, &e.Name, &e.At, &e.Class); err != nil {
+		if err := rows.Scan(&e.Action, &e.Role, &e.Name, &e.At, &e.Class, &e.Source); err != nil {
 			return teachingError(c)
 		}
 		out = append(out, e)

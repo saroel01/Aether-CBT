@@ -66,7 +66,9 @@ func RegisterQuizRoutes(r fiber.Router) {
 	q.Get("", listQuizzes)
 	q.Post("", createQuiz)
 	q.Post("/clashes", quizClashes)
+	q.Get("/reserved", quizReserved)
 	q.Get("/:id", quizOwner, getQuiz)
+	q.Put("/:id", quizOwner, renameQuiz)
 	q.Delete("/:id", quizOwner, cancelQuiz)
 	q.Post("/:id/extend", quizOwner, extendQuiz)
 	q.Post("/:id/end", quizOwner, endQuiz)
@@ -275,13 +277,11 @@ func createQuiz(c *fiber.Ctx) error {
 	if err != nil {
 		return quizError(c, err)
 	}
-	name := strings.Join(strings.Fields(in.Name), " ")
-	switch {
-	case name == "" || len([]rune(name)) > 120:
-		return quizError(c, quizRefuse("Isi nama ulangan, paling panjang 120 huruf."))
-	case in.KKM < 0 || in.KKM > 100:
-		return quizError(c, quizRefuse("KKM diisi antara 0 dan 100."))
-	case len(in.ClassIDs) == 0:
+	name, err := quizName(in.Name, in.KKM)
+	if err != nil {
+		return quizError(c, err)
+	}
+	if len(in.ClassIDs) == 0 {
 		return quizError(c, quizRefuse("Pilih minimal satu kelas."))
 	}
 	pkg, err := readQuizPackage(ctx, tenant, actor, in.PackageID)
@@ -313,6 +313,46 @@ func createQuiz(c *fiber.Ctx) error {
 		return quizError(c, err)
 	}
 	return utils.SuccessResponse(c, fiber.Map{"id": id}, "Ulangan dibuat.")
+}
+
+func quizName(name string, kkm float64) (string, error) {
+	name = strings.Join(strings.Fields(name), " ")
+	switch {
+	case name == "" || len([]rune(name)) > 120:
+		return "", quizRefuse("Isi nama ulangan, paling panjang 120 huruf.")
+	case kkm < 0 || kkm > 100:
+		return "", quizRefuse("KKM diisi antara 0 dan 100.")
+	}
+	return name, nil
+}
+
+// renameQuiz corrects the name and the KKM of a quiz and of everything that follows it.
+// The scores stay; who passed is worked out from the KKM each time.
+func renameQuiz(c *fiber.Ctx) error {
+	quiz := c.Locals("quiz").(quizItem)
+	var in struct {
+		Name string   `json:"name"`
+		KKM  *float64 `json:"kkm"`
+	}
+	if c.BodyParser(&in) != nil || in.KKM == nil {
+		return utils.ErrorResponse(c, fiber.StatusBadRequest, "Periksa kembali nama dan KKM.")
+	}
+	name, err := quizName(in.Name, *in.KKM)
+	if err != nil {
+		return quizError(c, err)
+	}
+	// A remedial was made for the students below the KKM of that moment.
+	res, err := db.DB.ExecContext(c.UserContext(), `UPDATE exam SET nama=?1,kkm=?2,updated_at=CURRENT_TIMESTAMP
+ WHERE id IN (SELECT s.exam_id FROM exam_session s WHERE (s.id=?3 OR s.asal_id=?3) AND s.deleted_at IS NULL)
+ AND (?2=?4 OR NOT EXISTS(SELECT 1 FROM exam_session r WHERE r.asal_id=?3 AND r.tindak='remedial' AND r.deleted_at IS NULL))`,
+		name, *in.KKM, quiz.RootID, quiz.KKM)
+	if err != nil {
+		return quizError(c, err)
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return quizError(c, &quizRefusal{fiber.StatusConflict, "Remedialnya sudah dibuat, jadi KKM tidak bisa diubah lagi."})
+	}
+	return utils.SuccessResponse(c, nil, "Perubahan disimpan.")
 }
 
 // saveQuiz runs save in one write transaction with a token nobody else uses at that time.
@@ -400,6 +440,10 @@ func quizClashes(c *fiber.Ctx) error {
 	if err != nil {
 		return quizError(c, err)
 	}
+	return sendClashes(c, rows, "Jadwal lain di jam yang sama")
+}
+
+func sendClashes(c *fiber.Ctx, rows *sql.Rows, message string) error {
 	defer rows.Close()
 	out := []quizClash{}
 	for rows.Next() {
@@ -416,7 +460,28 @@ func quizClashes(c *fiber.Ctx) error {
 	if err := rows.Err(); err != nil {
 		return quizError(c, err)
 	}
-	return utils.SuccessResponse(c, out, "Jadwal lain di jam yang sama")
+	return utils.SuccessResponse(c, out, message)
+}
+
+// quizReserved lists the exams of the committee that will use the same questions. A teacher
+// who holds a quiz with them shows the students the exam beforehand.
+func quizReserved(c *fiber.Ctx) error {
+	tenant, actor, _ := teachingActor(c)
+	pkg, err := readQuizPackage(c.UserContext(), tenant, actor, c.QueryInt("package_id"))
+	if err != nil {
+		return quizError(c, err)
+	}
+	rows, err := db.DB.QueryContext(c.UserContext(), `SELECT COALESCE(NULLIF(trim(e.nama),''),m.nama_mapel),
+ COALESCE((SELECT json_group_array(k.nama_kelas) FROM exam_session_kelas sk JOIN kelas k ON k.id=sk.kelas_id WHERE sk.session_id=s.id),'[]'),
+ s.waktu_mulai,s.waktu_selesai
+ FROM soal_package k JOIN soal_package o ON `+sameQuestions+` JOIN exam e ON e.soal_package_id=o.id AND e.tenant_id=k.tenant_id
+ JOIN exam_session s ON s.exam_id=e.id JOIN mapel m ON m.id=e.mapel_id
+ WHERE k.id=? AND s.deleted_at IS NULL AND s.guru_id IS NULL AND s.status IN ('draft','terjadwal','aktif') AND unixepoch(s.waktu_selesai)>unixepoch('now')
+ ORDER BY s.waktu_mulai,s.id LIMIT 5`, pkg.id)
+	if err != nil {
+		return quizError(c, err)
+	}
+	return sendClashes(c, rows, "Ujian yang memakai soal ini")
 }
 
 // getQuiz returns what the page of one quiz shows: its students now, and the scores of the

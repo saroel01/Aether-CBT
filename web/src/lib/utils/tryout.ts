@@ -92,6 +92,8 @@ export interface TryoutPackage extends Named {
 	subject_id?: number;
 	teacher?: string;
 	class_ids?: number[];
+	/** A copy the server made for one section of a tryout. */
+	copy_of?: number;
 	scored: boolean;
 	questions?: number;
 	questions_per_student?: number;
@@ -218,15 +220,23 @@ export interface PackageOption {
 	disabled: boolean;
 }
 
-/** Questions that fit a subject. The ones that cannot be used say why. */
-export function packageOptions(options: TryoutOptions, subject: number, classes: number[]): PackageOption[] {
+/** Whether the server will use a copy, because the questions belong to another subject or miss a class. */
+export function needsCopy(pkg: TryoutPackage | undefined, subject: number, classes: number[]): boolean {
+	return Boolean(pkg?.subject_id && (pkg.subject_id !== subject || classes.some((id) => !pkg.class_ids?.includes(id))));
+}
+
+/**
+ * Questions that fit a subject. The ones that cannot be used say why. A section of a sequential
+ * tryout takes the questions of any subject. A copy made for a section shows only where it is used.
+ */
+export function packageOptions(options: TryoutOptions, subject: number, classes: number[], sequential = false, current = 0): PackageOption[] {
 	const names = new Map(options.classes.map((c) => [c.id, c.name]));
 	return options.packages
-		.filter((p) => !p.subject_id || p.subject_id === subject)
+		.filter((p) => (sequential || !p.subject_id || p.subject_id === subject) && (!p.copy_of || p.id === current))
 		.map((p) => {
-			const missing = p.subject_id ? classes.filter((id) => !p.class_ids?.includes(id)).map((id) => names.get(id) ?? '') : [];
+			const missing = p.subject_id && !sequential ? classes.filter((id) => !p.class_ids?.includes(id)).map((id) => names.get(id) ?? '') : [];
 			const reason = !p.scored ? 'nilai esai belum diisi' : missing.length ? `belum untuk ${missing.join(', ')}` : '';
-			return { value: p.id, label: [p.name, p.teacher, reason].filter(Boolean).join(', '), disabled: Boolean(reason), own: Boolean(p.subject_id) };
+			return { value: p.id, label: [p.name, p.teacher, reason].filter(Boolean).join(', '), disabled: Boolean(reason), own: p.subject_id === subject };
 		})
 		.sort((a, b) => Number(a.disabled) - Number(b.disabled) || Number(b.own) - Number(a.own))
 		.map(({ value, label, disabled }) => ({ value, label, disabled }));
