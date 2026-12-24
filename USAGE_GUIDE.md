@@ -130,10 +130,13 @@ Jika satu server melayani beberapa sekolah, akun **Superadmin** dapat menambahka
    - **Tampilkan nilai**: Nilai disembunyikan setiap kali halaman dibuka. Tekan tombol ini bila perlu melihatnya.
    - **Keluar layar**: Jumlahnya tetap terlihat setelah peserta selesai dan setelah kuncinya dibuka.
    - **Buka kunci**: Jika peserta berpindah tab/aplikasi mencapai batas (default 3 kali), statusnya menjadi **Terkunci**. Klik **Buka kunci** pada baris peserta tersebut agar ia dapat melanjutkan tanpa kehilangan jawaban.
-   - **Kirim paksa**: Pilih salah satu dari dua mode sesuai kondisi di lapangan:
-     1. **Kirim dari perangkat peserta yang masih terbuka**: Meminta layar peserta yang masih aktif untuk langsung mengirimkan jawabannya (berjalan dalam ≤ 15 detik).
-     2. **Tutup sesi (perangkat mati atau hang)**: Menutup sesi peserta langsung di server bila perangkat tidak bisa dinyalakan kembali.
-   - **Reset**: Gunakan jika peserta harus pindah ke perangkat pengganti agar dapat masuk kembali.
+   - **Tindakan untuk siswa**: Tekan nama siswa yang sedang mengerjakan. Di sana tertulis berapa jawabannya yang sudah tersimpan di server dan pukul berapa terakhir tersimpan. Pilih sesuai keadaannya:
+     1. **Pindah perangkat**: untuk HP atau komputer yang rusak. Siswa masuk di perangkat baru dan melanjutkan dari jawaban terakhir di server, dengan sisa waktu yang sama. Kalau perangkat lama masih menyala tetapi terputus, sambungkan dulu dan tunggu sebentar agar jawaban terakhirnya ikut.
+     2. **Mulai ulang ujian**: siswa mengerjakan dari awal dan semua jawabannya tidak ikut. Jangan dipakai untuk ganti perangkat.
+     3. **Kumpulkan jawaban sekarang**: meminta layar siswa yang masih terbuka mengirim jawabannya, paling lama sekitar 15 detik.
+     4. **Kumpulkan jawaban yang tersimpan**: untuk perangkat yang mati dan tidak diganti. Jawaban terakhir di server langsung dinilai dan ujian siswa itu selesai.
+     5. **Akhiri tanpa jawaban**: menutup ujian siswa tanpa menilai apa pun. Kalau ada jawaban yang tersimpan di server, jawaban itu masuk ke daftar yang menunggu diperiksa.
+   - **Jawaban yang menunggu diperiksa**: Kalau sebuah perangkat mati sampai waktu habis dan 5 menit toleransinya lewat, jawaban terakhir di server masuk ke daftar ini. Pilih **Setujui dan nilai** atau **Tolak**. Setelah jam tugas pengawas berakhir, daftar ini dibuka admin di **Hasil ujian**. Untuk ulangan harian, guru membukanya di halaman ulangan.
    - **Ganti sandi**: Perubahan berlaku untuk akun guru Anda (minimal 8 karakter). Masuk kembali setelah mengganti kata sandi.
 
 ---
@@ -147,7 +150,9 @@ Jika satu server melayani beberapa sekolah, akun **Superadmin** dapat menambahka
 5. Selama mengerjakan:
    - Tetap berada di tab ujian dan hindari membuka aplikasi lain agar akun tidak terkunci.
    - Perhatikan sisa waktu di bilah atas dan tekan **Selesai**, lalu **Kumpulkan**, setelah menjawab seluruh soal. **Daftar soal** menunjukkan nomor yang belum dijawab.
-   - Jawaban tersimpan sendiri di perangkat. Kalau perangkat mati atau halaman dimuat ulang, masuk lagi di perangkat yang sama dan lanjutkan.
+   - Jawaban tersimpan sendiri di perangkat, dan salinannya dikirim ke server sekitar 10 detik setelah ada perubahan. Kalau perangkat mati atau halaman dimuat ulang, masuk lagi di perangkat yang sama dan lanjutkan. Kalau perangkatnya rusak, minta pengawas memindahkan perangkat.
+   - Kalau sambungan terputus, tetap kerjakan. Tulisan di atas soal berganti menjadi **Tersimpan di perangkat ini** sampai tersambung lagi.
+   - Kalau perangkat baru menyala setelah ujian ditutup, buka alamat ujian di perangkat itu dan tekan **Kirim jawaban**. Kiriman yang terlambat lebih dari 5 menit diperiksa pengawas atau admin dulu.
    - Jika Wi-Fi sempat terputus saat menekan kirim, tetap tunggu di halaman tersebut — aplikasi menyimpan jawaban sementara di browser dan mengirim ulang otomatis saat koneksi tersambung kembali.
 
 ---

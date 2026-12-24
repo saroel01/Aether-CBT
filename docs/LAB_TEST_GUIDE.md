@@ -9,7 +9,7 @@ Panduan langkah demi langkah untuk melakukan gladi bersih di jaringan lab sekola
 - **Komputer server** (Windows 10/11 atau Linux) terhubung dengan kabel LAN ke switch/router lab.
 - **Aplikasi Panel Proktor Desktop** (`aether-cbt-proctor`) atau biner server `aether-cbt`. *(Jika menguji dari source code: Go 1.26+, Node.js 22.17+, `.env` terisi `JWT_SECRET` & `SETUP_ADMIN_PASSWORD`, lalu jalankan `npm run dev`.)*
 - **1 laptop/tablet Pengawas Ruang** dan **2–5 perangkat Peserta** (HP, tablet, atau PC lab) terhubung ke Wi-Fi/LAN yang sama.
-- **1 file `.zip` paket soal HTML5** asli hasil publikasi iSpring QuizMaker sekolah (dengan opsi **Send quiz result to server** aktif).
+- **1 file `.zip` paket soal HTML5** asli hasil publikasi iSpring QuizMaker sekolah. Pengiriman hasil di iSpring tidak perlu diatur.
 
 ---
 
@@ -52,13 +52,13 @@ Masuk di `http://<IP-SERVER>:3000/admin` lalu ikuti langkah berikut:
    - Uji token salah → pastikan muncul pesan error yang jelas.
    - Masuk dengan Nomor peserta, kata sandi, dan **Token ujian** gelombang aktif → pilih gelombang → klik **Mulai ujian**.
 
-### Tahap 4 — Uji Kokpit Pengawas, Anti-Cheat, & Kirim Paksa
+### Tahap 4 — Uji Kokpit Pengawas, Anti-Cheat, & Pindah Perangkat
 1. Masuk sebagai guru di `http://<IP-SERVER>:3000/teacher/login` → **Mengawas** → **Buka ruang** saat giliran berlangsung.
 2. Klik **Mode proyektor** untuk memastikan token & QR terbaca jelas dari jarak pandang ruang kelas.
 3. **Uji Anti-Cheat (Peserta 1)**: pindah tab/aplikasi 3 kali → pastikan layar peserta terkunci dan status di `/supervisor` berubah menjadi **Terkunci** dalam ≤ 4 detik → klik **Buka kunci** → pastikan peserta dapat melanjutkan tanpa kehilangan jawaban.
-4. **Uji Kirim Paksa — Perangkat Terbuka (Peserta 1)**: klik **Kirim paksa** → pilih **Kirim dari perangkat peserta yang masih terbuka** → tunggu ≤ 15 detik dan pastikan layar peserta otomatis mengirimkan jawaban hingga status berubah menjadi **Selesai**.
-5. **Uji Kirim Paksa — Perangkat Mati/Hang (Peserta 2)**: tutup browser peserta 2 → klik **Kirim paksa** → pilih **Tutup sesi (perangkat mati atau hang)** → pastikan sesi langsung tertutup.
-6. **Uji Reset (Peserta 3)**: klik **Reset** di baris peserta 3, lalu pastikan peserta dapat login ulang di browser/perangkat lain.
+4. **Uji Pindah Perangkat (Peserta 2)**: jawab beberapa soal, tunggu 15 detik, lalu matikan perangkatnya. Tekan nama peserta → **Pindah perangkat** → pastikan tertulis jumlah jawaban yang tersimpan → masuk di perangkat lain → pastikan jawabannya sudah terisi dan sisa waktunya tetap.
+5. **Uji Kumpulkan, Perangkat Terbuka (Peserta 1)**: tekan nama peserta → **Kumpulkan jawaban sekarang** → tunggu ≤ 15 detik dan pastikan statusnya berubah menjadi **Selesai**.
+6. **Uji Kumpulkan, Perangkat Mati (Peserta 3)**: jawab beberapa soal, tunggu 15 detik, lalu tutup browsernya. Tekan nama peserta → **Kumpulkan jawaban yang tersimpan** → pastikan statusnya **Selesai** dan nilainya muncul.
 7. **Uji Putus Koneksi Singkat**: matikan Wi-Fi perangkat peserta sesaat sebelum menekan kirim, lalu nyalakan kembali Wi-Fi → pastikan jawaban tetap terkirim otomatis.
 
 ### Tahap 5 — Uji Hasil, Koreksi Esai, Ekspor, & Backup/Restore

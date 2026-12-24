@@ -26,11 +26,12 @@ Lembar periksa singkat pendamping [LAB_TEST_GUIDE.md](./LAB_TEST_GUIDE.md). Cent
 - [ ] Saklar **Izinkan login peserta baru** di `/admin/settings` menahan login baru saat dimatikan tanpa mengganggu peserta yang sedang mengerjakan.
 - [ ] Admin menerbitkan pasangan guru di **Jadwal pengawas**. Masuk sebagai guru di `/teacher/login` → **Mengawas** → **Buka ruang**. Pastikan kokpit memuat ruang yang benar, diperbarui tiap 4 detik dan **Mode proyektor** terbaca jelas.
 - [ ] Guru tanpa jadwal tidak mendapat akses ruang. Dari akun yang bertugas, periksa formulir cetak, daftar hadir digital dan berita acara di **Dokumen ujian**.
-- [ ] Peserta berhasil masuk dengan Nomor peserta + kata sandi + **Token ujian**; tampilan soal iSpring rapi di desktop maupun HP tanpa terpotong.
+- [ ] Peserta berhasil masuk dengan Nomor peserta + kata sandi + **Token ujian**; tampilan soal rapi di desktop maupun HP tanpa terpotong.
 - [ ] Pindah tab 3 kali mengunci peserta (**Terkunci**) dan **Buka kunci** memulihkan akses tanpa menghapus jawaban.
-- [ ] **Kirim paksa** (*Kirim dari perangkat peserta yang masih terbuka*) mengirim jawaban otomatis dalam ≤ 15 detik.
-- [ ] **Kirim paksa** (*Tutup sesi — perangkat mati atau hang*) menutup sesi langsung di server.
-- [ ] **Reset** memungkinkan peserta pindah ke perangkat lain.
+- [ ] **Pindah perangkat** membuka ujian di perangkat lain dengan jawaban yang sudah terisi dan sisa waktu yang sama.
+- [ ] **Kumpulkan jawaban sekarang** mengirim jawaban dari perangkat yang masih terbuka dalam ≤ 15 detik.
+- [ ] **Kumpulkan jawaban yang tersimpan** menilai jawaban terakhir dari perangkat yang mati.
+- [ ] **Mulai ulang ujian** membuat lembar jawaban kosong. Tidak dipakai untuk ganti perangkat.
 - [ ] Uji putus Wi-Fi singkat saat submit tetap mengirim jawaban otomatis saat Wi-Fi tersambung kembali.
 
 ## 4. Hasil, Ekspor, & Backup

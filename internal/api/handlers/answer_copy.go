@@ -57,19 +57,20 @@ func fileCopy(ctx context.Context, saved *submission.UnsentCopy) (*submission.In
 }
 
 // keepUnsentAnswers files the saved answers of an attempt that is about to be closed without
-// a submission, so that they wait for a decision instead of disappearing.
-func keepUnsentAnswers(ctx context.Context, tenant, student, session int) error {
+// a submission, so that they wait for a decision instead of disappearing. It reports whether
+// there were any.
+func keepUnsentAnswers(ctx context.Context, tenant, student, session int) (bool, error) {
 	if SubmissionIntake == nil {
-		return nil
+		return false, nil
 	}
 	saved, err := submission.OpenCopy(ctx, db.DB, tenant, student, session)
 	if err == nil {
 		_, err = fileCopy(ctx, saved)
 	}
 	if errors.Is(err, submission.ErrNoCopy) || errors.Is(err, submission.ErrReviewWaiting) || errors.Is(err, submission.ErrOverwriteRejected) {
-		return nil
+		return false, nil
 	}
-	return err
+	return err == nil, err
 }
 
 // CollectUnsentCopies files the saved answers of every attempt whose time and grace are over

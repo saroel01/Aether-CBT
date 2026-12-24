@@ -379,3 +379,14 @@ func TestNextExamKeepsTheUnsentAnswersOfTheLastOne(t *testing.T) {
 		t.Fatal("the last exam still blocks the next one")
 	}
 }
+
+func TestClosingKeepsTheSavedAnswersForADecision(t *testing.T) {
+	s := newCopySchool(t)
+	s.save(s.start("dev-A"), 1, 1)
+	if code, _ := s.supervise("force-submit", `{"peserta_id":101,"session_id":1,"mode":"close","reason":"HP mati"}`); code != 200 {
+		t.Fatalf("close: %d", code)
+	}
+	if n := s.count(`SELECT count(*) FROM submission_intake WHERE status='pending_review' AND quarantine_reason=?`, submission.ServerCopyReason); n != 1 {
+		t.Fatalf("%d copies wait", n)
+	}
+}

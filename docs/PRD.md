@@ -20,7 +20,7 @@ Aether CBT adalah platform Computer-Based Testing (CBT) mandiri, ringan, dan mul
    - *Superadmin* mengelola banyak sekolah/tenant beserta akun admin awalnya melalui `/admin/tenants`.
 3. **Guru**:
    - Masuk dengan akun pribadi untuk mengelola paket soal, koreksi dan analisis sesuai tugas mengajar. Akses pengawasan dibatasi pada penugasan ruang dan gelombang yang sudah diterbitkan.
-   - Memproyeksikan **Token ujian** & QR login, memantau progres & pelanggaran pindah tab peserta di ruangnya secara real-time, membuka kunci peserta **Terkunci**, melakukan **Reset**, dan **Kirim paksa 2 mode** (`trigger` atau `close`).
+   - Memproyeksikan **Token ujian** & QR login, memantau progres & pelanggaran pindah tab peserta di ruangnya secara real-time, membuka kunci peserta **Terkunci**, memindahkan perangkat dengan jawaban yang ikut, mengulang ujian dari awal, dan mengumpulkan jawaban (`trigger`, `saved`, atau `close`).
 4. **Peserta (Siswa)**:
    - Login cepat via scan QR kartu (`no_id` terisi otomatis) + sandi + **Token ujian** gelombang, memilih gelombang yang aktif, dan mengerjakan soal iSpring dengan perlindungan anti-cheat serta ketahanan terhadap gangguan jaringan singkat.
 
@@ -49,7 +49,8 @@ Aether CBT adalah platform Computer-Based Testing (CBT) mandiri, ringan, dan mul
 
 ### D. Pengawasan & Pelaporan Hasil
 - Kokpit Pengawas (`/supervisor`) menyegarkan data otomatis tiap 4 detik; klien peserta menyinkronkan waktu/status/force-submit tiap 15 detik.
-- Kirim paksa 2 mode jujur: `trigger` (memicu pengiriman dari perangkat peserta yang masih aktif via `cek_login.force_submit`) dan `close` (menutup sesi server langsung bila perangkat mati/hang).
+- Pengumpulan oleh pengawas: `trigger` (memicu pengiriman dari perangkat yang masih aktif via `cek_login.force_submit`), `saved` (menilai jawaban terakhir di `exam_answer_copy` bila perangkat mati), dan `close` (menutup ujian; jawaban yang tersimpan menunggu keputusan).
+- Perangkat yang mati sampai waktu dan toleransi 5 menit habis: jawaban terakhir di server masuk antrean pemeriksaan, dan pengawas atau admin yang memutuskan.
 - Halaman terpadu `/admin/results` menyediakan filter gelombang/kelas/ruang/pencarian, ekspor **Excel (XLSX)**, **PDF**, dan **CSV** untuk rekap nilai maupun lembar jawaban esai, tautan cepat ke koreksi esai, serta panel permanen pengiriman gagal (`submission_failure`).
 
 ---

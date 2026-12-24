@@ -455,7 +455,8 @@ func ForceSubmitStudentSession(c *fiber.Ctx) error {
 	}
 	if mode == "close" {
 		// Closing gives up on the device, not on the answers that already arrived.
-		if err := keepUnsentAnswers(c.UserContext(), tenantID, req.PesertaID, req.SessionID); err != nil {
+		kept, err := keepUnsentAnswers(c.UserContext(), tenantID, req.PesertaID, req.SessionID)
+		if err != nil {
 			log.Printf("[EXAM] keep answers of student %d: %v", req.PesertaID, err)
 			return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to close student session")
 		}
@@ -471,6 +472,8 @@ func ForceSubmitStudentSession(c *fiber.Ctx) error {
 		msg := "Sesi ditutup tanpa jawaban tersimpan di server (paket iSpring belum mengirim hasil)"
 		if res.HasServerSubmission {
 			msg = "Sesi ditutup dengan jawaban yang sudah diterima server"
+		} else if kept {
+			msg = "Sesi ditutup. Jawaban yang tersimpan di server menunggu diperiksa"
 		}
 		return utils.SuccessResponse(c, fiber.Map{
 			"mode":                  "close",

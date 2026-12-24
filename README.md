@@ -40,8 +40,9 @@ Lihat [panduan verifikasi Atlas](docs/atlas-review.md) untuk cara menjalankan te
   - Cetak **Kartu Peserta** (QR mengisi nomor peserta otomatis; token diambil dari pengawas), **Daftar Hadir**, dan **Berita Acara** (pengisian otomatis gelombang & jadwal ruang) dengan mode cetak kontras tinggi.
 - **[Jadwal pengawas dan akun guru](docs/JADWAL_PENGAWAS.md)**: admin menugaskan dua guru per ruang dan gelombang. Guru membuka jadwal dan ruang dari akun pribadi; jadwal resmi dapat dicetak dengan pengesahan sekolah.
 - **[Dokumen ujian](docs/DOKUMEN_PENGAWAS.md)**: pengawas mengisi dan menandatangani daftar hadir dan berita acara di perangkatnya. Admin dapat memeriksa penerimaan per ruang dan gelombang, lalu mengunduh PDF.
-- **Kokpit Pengawas & Kirim Paksa 2 Mode**:
-  - Pemantauan ruang real-time (refresh 4 detik di pengawas, sinkronisasi 15 detik di peserta) dengan **Mode proyektor**, **Buka kunci**, **Reset**, dan **Kirim paksa** 2 mode (*kirim dari perangkat peserta yang masih terbuka* atau *tutup sesi saat perangkat mati/hang*).
+- **Kokpit Pengawas**:
+  - Pemantauan ruang real-time (refresh 4 detik di pengawas, sinkronisasi 15 detik di peserta) dengan **Mode proyektor**, **Buka kunci**, **Pindah perangkat**, **Mulai ulang ujian**, dan pengumpulan jawaban, baik dari perangkat yang masih terbuka maupun dari jawaban yang tersimpan di server.
+  - Jawaban tersimpan di perangkat siswa dan disalin ke server sekitar 10 detik setelah berubah. Siswa yang pindah perangkat melanjutkan dari salinan itu, dan salinan lama tidak pernah menimpa jawaban yang lebih baru.
 - **Integrasi iSpring QuizMaker & Penilaian Server**:
   - Unggah arsip ZIP HTML5 iSpring di `/admin/soal-packages`; server membaca soal, gambar, dan kunci jawabannya. Siswa mengerjakan di layar ujian Aether, bukan di pemutar iSpring, dan kunci jawaban tidak pernah dikirim ke perangkat siswa. Jawaban dikirim ke `POST /api/exam/submit` dengan validasi `attempt_token` dan jendela toleransi (+5 menit), lalu [dinilai server](docs/penilaian-soal.md).
   - Kiriman baru yang diterima tersimpan di SQLite sebelum diproses. Penerimaan server dan nilai akhir adalah dua status berbeda. Antrean berkas `data/queue/` tetap didukung untuk kompatibilitas dengan data lama dan tetap perlu dicadangkan.
