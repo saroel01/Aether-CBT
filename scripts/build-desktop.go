@@ -22,11 +22,57 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 )
+
+// The sample question package has to be a complete iSpring export: the app refuses one whose
+// data folder is missing.
+const (
+	sampleQuiz     = "docs/bahan-uji/kisi-kisi-ispring/soal-awal-ASLI.zip"
+	sampleQuizName = "contoh-paket-soal.zip"
+)
+
+// guides are packed with the same folders as in the repository, so that they find each other.
+var guides = []string{
+	"USAGE_GUIDE.md",
+	"PANDUAN_SETUP_SERVER_DAN_JARINGAN.md",
+	"docs/ULANGAN_GURU.md",
+	"docs/TRYOUT.md",
+	"docs/JADWAL_PENGAWAS.md",
+	"docs/DOKUMEN_PENGAWAS.md",
+	"docs/penilaian-soal.md",
+	"docs/backup-restore.md",
+	"docs/LAB_TEST_GUIDE.md",
+	"docs/LAB_TEST_CHECKLIST.md",
+}
+
+var markdownLink = regexp.MustCompile(`\]\(([^)#\s]+)(#[^)\s]*)?\)`)
+
+// guideText points links to files that are not in the package at the repository instead.
+func guideText(guide, version string) ([]byte, error) {
+	text, err := os.ReadFile(filepath.FromSlash(guide))
+	if err != nil {
+		return nil, err
+	}
+	return markdownLink.ReplaceAllFunc(text, func(link []byte) []byte {
+		m := markdownLink.FindSubmatch(link)
+		target := string(m[1])
+		if strings.Contains(target, ":") {
+			return link
+		}
+		file := path.Join(path.Dir(guide), target)
+		if slices.Contains(guides, file) {
+			return link
+		}
+		return []byte(fmt.Sprintf("](https://github.com/saroel01/Aether-CBT/blob/v%s/%s%s)", version, file, m[2]))
+	}), nil
+}
 
 func main() {
 	version := flag.String("version", "2.0.0", "Desktop release version string")
@@ -110,27 +156,15 @@ func main() {
 		fatalf("create out dir %s: %v", *outDir, err)
 	}
 
-	// Build reusable sample iSpring quiz zip from contoh_soal/ if present.
-	tmpSampleDir, err := os.MkdirTemp("", "aether-cbt-sample-*")
-	if err != nil {
-		fatalf("create sample temp dir: %v", err)
-	}
-	defer os.RemoveAll(tmpSampleDir)
-
-	sampleQuizZip := ""
-	sampleQuizSrc := filepath.Join("contoh_soal", "INFORMATIKA X (W) (Published)")
-	if info, err := os.Stat(sampleQuizSrc); err == nil && info.IsDir() {
-		sampleQuizZip = filepath.Join(tmpSampleDir, "contoh-paket-soal-informatika-x.zip")
-		if err := zipDirFlat(sampleQuizSrc, sampleQuizZip); err != nil {
-			fatalf("build sample quiz zip: %v", err)
-		}
+	if _, err := os.Stat(sampleQuiz); err != nil {
+		fatalf("sample question package missing: %v", err)
 	}
 
 	var releaseArtifacts []string
 
 	if builtWindows {
 		winZip := filepath.Join(*outDir, fmt.Sprintf("aether-cbt-proctor-%s-windows-amd64.zip", *version))
-		if err := packageDesktopZip(winZip, "aether-cbt-proctor-windows-amd64", *version, "windows", *withNSIS, false, sampleQuizZip); err != nil {
+		if err := packageDesktopZip(winZip, "aether-cbt-proctor-windows-amd64", *version, "windows", *withNSIS, false); err != nil {
 			fatalf("package windows zip: %v", err)
 		}
 		fmt.Printf("  -> Packaged %s\n", winZip)
@@ -140,7 +174,7 @@ func main() {
 	if builtLinux {
 		debArch := debianArch(runtime.GOARCH)
 		linuxZip := filepath.Join(*outDir, fmt.Sprintf("aether-cbt-proctor-%s-linux-%s.zip", *version, debArch))
-		if err := packageDesktopZip(linuxZip, fmt.Sprintf("aether-cbt-proctor-linux-%s", debArch), *version, "linux", false, *withDeb, sampleQuizZip); err != nil {
+		if err := packageDesktopZip(linuxZip, fmt.Sprintf("aether-cbt-proctor-linux-%s", debArch), *version, "linux", false, *withDeb); err != nil {
 			fatalf("package linux zip: %v", err)
 		}
 		fmt.Printf("  -> Packaged %s\n", linuxZip)
@@ -286,7 +320,7 @@ exit 0
 	fmt.Printf("  -> Built Debian package: %s\n", debOut)
 }
 
-func packageDesktopZip(dstZip, rootFolder, version, targetOS string, includeNSIS, includeDeb bool, sampleQuizZip string) error {
+func packageDesktopZip(dstZip, rootFolder, version, targetOS string, includeNSIS, includeDeb bool) error {
 	out, err := os.Create(dstZip)
 	if err != nil {
 		return err
@@ -342,32 +376,23 @@ func packageDesktopZip(dstZip, rootFolder, version, targetOS string, includeNSIS
 			return err
 		}
 	}
-	if sampleQuizZip != "" {
-		if err := addPath(sampleQuizZip, "contoh-paket-soal-informatika-x.zip", 0o644); err != nil {
-			zw.Close()
-			return err
-		}
+	if err := addPath(sampleQuiz, sampleQuizName, 0o644); err != nil {
+		zw.Close()
+		return err
 	}
 	if err := addBytes([]byte(sampleStudentsCSV()), "contoh-peserta.csv", 0o644); err != nil {
 		zw.Close()
 		return err
 	}
 
-	guides := []struct {
-		src  string
-		name string
-	}{
-		{"USAGE_GUIDE.md", "panduan/USAGE_GUIDE.md"},
-		{"PANDUAN_SETUP_SERVER_DAN_JARINGAN.md", "panduan/PANDUAN_SETUP_SERVER_DAN_JARINGAN.md"},
-		{filepath.Join("docs", "LAB_TEST_GUIDE.md"), "panduan/LAB_TEST_GUIDE.md"},
-		{filepath.Join("docs", "LAB_TEST_CHECKLIST.md"), "panduan/LAB_TEST_CHECKLIST.md"},
-	}
-	for _, g := range guides {
-		if _, err := os.Stat(g.src); err == nil {
-			if err := addPath(g.src, g.name, 0o644); err != nil {
-				zw.Close()
-				return err
-			}
+	for _, guide := range guides {
+		text, err := guideText(guide, version)
+		if err == nil {
+			err = addBytes(text, "panduan/"+guide, 0o644)
+		}
+		if err != nil {
+			zw.Close()
+			return err
 		}
 	}
 
@@ -384,13 +409,15 @@ ISI PAKET:
    -> Installer Windows 10/11 (disarankan; otomatis cek WebView2).
 2. aether-cbt-proctor.exe
    -> Versi portable (langsung klik dua kali tanpa instalasi).
-3. contoh-paket-soal-informatika-x.zip
-   -> Contoh paket soal HTML5 iSpring siap unggah di Portal Admin.
+3. contoh-paket-soal.zip
+   -> Contoh paket soal iSpring "Air dan Perubahan Wujud" (13 soal dengan
+      gambar), siap diunggah di Halaman admin.
 4. contoh-peserta.csv
    -> Contoh berkas CSV peserta siap impor (buat kelas "X IPA 1" &
       ruang "Ruang A" terlebih dahulu).
 5. panduan/
-   -> Panduan lengkap pengguna, setup jaringan LAN, dan checklist uji.
+   -> Panduan admin, guru, dan siswa, ulangan harian, tryout, jaringan,
+      cadangan, dan daftar uji coba. Buka dengan Notepad.
 6. LICENSE
    -> Lisensi MIT untuk kode asli Aether CBT.
 
@@ -411,13 +438,23 @@ LANGKAH CEPAT MEMULAI (TERMASUK SETEL PASSWORD ADMIN):
    masuk dengan akun admin dari langkah 2, lalu ikuti 7 langkah panduan
    di Dasbor hingga kartu Siap Ujian muncul.
 
-CATATAN DATA & UPGRADE:
+MEMPERBARUI DARI VERSI LAMA (DATA LAMA TETAP IKUT):
+1. Di aplikasi lama, buka "Pemeliharaan" -> "Buat backup lengkap" dan
+   simpan berkasnya ke flashdisk. Kalau perlu kembali ke versi lama,
+   pulihkan dari berkas itu. Jangan membuka data yang sudah diperbarui
+   dengan versi lama.
+2. Hentikan server, lalu tutup aplikasinya.
+3. Jalankan installer yang baru.
+   Versi lama tidak perlu dicopot dulu.
+4. Buka aplikasinya dan tekan "Nyalakan server". Data lama disesuaikan
+   sendiri saat server pertama kali menyala.
+5. Akun ruang pengawas yang lama diganti akun guru. Buat akunnya di
+   Halaman admin -> "Jadwal pengawas" -> "Akun guru".
+
+CATATAN DATA:
 - Konfigurasi & database tersimpan otomatis di folder AppData user
   (%%AppData%%\AetherCBT\). Anda dapat mengganti lokasi folder data
   kapan saja melalui menu "Pengaturan".
-- Jika melakukan upgrade dari versi lama sebelum memindahkan arsip
-  backup antar mesin, pastikan antrean file lama sudah kosong terlebih
-  dahulu (status antrean pending=0, processing=0).
 ====================================================================
 `, version), "\n", "\r\n")
 }
@@ -433,13 +470,15 @@ ISI PAKET:
       menu aplikasi, ikon, dan mengecek dependensi GTK/WebKitGTK).
 2. aether-cbt-proctor
    -> Versi portable tanpa instalasi (Ubuntu 24.04+ / Debian 13+).
-3. contoh-paket-soal-informatika-x.zip
-   -> Contoh paket soal HTML5 iSpring siap unggah di Portal Admin.
+3. contoh-paket-soal.zip
+   -> Contoh paket soal iSpring "Air dan Perubahan Wujud" (13 soal dengan
+      gambar), siap diunggah di Halaman admin.
 4. contoh-peserta.csv
    -> Contoh berkas CSV peserta siap impor (buat kelas "X IPA 1" &
       ruang "Ruang A" terlebih dahulu).
 5. panduan/
-   -> Panduan lengkap pengguna, setup jaringan LAN, dan checklist uji.
+   -> Panduan admin, guru, dan siswa, ulangan harian, tryout, jaringan,
+      cadangan, dan daftar uji coba. Buka dengan editor teks.
 6. LICENSE
    -> Lisensi MIT untuk kode asli Aether CBT.
 
@@ -464,12 +503,22 @@ LANGKAH CEPAT MEMULAI (TERMASUK SETEL PASSWORD ADMIN):
 5. Tekan "Halaman admin" (http://localhost:3000/admin), masuk
    dengan akun admin dari langkah 2, lalu ikuti 7 langkah di Dasbor.
 
-CATATAN DATA & UPGRADE:
+MEMPERBARUI DARI VERSI LAMA (DATA LAMA TETAP IKUT):
+1. Di aplikasi lama, buka "Pemeliharaan" -> "Buat backup lengkap" dan
+   simpan berkasnya ke flashdisk. Kalau perlu kembali ke versi lama,
+   pulihkan dari berkas itu. Jangan membuka data yang sudah diperbarui
+   dengan versi lama.
+2. Hentikan server, lalu tutup aplikasinya.
+3. Pasang berkas .deb yang baru dengan perintah di atas.
+   Versi lama tidak perlu dicopot dulu.
+4. Buka aplikasinya dan tekan "Nyalakan server". Data lama disesuaikan
+   sendiri saat server pertama kali menyala.
+5. Akun ruang pengawas yang lama diganti akun guru. Buat akunnya di
+   Halaman admin -> "Jadwal pengawas" -> "Akun guru".
+
+CATATAN DATA:
 - Konfigurasi & database tersimpan otomatis di ~/.config/AetherCBT/.
   Anda dapat mengubah lokasi folder data melalui menu "Pengaturan".
-- Jika melakukan upgrade dari versi lama sebelum memindahkan arsip
-  backup antar mesin, pastikan antrean file lama sudah kosong terlebih
-  dahulu (status antrean pending=0, processing=0).
 ====================================================================
 `, version, strings.ToUpper(debArch), version, debArch, version, debArch)
 }

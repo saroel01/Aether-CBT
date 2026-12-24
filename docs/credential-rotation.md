@@ -71,7 +71,7 @@ openssl rand -hex 32
 
 ## 3. Daftar Periksa Sebelum Ujian Dimulai
 
-- [ ] Backup database terbaru sudah disimpan lewat Panel Desktop (**Buat backup lengkap (.tar.gz)**) atau `./aether-cbt backup`.
+- [ ] Backup database terbaru sudah disimpan lewat Panel Desktop (**Buat cadangan**) atau `./aether-cbt backup`.
 - [ ] `SETUP_ADMIN_PASSWORD` sudah dihapus dari `.env` setelah admin awal dibuat.
 - [ ] Seluruh akun admin dan guru menggunakan kata sandi unik minimal 8 karakter.
 - [ ] Seluruh peserta menggunakan kata sandi minimal 6 karakter (bukan sandi contoh).

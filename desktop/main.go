@@ -4,6 +4,8 @@ import (
 	"embed"
 	"log"
 	"os"
+	"os/signal"
+	"syscall"
 
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
@@ -30,6 +32,9 @@ func main() {
 	}
 
 	app := NewApp()
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, syscall.SIGTERM)
+	go app.quitWhenTold(stop)
 
 	err := wails.Run(&options.App{
 		Title:            "Aether CBT Proctor",

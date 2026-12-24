@@ -4,14 +4,12 @@ Kuis percobaan "Air dan Perubahan Wujud", 13 soal, diekspor dari iSpring QuizMak
 
 | Berkas | Isi | Hasil di aplikasi |
 | --- | --- | --- |
-| `soal-awal-ASLI.zip` | Ekspor pertama, tanpa diubah | Ditolak, karena pengiriman nilai belum dinyalakan di iSpring |
-| `soal-diubah-ASLI.zip` | Ekspor kedua, kalimat soal 1, 3, dan 4 diubah | Ditolak, alasan yang sama |
+| `soal-awal-ASLI.zip` | Ekspor pertama, tanpa diubah | Diterima. Ikut di paket rilis sebagai `contoh-paket-soal.zip` |
+| `soal-diubah-ASLI.zip` | Ekspor kedua, kalimat soal 1, 3, dan 4 diubah | Diterima |
 | `soal-awal-siap-uji.zip` | Sama dengan yang asli, pengiriman nilai dinyalakan | Diterima |
 | `soal-diubah-siap-uji.zip` | Sama dengan yang asli, pengiriman nilai dinyalakan | Diterima |
 | `soal-judul-lupa-diganti.zip` | `soal-diubah-siap-uji.zip` dengan judul kuis "Matematika Kelas XI" | Diterima |
 | `kisi-kisi-percobaan.xlsx` | Kisi-kisi 12 soal untuk soal awal, memakai template aplikasi | Lihat langkah 2 |
-
-Fitur ini ada di branch `fitur/soal-bersama`, belum di `main`.
 
 ## Langkah mencoba
 

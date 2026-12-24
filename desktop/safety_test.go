@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"os"
+	"syscall"
 	"testing"
 	"time"
 
@@ -17,6 +18,17 @@ func TestCloseIsAllowedWhenServerIsOffOrConfirmed(t *testing.T) {
 	app.ConfirmQuit()
 	if !app.quitConfirmed.Load() || app.beforeClose(context.Background()) {
 		t.Fatal("close blocked after confirmation")
+	}
+}
+
+// Nobody can answer a question while the computer is being turned off.
+func TestTheComputerTurningOffNeedsNoConfirmation(t *testing.T) {
+	app := newTestDesktopApp(t)
+	stop := make(chan os.Signal, 1)
+	stop <- syscall.SIGTERM
+	app.quitWhenTold(stop)
+	if !app.quitConfirmed.Load() || app.beforeClose(context.Background()) {
+		t.Fatal("the app would stay open until the system kills it")
 	}
 }
 
