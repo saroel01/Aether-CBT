@@ -98,3 +98,26 @@ jobs:
           go vet ./...
           go test -count=1 ./...
           GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ./...
+
+  # The Windows parts of the panel: firewall rules, administrator tasks, and power.
+  desktop-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.8"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/frontend/package-lock.json
+      - name: desktop frontend build
+        working-directory: desktop/frontend
+        run: npm ci && npm run build
+      - name: desktop Go vet & test
+        working-directory: desktop
+        shell: bash
+        env:
+          AETHER_TEST_FIREWALL: "1"
+        run: go vet ./... && go test -count=1 ./...
