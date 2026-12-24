@@ -8,6 +8,10 @@
  import { canRequestChange } from '#lib/utils/staffingChanges.js';
  import { latestStaffingRequest } from '#lib/utils/staffingSuggestion.js';
  import TeachingWorkspace from '#lib/components/teaching/TeachingWorkspace.svelte';
+ import QuizWorkspace from '#lib/components/quiz/QuizWorkspace.svelte';
+ import QuizPage from '#lib/components/quiz/QuizPage.svelte';
+ import TryoutList from '#lib/components/tryout/TryoutList.svelte';
+ import TryoutPage from '#lib/components/tryout/TryoutPage.svelte';
  import EssayGrading from '#lib/components/admin/EssayGrading.svelte';
  import ScoreRecap from '#lib/components/admin/ScoreRecap.svelte';
  import ItemAnalysis from '#lib/components/admin/ItemAnalysis.svelte';
@@ -35,10 +39,14 @@ import { dutySubject } from '#lib/utils/subject.js';
  const tabs = [
   {id: 'mengawas', label: 'Mengawas', icon: 'calendar', href: '/teacher'},
   {id: 'mengajar', label: 'Mengajar', icon: 'book', href: '/teacher?tab=mengajar'},
+  {id: 'ulangan', label: 'Ulangan', icon: 'edit', href: '/teacher?tab=ulangan'},
   {id: 'nilai', label: 'Nilai', icon: 'file-text', href: '/teacher?tab=nilai'},
   {id: 'analisis', label: 'Analisis', icon: 'bar-chart', href: '/teacher?tab=analisis'}
  ] as const;
  const tab = $derived(tabs.find(t => t.id === page.url.searchParams.get('tab')) ?? tabs[0]!);
+ const tryoutView = $derived(tab.id === 'nilai' && page.url.searchParams.get('view') === 'tryout');
+ const pageId = $derived(Number(page.url.searchParams.get('id')) || 0);
+ const quizId = $derived(tab.id === 'ulangan' ? pageId : 0);
  const essayView = $derived(tab.id === 'analisis' && page.url.searchParams.get('view') === 'koreksi');
  const essayLink = $derived.by(() => {
   const url = new URL(page.url.href);
@@ -154,6 +162,10 @@ import { dutySubject } from '#lib/utils/subject.js';
  <main class="shell py-group [overflow-wrap:anywhere] sm:py-section">
   {#if tab.id === 'mengajar'}
    <TeachingWorkspace />
+  {:else if tab.id === 'ulangan'}
+   {#if quizId}{#key quizId}<QuizPage id={quizId} />{/key}{:else}<QuizWorkspace />{/if}
+  {:else if tryoutView}
+   {#if pageId}{#key pageId}<TryoutPage id={pageId} teacher />{/key}{:else}<TryoutList teacher />{/if}
   {:else if tab.id === 'nilai'}
    <ScoreRecap teacher />
   {:else if essayView}
@@ -291,6 +303,7 @@ import { dutySubject } from '#lib/utils/subject.js';
   nav { grid-column: 1 / -1; grid-row: 2; justify-content: space-between; min-height: 2.75rem; }
   nav a { padding-inline: .25rem; }
   nav a[aria-current]::after { inset-inline: .25rem; }
+  nav a :global(svg) { display: none; }
   .lead { padding: 1.25rem; }
   .go, .go button { width: 100%; }
   .swap { order: 0; }

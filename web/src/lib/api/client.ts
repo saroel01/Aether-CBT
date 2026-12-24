@@ -71,7 +71,7 @@ function redirectOnUnauthorized(): void {
 	const p = window.location.pathname;
 	if (teacher || p.startsWith('/teacher') || p.startsWith('/supervisor')) {
 		void goto(teacherLoginFor(p + window.location.search), { replaceState: true });
-	} else if (p.startsWith('/student') && p !== '/student/login') {
+	} else if (p.startsWith('/student') && p !== '/student/login' && p !== '/student/results') {
 		void goto('/student/login', { replaceState: true });
 	} else if (p.startsWith('/admin') && p !== '/admin') {
 		void goto('/admin', { replaceState: true });

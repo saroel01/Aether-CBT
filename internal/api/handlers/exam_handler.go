@@ -180,8 +180,14 @@ func readExamInput(c *fiber.Ctx) (repository.ExamInput, bool) {
 		ShuffleQuestions bool    `json:"shuffle_questions"`
 		ShuffleAnswers   bool    `json:"shuffle_answers"`
 		Nama             *string `json:"nama"`
+		Jenis            string  `json:"jenis"`
 	}
 	if err := c.BodyParser(&req); err != nil {
+		return repository.ExamInput{}, false
+	}
+	switch req.Jenis {
+	case "", models.ExamKindSemester, models.ExamKindQuiz, models.ExamKindTryout:
+	default:
 		return repository.ExamInput{}, false
 	}
 	return repository.ExamInput{
@@ -193,5 +199,6 @@ func readExamInput(c *fiber.Ctx) (repository.ExamInput, bool) {
 		ShuffleQuestions: req.ShuffleQuestions,
 		ShuffleAnswers:   req.ShuffleAnswers,
 		Nama:             req.Nama,
+		Jenis:            req.Jenis,
 	}, true
 }

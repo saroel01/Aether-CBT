@@ -159,7 +159,7 @@ func (s documentScope) availableWaves(q documentDB, session int, includeFuture b
 		}
 		session = s.session
 	}
-	rows, err := q.Query(`SELECT COALESCE(i.id,0),COALESCE(i.teacher1_id,0),COALESCE(i.teacher1_name,''),COALESCE(i.teacher2_id,0),COALESCE(i.teacher2_name,''),es.id,r.id,t.name,coalesce(nullif(trim(st.exam_title),''),'Ujian Sekolah'),
+	rows, err := q.Query(`SELECT COALESCE(i.id,0),COALESCE(i.teacher1_id,0),COALESCE(i.teacher1_name,''),COALESCE(i.teacher2_id,0),COALESCE(i.teacher2_name,''),es.id,r.id,t.name,CASE e.jenis WHEN 'ulangan' THEN 'Ulangan Harian' WHEN 'tryout' THEN 'Tryout' ELSE coalesce(nullif(trim(st.exam_title),''),'Ujian Sekolah') END,
  r.nama_ruang,CASE WHEN es.susulan_id IS NULL THEN coalesce(nullif(trim(e.nama),''),m.nama_mapel) ELSE 'Ujian susulan' END,
  CASE WHEN es.susulan_id IS NULL THEN m.nama_mapel ELSE coalesce((SELECT group_concat(x.nama_mapel,', ') FROM
  (SELECT DISTINCT gm.nama_mapel FROM exam_session g JOIN exam ge ON ge.id=g.exam_id JOIN mapel gm ON gm.id=ge.mapel_id
@@ -171,11 +171,13 @@ func (s documentScope) availableWaves(q documentDB, session int, includeFuture b
  ELSE NOT EXISTS(SELECT 1 FROM exam_session_kelas sk JOIN kelas k ON k.id=sk.kelas_id AND k.deleted_at IS NULL
  JOIN peserta p ON p.kelas_id=k.id AND p.tenant_id=k.tenant_id AND p.deleted_at IS NULL
  WHERE sk.session_id=es.id AND k.tenant_id=t.id AND (p.ruang_id=r.id OR
- (COALESCE(p.ruang_id,0)=0 AND (SELECT COUNT(*) FROM exam_session_ruang WHERE session_id=es.id)=1))) END,
+ (COALESCE(p.ruang_id,0)=0 AND (SELECT COUNT(*) FROM exam_session_ruang WHERE session_id=es.id)=1))
+ AND NOT EXISTS(SELECT 1 FROM exam_elective_out x WHERE x.session_id=es.id AND x.peserta_id=p.id)) END,
  CASE WHEN (SELECT COUNT(*) FROM exam_session_ruang WHERE session_id=es.id)<>1 THEN
  (SELECT COUNT(*) FROM exam_session_kelas sk JOIN kelas k ON k.id=sk.kelas_id AND k.deleted_at IS NULL
  JOIN peserta p ON p.kelas_id=k.id AND p.tenant_id=k.tenant_id AND p.deleted_at IS NULL
- WHERE sk.session_id=es.id AND k.tenant_id=t.id AND COALESCE(p.ruang_id,0)=0) ELSE 0 END
+ WHERE sk.session_id=es.id AND k.tenant_id=t.id AND COALESCE(p.ruang_id,0)=0
+ AND NOT EXISTS(SELECT 1 FROM exam_elective_out x WHERE x.session_id=es.id AND x.peserta_id=p.id)) ELSE 0 END
  FROM exam_session es
  JOIN tenants t ON t.id=es.tenant_id AND t.deleted_at IS NULL AND t.is_active=1
  JOIN exam e ON e.id=es.exam_id AND e.tenant_id=t.id AND e.deleted_at IS NULL
@@ -191,7 +193,8 @@ func (s documentScope) availableWaves(q documentDB, session int, includeFuture b
  AND (EXISTS(SELECT 1 FROM exam_session_ruang er WHERE er.session_id=es.id AND er.ruang_id=r.id)
       OR (NOT EXISTS(SELECT 1 FROM exam_session_ruang er WHERE er.session_id=es.id)
           AND EXISTS(SELECT 1 FROM exam_session_kelas esk JOIN peserta p ON p.kelas_id=esk.kelas_id
-                     WHERE esk.session_id=es.id AND p.tenant_id=t.id AND p.deleted_at IS NULL AND p.ruang_id=r.id)))`,
+                     WHERE esk.session_id=es.id AND p.tenant_id=t.id AND p.deleted_at IS NULL AND p.ruang_id=r.id
+                     AND NOT EXISTS(SELECT 1 FROM exam_elective_out x WHERE x.session_id=es.id AND x.peserta_id=p.id))))`,
 		s.tenant, s.room, s.room, session, session, s.staffing, s.staffing, s.teacher)
 	if err != nil {
 		return nil, err
@@ -207,7 +210,10 @@ func (s documentScope) availableWaves(q documentDB, session int, includeFuture b
 			return nil, err
 		}
 		if assignment != 0 {
-			w.Supervisors = []documentSupervisor{a, b}
+			w.Supervisors = []documentSupervisor{a}
+			if b.ID != 0 {
+				w.Supervisors = append(w.Supervisors, b)
+			}
 			w.SubmitterID = s.teacher
 			w.StaffingHash = documentHash([]any{assignment, s.teacher, w.Supervisors})
 		}
@@ -325,6 +331,7 @@ func (s documentScope) roster(q documentDB, session int) ([]documentStudent, err
  JOIN peserta p ON p.kelas_id=k.id AND p.tenant_id=k.tenant_id AND p.deleted_at IS NULL
  WHERE esk.session_id=? AND k.tenant_id=? AND (p.ruang_id=? OR
  (COALESCE(p.ruang_id,0)=0 AND (SELECT COUNT(*) FROM exam_session_ruang WHERE session_id=?)=1))
+ AND NOT EXISTS(SELECT 1 FROM exam_elective_out x WHERE x.session_id=esk.session_id AND x.peserta_id=p.id)
  UNION ALL
  SELECT p.id,p.no_id,p.nama_peserta,coalesce(k.nama_kelas||' · ','')||m.nama_mapel
  FROM exam_session g JOIN exam_session_peserta sp ON sp.session_id=g.id AND sp.ruang_id=?

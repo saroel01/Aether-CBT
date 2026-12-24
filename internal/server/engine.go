@@ -719,6 +719,7 @@ func buildFiberApp(
 
 	auth.Post("/login", loginIPLimiter, loginLimiter, handlers.Login)
 	auth.Post("/student-login", sebGuard, studentLoginIPLimiter, loginLimiter, handlers.StudentLogin)
+	auth.Post("/student-results-login", studentLoginIPLimiter, loginLimiter, handlers.StudentResultsLogin)
 	auth.Post("/teacher-login", loginIPLimiter, loginLimiter, handlers.TeacherLogin)
 
 	api.Get("/qrcode", handlers.GetTokenQRCode)
@@ -785,6 +786,9 @@ func buildFiberApp(
 
 	handlers.RegisterStaffingRoutes(protected, adminOnly)
 	handlers.RegisterTeachingRoutes(protected, adminOnly)
+	handlers.RegisterQuizRoutes(protected)
+	handlers.RegisterTryoutRoutes(protected)
+	handlers.RegisterStudentResultRoutes(protected)
 	handlers.RegisterSchoolRoutes(protected, adminOnly)
 	handlers.RegisterHandoffRoutes(protected, adminOnly, true, service.HandoffCoordinator{
 		DB: db.DB, PackageRoot: cfg.SoalDir, QueueRoot: cfg.QueueDir,
@@ -808,6 +812,7 @@ func buildFiberApp(
 	protected.Post("/admin/students/import-csv", adminOnly, handlers.ImportStudentsCSV)
 	protected.Get("/admin/students/import-template", adminOnly, handlers.DownloadStudentsCSVTemplate)
 	protected.Get("/admin/results", adminOnly, handlers.ListExamResults)
+	protected.Get("/admin/results/progress", adminOnly, handlers.ResultProgress)
 	protected.Get("/admin/results/export/:format", adminOnly, handlers.ExportResultsByFormat)
 	protected.Get("/admin/results/export-csv", adminOnly, handlers.ExportResultsCSV)
 	protected.Get("/admin/results/export-essay/:format", adminOnly, handlers.ExportEssayResults)
@@ -859,6 +864,7 @@ func buildFiberApp(
 	protected.Delete("/admin/exams/:id", adminOnly, handlers.DeleteExam)
 	protected.Get("/admin/exam-sessions", adminOnly, handlers.ListExamSessions)
 	protected.Post("/admin/exam-sessions", adminOnly, handlers.CreateExamSession)
+	protected.Get("/admin/exam-sessions/:id/live", adminOnly, handlers.GetSessionLive)
 	protected.Put("/admin/exam-sessions/:id", adminOnly, handlers.RegularSessionOnly, handlers.UpdateExamSession)
 	protected.Put("/admin/exam-sessions/:id/participants", adminOnly, handlers.RegularSessionOnly, handlers.ReplaceSessionParticipants)
 	protected.Delete("/admin/exam-sessions/:id", adminOnly, handlers.RegularSessionOnly, handlers.DeleteExamSession)

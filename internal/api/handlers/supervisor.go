@@ -14,18 +14,22 @@ import (
 )
 
 type LiveStudentStatus struct {
-	ID          int        `json:"id"`
-	NoID        string     `json:"no_id"`
-	NamaPeserta string     `json:"nama_peserta"`
-	KelasID     int        `json:"kelas_id"`
-	NamaKelas   string     `json:"nama_kelas"`
-	IsLoggedIn  bool       `json:"is_logged_in"`
-	LoginTime   *time.Time `json:"login_time,omitempty"`
-	SessionID   *int       `json:"session_id,omitempty"`
-	MapelID     *int       `json:"mapel_id,omitempty"`
-	NamaMapel   *string    `json:"nama_mapel,omitempty"`
-	Skor        *float64   `json:"skor,omitempty"`
-	SkorMaks    *float64   `json:"skor_maks,omitempty"`
+	ID          int    `json:"id"`
+	NoID        string `json:"no_id"`
+	NamaPeserta string `json:"nama_peserta"`
+	KelasID     int    `json:"kelas_id"`
+	NamaKelas   string `json:"nama_kelas"`
+	// RuangID, NamaRuang and Placement are set when a whole exam is shown instead of one room.
+	RuangID    int        `json:"ruang_id,omitempty"`
+	NamaRuang  string     `json:"nama_ruang,omitempty"`
+	Placement  string     `json:"placement,omitempty"`
+	IsLoggedIn bool       `json:"is_logged_in"`
+	LoginTime  *time.Time `json:"login_time,omitempty"`
+	SessionID  *int       `json:"session_id,omitempty"`
+	MapelID    *int       `json:"mapel_id,omitempty"`
+	NamaMapel  *string    `json:"nama_mapel,omitempty"`
+	Skor       *float64   `json:"skor,omitempty"`
+	SkorMaks   *float64   `json:"skor_maks,omitempty"`
 	// Nilai is the final score out of 100; absent while an essay waits for correction.
 	Nilai *float64 `json:"nilai,omitempty"`
 	// NilaiSementara is the score without the essays, only while one waits for correction.
@@ -73,8 +77,8 @@ func fetchScopedRoomStatus(tenantID, ruangID, sessionID int, teacher bool) ([]Li
 					  AND (? <= 0 OR esr.session_id = ?)
 				)
 			)
-		  )`
-		args := []any{ruangID, ruangID, sessionID, sessionID}
+		  ) AND NOT EXISTS (SELECT 1 FROM exam_elective_out x WHERE x.session_id = ? AND x.peserta_id = p.id)`
+		args := []any{ruangID, ruangID, sessionID, sessionID, sessionID}
 		if teacher {
 			where += teacherMembership
 			args = append(args, membershipArgs(sessionID, ruangID)...)

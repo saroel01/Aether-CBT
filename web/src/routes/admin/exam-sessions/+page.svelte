@@ -28,6 +28,7 @@
 	import EmptyState from '#lib/components/ui/EmptyState.svelte';
 	import Icon from '#lib/components/ui/Icon.svelte';
 	import Input from '#lib/components/ui/Input.svelte';
+	import LinkButton from '#lib/components/ui/LinkButton.svelte';
 	import Modal from '#lib/components/ui/Modal.svelte';
 	import SegmentedControl, { type SegmentOption } from '#lib/components/ui/SegmentedControl.svelte';
 	import Select, { type SelectOption } from '#lib/components/ui/Select.svelte';
@@ -152,9 +153,15 @@
 		return clock(s.waktu_selesai) + (sameDay ? '' : `, ${new Intl.DateTimeFormat('id-ID', { day: 'numeric', month: 'short', timeZone: zone ?? undefined }).format(end)}`);
 	}
 
+	/** Quizzes of teachers and parts of a tryout open and close by the clock and are changed elsewhere. */
+	const managed = (s: ExamSession) => Boolean(s.guru_nama || s.tryout_id);
+	const shownStatus = (s: ExamSession) => !managed(s) || s.status !== 'terjadwal' ? s.status
+		: Date.parse(s.waktu_selesai) <= now ? 'selesai' : Date.parse(s.waktu_mulai) <= now ? 'aktif' : s.status;
+
 	function rowActions(s: ExamSession): RowAction[] {
 		return [
 			{ label: 'Ubah jadwal', icon: 'edit', onselect: () => openEdit(s) },
+			...(s.status === 'terjadwal' || s.status === 'aktif' || s.status === 'selesai' ? [{ label: 'Pantau siswa', icon: 'monitor' as const, href: `/admin/exam-sessions/live?session_id=${s.id}` }] : []),
 			{ label: 'Kelas dan ruang', icon: 'users', onselect: () => openLinkModal(s) },
 			...(canShareToken(undefined, s.status) ? [{ label: 'Ganti token', icon: 'key' as const, onselect: () => (toRotate = s) }] : []),
 			{ label: 'Nonaktifkan', icon: 'x', danger: true, onselect: () => (toDelete = s) }
@@ -547,7 +554,7 @@
 			<EmptyState icon="calendar" title="Belum ada jadwal ujian" />
 		{:else}
 			<PageWindow items={listed} unit="jadwal" placeholder="Cari ujian, kelas, atau ruang"
-				searchText={(row) => [row.nama, row.exam_nama, row.mapel_nama, row.kelas_names, row.ruang_names, statusLabel(row.status)].join(' ')}>
+				searchText={(row) => [row.nama, row.exam_nama, row.mapel_nama, row.kelas_names, row.ruang_names, row.guru_nama, row.tryout_nama, statusLabel(shownStatus(row))].join(' ')}>
 				{#snippet filters()}
 					<SegmentedControl compact ariaLabel="Waktu jadwal" options={viewOptions} bind:value={view} />
 				{/snippet}
@@ -567,8 +574,9 @@
 											<div class="min-w-0">
 												<h3>{examName}</h3>
 												<p class="meta">
-													{#if s.nama && s.nama.trim() !== examName.trim()}{s.nama}. {/if}{s.kelas_names?.join(', ') || 'Kelas belum dipilih'}{#if s.ruang_names?.length}<span class="mx-1.5" aria-hidden="true">/</span>{s.ruang_names.join(', ')}{/if}
+													{#if s.nama && s.nama.trim() !== examName.trim()}{`${s.nama}, `}{/if}{s.kelas_names?.join(', ') || (s.guru_nama ? `${s.peserta_ids?.length ?? 0} siswa` : 'Kelas belum dipilih')}{#if s.ruang_names?.length}<span class="mx-1.5" aria-hidden="true">/</span>{s.ruang_names.join(', ')}{/if}
 												</p>
+												{#if s.guru_nama}<p class="meta">Diadakan oleh {s.guru_nama}</p>{:else if s.tryout_id}<p class="meta"><a class="font-medium text-[var(--accent)] hover:underline" href={`/admin/tryouts?id=${s.tryout_id}`}>{s.tryout_nama}</a>{#if s.pilihan}, mapel pilihan{/if}</p>{/if}
 												{#if s.blocking_reason}<p class="t-sm mt-0.5 text-[var(--status-danger)]">{s.blocking_reason}</p>{/if}
 												{#if s.package_check_errors}<p class="t-sm mt-0.5 text-[var(--status-danger)]">Soal bermasalah, periksa sebelum ujian</p>{/if}
 											</div>
@@ -584,21 +592,24 @@
 											{/if}
 										</div>
 										<div class="state">
-											{#if !locked}<StatusBadge tone={statusTone(s.status)}>{statusLabel(s.status)}</StatusBadge>{/if}
+											{#if !locked}<StatusBadge tone={statusTone(shownStatus(s))}>{statusLabel(shownStatus(s))}</StatusBadge>{/if}
 											{#if transfer}<p class="meta">{handoffStep(transfer, s.status)?.label}</p>{/if}
 										</div>
 										<div class="act">
 											{#if transfer}
 												<Button variant="secondary" size="sm" onclick={() => selectedWave = s.id}>Serah terima</Button>
 											{/if}
-											{#if view === 'open' && !locked && (s.status === 'terjadwal' || s.status === 'draft') && !s.blocking_reason}
+											{#if view === 'open' && !locked && !managed(s) && (s.status === 'terjadwal' || s.status === 'draft') && !s.blocking_reason}
 												<Button variant="secondary" size="sm" disabled={activating !== null} loading={activating === s.id} onclick={() => void setSessionStatus(s, 'aktif')}>Aktifkan</Button>
+											{/if}
+											{#if !transfer && (s.status === 'aktif' || managed(s)) && (view === 'open' || managed(s))}
+												<LinkButton variant="secondary" size="sm" href={`/admin/exam-sessions/live?session_id=${s.id}`}>Pantau</LinkButton>
 											{/if}
 											{#if transfer?.state === 'active' && s.status === 'aktif'}
 												<Button variant="secondary" size="sm" disabled={activating !== null} onclick={() => finishing = s}>Selesaikan</Button>
 											{/if}
 										</div>
-										{#if !transfer}<div class="more"><RowMenu label={displaySessionName(s)} actions={rowActions(s)} /></div>{/if}
+										{#if !transfer && !managed(s)}<div class="more"><RowMenu label={displaySessionName(s)} actions={rowActions(s)} /></div>{/if}
 									</li>
 								{/each}
 							</ul>

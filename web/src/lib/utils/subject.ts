@@ -28,8 +28,16 @@ export function subjectHue(name: string): number {
 	return HUES[hash % HUES.length]?.[1] ?? 262;
 }
 
+/** The sections of the UTBK go by the abbreviations students know. */
+const SECTIONS: Readonly<Record<string, string>> = {
+	'penalaran umum': 'PU', 'pengetahuan dan pemahaman umum': 'PPU', 'pemahaman bacaan dan menulis': 'PBM', 'pengetahuan kuantitatif': 'PK',
+	'literasi ilmu pengetahuan': 'LIP', 'literasi bahasa indonesia': 'LBI', 'literasi bahasa inggris': 'LBE', 'penalaran matematika': 'PM'
+};
+
 /** Three letters that tell subjects apart: "Bahasa Inggris" becomes "Ing". */
 export function subjectShort(name: string): string {
+	const section = SECTIONS[name.trim().toLowerCase()];
+	if (section) return section;
 	const words = name.replace(/^(uas|uts|pas|pts|ujian|penilaian akhir semester)\s+/i, '').trim().split(/\s+/);
 	const generic = /^(bahasa|pendidikan|ilmu|seni)$/i;
 	const word = words.find((part) => !generic.test(part)) ?? words[0] ?? '';

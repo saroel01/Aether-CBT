@@ -34,7 +34,13 @@ type ExamSession struct {
 	// DurasiMenit is the working time chosen in this schedule; nil means the exam's duration.
 	DurasiMenit *int `json:"durasi_menit,omitempty"`
 	// SusulanID groups the sessions of one makeup sitting; it is the first session's ID.
-	SusulanID *int       `json:"susulan_id,omitempty"`
+	SusulanID *int `json:"susulan_id,omitempty"`
+	// GuruID is the teacher who holds this session as their own quiz; nil for the school's schedule.
+	GuruID *int `json:"guru_id,omitempty"`
+	// AsalID is the quiz this session follows up, for the students named in it.
+	AsalID *int `json:"asal_id,omitempty"`
+	// TryoutID groups the parts of one tryout, which share a token.
+	TryoutID  *int       `json:"tryout_id,omitempty"`
 	CreatedAt time.Time  `json:"created_at"`
 	UpdatedAt time.Time  `json:"updated_at"`
 	DeletedAt *time.Time `json:"deleted_at,omitempty"`

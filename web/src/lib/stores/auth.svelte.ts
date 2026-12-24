@@ -26,6 +26,8 @@ export interface StoredAttempt {
 	leaseEpoch?: number;
 	resumed?: boolean;
 	examLabel: string;
+	/** The part that opens by itself after this one, in a tryout whose parts follow each other. */
+	next?: string;
 	pesertaId: number;
 	pesertaNoId: string;
 }

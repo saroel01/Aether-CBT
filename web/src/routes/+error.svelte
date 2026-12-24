@@ -5,7 +5,13 @@
 	import ThemeToggle from '#lib/components/ui/ThemeToggle.svelte';
 
 	const status = $derived(page.status);
-	const message = $derived(page.error?.message ?? 'Halaman tidak ditemukan atau tidak dapat diakses.');
+	const message = $derived(
+		status === 404
+			? 'Alamat yang dibuka salah atau sudah tidak ada.'
+			: status === 403
+				? 'Halaman ini bukan untuk akun Anda.'
+				: 'Muat ulang halaman ini sebentar lagi.'
+	);
 
 	const title = $derived(
 		status === 404

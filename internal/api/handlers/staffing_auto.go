@@ -16,6 +16,8 @@ type suggestStaffingRequest struct {
 	SessionID             int           `json:"session_id"`
 	UnavailableTeacherIDs []int         `json:"unavailable_teacher_ids,omitempty"`
 	LockedRooms           []staffChoice `json:"locked_rooms,omitempty"`
+	// PerRoom is how many supervisors a room gets, one or two; two when omitted.
+	PerRoom int `json:"supervisors_per_room,omitempty"`
 }
 
 type suggestConflict struct {
@@ -79,6 +81,12 @@ func SuggestStaffing(c *fiber.Ctx) error {
 	if c.BodyParser(&in) != nil || in.SessionID <= 0 {
 		return utils.ErrorResponse(c, 400, "Pilih gelombang ujian yang akan dibuatkan usulan draf.")
 	}
+	if in.PerRoom == 0 {
+		in.PerRoom = 2
+	}
+	if in.PerRoom < 1 || in.PerRoom > 2 {
+		return utils.ErrorResponse(c, 400, "Pilih satu atau dua pengawas per ruang.")
+	}
 	tenant := c.Locals("tenant_id").(int)
 	tx, err := db.DB.Begin()
 	if err != nil {
@@ -98,7 +106,7 @@ func buildStaffingSuggestion(tx *sql.Tx, tenant int, in suggestStaffingRequest) 
 	out.SessionID = in.SessionID
 	out.Limitations = []string{
 		"Usulan hanya berupa draf pratinjau; tidak otomatis diterbitkan dan tidak menimpa penugasan yang sudah terkunci.",
-		"Aturan khusus sekolah yang belum dimodelkan di sistem (mis. larangan mengawas mata pelajaran sendiri, batas maksimal sesi per hari, pengecualian pejabat sekolah, dan jadwal izin/cuti permanen) belum diterapkan otomatis.",
+		"Aturan khusus sekolah yang belum dimodelkan di sistem (mis. batas maksimal sesi per hari, pengecualian pejabat sekolah, dan jadwal izin/cuti permanen) belum diterapkan otomatis.",
 	}
 
 	rooms, err := readStaffing(tx, tenant, in.SessionID, 0)
@@ -314,16 +322,17 @@ func buildStaffingSuggestion(tx *sql.Tx, tenant int, in suggestStaffingRequest) 
 				lockedRoomsByTeacher[t2] = append(lockedRoomsByTeacher[t2], r.RoomName)
 			}
 		}
-		if sr.Locked1 && sr.Locked2 {
+		filled := 0
+		for _, locked := range []bool{sr.Locked1, sr.Locked2} {
+			if locked {
+				filled++
+			}
+		}
+		if filled >= in.PerRoom {
 			sr.Locked = true
 			roomsLocked++
 		} else {
-			if !sr.Locked1 {
-				slotsNeeded++
-			}
-			if !sr.Locked2 {
-				slotsNeeded++
-			}
+			slotsNeeded += in.PerRoom - filled
 		}
 		proposals[i] = sr
 	}
@@ -517,23 +526,25 @@ func buildStaffingSuggestion(tx *sql.Tx, tenant int, in suggestStaffingRequest) 
 		roomsProposed++
 	}
 
-	// Pass 2: completely empty rooms needing 2 distinct teachers.
+	// Pass 2: completely empty rooms needing one teacher, or two distinct ones.
 	for i := range proposals {
 		sr := &proposals[i]
 		if sr.Locked || sr.Locked1 || sr.Locked2 {
 			continue
 		}
-		if len(available) < 2 {
-			sr.Reason = buildShortageReason(2)
+		if len(available) < in.PerRoom {
+			sr.Reason = buildShortageReason(in.PerRoom)
 			roomsUnfilled++
 			continue
 		}
 		c1, _ := pickCandidate(0)
-		c2, _ := pickCandidate(c1.id)
 		sr.Teacher1ID, sr.Teacher1Name, sr.Teacher1Code = c1.id, c1.name, c1.code
-		sr.Teacher2ID, sr.Teacher2Name, sr.Teacher2Code = c2.id, c2.name, c2.code
+		if in.PerRoom == 2 {
+			c2, _ := pickCandidate(c1.id)
+			sr.Teacher2ID, sr.Teacher2Name, sr.Teacher2Code = c2.id, c2.name, c2.code
+		}
 		sr.Proposed = true
-		slotsFilled += 2
+		slotsFilled += in.PerRoom
 		roomsProposed++
 	}
 

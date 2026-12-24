@@ -90,3 +90,16 @@ func (k *AnswerKey) Question(id string) (KeyQuestion, bool) {
 	q := k.byID(id)
 	return q, q.ID != ""
 }
+
+// Shown puts a solution in the order of a student's screen.
+func (s Solution) Shown(item soal.PaperItem, q *soal.Question) Solution {
+	s.Answer = item.Shown(q, s.Answer)
+	if len(item.Options) == len(s.Scores) && len(s.Scores) > 0 {
+		scores := make([]float64, len(s.Scores))
+		for shown, at := range item.Options {
+			scores[shown] = s.Scores[at]
+		}
+		s.Scores = scores
+	}
+	return s
+}

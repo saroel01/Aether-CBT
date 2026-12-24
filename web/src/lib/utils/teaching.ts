@@ -1,3 +1,5 @@
+import type { PackageGradingSummary } from '#lib/types/api.js';
+
 export interface TeachingOption {
 	class_id: number; class_name: string;
 	subject_id: number; subject_name: string;
@@ -16,6 +18,7 @@ export interface TeacherPackage extends Scope {
 	id: number; nama: string; assignment_ids: number[];
 	blueprint_locked: boolean; created_at: string; original_class_names?: string[];
 	check_errors?: number | null; check_warnings?: number | null;
+	grading_summary?: PackageGradingSummary | null;
 	classes?: PackageClass[];
 	/** A colleague may look; only the maker and admin may change. */
 	viewer?: boolean;

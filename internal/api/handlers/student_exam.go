@@ -31,6 +31,13 @@ func GetActiveExamInfo(c *fiber.Ctx) error {
 		WHERE tenant_id = ?
 	`, tenantID).Scan(&title, &proctor, &footer, &isActive)
 
+	// Exam times on the student's phone follow the school, not the phone's own zone.
+	var rawZone string
+	if zoneErr := db.DB.QueryRow("SELECT COALESCE(timezone,'') FROM school_profiles WHERE tenant_id=?", tenantID).Scan(&rawZone); zoneErr != nil {
+		rawZone = ""
+	}
+	_, zone, _ := schoolLocation(rawZone)
+
 	if errors.Is(err, sql.ErrNoRows) {
 		// A new school has no configured exam title yet.
 		return utils.SuccessResponse(c, fiber.Map{
@@ -38,6 +45,7 @@ func GetActiveExamInfo(c *fiber.Ctx) error {
 			"proctor_name":   "",
 			"footer_text":    "",
 			"is_exam_active": true,
+			"timezone":       zone,
 		}, "Default settings retrieved")
 	}
 	if err != nil {
@@ -49,6 +57,7 @@ func GetActiveExamInfo(c *fiber.Ctx) error {
 		"proctor_name":   proctor,
 		"footer_text":    footer,
 		"is_exam_active": isActive,
+		"timezone":       zone,
 	}, "Active exam settings retrieved")
 }
 
@@ -235,6 +244,9 @@ func StartExamSession(c *fiber.Ctx) error {
 	if err != nil {
 		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Gagal menyiapkan akses soal.")
 	}
+	if err := releaseEndedAttempt(tenantID, req.PesertaID, req.SessionID); err != nil {
+		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Ujian sebelumnya belum bisa ditutup. Tekan Mulai ujian sekali lagi.")
+	}
 	startRes, err := cekRepo.StartWithContent(tenantID, req.PesertaID, req.SessionID, req.DeviceID, "att_"+attemptID, attemptToken, contentToken)
 	if err != nil {
 		if errors.Is(err, repository.ErrAttemptLocked) {
@@ -250,7 +262,7 @@ func StartExamSession(c *fiber.Ctx) error {
 			return utils.ErrorResponse(c, fiber.StatusForbidden, "Sesi ujian ini sudah ditutup atau digantikan.")
 		}
 		if errors.Is(err, repository.ErrConflict) {
-			return utils.ErrorResponse(c, fiber.StatusConflict, "You already have an active exam session; submit or have it reset first")
+			return utils.ErrorResponse(c, fiber.StatusConflict, "Masih ada ujian lain yang Anda buka. Kumpulkan dulu ujian itu, atau hubungi pengawas.")
 		}
 		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to register exam session")
 	}

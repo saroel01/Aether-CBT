@@ -67,7 +67,10 @@ func (d *documentSnapshot) selectSigners(w documentWave, in documentInput) error
 	if d.SubmitterID == 0 {
 		return errDocDenied
 	}
-	if d.StaffingHash != in.StaffingHash || len(d.Supervisors) != 2 {
+	if d.StaffingHash != in.StaffingHash || len(d.Supervisors) == 0 {
+		return errDocChanged
+	}
+	if in.Mode == "both" && len(d.Supervisors) != 2 {
 		return errDocChanged
 	}
 	names := []string{}

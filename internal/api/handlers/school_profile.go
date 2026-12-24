@@ -34,13 +34,13 @@ func RegisterSchoolRoutes(protected fiber.Router, adminOnly fiber.Handler) {
 	protected.Post(schedule+"/pdf", adminOnly, schoolAccess, schoolSchedule)
 }
 
-// Scheduling staff only need the zone, never profile assets or officer records.
+// Scheduling staff and students reading their results only need the zone, never profile assets or officer records.
 func readSchoolTimezone(c *fiber.Ctx) error {
 	c.Set("Cache-Control", "private, no-store")
 	role, _ := c.Locals("role").(string)
 	tenant, _ := c.Locals("tenant_id").(int)
-	if tenant < 1 || (role != "admin" && role != "superadmin" && role != "teacher") {
-		return utils.ErrorResponse(c, 403, "Zona sekolah hanya tersedia bagi guru dan administrator.")
+	if tenant < 1 || (role != "admin" && role != "superadmin" && role != "teacher" && role != "student") {
+		return utils.ErrorResponse(c, 403, "Zona sekolah hanya tersedia bagi pengguna sekolah.")
 	}
 	var raw string
 	err := db.DB.QueryRow("SELECT COALESCE(timezone,'') FROM school_profiles WHERE tenant_id=?", tenant).Scan(&raw)

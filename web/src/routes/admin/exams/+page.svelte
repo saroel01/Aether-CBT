@@ -4,8 +4,9 @@
 	import { onMount } from 'svelte';
 	import { apiRequest } from '#lib/api/client.js';
 	import { toastState } from '#lib/stores/toast.svelte.js';
-	import type { Exam, SoalPackage, Subject } from '#lib/types/api.js';
+	import { EXAM_KIND_LABEL, type Exam, type ExamKind, type SoalPackage, type Subject } from '#lib/types/api.js';
 	import { getErrorMessage } from '#lib/utils/errors.js';
+	import { describeFacts, packageFacts, suggestMinutes } from '#lib/utils/packageFacts.js';
 	import Button from '#lib/components/ui/Button.svelte';
 	import ConfirmDialog from '#lib/components/ui/ConfirmDialog.svelte';
 	import EmptyState from '#lib/components/ui/EmptyState.svelte';
@@ -16,6 +17,7 @@
 	import Select, { type SelectOption } from '#lib/components/ui/Select.svelte';
 	import PageHead from '#lib/components/ui/PageHead.svelte';
 	import RowMenu from '#lib/components/ui/RowMenu.svelte';
+	import SegmentedControl from '#lib/components/ui/SegmentedControl.svelte';
 	import SubjectMark from '#lib/components/ui/SubjectMark.svelte';
 	import Spinner from '#lib/components/ui/Spinner.svelte';
 
@@ -28,6 +30,7 @@
 	let showModal = $state(false);
 	let editingId = $state<number | null>(null);
 	let formNama = $state('');
+	let formJenis = $state<ExamKind>('semester');
 	let formMapelId = $state<number>(0);
 	let formPackageId = $state<number>(0);
 	let formTingkat = $state('XII');
@@ -43,12 +46,21 @@
 	const mapelMap = $derived(new Map(subjects.map((m) => [m.id, m.nama_mapel])));
 	const pkgMap = $derived(new Map(packages.map((p) => [p.id, p.nama])));
 
+	const facts = $derived(packageFacts(packages.find((p) => p.id === formPackageId)?.grading_summary));
+
 	const tingkatOptions: ReadonlyArray<SelectOption<string>> = [
 		{ value: '', label: 'Tidak ditentukan' },
 		{ value: 'X', label: 'Tingkat X' },
 		{ value: 'XI', label: 'Tingkat XI' },
 		{ value: 'XII', label: 'Tingkat XII' }
 	];
+
+	const kindOptions = (Object.keys(EXAM_KIND_LABEL) as ExamKind[]).map((value) => ({ value, label: EXAM_KIND_LABEL[value] }));
+	const nameExample: Readonly<Record<ExamKind, string>> = {
+		semester: 'Contoh: Penilaian Akhir Semester Matematika',
+		ulangan: 'Contoh: Ulangan Bab 2 Matematika',
+		tryout: 'Contoh: Tryout 1 Matematika'
+	};
 
 	const subjectOptions = $derived<ReadonlyArray<SelectOption<number>>>([
 		{ value: 0, label: 'Pilih mata pelajaran' },
@@ -82,10 +94,11 @@
 	function openCreate(): void {
 		editingId = null;
 		formNama = '';
+		formJenis = 'semester';
 		formMapelId = subjects.length === 1 ? subjects[0]?.id ?? 0 : 0;
 		formPackageId = packages.length === 1 ? packages[0]?.id ?? 0 : 0;
 		formTingkat = 'XII';
-		formDurasi = '90';
+		formDurasi = suggestMinutes(facts, '90', 1, 1440);
 		formKkm = '75';
 		showModal = true;
 	}
@@ -93,6 +106,7 @@
 	function openEdit(ex: Exam): void {
 		editingId = ex.id;
 		formNama = ex.nama;
+		formJenis = ex.jenis ?? 'semester';
 		formMapelId = ex.mapel_id;
 		formPackageId = ex.soal_package_id ?? 0;
 		formTingkat = ex.tingkat || '';
@@ -114,6 +128,7 @@
 			const existing = editingId ? exams.find((exam) => exam.id === editingId) : undefined;
 			const payload = {
 				nama: formNama.trim(),
+				jenis: formJenis,
 				mapel_id: Number(formMapelId),
 				soal_package_id: hasPkg ? Number(formPackageId) : null,
 				tingkat: formTingkat || null,
@@ -167,6 +182,7 @@
 			}
 			openCreate();
 			formPackageId = id;
+			formDurasi = suggestMinutes(facts, formDurasi, 1, 1440);
 			const subjectId = Number(query.get('mapel_id'));
 			if (subjectId && subjects.some(subject => subject.id === subjectId)) {
 				formMapelId = subjectId;
@@ -206,7 +222,7 @@
 			<EmptyState icon="file-text" title="Belum ada ujian" />
 		{:else}
 			<PageWindow items={exams} unit="ujian" placeholder="Cari ujian atau mapel"
-				searchText={(row) => [row.nama, mapelMap.get(row.mapel_id), row.tingkat, pkgMap.get(row.soal_package_id ?? 0)].join(' ')}>
+				searchText={(row) => [row.nama, EXAM_KIND_LABEL[row.jenis ?? 'semester'], mapelMap.get(row.mapel_id), row.tingkat, pkgMap.get(row.soal_package_id ?? 0)].join(' ')}>
 				{#snippet children(visible)}
 						<table aria-label="Daftar ujian" class="w-full border-collapse text-left">
 							<thead><tr class="border-b border-[var(--border-default)]">
@@ -225,7 +241,7 @@
 												<SubjectMark name={subject ?? ex.nama} />
 												<div class="min-w-0">
 													<p class="t-body font-medium">{ex.nama}</p>
-													<p class="t-sm font-normal text-[var(--text-muted)]">{subject ?? 'Mapel belum dipilih'}{ex.tingkat ? `, tingkat ${ex.tingkat}` : ''}</p>
+													<p class="t-sm font-normal text-[var(--text-muted)]">{ex.jenis && ex.jenis !== 'semester' ? `${EXAM_KIND_LABEL[ex.jenis]}, ` : ''}{subject ?? 'Mapel belum dipilih'}{ex.tingkat ? `, tingkat ${ex.tingkat}` : ''}</p>
 												</div>
 											</div>
 										</td>
@@ -253,7 +269,11 @@
 
 <Modal bind:open={showModal} title={editingId ? 'Ubah ujian' : 'Buat ujian'} size="md">
 	<form id="exam-form" onsubmit={handleSave} class="flex flex-col gap-4">
-		<Input label="Nama ujian" bind:value={formNama} placeholder="Contoh: Penilaian Akhir Semester Matematika" required />
+		<div>
+			<p class="t-sm mb-1.5 font-medium text-[var(--text-secondary)]">Jenis</p>
+			<SegmentedControl ariaLabel="Jenis" options={kindOptions} bind:value={formJenis} />
+		</div>
+		<Input label="Nama ujian" bind:value={formNama} placeholder={nameExample[formJenis]} required />
 
 		<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
 			<Select label="Mata pelajaran" options={subjectOptions} bind:value={formMapelId} required />
@@ -263,11 +283,11 @@
 			Kelas dipilih saat membuat jadwal.
 		</p>
 
-		<Select label="Soal" options={packageOptions} bind:value={formPackageId} />
+		<Select label="Soal" options={packageOptions} bind:value={formPackageId} onchange={() => (formDurasi = suggestMinutes(facts, formDurasi, 1, 1440))} />
 		{#if !formPackageId}
 			<p class="t-sm text-[var(--status-warning)]">Tanpa soal, ujian disimpan sebagai draf dan belum bisa dijadwalkan.</p>
 		{:else}
-			<p class="t-sm text-[var(--text-muted)]">Urutan soal dan pilihan jawaban mengikuti pengaturan di iSpring.</p>
+			<p class="t-sm text-[var(--text-muted)]">{facts ? describeFacts(facts) + ' ' : ''}Urutan soal dan pilihan jawaban mengikuti pengaturan di iSpring.</p>
 		{/if}
 
 		<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">

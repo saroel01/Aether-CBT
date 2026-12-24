@@ -39,6 +39,7 @@
 	let sessionId = $state(0);
 	let attemptToken = $state('');
 	let examLabel = $state('Ujian berlangsung');
+	let nextPart = $state('');
 
 	// Countdown state (wall-clock anchored)
 	let remainingSeconds = $state(0);
@@ -756,6 +757,7 @@
 		sessionId = authState.attempt.sessionId;
 		attemptToken = authState.attempt.attemptToken;
 		examLabel = authState.attempt.examLabel?.trim() || 'Ruang ujian';
+		nextPart = authState.attempt.next ?? '';
 
 		dropOldAnswers(submissionStorage() as Storage | null);
 		restorePendingSubmission();
@@ -819,6 +821,13 @@
 		if (!(showResultModal && submissionState === 'accepted') && !(quarantinedReview && !submitted)) return;
 		const timer = setInterval(() => { if (!document.hidden) void checkSubmissionReceipt(); }, 10_000);
 		return () => clearInterval(timer);
+	});
+
+	// In a tryout whose parts follow each other the student has nothing left to do here.
+	$effect(() => {
+		if (!showResultModal || !nextPart) return;
+		const timer = setTimeout(() => void handleFinishAndExit(), 4000);
+		return () => clearTimeout(timer);
 	});
 
 	onDestroy(() => {
@@ -1020,12 +1029,12 @@
 	{/snippet}
 </Modal>
 
-<Modal open={showResultModal} title="Jawaban sudah terkirim" size="sm" closeOnBackdrop={false}>
+<Modal open={showResultModal} title={nextPart ? 'Bagian ini selesai' : 'Jawaban sudah terkirim'} size="sm" closeOnBackdrop={false}>
 	<div class="flex flex-col gap-3">
 		<div class="flex items-start gap-3">
 			<Icon name="check" size={22} class="mt-0.5 shrink-0 text-[var(--status-success)]" />
 			<p class="t-body text-[var(--text-secondary)]">
-				Jawabanmu sudah diterima. Kamu boleh keluar.
+				{#if nextPart}Jawabanmu sudah diterima. Bagian berikutnya: <strong class="font-semibold text-[var(--text-primary)]">{nextPart}</strong>.{:else}Jawabanmu sudah diterima. Kamu boleh keluar.{/if}
 			</p>
 		</div>
 		{#if submissionReceiptId}
@@ -1036,6 +1045,6 @@
 		{/if}
 	</div>
 	{#snippet footer()}
-		<Button onclick={handleFinishAndExit}>Kembali ke daftar ujian</Button>
+		<Button onclick={handleFinishAndExit}>{nextPart ? 'Lanjut' : 'Kembali ke daftar ujian'}</Button>
 	{/snippet}
 </Modal>

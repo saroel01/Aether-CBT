@@ -353,10 +353,22 @@ func teachingBlueprintCheck(c *fiber.Ctx, tx *sql.Tx, id int, write bool) (int, 
 	return a.Owner, nil
 }
 
-// Teaching permissions apply only to response analysis and are evaluated for both
-// available selectors and aggregate rows. Staffing, current class, draft waves,
-// and unscoped legacy results cannot supply a teaching grant.
+// sessionOver is true once nobody can still be working: an admin closed the exam, or its time ran out.
+const sessionOver = `(es.status='selesai' OR (es.status IN ('terjadwal','aktif') AND unixepoch(es.waktu_selesai)<=unixepoch('now')))`
+
+// sessionHeld leaves out exams that were never scheduled or were called off.
+const sessionHeld = `es.status IN ('terjadwal','aktif','selesai')`
+
+// responseScope limits the analysis of a teacher. It waits for the end of the exam, because
+// figures per question shift with every student who hands in.
 func responseScope(c *fiber.Ctx) (string, []any, error) {
+	return teachingResultScope(c, sessionOver)
+}
+
+// Teaching permissions are evaluated for both available selectors and aggregate rows.
+// Staffing, current class, draft waves, and unscoped legacy results cannot supply a
+// teaching grant. when is the condition on the exam session es.
+func teachingResultScope(c *fiber.Ctx, when string) (string, []any, error) {
 	tenant, actor, role := teachingActor(c)
 	if role != "teacher" {
 		return resultScope(c)
@@ -364,7 +376,7 @@ func responseScope(c *fiber.Ctx) (string, []any, error) {
 	if actor < 1 || tenant < 1 {
 		return "", nil, errScopeForbidden
 	}
-	return ` AND es.status='selesai' AND es.deleted_at IS NULL AND EXISTS(
+	return ` AND ` + when + ` AND es.deleted_at IS NULL AND EXISTS(
    SELECT 1 FROM teaching_package tp
    JOIN teaching_package_class pc ON pc.package_id=tp.package_id AND pc.class_id=h.analysis_class_id
    WHERE tp.tenant_id=h.tenant_id AND tp.package_id=h.analysis_package_id AND tp.subject_id=h.mapel_id
@@ -378,7 +390,11 @@ func responseScope(c *fiber.Ctx) (string, []any, error) {
 // reading complete reports or requiring ownership of the original package.
 func getTeacherAnalysisFilters(c *fiber.Ctx) error {
 	tenant, _, _ := teachingActor(c)
-	scope, args, err := responseScope(c)
+	when := sessionOver
+	if c.Query("for") == "scores" { // Scores are open while others still work, the analysis is not.
+		when = sessionHeld
+	}
+	scope, args, err := teachingResultScope(c, when)
 	if err != nil {
 		return utils.ErrorResponse(c, 403, "Tugas mengajar tidak tersedia.")
 	}

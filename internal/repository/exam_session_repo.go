@@ -57,24 +57,21 @@ func NewExamSessionRepository(db *sql.DB) *ExamSessionRepository {
 	return &ExamSessionRepository{db: db}
 }
 
-const examSessionColumns = `id, tenant_id, exam_id, nama, waktu_mulai, waktu_selesai, token, status, COALESCE(key_exposure_policy, 'unspecified'), susulan_id, durasi_menit, created_at, updated_at, deleted_at`
+const examSessionColumns = `id, tenant_id, exam_id, nama, waktu_mulai, waktu_selesai, token, status, COALESCE(key_exposure_policy, 'unspecified'), susulan_id, guru_id, asal_id, tryout_id, durasi_menit, created_at, updated_at, deleted_at`
 
 func scanExamSession(s scanner) (*models.ExamSession, error) {
 	ss := &models.ExamSession{}
 	var nama sql.NullString
-	var susulan, durasi sql.NullInt64
+	var susulan, guru, asal, tryout, durasi sql.NullInt64
 	var deletedAt sql.NullTime
 	if err := s.Scan(
 		&ss.ID, &ss.TenantID, &ss.ExamID, &nama, &ss.WaktuMulai, &ss.WaktuSelesai, &ss.Token, &ss.Status,
-		&ss.KeyExposurePolicy, &susulan, &durasi, &ss.CreatedAt, &ss.UpdatedAt, &deletedAt,
+		&ss.KeyExposurePolicy, &susulan, &guru, &asal, &tryout, &durasi, &ss.CreatedAt, &ss.UpdatedAt, &deletedAt,
 	); err != nil {
 		return nil, err
 	}
 	ss.Nama = nullString(nama)
-	if susulan.Valid {
-		id := int(susulan.Int64)
-		ss.SusulanID = &id
-	}
+	ss.SusulanID, ss.GuruID, ss.AsalID, ss.TryoutID = nullInt(susulan), nullInt(guru), nullInt(asal), nullInt(tryout)
 	if durasi.Valid {
 		minutes := int(durasi.Int64)
 		ss.DurasiMenit = &minutes
@@ -705,6 +702,7 @@ func (r *ExamSessionRepository) ListActiveForRoom(tenantID, ruangID int) ([]Room
 		WHERE es.tenant_id = ?
 		  AND es.deleted_at IS NULL
 		  AND es.status IN ('aktif', 'terjadwal')
+		  AND es.guru_id IS NULL
 		  AND e.soal_package_id IS NOT NULL
 		  AND (es.susulan_id = es.id OR EXISTS (SELECT 1 FROM exam_session_kelas esk WHERE esk.session_id = es.id))
 		  AND (
@@ -721,6 +719,7 @@ func (r *ExamSessionRepository) ListActiveForRoom(tenantID, ruangID int) ([]Room
 					  AND p.ruang_id = ?
 					  AND p.tenant_id = ?
 					  AND p.deleted_at IS NULL
+					  AND NOT EXISTS(SELECT 1 FROM exam_elective_out x WHERE x.session_id=es.id AND x.peserta_id=p.id)
 				)
 			)
 		  )
@@ -780,7 +779,7 @@ func (r *ExamSessionRepository) TokenOverlaps(tenantID int, token string, mulai,
 // also expose id/tenant_id.
 func (r *ExamSessionRepository) SessionsForPeserta(tenantID, pesertaID int) ([]models.ExamSession, error) {
 	rows, err := r.db.Query(`
-		SELECT DISTINCT es.id, es.tenant_id, es.exam_id, es.nama, es.waktu_mulai, es.waktu_selesai, es.token, es.status, COALESCE(es.key_exposure_policy, 'unspecified'), es.susulan_id, es.durasi_menit, es.created_at, es.updated_at, es.deleted_at
+		SELECT DISTINCT es.id, es.tenant_id, es.exam_id, es.nama, es.waktu_mulai, es.waktu_selesai, es.token, es.status, COALESCE(es.key_exposure_policy, 'unspecified'), es.susulan_id, es.guru_id, es.asal_id, es.tryout_id, es.durasi_menit, es.created_at, es.updated_at, es.deleted_at
 		FROM exam_session es
 		JOIN peserta p ON p.tenant_id = es.tenant_id
 		WHERE es.tenant_id = ? AND p.id = ? AND p.tenant_id = ? AND p.deleted_at IS NULL
@@ -855,6 +854,7 @@ func (r *ExamSessionRepository) ParticipantEligible(tenantID, pesertaID, session
 				SELECT 1 FROM exam_session_kelas esk
 				JOIN peserta p ON p.kelas_id = esk.kelas_id
 				WHERE esk.session_id = ? AND p.id = ? AND p.tenant_id = ? AND p.deleted_at IS NULL
+				  AND NOT EXISTS(SELECT 1 FROM exam_elective_out x WHERE x.session_id=esk.session_id AND x.peserta_id=p.id)
 			)
 			AND (
 				NOT EXISTS(SELECT 1 FROM exam_session_ruang esr WHERE esr.session_id = ?)
@@ -863,10 +863,16 @@ func (r *ExamSessionRepository) ParticipantEligible(tenantID, pesertaID, session
 					JOIN peserta p ON p.ruang_id = esr.ruang_id
 					WHERE esr.session_id = ? AND p.id = ? AND p.tenant_id = ? AND p.deleted_at IS NULL
 				)
+				-- With one room for the whole exam, a student without a room sits there.
+				OR (
+					(SELECT COUNT(*) FROM exam_session_ruang esr WHERE esr.session_id = ?) = 1
+					AND EXISTS(SELECT 1 FROM peserta p WHERE p.id = ? AND p.tenant_id = ? AND COALESCE(p.ruang_id, 0) = 0 AND p.deleted_at IS NULL)
+				)
 			)
 		AS INTEGER)`,
 		sessionID, pesertaID, tenantID,
 		sessionID, pesertaID, tenantID, sessionID, sessionID, pesertaID, tenantID,
+		sessionID, pesertaID, tenantID,
 	).Scan(&eligible)
 	if err != nil {
 		return false, err
@@ -874,11 +880,12 @@ func (r *ExamSessionRepository) ParticipantEligible(tenantID, pesertaID, session
 	return eligible != 0, nil
 }
 
-// MakeupStudentIDs returns the students named in a makeup session.
-func (r *ExamSessionRepository) MakeupStudentIDs(tenantID, sessionID int) ([]int, error) {
-	rows, err := r.db.Query(`SELECT sp.peserta_id FROM exam_session_peserta sp
-		JOIN peserta p ON p.id = sp.peserta_id AND p.tenant_id = ? AND p.deleted_at IS NULL
-		WHERE sp.session_id = ? ORDER BY sp.peserta_id`, tenantID, sessionID)
+// NamedStudentIDs returns the students named in a makeup session or an elective part.
+func (r *ExamSessionRepository) NamedStudentIDs(tenantID, sessionID int) ([]int, error) {
+	rows, err := r.db.Query(`SELECT p.id FROM peserta p WHERE p.tenant_id = ? AND p.deleted_at IS NULL
+		AND (EXISTS (SELECT 1 FROM exam_session_peserta sp WHERE sp.session_id = ? AND sp.peserta_id = p.id)
+		  OR EXISTS (SELECT 1 FROM exam_session_pilihan sp WHERE sp.session_id = ? AND sp.peserta_id = p.id))
+		ORDER BY p.id`, tenantID, sessionID, sessionID)
 	if err != nil {
 		return nil, err
 	}

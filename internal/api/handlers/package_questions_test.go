@@ -140,6 +140,16 @@ func TestEssayPointsAndKeyRefresh(t *testing.T) {
 		t.Fatalf("exposure %s\n%s\n%s", exposure, current, after)
 	}
 	blueprint()
+	// So is a package stored before the summary told how many questions a student gets.
+	s.exec(`UPDATE soal_package SET grading_summary_json='{"total_questions":2}' WHERE id=?`, pkg.ID)
+	if n, err := service.RefreshPackageKeys(context.Background(), s.d, soalStorageDir); err != nil || n != 1 {
+		t.Fatalf("refreshed %d summaries: %v", n, err)
+	}
+	var perStudent int
+	if err := s.d.QueryRow(`SELECT json_extract(grading_summary_json,'$.questions_per_student') FROM soal_package WHERE id=?`, pkg.ID).Scan(&perStudent); err != nil || perStudent != 2 {
+		t.Fatalf("questions per student = %d, %v", perStudent, err)
+	}
+	blueprint()
 
 	// Once a student has started, the maximum stays.
 	id := pkg.ID

@@ -34,7 +34,8 @@ type Finding struct {
 type CheckReport struct {
 	Readable       bool      `json:"readable"` // false when the question data could not be read
 	TotalQuestions int       `json:"total_questions"`
-	ImageQuestions int       `json:"image_questions"` // questions that show a picture anywhere
+	PerStudent     int       `json:"questions_per_student"` // below the total when groups draw some of theirs
+	ImageQuestions int       `json:"image_questions"`       // questions that show a picture anywhere
 	ErrorCount     int       `json:"error_count"`
 	WarningCount   int       `json:"warning_count"`
 	QuizTitle      string    `json:"quiz_title"` // title typed in iSpring; students see the exam's title
@@ -93,10 +94,12 @@ func CheckPackage(indexHTML []byte, essayPoints map[string]float64, assetProblem
 	answerable, openEssays := 0, 0
 
 	assets := assetChecker{resources: jObj(root, "rs"), problem: assetProblem, cache: map[string]assetFinding{}, used: map[string]bool{}}
+	sameAnswers := map[string]int{} // answers of a question -> its number
 	for _, g := range groups {
 		gm, _ := g.(map[string]any)
 		title := clean(jStr(gm, "T"))
 		number := 0
+		points := map[float64]bool{}
 		for _, s := range jArr(gm, "S") {
 			slide, _ := s.(map[string]any)
 			q, scored, known := buildKeyQuestion(slide)
@@ -113,6 +116,18 @@ func CheckPackage(indexHTML []byte, essayPoints map[string]float64, assetProblem
 			}
 			if scored {
 				checkQuestion(q, slide, known, add)
+				if q.Points > 0 {
+					points[q.Points] = true
+				}
+				if answers := copiedAnswers(q); answers != "" {
+					if first := sameAnswers[answers]; first != 0 {
+						add(SeverityWarning, "answers_copied",
+							fmt.Sprintf("Pilihan dan kunci soal ini sama persis dengan soal nomor %d. Mungkin tertinggal saat menyalin soal.", first),
+							"Buka kedua soal itu di iSpring. Kalau memang disengaja, abaikan catatan ini.")
+					} else {
+						sameAnswers[answers] = r.TotalQuestions
+					}
+				}
 				if q.Penalty > 0 {
 					add(SeverityWarning, "penalty",
 						"Jawaban salah pada soal ini mengurangi nilai siswa.",
@@ -148,7 +163,18 @@ func CheckPackage(indexHTML []byte, essayPoints map[string]float64, assetProblem
 			}
 		}
 		sel := jObj(gm, "s")
-		if draw := int(jNum(sel, "rs")); jStr(sel, "st") == "randomSelection" && draw > number && number > 0 {
+		draw := int(jNum(sel, "rs"))
+		if jStr(sel, "st") != "randomSelection" || draw <= 0 {
+			draw = number
+		}
+		r.PerStudent += min(draw, number)
+		if draw < number && len(points) > 1 {
+			r.add(Finding{Severity: SeverityWarning, Code: "draw_points_differ", Group: title,
+				Text:    fmt.Sprintf("Setiap siswa mendapat %d dari %d soal", draw, number),
+				Message: "Soal di grup acak ini nilainya berbeda-beda, jadi bobot soal yang didapat tiap siswa bisa tidak sama.",
+				Fix:     "Samakan nilai semua soal di grup itu, atau pisahkan soal yang nilainya berbeda ke grup lain."})
+		}
+		if draw > number && number > 0 {
 			r.add(Finding{Severity: SeverityWarning, Code: "draw_exceeds_pool", Group: title,
 				Text:    fmt.Sprintf("Diatur menampilkan %d soal, isinya hanya %d soal", draw, number),
 				Message: "Jumlah soal yang ditampilkan melebihi isi grup, jadi siswa mendapat lebih sedikit soal daripada yang diatur.",
@@ -257,6 +283,28 @@ func checkQuestion(q KeyQuestion, slide map[string]any, pointsKnown bool, add fu
 				"Buka soal ini di iSpring, lalu tandai area yang benar dengan kotak, lingkaran, atau bentuk bebas.")
 		}
 	}
+}
+
+// copiedAnswers identifies the answers of a question that are too long to be the same as
+// those of another question by chance, "" for all others.
+func copiedAnswers(q KeyQuestion) string {
+	var texts []string
+	switch q.Type {
+	case KeyTypeMultipleChoice, KeyTypeMultipleResponse:
+		texts = append(sortedStrings(append([]string{}, q.Choices...)), sortedStrings(append([]string{""}, q.Correct...))...)
+	case KeyTypeMatching:
+		for _, p := range q.Pairs {
+			texts = append(texts, p[0]+"\x1f"+p[1])
+		}
+		texts = sortedStrings(texts)
+	case KeyTypeSequence:
+		texts = q.Correct
+	}
+	joined := NormalizeText(strings.Join(texts, " \x1e "))
+	if len([]rune(joined)) < 80 {
+		return ""
+	}
+	return q.Type + joined
 }
 
 // checkOptions flags options a student cannot tell apart. Options that show a picture are

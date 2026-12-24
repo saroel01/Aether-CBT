@@ -6,6 +6,7 @@ import re
 import sqlite3
 import sys
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
@@ -37,6 +38,12 @@ def smoke(browser, db):
     row.get_by_role("button", name="Aktifkan", exact=True).wait_for(state="detached")
     row.get_by_role("button", name="Salin token").wait_for()
     print("Admin activated scheduled wave.")
+    monitor = admin.context.new_page()
+    monitor.goto(row.get_by_role("link", name="Pantau", exact=True).get_attribute("href"))
+    monitor.get_by_text("Peserta 0001", exact=True).first.wait_for()
+    monitor.get_by_role("button", name="Tampilkan token").wait_for()
+    monitor.close()
+    print("Admin monitored every student of the wave.")
     teacher = login(browser, "/teacher/login", "lt-teacher-1", "siswa123")
     teacher.get_by_role("button", name="Buka ruang", exact=True).click()
     teacher.get_by_text("Peserta 0001", exact=True).first.wait_for()
@@ -89,6 +96,7 @@ def smoke(browser, db):
     assert len(entries) == 1, "Expected only the synthetic participant in the recap"
     row = entries[0]
     assert row["NO_ID"] == "LT0001" and row["NAMA_PESERTA"] == "Peserta 0001", "Wrong participant in recap"
+    assert row["JENIS"] == "Ujian semester" and row["NAMA_UJIAN"], "Kind or name of the exam missing in recap"
     assert row["GELOMBANG"] == "Gelombang LT", "Wrong wave in recap"
     assert float(row["NILAI"].replace(",", ".")) == 100, "CSV grade differs from Results or the stored grade"
     print("Admin saw the final grade and downloaded the result recap.")
@@ -108,6 +116,59 @@ def smoke(browser, db):
     with Path(pdf.path()).open("rb") as data:
         assert data.read(5) == b"%PDF-"
     print("Admin downloaded the attendance PDF for manual signatures.")
+
+    teacher.goto("/teacher?tab=mengajar")
+    teacher.get_by_role("button", name="Adakan ulangan", exact=True).click()
+    form = teacher.get_by_role("dialog", name="Adakan ulangan")
+    form.get_by_label("Nama ulangan").fill("Ulangan Bab 1")
+    form.get_by_role("checkbox", name="XII-LT").check()
+    form.get_by_role("button", name="Mulai ulangan").click()
+    teacher.get_by_role("heading", name="Ulangan Bab 1", exact=True).wait_for()
+    token = teacher.locator(".token-card .code").inner_text()
+    student = login(browser, "/student/login", "LT0001", "siswa123", token)
+    student.get_by_role("button", name="Mulai ujian").click()
+    student.get_by_text("Jakarta", exact=True).click()
+    student.get_by_role("button", name="Selesai").click()
+    student.get_by_role("dialog").get_by_role("button", name="Kumpulkan").click()
+    student.get_by_role("dialog").get_by_text("Kode tanda terima:").wait_for(state="attached")
+    teacher.get_by_role("button", name="Akhiri", exact=True).click()
+    teacher.get_by_role("button", name="Akhiri ulangan").click()
+    score = teacher.get_by_role("row").filter(has_text="Peserta 0001")
+    expect(score.locator(".final")).to_have_text("100,0", timeout=12000)
+    print("Teacher held a quiz without the admin and saw the grade.")
+
+    admin.goto("/admin/tryouts/form")
+    admin.get_by_label("Nama tryout").fill("Tryout 1")
+    admin.get_by_role("checkbox", name="XII-LT").check()
+    admin.get_by_label("Mapel", exact=True).click()
+    admin.get_by_role("option").first.click()
+    admin.get_by_label("Soal", exact=True).click()
+    admin.get_by_role("option", disabled=False).first.click()
+    start = datetime.now(timezone(timedelta(hours=7))) - timedelta(minutes=1)  # the seeded school is in WIB
+    admin.get_by_label("Mulai (WIB)").fill(start.strftime("%Y-%m-%dT%H:%M"))
+    admin.get_by_role("button", name="Buat tryout", exact=True).click()
+    admin.get_by_role("heading", name="Tryout 1", exact=True).wait_for()
+    token = admin.locator(".token-card .code").inner_text()
+    student = login(browser, "/student/login", "LT0001", "siswa123", token)
+    student.get_by_text("Tryout 1", exact=True).first.wait_for()
+    student.get_by_role("button", name="Mulai ujian").click()
+    student.get_by_text("Jakarta", exact=True).click()
+    student.get_by_role("button", name="Selesai").click()
+    student.get_by_role("dialog").get_by_role("button", name="Kumpulkan").click()
+    student.get_by_role("dialog").get_by_text("Kode tanda terima:").wait_for(state="attached")
+    score = admin.get_by_role("row").filter(has_text="Peserta 0001")
+    expect(score.get_by_role("cell").nth(1)).to_have_text("100,0", timeout=20000)
+    print("Admin held a tryout and saw the average.")
+
+    admin.goto("/admin/tryouts/form")
+    admin.get_by_role("radio", name="Berurutan (UTBK)").click()
+    expect(admin.get_by_label("Lama (menit)")).to_have_count(7)
+    expect(admin.get_by_label("Bagian 5", exact=True)).to_contain_text("Literasi Ilmu Pengetahuan")
+    print("A tryout in the form of the UTBK starts with its seven sections.")
+
+    results = login(browser, "/student/results", "LT0001", "siswa123")
+    results.get_by_role("heading", name="Belum ada hasil yang ditampilkan").wait_for()
+    print("Student signed in without a token, and sees no results before the committee shows them.")
 
 
 if __name__ == "__main__":

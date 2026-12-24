@@ -14,10 +14,12 @@
 	interface Props {
 		alwaysShow?: boolean;
 		zone?: SchoolTimezone;
+		/** Where the queues are read: the supervisor's room, or the quiz of a teacher. */
+		base?: string;
 		ondecided?: () => void;
 	}
 
-	let { alwaysShow = false, zone, ondecided }: Props = $props();
+	let { alwaysShow = false, zone, base = '/supervisor', ondecided }: Props = $props();
 
 	let failures = $state<SubmissionFailure[]>([]);
 	let reviews = $state<SubmissionReviewItem[]>([]);
@@ -39,8 +41,8 @@
 		const requestId = ++refreshNumber;
 		loading = true;
 		const [failRes, revRes] = await Promise.allSettled([
-			apiRequest<SubmissionFailure[]>('/supervisor/submission-failures'),
-			apiRequest<SubmissionReviewItem[]>('/supervisor/submission-reviews')
+			apiRequest<SubmissionFailure[]>(base + '/submission-failures'),
+			apiRequest<SubmissionReviewItem[]>(base + '/submission-reviews')
 		]);
 		if (refreshNumber !== requestId) return;
 
@@ -68,7 +70,7 @@
 		}
 		submittingDecision = true;
 		try {
-			await apiRequest(`/supervisor/submission-reviews/${encodeURIComponent(activeDecision.item.receipt_id)}/decision`, {
+			await apiRequest(`${base}/submission-reviews/${encodeURIComponent(activeDecision.item.receipt_id)}/decision`, {
 				method: 'POST',
 				body: {
 					action: activeDecision.action,

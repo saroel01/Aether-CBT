@@ -3,6 +3,7 @@ package handlers
 import (
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 
@@ -28,6 +29,8 @@ func newSchedulingService() *service.SchedulingService {
 type examSessionDetail struct {
 	models.ExamSession
 	ExamNama           string                        `json:"exam_nama"`
+	MapelNama          string                        `json:"mapel_nama"`
+	Jenis              string                        `json:"jenis"`
 	HasPackage         bool                          `json:"has_package"`
 	AnswerKeyStatus    string                        `json:"answer_key_status,omitempty"`
 	ClientKeyExposure  string                        `json:"client_key_exposure,omitempty"`
@@ -41,6 +44,9 @@ type examSessionDetail struct {
 	RuangNames         []string                      `json:"ruang_names"`
 	PesertaIDs         []int                         `json:"peserta_ids,omitempty"`
 	BlockingReason     string                        `json:"blocking_reason"`
+	GuruNama           string                        `json:"guru_nama,omitempty"` // the teacher who holds this quiz
+	TryoutNama         string                        `json:"tryout_nama,omitempty"`
+	Pilihan            bool                          `json:"pilihan,omitempty"` // only peserta_ids take it
 }
 
 func buildSessionDetails(tenantID int, sessions []models.ExamSession) []examSessionDetail {
@@ -74,7 +80,7 @@ func buildSessionDetails(tenantID int, sessions []models.ExamSession) []examSess
 
 	out := make([]examSessionDetail, 0, len(sessions))
 	for _, s := range sessions {
-		examNama := ""
+		examNama, mapelNama, jenis := "", "", models.ExamKindSemester
 		hasPackage := false
 		answerKeyStatus := ""
 		clientKeyExposure := ""
@@ -104,16 +110,16 @@ func buildSessionDetails(tenantID int, sessions []models.ExamSession) []examSess
 					}
 				}
 			}
+			jenis = ex.Jenis
+			if err := db.DB.QueryRow(
+				`SELECT nama_mapel FROM mapel WHERE id = ? AND tenant_id = ? AND deleted_at IS NULL`,
+				ex.MapelID, tenantID,
+			).Scan(&mapelNama); err != nil {
+				mapelNama = ""
+			}
+			examNama = mapelNama
 			if ex.Nama != nil && strings.TrimSpace(*ex.Nama) != "" {
 				examNama = strings.TrimSpace(*ex.Nama)
-			} else {
-				var mapelNama string
-				if err := db.DB.QueryRow(
-					`SELECT nama_mapel FROM mapel WHERE id = ? AND tenant_id = ? AND deleted_at IS NULL`,
-					ex.MapelID, tenantID,
-				).Scan(&mapelNama); err == nil {
-					examNama = mapelNama
-				}
 			}
 		}
 
@@ -144,15 +150,33 @@ func buildSessionDetails(tenantID int, sessions []models.ExamSession) []examSess
 		}
 
 		var pesertaIDs []int
-		if s.SusulanID != nil {
-			if ids, err := sessRepo.MakeupStudentIDs(tenantID, s.ID); err == nil {
+		elective := false
+		if s.TryoutID != nil {
+			if err := db.DB.QueryRow(`SELECT pilihan FROM exam_session WHERE id = ? AND tenant_id = ?`, s.ID, tenantID).Scan(&elective); err != nil {
+				log.Printf("[Sessions] elective of session %d: %v", s.ID, err)
+			}
+		}
+		if s.SusulanID != nil || s.AsalID != nil || elective {
+			if ids, err := sessRepo.NamedStudentIDs(tenantID, s.ID); err == nil {
 				pesertaIDs = ids
+			}
+		}
+
+		teacher, tryout := "", ""
+		if s.TryoutID != nil {
+			if err := db.DB.QueryRow(`SELECT nama FROM tryout WHERE id = ? AND tenant_id = ?`, *s.TryoutID, tenantID).Scan(&tryout); err != nil {
+				tryout = "Tryout"
+			}
+		}
+		if s.GuruID != nil {
+			if err := db.DB.QueryRow(`SELECT name FROM teacher_account WHERE id = ? AND tenant_id = ?`, *s.GuruID, tenantID).Scan(&teacher); err != nil {
+				teacher = "Guru"
 			}
 		}
 
 		blocking := ""
 		switch {
-		case s.SusulanID != nil:
+		case s.SusulanID != nil || s.AsalID != nil:
 			// Its students are linked by name, not by class.
 		case !hasPackage && len(kelasIDs) == 0:
 			blocking = "Paket soal belum menempel dan belum ada kelas tertaut"
@@ -167,6 +191,8 @@ func buildSessionDetails(tenantID int, sessions []models.ExamSession) []examSess
 		out = append(out, examSessionDetail{
 			ExamSession:        s,
 			ExamNama:           examNama,
+			MapelNama:          mapelNama,
+			Jenis:              jenis,
 			HasPackage:         hasPackage,
 			AnswerKeyStatus:    answerKeyStatus,
 			ClientKeyExposure:  clientKeyExposure,
@@ -180,6 +206,9 @@ func buildSessionDetails(tenantID int, sessions []models.ExamSession) []examSess
 			RuangNames:         ruangNames,
 			PesertaIDs:         pesertaIDs,
 			BlockingReason:     blocking,
+			GuruNama:           teacher,
+			TryoutNama:         tryout,
+			Pilihan:            elective,
 		})
 	}
 	return out
@@ -367,6 +396,13 @@ func RotateSessionToken(c *fiber.Ctx) error {
 	}
 
 	repo := repository.NewExamSessionRepository(db.DB)
+	// Every part of a tryout carries the same token.
+	if sess, err := repo.GetByID(tenantID, id); err == nil && sess.TryoutID != nil {
+		if sess.Token, err = newTryoutToken(c.UserContext(), tenantID, *sess.TryoutID); err != nil {
+			return tryoutError(c, err)
+		}
+		return utils.SuccessResponse(c, sess, "Exam token rotated")
+	}
 	for attempt := 0; attempt < 5; attempt++ {
 		tok, err := utils.GenerateExamToken(length, mode)
 		if err != nil {

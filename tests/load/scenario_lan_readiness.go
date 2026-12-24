@@ -375,6 +375,21 @@ func runLanReadinessScenario(cfg readinessOptions) error {
 			return fmt.Errorf("seed assignment %d: %w", r, err)
 		}
 	}
+	if cfg.browserSmoke != nil {
+		// The first teacher teaches the class with this package, so that teacher can hold a quiz.
+		for _, q := range []string{
+			`INSERT INTO kelas_mapel(tenant_id,kelas_id,mapel_id,is_active) VALUES(1,1,1,1)`,
+			`INSERT INTO teaching_assignment(id,tenant_id,teacher_id,class_id,subject_id,academic_year,semester) VALUES(1,1,1,1,1,'2026/2027',1)`,
+			`INSERT INTO teaching_package(package_id,tenant_id,teacher_id,subject_id,academic_year,semester) VALUES(1,1,1,1,'2026/2027',1)`,
+			`INSERT INTO teaching_package_class(package_id,class_id,assignment_id) VALUES(1,1,1)`,
+		} {
+			if _, err = tx.Exec(q); err != nil {
+				_ = tx.Rollback()
+				seedDB.Close()
+				return fmt.Errorf("seed teaching: %w", err)
+			}
+		}
+	}
 	students := make([]lanAttemptExpectation, concurrency)
 	for i := 0; i < concurrency; i++ {
 		noID := fmt.Sprintf("LT%04d", i+1)

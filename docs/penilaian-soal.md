@@ -25,6 +25,15 @@ Selama masih ada esai yang belum dinilai, nilai yang tampil adalah nilai sementa
 
 Soal esai yang diekspor iSpring tanpa nilai maksimal tetap ditampilkan. Guru mengisi nilai maksimalnya lewat **Lihat soal** sebelum ujian dimulai.
 
+## Soal acak
+
+Guru sering menyiapkan soal lebih banyak daripada yang dikerjakan, lalu iSpring mengambil sebagian secara acak dari setiap grup. Contoh Kimia XII berisi 80 soal, dan setiap siswa mendapat 45.
+
+- Nilai siswa dihitung dari soal yang ia dapat. Soal yang tidak ia dapat bukan jawaban salah.
+- Formulir ulangan, tryout, dan ujian menampilkan jumlah soal per siswa. Waktu yang ditulis di iSpring menjadi isian awal lama mengerjakan, dan tetap bisa diubah.
+- Saat soal diunggah, aplikasi mengingatkan kalau nilai soal di satu grup acak berbeda-beda, dan kalau pilihan beserta kunci sebuah soal sama persis dengan soal lain. Yang kedua biasanya tertinggal saat menyalin soal.
+- Umpan balik bawaan iSpring, misalnya "Jawaban benar.", bukan pembahasan dan tidak ditampilkan kepada siswa.
+
 ## Yang sengaja berbeda dari iSpring
 
 - Soal yang dikosongkan mendapat 0 dan tidak pernah mengurangi nilai.

@@ -105,8 +105,8 @@ func parseDocProof(d transferredDocument, plan *WaveDocumentPlan) (documentSnaps
 	if r == nil || s.SessionID <= 0 || s.RoomID <= 0 || s.SessionID != w.SessionID || s.RoomID != w.RoomID ||
 		s.Kind != d.Kind || s.Version != d.Version || s.AttendanceVersion != d.AttendanceVersion || s.Room != d.Room || w.Room != d.Room ||
 		s.Start.Unix() != plan.Start || s.End.Unix() != plan.End || !s.Start.Equal(w.Start) || !s.End.Equal(w.End) ||
-		s.Signer != d.Signer || len(s.Supervisors) != 2 || len(w.Supervisors) != 2 || s.SubmitterID != w.SubmitterID || s.SubmitterID <= 0 ||
-		s.Supervisors[0].ID == s.Supervisors[1].ID {
+		s.Signer != d.Signer || len(s.Supervisors) != len(r.Teachers) || len(w.Supervisors) != len(r.Teachers) || s.SubmitterID != w.SubmitterID || s.SubmitterID <= 0 ||
+		(len(s.Supervisors) == 2 && s.Supervisors[0].ID == s.Supervisors[1].ID) {
 		return s, ErrHandoffConflict
 	}
 	if d.Kind == "attendance" && (d.AttendanceVersion != d.Version || d.AttendanceDigest != d.PDFHash) {
@@ -201,7 +201,7 @@ func (h HandoffCoordinator) ExportDocuments(ctx context.Context, tenant, session
 			return errDocumentPlan
 		}
 		archive = documentReturn{Version: 1, TransferID: local.ID, WaveDigest: local.SnapshotDigest, PlanDigest: digest}
-		rows, err := tx.QueryContext(ctx, `SELECT r.room_key,r.room_id,r.teacher1_id,r.teacher2_id,d.kind,d.version,d.attendance_version,
+		rows, err := tx.QueryContext(ctx, `SELECT r.room_key,r.room_id,r.teacher1_id,coalesce(r.teacher2_id,0),d.kind,d.version,d.attendance_version,
 		 d.request_id,d.request_hash,d.signer,d.signed_at,d.submitter_teacher_id,d.wave,d.snapshot,d.pdf
 		 FROM signed_exam_documents d
 		 JOIN exam_handoff_document_room r ON r.handoff_id=? AND r.room_id=d.room_id AND r.staffing_id=d.staffing_id
@@ -237,7 +237,7 @@ func (h HandoffCoordinator) ExportDocuments(ctx context.Context, tenant, session
 				return ErrHandoffConflict
 			}
 			i := 0
-			if submitter == t2 {
+			if t2 != 0 && submitter == t2 {
 				i = 1
 			} else if submitter != t1 {
 				return ErrHandoffConflict
@@ -255,7 +255,8 @@ func (h HandoffCoordinator) ExportDocuments(ctx context.Context, tenant, session
 				return err
 			}
 			if proof.SessionID != session || proof.RoomID != rid || proof.SubmitterID != submitter ||
-				proof.Supervisors[0].ID != t1 || proof.Supervisors[1].ID != t2 {
+				proof.Supervisors[0].ID != t1 || (t2 != 0) != (len(proof.Supervisors) == 2) ||
+				(t2 != 0 && proof.Supervisors[1].ID != t2) {
 				return ErrHandoffConflict
 			}
 			if d.Kind == "attendance" {

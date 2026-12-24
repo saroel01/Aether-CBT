@@ -2,10 +2,10 @@ import { it } from 'node:test';
 import assert from 'node:assert/strict';
 import { portalPaths, isValidRole, supervisionRedirect } from '../src/lib/utils/portal.ts';
 
-it('offers exactly three login portals, including one for all teacher duties', () => {
-	assert.deepEqual(portalPaths, { student: '/student/login', teacher: '/teacher/login', admin: '/admin' });
+it('offers three login portals, one of them for all teacher duties, and a door to tryout results', () => {
+	assert.deepEqual(portalPaths, { student: '/student/login', teacher: '/teacher/login', admin: '/admin', results: '/student/results' });
 	for (const role of ['teacher', 'admin', 'superadmin', 'student']) assert.ok(isValidRole(role));
-	for (const role of ['supervisor', '', null, undefined, 'unknown']) assert.equal(isValidRole(role), false);
+	for (const role of ['supervisor', 'results', '', null, undefined, 'unknown']) assert.equal(isValidRole(role), false);
 });
 
 it('requires both the teacher account and an assigned room for monitoring and documents', () => {

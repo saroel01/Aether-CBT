@@ -12,6 +12,8 @@ export interface PackageFinding {
 export interface PackageCheck {
 	readable: boolean;
 	total_questions: number;
+	/** Below the total when each student gets a random part. */
+	questions_per_student?: number;
 	image_questions: number;
 	quiz_title?: string;
 	error_count: number;
@@ -71,10 +73,10 @@ export interface CheckAspect { key: string; label: string; state: AspectState; s
 
 const ASPECTS = [
 	{ key: 'content', label: 'Isi ZIP', codes: ['player_file', 'unreadable', 'no_questions', 'survey_only', 'type_unknown', 'text_object', 'gaps', 'drag_shapes', 'drag_empty', 'slide_extra', 'page_only'] },
-	{ key: 'key', label: 'Kunci jawaban', codes: ['no_key', 'option_empty', 'option_repeated'] },
+	{ key: 'key', label: 'Kunci jawaban', codes: ['no_key', 'option_empty', 'option_repeated', 'answers_copied'] },
 	{ key: 'points', label: 'Nilai soal', codes: ['no_points', 'points_per_answer', 'essay_points', 'not_scored', 'penalty'] },
 	{ key: 'media', label: 'Gambar, audio, dan video', codes: ['asset', 'asset_unknown', 'hotspot_picture'] },
-	{ key: 'draw', label: 'Jumlah soal acak', codes: ['draw_exceeds_pool', 'quiz_draw'] }
+	{ key: 'draw', label: 'Jumlah soal acak', codes: ['draw_exceeds_pool', 'draw_points_differ', 'quiz_draw'] }
 ];
 
 const RANK: Record<AspectState, number> = { error: 0, warning: 1, unknown: 2, ok: 3 };

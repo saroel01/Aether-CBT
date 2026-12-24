@@ -595,9 +595,13 @@ func renderSchoolSchedule(p schoolProfile, rows []schoolDuty, piketMap map[int]s
 							mid := (cy0 + cy1) / 2
 							setInk()
 							pdf.SetFont("Go", "B", 7.8)
-							centerText(cx, mid-0.6, c1)
-							pdf.SetFont("Go", "", 7.7)
-							centerText(cx, mid+2.8, c2)
+							if cell.Second == "" {
+								centerText(cx, mid+1.0, c1)
+							} else {
+								centerText(cx, mid-0.6, c1)
+								pdf.SetFont("Go", "", 7.7)
+								centerText(cx, mid+2.8, c2)
+							}
 						}
 						rPos = rNext
 					}

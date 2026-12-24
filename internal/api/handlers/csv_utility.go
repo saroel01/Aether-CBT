@@ -459,6 +459,7 @@ type ExamResultRow struct {
 	ExamSessionID *int    `json:"exam_session_id,omitempty"`
 	SessionNama   string  `json:"session_nama"`
 	ExamNama      string  `json:"exam_nama"`
+	Jenis         string  `json:"jenis"`
 	NamaMapel     string  `json:"nama_mapel"`
 	Skor          float64 `json:"skor"`
 	SkorMaks      float64 `json:"skor_maks"`
@@ -498,6 +499,10 @@ func resultsFilterClauses(c *fiber.Ctx) (string, []any) {
 	if sessionID := c.QueryInt("session_id", 0); sessionID > 0 {
 		b.WriteString(" AND ht.exam_session_id = ?")
 		args = append(args, sessionID)
+	}
+	if jenis := strings.TrimSpace(c.Query("jenis")); jenis != "" {
+		b.WriteString(" AND EXISTS(SELECT 1 FROM exam_session js JOIN exam je ON je.id=js.exam_id WHERE js.id=ht.exam_session_id AND je.jenis = ?)")
+		args = append(args, jenis)
 	}
 	if kelasID := c.QueryInt("kelas_id", 0); kelasID > 0 {
 		b.WriteString(" AND ht.analysis_class_id = ?")
@@ -579,7 +584,7 @@ func ListExamResults(c *fiber.Ctx) error {
 		       COALESCE(ht.analysis_class_id, 0), COALESCE(k.nama_kelas, '—'),
 		       COALESCE(ht.analysis_room_id, 0), COALESCE(r.nama_ruang, '—'),
 		       ht.exam_session_id,
-		       COALESCE(es.nama, ''), COALESCE(e.nama, ''), COALESCE(m.nama_mapel, '—'),
+		       COALESCE(es.nama, ''), COALESCE(e.nama, ''), COALESCE(e.jenis, ''), COALESCE(m.nama_mapel, '—'),
 		       ht.skor, ht.skor_maks,
 		       COALESCE(ht.status, ''), COALESCE(ht.score_source, 'client'),
 		       EXISTS (
@@ -613,7 +618,7 @@ func ListExamResults(c *fiber.Ctx) error {
 			&r.KelasID, &r.NamaKelas,
 			&r.RuangID, &r.NamaRuang,
 			&sessionID,
-			&r.SessionNama, &r.ExamNama, &r.NamaMapel,
+			&r.SessionNama, &r.ExamNama, &r.Jenis, &r.NamaMapel,
 			&points, &max,
 			&r.Status, &r.ScoreSource,
 			&hasEssaysInt, &r.KKM, &essays.pending, &essays.points, &essays.max,
@@ -704,23 +709,17 @@ func ExportResultsByFormat(c *fiber.Ctx) error {
 		var buf bytes.Buffer
 		buf.WriteString("\xEF\xBB\xBF")
 		writer := csv.NewWriter(&buf)
-		_ = writer.Write([]string{"NO_ID", "NAMA_PESERTA", "KELAS", "RUANG", "GELOMBANG", "MATA_PELAJARAN", "NILAI", "KKM", "KETUNTASAN", "STATUS", "WAKTU_SUBMIT", "SUMBER_SKOR", "SKOR_MENTAH"})
-		for _, rec := range records {
-			_ = writer.Write([]string{
-				SanitizeFormulaField(rec.noID),
-				SanitizeFormulaField(rec.nama),
-				SanitizeFormulaField(rec.kelas),
-				SanitizeFormulaField(rec.ruang),
-				SanitizeFormulaField(rec.session),
-				SanitizeFormulaField(rec.mapel),
-				rec.csvScore(),
-				rec.kkmCell(),
-				passedLabel(passed(rec.score(), rec.kkm)),
-				rec.statusLabel(),
-				rec.createdAt,
-				scoreSourceLabel(rec.scoreSource),
-				rec.points(),
-			})
+		header := make([]string, len(recapColumns))
+		for i, col := range recapColumns {
+			header[i] = strings.ReplaceAll(col.title, " ", "_")
+		}
+		_ = writer.Write(header)
+		for i := range records {
+			line := make([]string, len(recapColumns))
+			for j, col := range recapColumns {
+				line[j] = col.csvText(&records[i])
+			}
+			_ = writer.Write(line)
 		}
 		writer.Flush()
 		c.Set("Content-Type", "text/csv; charset=utf-8")
@@ -735,10 +734,11 @@ func ExportResultsByFormat(c *fiber.Ctx) error {
 		sheetName := "Rekap Nilai Ujian"
 		f.SetSheetName("Sheet1", sheetName)
 
-		headers := []string{"NO_ID", "NAMA PESERTA", "KELAS", "RUANG", "GELOMBANG", "MATA PELAJARAN", "NILAI", "KKM", "KETUNTASAN", "STATUS", "WAKTU SUBMIT", "SUMBER SKOR", "SKOR MENTAH"}
-		for colIdx, val := range headers {
-			cell, _ := excelize.CoordinatesToCellName(colIdx+1, 1)
-			_ = f.SetCellValue(sheetName, cell, val)
+		for i, col := range recapColumns {
+			cell, _ := excelize.CoordinatesToCellName(i+1, 1)
+			_ = f.SetCellValue(sheetName, cell, col.title)
+			name, _ := excelize.ColumnNumberToName(i + 1)
+			_ = f.SetColWidth(sheetName, name, name, col.width)
 		}
 		headerStyle, _ := f.NewStyle(&excelize.Style{
 			Fill:      excelize.Fill{Type: "pattern", Color: []string{"0B5D6B"}, Pattern: 1},
@@ -747,29 +747,11 @@ func ExportResultsByFormat(c *fiber.Ctx) error {
 		})
 		_ = f.SetRowStyle(sheetName, 1, 1, headerStyle)
 
-		for idx, rec := range records {
-			rowIdx := idx + 2
-			_ = f.SetCellValue(sheetName, fmt.Sprintf("A%d", rowIdx), SanitizeFormulaField(rec.noID))
-			_ = f.SetCellValue(sheetName, fmt.Sprintf("B%d", rowIdx), SanitizeFormulaField(rec.nama))
-			_ = f.SetCellValue(sheetName, fmt.Sprintf("C%d", rowIdx), SanitizeFormulaField(rec.kelas))
-			_ = f.SetCellValue(sheetName, fmt.Sprintf("D%d", rowIdx), SanitizeFormulaField(rec.ruang))
-			_ = f.SetCellValue(sheetName, fmt.Sprintf("E%d", rowIdx), SanitizeFormulaField(rec.session))
-			_ = f.SetCellValue(sheetName, fmt.Sprintf("F%d", rowIdx), SanitizeFormulaField(rec.mapel))
-			if score := rec.score(); score != nil {
-				_ = f.SetCellValue(sheetName, fmt.Sprintf("G%d", rowIdx), *score)
-			} else {
-				_ = f.SetCellValue(sheetName, fmt.Sprintf("G%d", rowIdx), rec.scoreCell())
+		for i := range records {
+			for j, col := range recapColumns {
+				cell, _ := excelize.CoordinatesToCellName(j+1, i+2)
+				_ = f.SetCellValue(sheetName, cell, col.cell(&records[i]))
 			}
-			if rec.kkm > 0 {
-				_ = f.SetCellValue(sheetName, fmt.Sprintf("H%d", rowIdx), rec.kkm)
-			} else {
-				_ = f.SetCellValue(sheetName, fmt.Sprintf("H%d", rowIdx), "—")
-			}
-			_ = f.SetCellValue(sheetName, fmt.Sprintf("I%d", rowIdx), passedLabel(passed(rec.score(), rec.kkm)))
-			_ = f.SetCellValue(sheetName, fmt.Sprintf("J%d", rowIdx), rec.statusLabel())
-			_ = f.SetCellValue(sheetName, fmt.Sprintf("K%d", rowIdx), rec.createdAt)
-			_ = f.SetCellValue(sheetName, fmt.Sprintf("L%d", rowIdx), scoreSourceLabel(rec.scoreSource))
-			_ = f.SetCellValue(sheetName, fmt.Sprintf("M%d", rowIdx), rec.points())
 		}
 
 		border := []excelize.Border{
@@ -781,17 +763,13 @@ func ExportResultsByFormat(c *fiber.Ctx) error {
 		dataStyle, _ := f.NewStyle(&excelize.Style{Border: border})
 		oneDecimal := "0.0"
 		scoreStyle, _ := f.NewStyle(&excelize.Style{Border: border, CustomNumFmt: &oneDecimal, Alignment: &excelize.Alignment{Horizontal: "right"}})
-		if len(records) > 0 {
-			_ = f.SetCellStyle(sheetName, "A2", fmt.Sprintf("M%d", len(records)+1), dataStyle)
-			_ = f.SetCellStyle(sheetName, "G2", fmt.Sprintf("G%d", len(records)+1), scoreStyle)
+		if last := len(records) + 1; last > 1 {
+			lastColumn, _ := excelize.ColumnNumberToName(len(recapColumns))
+			_ = f.SetCellStyle(sheetName, "A2", fmt.Sprintf("%s%d", lastColumn, last), dataStyle)
+			score, _ := excelize.ColumnNumberToName(recapScoreColumn + 1)
+			_ = f.SetCellStyle(sheetName, score+"2", fmt.Sprintf("%s%d", score, last), scoreStyle)
 		}
-		_ = f.SetColWidth(sheetName, "A", "A", 16)
-		_ = f.SetColWidth(sheetName, "B", "B", 26)
-		_ = f.SetColWidth(sheetName, "C", "D", 14)
-		_ = f.SetColWidth(sheetName, "E", "F", 22)
-		_ = f.SetColWidth(sheetName, "G", "G", 18)
-		_ = f.SetColWidth(sheetName, "H", "H", 8)
-		_ = f.SetColWidth(sheetName, "I", "M", 18)
+		_ = f.SetPanes(sheetName, &excelize.Panes{Freeze: true, XSplit: 2, YSplit: 1, TopLeftCell: "C2", ActivePane: "bottomRight"})
 
 		var buf bytes.Buffer
 		if err := f.Write(&buf); err != nil {
@@ -827,8 +805,8 @@ func ExportResultsByFormat(c *fiber.Ctx) error {
 		pdf.CellFormat(273, 5, pdfText(fmt.Sprintf("Dicetak otomatis pada: %s", printedAt(tenantID))), "", 1, "C", false, 0, "")
 		pdf.Ln(4)
 
-		colWidths := []float64{22, 46, 22, 20, 34, 34, 27, 11, 22, 35}
-		colLabels := []string{"No. Peserta", "Nama Peserta", "Kelas", "Ruang", "Gelombang", "Mata Pelajaran", "Nilai", "KKM", "Ketuntasan", "Waktu Kirim"}
+		colWidths := []float64{20, 40, 21, 21, 36, 25, 28, 24, 10, 19, 29}
+		colLabels := []string{"No. Peserta", "Nama Peserta", "Kelas", "Ruang", "Ujian", "Gelombang", "Mata Pelajaran", "Nilai", "KKM", "Ketuntasan", "Waktu Kirim"}
 
 		renderHeader := func() {
 			pdf.SetFont("Arial", "B", 8.5)
@@ -861,17 +839,12 @@ func ExportResultsByFormat(c *fiber.Ctx) error {
 					pdf.SetFillColor(246, 248, 250)
 				}
 				vals := []string{
-					rec.noID, rec.nama, rec.kelas, rec.ruang, rec.session, rec.mapel, rec.scoreCell(), rec.kkmCell(),
+					rec.noID, rec.nama, rec.kelas, rec.ruang, rec.exam, rec.session, rec.mapel, rec.scoreCell(), rec.kkmCell(),
 					passedLabel(passed(rec.score(), rec.kkm)), rec.createdAt,
 				}
-				aligns := []string{"L", "L", "L", "L", "L", "L", "R", "R", "C", "L"}
+				aligns := []string{"L", "L", "L", "L", "L", "L", "L", "R", "R", "C", "L"}
 				for i, v := range vals {
-					if len(v) > 28 && i != 1 {
-						v = v[:25] + "..."
-					} else if len(v) > 34 {
-						v = v[:31] + "..."
-					}
-					pdf.CellFormat(colWidths[i], 6.5, pdfText(v), "1", 0, aligns[i], fill, 0, "")
+					pdf.CellFormat(colWidths[i], 6.5, fitCell(pdf, pdfText(v), colWidths[i]), "1", 0, aligns[i], fill, 0, "")
 				}
 				pdf.Ln(-1)
 			}
@@ -896,6 +869,18 @@ func ExportResultsByFormat(c *fiber.Ctx) error {
 	default:
 		return utils.ErrorResponse(c, fiber.StatusBadRequest, "Invalid export format. Supported formats: csv, xlsx, pdf")
 	}
+}
+
+// fitCell shortens text that is already in the font's one-byte encoding until it fits the cell.
+func fitCell(pdf *gofpdf.Fpdf, text string, width float64) string {
+	room := width - 2*pdf.GetCellMargin()
+	if pdf.GetStringWidth(text) <= room {
+		return text
+	}
+	for len(text) > 0 && pdf.GetStringWidth(text+"...") > room {
+		text = text[:len(text)-1]
+	}
+	return text + "..."
 }
 
 // ExportResultsCSV queries results and streams them back as a downloadable CSV sheet

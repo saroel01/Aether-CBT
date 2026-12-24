@@ -22,6 +22,8 @@ type ExamInput struct {
 	ShuffleQuestions bool
 	ShuffleAnswers   bool
 	Nama             *string
+	// Jenis is one of the exam kinds; empty means a semester exam, or no change on update.
+	Jenis string
 }
 
 // ExamRepository manages reusable exam definitions. All access is tenant-scoped
@@ -35,7 +37,7 @@ func NewExamRepository(db *sql.DB) *ExamRepository {
 	return &ExamRepository{db: db}
 }
 
-const examColumns = `id, tenant_id, mapel_id, tingkat, soal_package_id, durasi_menit, kkm, shuffle_questions, shuffle_answers, nama, created_at, updated_at, deleted_at`
+const examColumns = `id, tenant_id, mapel_id, tingkat, soal_package_id, durasi_menit, kkm, shuffle_questions, shuffle_answers, nama, jenis, created_at, updated_at, deleted_at`
 
 func scanExam(s scanner) (*models.Exam, error) {
 	e := &models.Exam{}
@@ -44,7 +46,7 @@ func scanExam(s scanner) (*models.Exam, error) {
 	var deletedAt sql.NullTime
 	if err := s.Scan(
 		&e.ID, &e.TenantID, &e.MapelID, &tingkat, &soalPackageID, &e.DurasiMenit, &e.KKM,
-		&e.ShuffleQuestions, &e.ShuffleAnswers, &nama, &e.CreatedAt, &e.UpdatedAt, &deletedAt,
+		&e.ShuffleQuestions, &e.ShuffleAnswers, &nama, &e.Jenis, &e.CreatedAt, &e.UpdatedAt, &deletedAt,
 	); err != nil {
 		return nil, err
 	}
@@ -105,9 +107,9 @@ func (r *ExamRepository) Create(tenantID int, in ExamInput) (*models.Exam, error
 		durasi = defaultExamDurationMinutes
 	}
 	res, err := r.db.Exec(`
-		INSERT INTO exam (tenant_id, mapel_id, tingkat, soal_package_id, durasi_menit, kkm, shuffle_questions, shuffle_answers, nama)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, tenantID, in.MapelID, in.Tingkat, in.SoalPackageID, durasi, in.KKM, in.ShuffleQuestions, in.ShuffleAnswers, in.Nama)
+		INSERT INTO exam (tenant_id, mapel_id, tingkat, soal_package_id, durasi_menit, kkm, shuffle_questions, shuffle_answers, nama, jenis)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(NULLIF(?, ''), 'semester'))
+	`, tenantID, in.MapelID, in.Tingkat, in.SoalPackageID, durasi, in.KKM, in.ShuffleQuestions, in.ShuffleAnswers, in.Nama, in.Jenis)
 	if err != nil {
 		return nil, err
 	}
@@ -133,10 +135,12 @@ func (r *ExamRepository) GetByID(tenantID, id int) (*models.Exam, error) {
 	return e, nil
 }
 
-// List returns every exam definition in the tenant, newest first (Requirement 2.4).
+// List returns every exam definition in the tenant, newest first (Requirement 2.4). The ones
+// behind a teacher's own quiz or a tryout are managed there and left out.
 func (r *ExamRepository) List(tenantID int) ([]models.Exam, error) {
 	rows, err := r.db.Query(
-		`SELECT `+examColumns+` FROM exam WHERE tenant_id = ? AND deleted_at IS NULL ORDER BY created_at DESC`,
+		`SELECT `+examColumns+` FROM exam WHERE tenant_id = ? AND deleted_at IS NULL
+		 AND NOT EXISTS (SELECT 1 FROM exam_session q WHERE q.exam_id = exam.id AND (q.guru_id IS NOT NULL OR q.tryout_id IS NOT NULL)) ORDER BY created_at DESC`,
 		tenantID,
 	)
 	if err != nil {
@@ -185,9 +189,9 @@ func (r *ExamRepository) Update(tenantID, id int, in ExamInput) (*models.Exam, e
 	res, err := r.db.Exec(`
 		UPDATE exam SET
 			mapel_id = ?, tingkat = ?, soal_package_id = ?, durasi_menit = ?, kkm = ?,
-			shuffle_questions = ?, shuffle_answers = ?, nama = ?, updated_at = CURRENT_TIMESTAMP
+			shuffle_questions = ?, shuffle_answers = ?, nama = ?, jenis = COALESCE(NULLIF(?, ''), jenis), updated_at = CURRENT_TIMESTAMP
 		WHERE id = ? AND tenant_id = ? AND deleted_at IS NULL
-	`, in.MapelID, in.Tingkat, in.SoalPackageID, durasi, in.KKM, in.ShuffleQuestions, in.ShuffleAnswers, in.Nama, id, tenantID)
+	`, in.MapelID, in.Tingkat, in.SoalPackageID, durasi, in.KKM, in.ShuffleQuestions, in.ShuffleAnswers, in.Nama, in.Jenis, id, tenantID)
 	if err != nil {
 		return nil, err
 	}

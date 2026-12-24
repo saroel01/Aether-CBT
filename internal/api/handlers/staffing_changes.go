@@ -118,7 +118,7 @@ func readChangeRoster(tx *sql.Tx, tenant int) (changeRoster, error) {
 		names[key(t)]++
 	}
 	r.active = slices.DeleteFunc(r.active, func(t schoolPiketTeacher) bool { return t.Code == "" && names[key(t)] > 1 })
-	rows, err := tx.Query(`SELECT i.id,i.teacher1_id,i.teacher2_id,i.start_at,i.end_at FROM invigilation i
+	rows, err := tx.Query(`SELECT i.id,i.teacher1_id,coalesce(i.teacher2_id,0),i.start_at,i.end_at FROM invigilation i
  JOIN exam_session s ON s.id=i.session_id AND s.tenant_id=i.tenant_id
  WHERE i.tenant_id=? AND i.state='published' AND s.deleted_at IS NULL AND s.status NOT IN ('selesai','dibatalkan')
  UNION ALL
@@ -177,7 +177,9 @@ func (r changeRoster) replacement(slot changeSlot, id int, removed ...int) (scho
 	return t, ""
 }
 
-func (s changeSlot) has(teacher int) bool { return s.First == teacher || s.Second == teacher }
+func (s changeSlot) has(teacher int) bool {
+	return teacher > 0 && (s.First == teacher || s.Second == teacher)
+}
 
 func (s changeSlot) leg() changeLeg {
 	return changeLeg{Assignment: s.ID, Session: s.Session, changeLabels: s.changeLabels, Start: s.Start, End: s.End, packageID: s.Package, subjectID: s.SubjectID}
@@ -244,7 +246,7 @@ func staffingChangeCandidates(c *fiber.Ctx) error {
 				continue
 			}
 			for _, b := range []int{back.First, back.Second} {
-				if roster.validatePair(slot, back, actor, b) == "" {
+				if b > 0 && roster.validatePair(slot, back, actor, b) == "" {
 					options[b] = append(options[b], back.leg())
 				}
 			}

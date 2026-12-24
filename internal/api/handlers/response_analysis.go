@@ -20,6 +20,7 @@ import (
 type analysisOption struct {
 	ID   int    `json:"id"`
 	Name string `json:"name"`
+	Kind string `json:"kind,omitempty"` // Of an exam session.
 }
 type responseAnalysis struct {
 	TPCoverage []tpCoverage     `json:"tp_coverage,omitempty"`
@@ -45,6 +46,7 @@ const analysisJoins = `
  LEFT JOIN soal_package sp ON sp.id=h.analysis_package_id AND sp.tenant_id=h.tenant_id
  LEFT JOIN kelas k ON k.id=h.analysis_class_id AND k.tenant_id=h.tenant_id
  LEFT JOIN exam_session es ON es.id=h.exam_session_id AND es.tenant_id=h.tenant_id
+ LEFT JOIN exam e ON e.id=es.exam_id AND e.tenant_id=h.tenant_id
  LEFT JOIN mapel m ON m.id=h.mapel_id AND m.tenant_id=h.tenant_id
 `
 
@@ -115,17 +117,18 @@ func getResponseAnalysis(c *fiber.Ctx, tenantID int) error {
 // Filter options depend on the caller's visibility, not on other selections.
 func (r *responseAnalysis) filters(ctx context.Context, tx *sql.Tx, scope string, args []any) error {
 	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT COALESCE(sp.id,0),COALESCE(sp.nama,''),
- COALESCE(es.id,0),COALESCE(es.nama,''),COALESCE(m.nama_mapel,''),
+ COALESCE(es.id,0),COALESCE(es.nama,''),COALESCE(e.jenis,''),COALESCE(NULLIF(TRIM(e.nama),''),m.nama_mapel,''),
  COALESCE(k.id,0),COALESCE(k.nama_kelas,'')`+analysisJoins+scope, args...)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	pkgs, sessions, classes := map[int]string{}, map[int]string{}, map[int]string{}
+	kinds := map[int]string{}
 	for rows.Next() {
 		var p, s, k analysisOption
-		var subject string
-		if err := rows.Scan(&p.ID, &p.Name, &s.ID, &s.Name, &subject, &k.ID, &k.Name); err != nil {
+		var exam string
+		if err := rows.Scan(&p.ID, &p.Name, &s.ID, &s.Name, &s.Kind, &exam, &k.ID, &k.Name); err != nil {
 			return err
 		}
 		if p.ID > 0 {
@@ -138,16 +141,16 @@ func (r *responseAnalysis) filters(ctx context.Context, tx *sql.Tx, scope string
 			if strings.TrimSpace(s.Name) == "" {
 				s.Name = fmt.Sprintf("Sesi %d", s.ID)
 			}
-			if subject != "" {
-				s.Name = subject + " · " + s.Name
+			if exam != "" && !strings.EqualFold(exam, strings.TrimSpace(s.Name)) {
+				s.Name = exam + " · " + s.Name
 			}
-			sessions[s.ID] = s.Name
+			sessions[s.ID], kinds[s.ID] = s.Name, s.Kind
 		}
 	}
 	options := func(m map[int]string) []analysisOption {
 		out := make([]analysisOption, 0, len(m))
 		for id, name := range m {
-			out = append(out, analysisOption{id, name})
+			out = append(out, analysisOption{ID: id, Name: name})
 		}
 		sort.Slice(out, func(i, j int) bool {
 			if out[i].Name == out[j].Name {
@@ -158,6 +161,9 @@ func (r *responseAnalysis) filters(ctx context.Context, tx *sql.Tx, scope string
 		return out
 	}
 	r.Packages, r.Sessions, r.Classes = options(pkgs), options(sessions), options(classes)
+	for i := range r.Sessions {
+		r.Sessions[i].Kind = kinds[r.Sessions[i].ID]
+	}
 	return rows.Err()
 }
 

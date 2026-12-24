@@ -54,7 +54,8 @@ func StaffingAccess(documents bool) fiber.Handler {
 const teacherMembership = ` AND (EXISTS(SELECT 1 FROM exam_session_peserta sp JOIN exam_session g ON g.id=sp.session_id
  WHERE g.susulan_id=? AND g.deleted_at IS NULL AND sp.peserta_id=p.id AND sp.ruang_id=?)
  OR (EXISTS(SELECT 1 FROM exam_session_kelas sk JOIN kelas k ON k.id=sk.kelas_id
- WHERE sk.session_id=? AND k.id=p.kelas_id AND k.tenant_id=p.tenant_id AND k.deleted_at IS NULL)
+ WHERE sk.session_id=? AND k.id=p.kelas_id AND k.tenant_id=p.tenant_id AND k.deleted_at IS NULL
+ AND NOT EXISTS(SELECT 1 FROM exam_elective_out x WHERE x.session_id=sk.session_id AND x.peserta_id=p.id))
  AND (p.ruang_id=? OR (coalesce(p.ruang_id,0)=0 AND
  (SELECT count(*) FROM exam_session_ruang WHERE session_id=?)=1))))`
 
@@ -71,13 +72,28 @@ func teacherRoom(c *fiber.Ctx) (int, int) {
 	return room, session
 }
 
+// quizMembership is the same predicate for a quiz: every student of it, whatever the room.
+const quizMembership = ` AND EXISTS(SELECT 1 FROM exam_session s WHERE s.id=? AND ` + quizRoster + `)`
+
+// teacherStudents limits a query on students p to those the teacher watches now, in their
+// assigned room or in their own quiz.
+func teacherStudents(c *fiber.Ctx) (session int, where string, args []any, ok bool) {
+	room, session := teacherRoom(c)
+	if c.Locals("quiz") != nil {
+		return session, quizMembership, []any{session}, session > 0
+	}
+	return session, teacherMembership, membershipArgs(session, room), session > 0 && room > 0
+}
+
 func checkTeacherStudent(c *fiber.Ctx, student, session int) error {
 	room, sid := teacherRoom(c)
-	denied := room <= 0 || sid <= 0 || session <= 0
+	quiz := c.Locals("quiz") != nil
+	denied := (room <= 0 && !quiz) || sid <= 0 || session <= 0 || (quiz && session != sid)
 	if !denied && sid == session {
 		var one int
-		args := append([]any{c.Locals("tenant_id"), student}, membershipArgs(sid, room)...)
-		denied = db.DB.QueryRow("SELECT 1 FROM peserta p WHERE p.tenant_id=? AND p.id=? AND p.deleted_at IS NULL"+teacherMembership, args...).Scan(&one) != nil
+		_, where, members, ok := teacherStudents(c)
+		args := append([]any{c.Locals("tenant_id"), student}, members...)
+		denied = !ok || db.DB.QueryRow("SELECT 1 FROM peserta p WHERE p.tenant_id=? AND p.id=? AND p.deleted_at IS NULL"+where, args...).Scan(&one) != nil
 	} else if !denied {
 		var one int
 		denied = db.DB.QueryRow(`SELECT 1 FROM exam_session_peserta sp

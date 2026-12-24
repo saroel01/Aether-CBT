@@ -16,16 +16,16 @@ import (
 )
 
 // RefreshPackageKeys reads the answer keys of stored packages again after an update that can
-// grade more question types. Only packages whose key really differs are written, and those in
+// grade more question types. Only packages whose key or summary really differs are written, and those in
 // an offline transfer are left alone until it ends. A package that cannot be read keeps
 // what it has.
 func RefreshPackageKeys(ctx context.Context, database *sql.DB, soalDir string) (int, error) {
 	type stored struct {
 		id, tenant          int
 		uuid, slug, current string
-		exposure            string
+		exposure, summary   string
 	}
-	rows, err := database.QueryContext(ctx, `SELECT p.id,p.tenant_id,p.package_uuid,t.slug,COALESCE(p.answer_key,''),COALESCE(p.client_key_exposure,'')
+	rows, err := database.QueryContext(ctx, `SELECT p.id,p.tenant_id,p.package_uuid,t.slug,COALESCE(p.answer_key,''),COALESCE(p.client_key_exposure,''),COALESCE(p.grading_summary_json,'')
  FROM soal_package p JOIN tenants t ON t.id=p.tenant_id
  WHERE p.deleted_at IS NULL AND NOT EXISTS(SELECT 1 FROM exam_handoff_scope_lock h WHERE h.soal_package_id=p.id AND h.tenant_id=p.tenant_id)`)
 	if err != nil {
@@ -34,7 +34,7 @@ func RefreshPackageKeys(ctx context.Context, database *sql.DB, soalDir string) (
 	var packages []stored
 	for rows.Next() {
 		var p stored
-		if err := rows.Scan(&p.id, &p.tenant, &p.uuid, &p.slug, &p.current, &p.exposure); err != nil {
+		if err := rows.Scan(&p.id, &p.tenant, &p.uuid, &p.slug, &p.current, &p.exposure, &p.summary); err != nil {
 			rows.Close()
 			return 0, err
 		}
@@ -62,7 +62,11 @@ func RefreshPackageKeys(ctx context.Context, database *sql.DB, soalDir string) (
 		if err != nil {
 			return changed, err
 		}
-		if string(raw) == p.current && p.exposure == models.ClientKeyExposureServerOnly {
+		summary, err := json.Marshal(ispring.SummarizeKey(key))
+		if err != nil {
+			return changed, err
+		}
+		if string(raw) == p.current && string(summary) == p.summary && p.exposure == models.ClientKeyExposureServerOnly {
 			continue
 		}
 		tx, err := database.BeginTx(ctx, nil)

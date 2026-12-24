@@ -16,5 +16,6 @@ test('short names tell the language subjects apart', () => {
 	assert.equal(subjectShort('Bahasa Indonesia'), 'Ind');
 	assert.equal(subjectShort('Bahasa Inggris XII'), 'Ing');
 	assert.equal(subjectShort('UAS Kimia XII'), 'Kim');
+	assert.equal(subjectShort('Pengetahuan dan Pemahaman Umum'), 'PPU');
 	assert.equal(subjectShort(''), '?');
 });
