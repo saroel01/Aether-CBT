@@ -106,11 +106,7 @@
 			adminPassword = '';
 			adminPasswordConfirm = '';
 			adminForce = false;
-			toastState.success(
-				res.updated
-					? `Akun ${res.username} berhasil diperbarui.`
-					: `Akun admin ${res.username} berhasil dibuat.`
-			);
+			toastState.success(res.updated ? `Kata sandi akun ${res.username} sudah diganti.` : `Akun ${res.username} sudah dibuat.`);
 			await refresh();
 		} catch (err) {
 			toastState.error(getErrorMessage(err, 'Gagal menyimpan akun admin.'));
