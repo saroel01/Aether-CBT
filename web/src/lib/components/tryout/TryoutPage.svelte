@@ -57,8 +57,8 @@
 		return { id, exam_id: 0, nama: '', exam_nama: tryout.name, waktu_mulai: first.start_at, waktu_selesai: end, token: tryout.token, status: 'terjadwal', has_package: true };
 	});
 	const menu = $derived.by((): RowAction[] => [
-		...(over ? [] : [{ label: 'Ganti token', icon: 'key' as const, onselect: () => (rotating = true) }]),
-		...(opened ? [] : [{ label: 'Hapus tryout', icon: 'x' as const, danger: true, onselect: () => (removing = true) }])
+		...(over ? [] : [{ label: 'Ganti token', icon: 'ticket' as const, onselect: () => (rotating = true) }]),
+		...(opened ? [] : [{ label: 'Hapus tryout', icon: 'trash' as const, danger: true, onselect: () => (removing = true) }])
 	]);
 
 	async function load(): Promise<void> {
@@ -131,7 +131,7 @@
 	{#if undecided}
 		<div class="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-[var(--status-warning-soft)] px-5 py-3">
 			<p class="t-body text-[var(--status-warning)]"><strong class="font-semibold">{undecided} siswa</strong> belum punya mapel pilihan untuk tryout ini.</p>
-			<LinkButton size="sm" variant="secondary" href="/admin/tryouts/electives">Atur mapel pilihan</LinkButton>
+			<LinkButton size="sm" variant="secondary" href="/admin/tryouts/electives"><Icon name="branch" size={16} />Atur mapel pilihan</LinkButton>
 		</div>
 	{/if}
 
@@ -153,9 +153,9 @@
 						<div class="state"><StatusBadge tone={QUIZ_STATE[p.state].tone}>{QUIZ_STATE[p.state].label}</StatusBadge></div>
 						{#if !teacher && (p.state !== 'upcoming' || p.startable)}
 							<div class="acts">
-								{#if p.startable}<Button size="sm" variant="secondary" onclick={() => (starting = p)}><Icon name="clock" size={16} />Atur mulai</Button>{/if}
-								{#if p.extendable}<Button size="sm" variant="secondary" onclick={() => (adding = p)}><Icon name="clock" size={16} />Tambah waktu</Button>{/if}
-								{#if p.state !== 'upcoming'}<LinkButton size="sm" variant="secondary" href={`/admin/exam-sessions/live?session_id=${p.session_id}`}><Icon name="eye" size={16} />Pantau</LinkButton>{/if}
+								{#if p.startable}<Button size="sm" variant="secondary" onclick={() => (starting = p)}><Icon name="clock-move" size={16} />Atur mulai</Button>{/if}
+								{#if p.extendable}<Button size="sm" variant="secondary" onclick={() => (adding = p)}><Icon name="clock-plus" size={16} />Tambah waktu</Button>{/if}
+								{#if p.state !== 'upcoming'}<LinkButton size="sm" variant="secondary" href={`/admin/exam-sessions/live?session_id=${p.session_id}`}><Icon name="watch" size={16} />Pantau</LinkButton>{/if}
 							</div>
 						{/if}
 					</li>

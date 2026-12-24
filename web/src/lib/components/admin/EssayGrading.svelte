@@ -320,7 +320,7 @@
 	{:else if visibleItems.length === 0}
 		<div class="card">
 			<EmptyState
-				icon="edit"
+				icon="essay"
 				title={reviewFilter === 'pending' ? 'Tidak ada esai yang perlu dikoreksi' :
 					filterNoId || filterResultId || filterKelasId || filterMapelId ? 'Tidak ada jawaban yang cocok' : 'Belum ada jawaban esai'}
 				description={reviewFilter === 'pending' ? undefined : teacher ? 'Jawaban muncul setelah ujian selesai.' : undefined}

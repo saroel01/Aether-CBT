@@ -333,7 +333,7 @@
 		{:else}
 			<div class="line">
 				<div class="flex items-center gap-related">
-					<span class="symbol"><Icon name="monitor" size={20} /></span>
+					<span class="symbol"><Icon name="server" size={20} /></span>
 					<div>
 						<p class="text-[var(--text-muted)]">Server ini</p>
 						<h3 class="t-body font-semibold">{directory.identity.name || location.host}</h3>

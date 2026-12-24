@@ -11,9 +11,9 @@
 
 	const toneIcon: Record<ToastTone, IconName> = {
 		success: 'check',
-		error: 'alert',
+		error: 'x-circle',
 		warning: 'alert',
-		info: 'shield'
+		info: 'info'
 	};
 </script>
 

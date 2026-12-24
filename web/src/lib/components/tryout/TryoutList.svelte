@@ -60,7 +60,7 @@
 			</span>
 			<span class="when t-sm tabular">{days(t)}<span class="block text-[var(--text-muted)]">{t.parts.length} {partWord(t.sequential)}{#if t.parts.some((p) => p.elective)}, {t.parts.filter((p) => p.elective).length} pilihan{/if}</span></span>
 			<span class="state"><StatusBadge tone={QUIZ_STATE[t.state].tone}>{QUIZ_STATE[t.state].label}</StatusBadge></span>
-			<Icon name="chevron-down" size={16} class="chevron -rotate-90 text-[var(--text-muted)]" />
+			<Icon name="chevron-right" size={16} class="chevron text-[var(--text-muted)]" />
 		</a>
 	{/each}
 {/snippet}
@@ -80,7 +80,7 @@
 		<div class="card"><Spinner label="Memuat tryout…" /></div>
 	{:else if !list.length}
 		<div class="card px-field">
-			<EmptyState icon="layers" title="Belum ada tryout"
+			<EmptyState icon="target" title="Belum ada tryout"
 				description={teacher ? 'Tryout untuk kelas Anda dibuat oleh panitia dan muncul di sini.' : 'Satu tryout berisi beberapa mapel dengan satu token. Nilainya terkumpul dalam satu tabel dengan rata-rata dan peringkat.'}>
 				{#snippet action()}{#if !teacher}<LinkButton href="/admin/tryouts/form">Buat tryout</LinkButton>{/if}{/snippet}
 			</EmptyState>

@@ -9,7 +9,7 @@
 		action?: Snippet;
 	}
 
-	let { title, description = '', icon = 'archive', action }: Props = $props();
+	let { title, description = '', icon = 'file-text', action }: Props = $props();
 </script>
 
 <div class="flex flex-col items-center justify-center py-12 text-center">

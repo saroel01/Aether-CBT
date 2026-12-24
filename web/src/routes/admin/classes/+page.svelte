@@ -192,7 +192,7 @@
 		{:else if loadError}
 			<LoadIssue message={loadError} retry={loadData} />
 		{:else if classes.length === 0}
-			<EmptyState icon="layers" title="Belum ada kelas" />
+			<EmptyState icon="classroom" title="Belum ada kelas" />
 		{:else}
 			<PageWindow items={classes} unit="kelas" placeholder="Cari kelas"
 				searchText={(row) => [row.nama_kelas, row.tingkat].join(' ')}>
@@ -215,7 +215,7 @@
 										<td class="row-menu py-2 text-right">
 											<RowMenu label={c.nama_kelas} actions={[
 												{ label: 'Ubah kelas', icon: 'edit', onselect: () => openEdit(c) },
-												{ label: 'Nonaktifkan', icon: 'x', danger: true, onselect: () => (classToDelete = c) }
+												{ label: 'Nonaktifkan', icon: 'ban', danger: true, onselect: () => (classToDelete = c) }
 											]} />
 										</td>
 									</tr>

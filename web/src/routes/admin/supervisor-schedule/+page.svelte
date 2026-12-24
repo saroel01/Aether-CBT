@@ -207,7 +207,7 @@
        </Button>
        {#if data.can_sign}
         <Button disabled={busy} onclick={() => confirm = true}>
-         <Icon name="edit" size={16} />PDF bertanda tangan
+         <Icon name="signature" size={16} />PDF bertanda tangan
         </Button>
        {/if}
       </div>

@@ -117,8 +117,8 @@
 	let layout = $state<Layout>('list');
 	let boardVersion = $state(0);
 	const layoutOptions: ReadonlyArray<SegmentOption<Layout>> = [
-		{ value: 'list', label: 'Daftar', icon: 'menu' },
-		{ value: 'board', label: 'Papan ruang', icon: 'layers' }
+		{ value: 'list', label: 'Daftar', icon: 'list' },
+		{ value: 'board', label: 'Papan ruang', icon: 'board' }
 	];
 
 	type View = 'open' | 'done';
@@ -163,10 +163,10 @@
 	function rowActions(s: ExamSession): RowAction[] {
 		return [
 			{ label: 'Ubah jadwal', icon: 'edit', onselect: () => openEdit(s) },
-			...(s.status === 'terjadwal' || s.status === 'aktif' || s.status === 'selesai' ? [{ label: 'Pantau siswa', icon: 'monitor' as const, href: `/admin/exam-sessions/live?session_id=${s.id}` }] : []),
-			{ label: 'Kelas dan ruang', icon: 'users', onselect: () => openLinkModal(s) },
-			...(canShareToken(undefined, s.status) ? [{ label: 'Ganti token', icon: 'key' as const, onselect: () => (toRotate = s) }] : []),
-			{ label: 'Nonaktifkan', icon: 'x', danger: true, onselect: () => (toDelete = s) }
+			...(s.status === 'terjadwal' || s.status === 'aktif' || s.status === 'selesai' ? [{ label: 'Pantau siswa', icon: 'watch' as const, href: `/admin/exam-sessions/live?session_id=${s.id}` }] : []),
+			{ label: 'Kelas dan ruang', icon: 'classroom', onselect: () => openLinkModal(s) },
+			...(canShareToken(undefined, s.status) ? [{ label: 'Ganti token', icon: 'ticket' as const, onselect: () => (toRotate = s) }] : []),
+			{ label: 'Nonaktifkan', icon: 'ban', danger: true, onselect: () => (toDelete = s) }
 		];
 	}
 
@@ -536,10 +536,10 @@
 	<PageHead title="Jadwal ujian">
 		{#if handoff}
 			<Button variant="secondary" disabled={loading || Boolean(loadError)} onclick={() => selectedWave = 0}>
-				<Icon name="monitor" size={16} /> Pindah server
+				<Icon name="server" size={16} /> Pindah server
 			</Button>
 		{/if}
-		<Button disabled={loading || Boolean(loadError)} onclick={openCreate}><Icon name="plus" size={16} /> Buat jadwal</Button>
+		<Button disabled={loading || Boolean(loadError)} onclick={openCreate}><Icon name="calendar-plus" size={16} /> Buat jadwal</Button>
 	</PageHead>
 
 	<div><SegmentedControl ariaLabel="Tampilan jadwal" options={layoutOptions} bind:value={layout} /></div>
@@ -882,7 +882,7 @@
 	{#snippet footer()}
 		<Button variant="secondary" onclick={() => (toRotate = null)}>Batal</Button>
 		<Button variant="primary" loading={rotating} onclick={() => void confirmRotateToken()}>
-			<Icon name="refresh" size={14} />
+			<Icon name="ticket" size={14} />
 			<span>Ganti token</span>
 		</Button>
 	{/snippet}

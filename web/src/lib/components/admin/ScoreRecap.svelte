@@ -295,7 +295,7 @@
 				</EmptyState>
 			{:else}
 				<EmptyState
-					icon="file-text"
+					icon="bar-chart"
 					title="Belum ada hasil ujian"
 					description={teacher ? 'Nilai siswa muncul di sini begitu mereka mengumpulkan jawaban.' : ''}
 				/>

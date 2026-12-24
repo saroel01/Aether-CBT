@@ -210,7 +210,7 @@ import { dutySubject } from '#lib/utils/subject.js';
 
 <div class="space-y-6 [overflow-wrap:anywhere]">
  <PageHead title={accounts ? 'Akun guru' : 'Jadwal pengawas'}>
-  <LinkButton variant="secondary" href="/admin/staffing/attendance"><Icon name="check" size={16} />Kehadiran</LinkButton>
+  <LinkButton variant="secondary" href="/admin/staffing/attendance"><Icon name="clipboard-check" size={16} />Kehadiran</LinkButton>
   <LinkButton variant="secondary" href="/admin/supervisor-schedule"><Icon name="printer" size={16} />Cetak jadwal</LinkButton>
   <Button onclick={() => edit()} disabled={saving || busy || !!loadError}><Icon name="plus" size={16} />Tambah guru</Button>
  </PageHead>
