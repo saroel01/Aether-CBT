@@ -394,19 +394,21 @@ func TestTheScheduleEndsTheTimeOfAStudentWhoCameLate(t *testing.T) {
 
 func TestLateDeviceWithTheSameAnswersIsDone(t *testing.T) {
 	for _, collected := range []bool{true, false} {
-		s := newCopySchool(t)
-		a := s.start("dev-A")
-		s.save(a, 1, s.right(a))
-		s.left(30)
-		if collected {
-			s.collect()
+		t.Run(fmt.Sprintf("collected before %v", collected), func(t *testing.T) {
+			s := newCopySchool(t)
+			a := s.start("dev-A")
+			s.save(a, 1, s.right(a))
+			s.left(30)
+			if collected {
+				s.collect()
+				s.grade()
+			}
+			code, data := s.submit(a, "Jakarta")
 			s.grade()
-		}
-		code, data := s.submit(a, "Jakarta")
-		s.grade()
-		if code != 200 || s.results("Jakarta") != 1 || s.count(`SELECT count(*) FROM submission_intake`) != 1 {
-			t.Fatalf("collected before %v: %d %v", collected, code, data)
-		}
+			if code != 200 || s.results("Jakarta") != 1 || s.count(`SELECT count(*) FROM submission_intake`) != 1 {
+				t.Fatalf("%d %v", code, data)
+			}
+		})
 	}
 }
 
