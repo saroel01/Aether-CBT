@@ -5,7 +5,7 @@
 	import { getErrorMessage } from '#lib/utils/errors.js';
 	import { formatDateTime, toLocalDateTimeInput, type SchoolTimezone } from '#lib/utils/format.js';
 	import { QUIZ_STATE } from '#lib/utils/quiz.js';
-	import type { Tryout } from '#lib/utils/tryout.js';
+	import { partWord, type Tryout } from '#lib/utils/tryout.js';
 	import LoadIssue from '#lib/components/admin/LoadIssue.svelte';
 	import PageWindow from '#lib/components/admin/PageWindow.svelte';
 	import EmptyState from '#lib/components/ui/EmptyState.svelte';
@@ -58,7 +58,7 @@
 				<span class="t-body block font-semibold">{t.name}</span>
 				<span class="t-sm block text-[var(--text-muted)]">{t.classes.map((c) => c.name).join(', ')}</span>
 			</span>
-			<span class="when t-sm tabular">{days(t)}<span class="block text-[var(--text-muted)]">{t.parts.length} mapel{#if t.parts.some((p) => p.elective)}, {t.parts.filter((p) => p.elective).length} pilihan{/if}</span></span>
+			<span class="when t-sm tabular">{days(t)}<span class="block text-[var(--text-muted)]">{t.parts.length} {partWord(t.sequential)}{#if t.parts.some((p) => p.elective)}, {t.parts.filter((p) => p.elective).length} pilihan{/if}</span></span>
 			<span class="state"><StatusBadge tone={QUIZ_STATE[t.state].tone}>{QUIZ_STATE[t.state].label}</StatusBadge></span>
 			<Icon name="chevron-down" size={16} class="chevron -rotate-90 text-[var(--text-muted)]" />
 		</a>

@@ -67,7 +67,7 @@ func tryoutResultSheets(c *fiber.Ctx) error {
 		return tryoutError(c, err)
 	}
 	if book.Tryout.State != "over" {
-		return utils.ErrorResponse(c, fiber.StatusConflict, "Tryout belum selesai. Tunggu sampai semua mapel ditutup.")
+		return utils.ErrorResponse(c, fiber.StatusConflict, "Tryout belum selesai. Tunggu sampai jadwal terakhirnya ditutup.")
 	}
 	sheets := []resultSheet{}
 	for _, s := range book.Students {
@@ -163,14 +163,18 @@ func (p *examSheet) result(s resultSheet, clean func(string) string, zone string
 	}
 	p.y += 4
 
+	partHead := "Mapel"
+	if t.Sequential {
+		partHead = "Bagian"
+	}
 	withIRT := false
 	for _, part := range t.Parts {
 		withIRT = withIRT || part.IRT != nil
 	}
-	heads := []string{"Mapel", "Nilai", "Benar", "Benar sebagian", "Salah", "Kosong", "Jumlah soal"}
+	heads := []string{partHead, "Nilai", "Benar", "Benar sebagian", "Salah", "Kosong", "Jumlah soal"}
 	widths := []float64{66, 20, 18, 24, 18, 18, 18}
 	if withIRT {
-		heads = []string{"Mapel", "Nilai", "Skor IRT latihan", "Benar", "Benar sebagian", "Salah", "Kosong", "Jumlah soal"}
+		heads = []string{partHead, "Nilai", "Skor IRT latihan", "Benar", "Benar sebagian", "Salah", "Kosong", "Jumlah soal"}
 		widths = []float64{46, 20, 24, 17, 22, 17, 18, 18}
 	}
 	edges := []float64{sheetLeft}
@@ -266,7 +270,7 @@ func (p *examSheet) result(s resultSheet, clean func(string) string, zone string
 	}
 	if hard {
 		p.heading("Jawaban benar menurut tingkat kesulitan")
-		heads = []string{"Mapel", "Soal mudah", "Soal sedang", "Soal sulit"}
+		heads = []string{partHead, "Soal mudah", "Soal sedang", "Soal sulit"}
 		widths = []float64{65, 39, 39, 39}
 		edges = []float64{sheetLeft}
 		for _, w := range widths {

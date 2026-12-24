@@ -89,13 +89,14 @@ type studentPart struct {
 }
 
 type studentTryout struct {
-	ID      int           `json:"id"`
-	Name    string        `json:"name"`
-	StartAt time.Time     `json:"start_at"`
-	EndAt   time.Time     `json:"end_at"`
-	Parts   []studentPart `json:"parts"`
-	Average *float64      `json:"average,omitempty"`
-	IRT     *int          `json:"irt,omitempty"`
+	ID         int           `json:"id"`
+	Name       string        `json:"name"`
+	Sequential bool          `json:"sequential"`
+	StartAt    time.Time     `json:"start_at"`
+	EndAt      time.Time     `json:"end_at"`
+	Parts      []studentPart `json:"parts"`
+	Average    *float64      `json:"average,omitempty"`
+	IRT        *int          `json:"irt,omitempty"`
 }
 
 const (
@@ -116,7 +117,7 @@ const packageInUse = `EXISTS(SELECT 1 FROM exam_session u JOIN exam ue ON ue.id=
 // readStudentTryout reads the result of one student. It does not look at whether the
 // committee shows it yet.
 func readStudentTryout(ctx context.Context, tenant, student int, t *tryoutItem, r *tryoutResults) (*studentTryout, error) {
-	out := &studentTryout{ID: t.ID, Name: t.Name, Parts: []studentPart{}}
+	out := &studentTryout{ID: t.ID, Name: t.Name, Sequential: t.Sequential, Parts: []studentPart{}}
 	states := map[int]string{}
 	for _, c := range r.Calculations {
 		states[c.SessionID] = c.State

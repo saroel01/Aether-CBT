@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { formatScore } from '#lib/utils/format.js';
-	import { tryoutScoreNote, type TryoutBook, type TryoutScore, type TryoutStudent } from '#lib/utils/tryout.js';
+	import { partWord, tryoutScoreNote, type TryoutBook, type TryoutScore, type TryoutStudent } from '#lib/utils/tryout.js';
+	import { subjectShort } from '#lib/utils/subject.js';
 	import EmptyState from '#lib/components/ui/EmptyState.svelte';
 	import Icon from '#lib/components/ui/Icon.svelte';
 	import Select from '#lib/components/ui/Select.svelte';
@@ -11,6 +12,9 @@
 	let query = $state('');
 	let room = $state(0);
 	const parts = $derived(book.tryout.parts);
+	const word = $derived(partWord(book.tryout.sequential));
+	/** Many long names do not fit above their columns; the note below the table spells them out. */
+	const short = $derived(parts.length > 5 && new Set(parts.map((p) => subjectShort(p.subject))).size === parts.length);
 	const classes = $derived(book.tryout.classes);
 	const shown = $derived.by(() => {
 		const text = query.trim().toLowerCase();
@@ -62,7 +66,7 @@
 				<thead>
 					<tr>
 						<th scope="col" class="who">Siswa</th>
-						{#each parts as p (p.session_id)}<th scope="col" class="num">{p.subject}</th>{/each}
+						{#each parts as p (p.session_id)}<th scope="col" class="num" class:slim={short}>{#if short}<abbr title={p.subject}>{subjectShort(p.subject)}</abbr>{:else}{p.subject}{/if}</th>{/each}
 						<th scope="col" class="num">Rata-rata</th><th scope="col" class="num">Peringkat kelas</th><th scope="col" class="num">Peringkat semua</th>
 					</tr>
 				</thead>
@@ -74,7 +78,7 @@
 							{#if s.average !== undefined}
 								<td class="num tabular font-semibold">{formatScore(s.average)}{@render irt(s.irt)}</td><td class="num tabular">{s.class_rank}</td><td class="num tabular">{s.rank}</td>
 							{:else}
-								<td class="num t-sm faint" colspan="3">Belum lengkap, {s.taken} dari {s.scores.length} mapel</td>
+								<td class="num t-sm faint" colspan="3">Belum lengkap, {s.taken} dari {s.scores.length} {word}</td>
 							{/if}
 						</tr>
 					{/each}
@@ -89,7 +93,7 @@
 							<span class="min-w-0"><span class="t-body block font-medium">{s.name}</span><span class="t-sm tabular block text-[var(--text-muted)]">{s.number}, {s.class}</span></span>
 							<span class="text-right">
 								{#if s.average !== undefined}<strong class="tabular block font-semibold">{formatScore(s.average)}</strong><span class="t-sm tabular block text-[var(--text-muted)]">Peringkat {s.rank}</span>
-								{:else}<span class="t-sm faint">{s.taken} dari {s.scores.length} mapel</span>{/if}
+								{:else}<span class="t-sm faint">{s.taken} dari {s.scores.length} {word}</span>{/if}
 							</span>
 							<Icon name="chevron-down" size={16} class="chevron" />
 						</summary>
@@ -102,7 +106,7 @@
 			{/each}
 		</ul>
 	{/if}
-	<p class="t-sm border-t border-[var(--border-default)] px-5 py-3 text-[var(--text-muted)]">Peringkat hanya untuk siswa yang nilainya lengkap di semua mapelnya. Nilai yang kosong tidak dihitung nol. Siswa tidak melihat peringkat ini.{#if hasIrt}{' '}Angka IRT adalah skor latihan antara 200 dan 800 dengan rata-rata peserta 500, bukan perkiraan nilai TKA atau UTBK.{/if}</p>
+	<p class="t-sm border-t border-[var(--border-default)] px-5 py-3 text-[var(--text-muted)]">{#if short}<span class="names">{parts.map((p) => `${subjectShort(p.subject)}: ${p.subject}`).join(', ')}.{' '}</span>{/if}Peringkat hanya untuk siswa yang nilainya lengkap di semua {word}nya. Nilai yang kosong tidak dihitung nol. Siswa tidak melihat peringkat ini.{#if hasIrt}{' '}Angka IRT adalah skor latihan antara 200 dan 800 dengan rata-rata peserta 500, bukan perkiraan nilai TKA atau UTBK.{/if}</p>
 </section>
 
 <style>
@@ -118,6 +122,8 @@
 	th, td { padding: .625rem .875rem; border-top: 1px solid var(--border-default); text-align: left; vertical-align: middle; }
 	thead th { background: var(--bg-canvas); font-size: var(--text-sm); font-weight: 500; color: var(--text-muted); vertical-align: bottom; }
 	.num { min-width: 5.5rem; max-width: 9rem; text-align: right; }
+	.slim { min-width: 4.75rem; }
+	abbr { text-decoration: none; }
 	.who { position: sticky; left: 0; z-index: 1; min-width: 13rem; padding-left: 1.25rem; background: var(--bg-surface); }
 	thead .who { background: var(--bg-canvas); }
 	th:last-child, td:last-child { padding-right: 1.25rem; }
@@ -132,7 +138,9 @@
 	.narrow dl div + div { border-top: 1px solid var(--border-default); }
 	.narrow dt { color: var(--text-secondary); }
 	.narrow dd { text-align: right; font-weight: 600; }
+	.names { display: none; }
 	@media (min-width: 48rem) {
+		.names { display: inline; }
 		.facts { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 		.facts > :first-child { grid-column: auto; }
 		.two { grid-template-columns: minmax(0, 1fr) 14rem; }

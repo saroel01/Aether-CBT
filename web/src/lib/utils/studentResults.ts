@@ -30,6 +30,8 @@ export interface StudentPart {
 export interface StudentTryout {
 	id: number;
 	name: string;
+	/** The parts were held one after another, as in the UTBK. */
+	sequential: boolean;
 	start_at: string;
 	end_at: string;
 	parts: StudentPart[];

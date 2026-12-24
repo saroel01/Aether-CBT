@@ -24,6 +24,18 @@ Satu tryout berisi beberapa mapel dengan satu token. Nilai semua mapel terkumpul
 - Peringkat hanya terlihat oleh admin dan guru. Guru melihat siswa di kelas yang diajarnya, di menu **Nilai > Tryout**.
 - Tryout tidak memunculkan daftar susulan, tidak memakai KKM, dan tidak bisa dipindahkan ke server lain.
 
+## Bentuk berurutan (UTBK)
+
+Pilih **Berurutan (UTBK)** di formulir tryout. Formulirnya langsung berisi tujuh subtes UTBK 2027: Penalaran Umum, Pengetahuan dan Pemahaman Umum, Pemahaman Bacaan dan Menulis, Pengetahuan Kuantitatif, Literasi Ilmu Pengetahuan, Literasi Bahasa Inggris, dan Penalaran Matematika. Urutan, waktu, dan bagiannya boleh diubah.
+
+- Satu bagian memakai satu paket soal. Mapel dengan nama bagian itu dibuat sendiri oleh aplikasi saat tryout disimpan.
+- Nama subtes mengikuti pengumuman SNPMB 2027 (15 Desember 2026). Waktu per subtes 2027 belum ditemukan, jadi memakai waktu 2026. Dua subtes yang waktunya 42,5 menit dibulatkan menjadi 43.
+- Semua siswa mengikuti jam yang sama. Siswa bisa masuk sampai satu jam sebelumnya dan menunggu di halamannya. Siswa yang terlambat masuk hanya mendapat sisa waktu bagian itu.
+- Siswa menekan **Mulai ujian** sekali. Saat waktu habis, jawabannya terkirim sendiri, lalu bagian berikutnya terbuka setelah jeda. Siswa yang selesai lebih cepat menunggu, dan bagian yang sudah lewat tidak bisa dibuka lagi.
+- Panitia bisa menekan **Atur mulai** untuk memajukan atau mengundurkan bagian berikutnya, dan **Tambah waktu** untuk bagian yang sedang dikerjakan. Bagian sesudahnya ikut bergeser.
+- Setelah listrik padam, **Tambah waktu** juga membuka lagi bagian terakhir yang sempat dikerjakan, selama belum ada siswa yang membuka bagian sesudahnya dan belum lewat dua jam. Kalau server mati sebentar, siswa tetap mengerjakan di perangkatnya dan jawabannya terkirim setelah tersambung.
+- Mapel pilihan tidak tersedia di bentuk ini.
+
 ## Skor IRT latihan
 
 Skor ini mengenalkan siswa pada cara penilaian IRT. Ini bukan perkiraan nilai TKA atau UTBK. Nilai biasa tetap menjadi nilai utama dan tetap menentukan peringkat.

@@ -21,6 +21,10 @@ export interface TryoutPart {
 	begun: boolean;
 	submitted: number;
 	expected: number;
+	/** The committee can give it more time now. */
+	extendable?: boolean;
+	/** The committee can decide when it starts. */
+	startable?: boolean;
 }
 
 export interface Tryout {
@@ -28,6 +32,9 @@ export interface Tryout {
 	name: string;
 	/** Absent for teachers. */
 	token?: string;
+	/** The parts follow each other on one clock, as in the UTBK. */
+	sequential: boolean;
+	gap_minutes: number;
 	state: QuizState;
 	classes: Named[];
 	parts: TryoutPart[];
@@ -161,6 +168,49 @@ export function overlaps(rows: PartRow[], slack: number): Map<number, PartRow> {
 	});
 	return found;
 }
+
+/** The sections of the UTBK 2027 as announced in December 2026. The minutes are those of 2026, with 42.5 rounded up. */
+export const UTBK_SECTIONS = [
+	{ name: 'Penalaran Umum', questions: 30, minutes: 30 },
+	{ name: 'Pengetahuan dan Pemahaman Umum', questions: 20, minutes: 15 },
+	{ name: 'Pemahaman Bacaan dan Menulis', questions: 20, minutes: 25 },
+	{ name: 'Pengetahuan Kuantitatif', questions: 20, minutes: 20 },
+	{ name: 'Literasi Ilmu Pengetahuan', questions: 30, minutes: 43 },
+	{ name: 'Literasi Bahasa Inggris', questions: 20, minutes: 20 },
+	{ name: 'Penalaran Matematika', questions: 20, minutes: 43 }
+] as const;
+
+/** Adds the sections the school does not have as a subject yet. Those get an id below zero until the tryout is saved. */
+export function withSections(subjects: Named[]): Named[] {
+	const known = new Set(subjects.map((s) => s.name.toLowerCase()));
+	return [...subjects, ...UTBK_SECTIONS.map((s, i) => ({ id: -1 - i, name: s.name as string })).filter((s) => !known.has(s.name.toLowerCase()))];
+}
+
+/** The seven sections as rows of the form. */
+export function utbkRows(subjects: Named[], key: () => number): PartRow[] {
+	return UTBK_SECTIONS.map(({ name, minutes }) => ({
+		key: key(), session_id: 0, subject_id: subjects.find((s) => s.name.toLowerCase() === name.toLowerCase())?.id ?? 0, package_id: 0,
+		start: '', minutes: String(minutes), elective: false, begun: false
+	}));
+}
+
+/** Start and end of parts that follow each other. An incomplete row leaves the ones after it open. */
+export function chain(rows: PartRow[], start: string, gap: number): ({ start: string; end: string } | null)[] {
+	let next = wall(start);
+	return rows.map((row) => {
+		if (row.begun && row.end) {
+			next = wall(row.end) + gap * MINUTE;
+			return { start: row.start, end: row.end };
+		}
+		const end = next + (/^\d{1,3}$/.test(row.minutes.trim()) ? Number(row.minutes) : NaN) * MINUTE;
+		const times = Number.isNaN(end) ? null : { start: toWall(next), end: toWall(end) };
+		next = end + gap * MINUTE;
+		return times;
+	});
+}
+
+/** What the parts of a tryout are called. */
+export const partWord = (sequential?: boolean): string => (sequential ? 'bagian' : 'mapel');
 
 export interface PackageOption {
 	value: number;

@@ -9,6 +9,9 @@
 	import { getErrorMessage } from '#lib/utils/errors.js';
 	import { normalizeSchoolTimezone } from '#lib/api/school.js';
 	import { formatDateTime, formatTime, toLocalDateTimeInput } from '#lib/utils/format.js';
+	import { formatHMS } from '#lib/timer.js';
+	import { loadPendingSubmission } from '#lib/exam/pendingSubmission.js';
+	import { loadByToken } from '#lib/exam/savedAnswers.js';
 	import { duePart } from '#lib/utils/tryout.js';
 	import AccountMenu from '#lib/components/ui/AccountMenu.svelte';
 	import Avatar from '#lib/components/ui/Avatar.svelte';
@@ -50,6 +53,39 @@
 	const others = $derived(sessions.filter((s) => s.id !== entered?.id && !series.includes(s)).sort((a, b) =>
 		Number(Boolean(b.enterable)) - Number(Boolean(a.enterable)) || Number(Boolean(a.submitted)) - Number(Boolean(b.submitted))
 	));
+
+	// In a tryout whose parts follow each other the student starts once. After that this page
+	// is only the pause in between: it counts down and opens the next part.
+	const sequential = $derived(Boolean(current?.berurutan));
+	const underway = $derived(sequential && series.some((s) => s.submitted || wasOpened(s) || receiptBlocksStart(receipts[s.id])));
+	const opensAt = $derived(sequential && current?.mulai_dalam ? loadedAt + current.mulai_dalam * 1000 : 0);
+	let now = $state(Date.now());
+	const wait = $derived(opensAt ? Math.max(0, Math.ceil((opensAt - now) / 1000)) : 0);
+	const tried = new Set<number>();
+
+	$effect(() => {
+		if (!opensAt) return;
+		now = Date.now();
+		const tick = setInterval(() => (now = Date.now()), 1000);
+		// Not everybody at the same moment.
+		const open = setTimeout(() => void loadSessions(true), Math.min(opensAt - Date.now() + 300 + Math.random() * 2500, 2_000_000_000));
+		return () => { clearInterval(tick); clearTimeout(open); };
+	});
+	$effect(() => {
+		if (!current || !underway || loading || startingId !== null || !canEnter(current) || wasOpened(current) || tried.has(current.id)) return;
+		tried.add(current.id);
+		void startSession(current);
+	});
+
+	/** Answers of a part that ended while this device was off still have to be sent. */
+	function unsent(): boolean {
+		const attempt = authState.attempt;
+		const part = attempt && series.find((s) => s.berurutan && wasOpened(s));
+		if (!attempt || !part || part.submitted || Date.parse(part.waktu_selesai) > Date.now() || receiptBlocksStart(receipts[part.id])) return false;
+		const scope = { tenantId: authState.tenantId, pesertaId: attempt.pesertaId, pesertaNoId: attempt.pesertaNoId, sessionId: attempt.sessionId, attemptToken: attempt.attemptToken };
+		try { return Boolean(loadByToken(localStorage, scope)) && !loadPendingSubmission(localStorage, scope).record; }
+		catch { return false; }
+	}
 
 	function canEnter(sess: ExamSession): boolean {
 		return Boolean(sess.enterable) && sess.has_package !== false && !sess.submitted && !receiptBlocksStart(receipts[sess.id]);
@@ -114,6 +150,10 @@
 			loadedAt = Date.now();
 			errorMsg = '';
 			stale = false;
+			if (unsent()) {
+				await goto('/student/exam', { replaceState: true });
+				return;
+			}
 			// The receipt of an exam that was opened or handed in shows by itself.
 			for (const sess of sessions) {
 				if (wasOpened(sess) || (sess.submitted && (sess.id === authState.examSessionId || series.includes(sess)))) void checkReceipt(sess.id);
@@ -177,6 +217,7 @@
 				leaseEpoch: res.data.lease_epoch,
 				resumed: res.data.resumed || res.data.claimed_transfer,
 				examLabel: sess.tryout_id ? (sess.exam_nama ?? sessionTitle(sess)) : sessionTitle(sess),
+				next: sess.berurutan ? series.find((s) => Date.parse(s.waktu_mulai) > Date.parse(sess.waktu_mulai))?.mapel_nama : undefined,
 				pesertaId: user.id,
 				pesertaNoId: user.no_id ?? ''
 			});
@@ -283,8 +324,14 @@
 								<Button size="lg" fullWidth disabled={startingId !== null} loading={startingId === current.id} onclick={() => startSession(current)}>
 									{wasOpened(current) ? 'Lanjutkan ujian' : 'Mulai ujian'}
 								</Button>
+							{:else if wait && wait < 3600}
+								<div class="rounded-lg bg-[var(--bg-subtle)] p-4 text-center">
+									<p class="t-body font-medium">{underway ? 'Bagian berikutnya dimulai dalam' : 'Tryout dimulai dalam'}</p>
+									<p class="clock tabular" role="timer">{formatHMS(wait)}</p>
+									<p class="t-sm text-[var(--text-secondary)]">{underway ? 'Tunggu di halaman ini. Soalnya terbuka sendiri.' : 'Tunggu di halaman ini. Tombol Mulai ujian muncul saat waktunya tiba.'}</p>
+								</div>
 							{:else}
-								<p class="t-body rounded-lg bg-[var(--bg-subtle)] p-4 font-medium" role="status">{blockedReason(current)}.</p>
+								<p class="t-body rounded-lg bg-[var(--bg-subtle)] p-4 font-medium" role="status">{underway && series.every((s) => s.submitted || Date.parse(s.waktu_selesai) <= loadedAt) ? 'Semua bagian tryout ini sudah selesai' : blockedReason(current)}.</p>
 							{/if}
 						</div>
 						{#if startError?.id === current.id}
@@ -308,7 +355,7 @@
 
 			{#if current && series.length > 1}
 				<section aria-labelledby="series" class="mt-8">
-					<h2 id="series" class="card-title">Mapel Anda di tryout ini</h2>
+					<h2 id="series" class="card-title">{sequential ? 'Bagian tryout ini' : 'Mapel Anda di tryout ini'}</h2>
 					<ol class="card mt-3 divide-y divide-[var(--border-default)]">
 						{#each series as sess (sess.id)}
 							{@const done = sess.submitted || receiptBlocksStart(receipts[sess.id])}
@@ -324,7 +371,7 @@
 							</li>
 						{/each}
 					</ol>
-					<p class="t-sm mt-3 text-[var(--text-muted)]">Token Anda berlaku untuk semua mapel di atas. Halaman ini membuka mapel berikutnya dengan sendirinya.</p>
+					<p class="t-sm mt-3 text-[var(--text-muted)]">{sequential ? 'Setiap bagian punya waktu sendiri. Bagian yang sudah lewat tidak bisa dibuka lagi.' : 'Token Anda berlaku untuk semua mapel di atas. Halaman ini membuka mapel berikutnya dengan sendirinya.'}</p>
 				</section>
 			{/if}
 
@@ -364,5 +411,6 @@
 <style>
 	.lead { padding: 1.5rem 1.25rem; color: #C9D4EE; background: radial-gradient(130% 140% at 0% 0%, #2B4585 0%, transparent 62%), var(--night); }
 	.lead h1 { color: #fff; }
+	.clock { font-size: 2.5rem; font-weight: 600; line-height: 1.3; letter-spacing: -.02em; }
 	@media (min-width: 40rem) { .lead { padding: 1.75rem; } }
 </style>

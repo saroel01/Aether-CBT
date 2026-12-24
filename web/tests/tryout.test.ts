@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { arrange, duePart, nextStart, overlaps, packageOptions, type PartRow, type TryoutOptions } from '../src/lib/utils/tryout.ts';
+import { arrange, chain, duePart, nextStart, overlaps, packageOptions, type PartRow, type TryoutOptions, utbkRows, withSections } from '../src/lib/utils/tryout.ts';
 
 const row = (key: number, start: string, minutes: string, more: Partial<PartRow> = {}): PartRow =>
 	({ key, session_id: 0, subject_id: key, package_id: key, start, minutes, elective: false, begun: false, ...more });
@@ -47,4 +47,22 @@ test('a student is led to the part that is due', () => {
 	assert.equal(duePart(parts, () => false, 160)?.id, 3); // handed in the second, waits for the third
 	assert.equal(duePart(parts, () => false, 500)?.id, 3);
 	assert.equal(duePart([], () => true, 0), undefined);
+});
+
+test('the sections of the UTBK reuse the subjects a school already has', () => {
+	const subjects = withSections([{ id: 7, name: 'Kimia' }, { id: 8, name: 'penalaran umum' }]);
+	assert.equal(subjects.length, 8);
+	let key = 0;
+	const rows = utbkRows(subjects, () => ++key);
+	assert.equal(rows.length, 7);
+	assert.equal(rows[0]!.subject_id, 8);
+	assert.ok(rows.slice(1).every((r) => r.subject_id < 0));
+	assert.equal(new Set(rows.map((r) => r.subject_id)).size, 7);
+});
+
+test('parts of a sequence follow each other after the pause', () => {
+	const rows = [row(1, '', '30'), row(2, '', '15'), row(3, '', ''), row(4, '', '20')];
+	assert.deepEqual(chain(rows, '2027-01-11T07:30', 2).map((t) => t && `${t.start.slice(11)} ${t.end.slice(11)}`), ['07:30 08:00', '08:02 08:17', null, null]);
+	const later = chain([row(1, '2027-01-11T07:30', '30', { begun: true, end: '2027-01-11T08:10' }), row(2, '', '15')], '', 1);
+	assert.equal(later[1]?.start.slice(11), '08:11');
 });

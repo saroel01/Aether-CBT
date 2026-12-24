@@ -220,7 +220,7 @@ func exportTryoutScores(c *fiber.Ctx) error {
 	if len(irtColumn) > 1 {
 		head = append(head, "RATA-RATA SKOR IRT LATIHAN")
 	}
-	about := "Peringkat hanya untuk siswa yang nilainya lengkap di semua mapelnya."
+	about := "Peringkat hanya untuk siswa yang nilainya lengkap di semua " + partWord(book.Tryout.Sequential) + "nya."
 	if book.MixedElectives {
 		about += " Mapel pilihan siswa berbeda-beda, jadi rata-ratanya tidak sepenuhnya sebanding."
 	}
@@ -255,7 +255,7 @@ func exportTryoutScores(c *fiber.Ctx) error {
 		if s.Average != nil {
 			row[n-4], row[n-3], row[n-2] = *s.Average, s.ClassRank, s.Rank
 		} else {
-			row[n-1] = fmt.Sprintf("Belum lengkap, %d dari %d mapel", s.Taken, len(s.Scores))
+			row[n-1] = fmt.Sprintf("Belum lengkap, %d dari %d %s", s.Taken, len(s.Scores), partWord(book.Tryout.Sequential))
 		}
 		rows = append(rows, row)
 	}

@@ -160,6 +160,12 @@ def smoke(browser, db):
     expect(score.get_by_role("cell").nth(1)).to_have_text("100,0", timeout=20000)
     print("Admin held a tryout and saw the average.")
 
+    admin.goto("/admin/tryouts/form")
+    admin.get_by_role("radio", name="Berurutan (UTBK)").click()
+    expect(admin.get_by_label("Lama (menit)")).to_have_count(7)
+    expect(admin.get_by_label("Bagian 5", exact=True)).to_contain_text("Literasi Ilmu Pengetahuan")
+    print("A tryout in the form of the UTBK starts with its seven sections.")
+
     results = login(browser, "/student/results", "LT0001", "siswa123")
     results.get_by_role("heading", name="Belum ada hasil yang ditampilkan").wait_for()
     print("Student signed in without a token, and sees no results before the committee shows them.")

@@ -1,7 +1,9 @@
 package handlers
 
 import (
+	"math"
 	"strings"
+	"time"
 
 	"github.com/gofiber/fiber/v2"
 
@@ -87,6 +89,9 @@ func resolveSessionForToken(tenantID int, token string) resolvedSession {
 	if len(enterable) > 0 {
 		return resolvedSession{session: &enterable[0], alternatives: enterable, all: sessions}
 	}
+	if next := waitingRoom(tenantID, sessions, time.Now()); next != nil {
+		return resolvedSession{session: next, alternatives: []models.ExamSession{*next}, all: sessions}
+	}
 	// Matched but none enterable: report why (prefer the clearest reason).
 	reason := "session is not active"
 	for i := range sessions {
@@ -157,11 +162,18 @@ func MySessions(c *fiber.Ctx) error {
 		Jenis      string `json:"jenis"`
 		MapelNama  string `json:"mapel_nama,omitempty"`
 		TryoutNama string `json:"tryout_nama,omitempty"`
-		HasPackage bool   `json:"has_package"`
-		Submitted  bool   `json:"submitted"`
-		Enterable  bool   `json:"enterable"`
+		// Parts that follow each other: the page counts down and opens the next one by itself.
+		Berurutan  bool `json:"berurutan,omitempty"`
+		MulaiDalam int  `json:"mulai_dalam,omitempty"` // seconds, so the clock of the phone does not matter
+		HasPackage bool `json:"has_package"`
+		Submitted  bool `json:"submitted"`
+		Enterable  bool `json:"enterable"`
 	}
-	tryouts := map[int]string{}
+	type tryout struct {
+		name       string
+		sequential bool
+	}
+	tryouts := map[int]tryout{}
 	out := make([]sessionItem, 0, len(sessions))
 	for i := range sessions {
 		eligible, eligErr := svc.IsParticipantEligible(tenantID, pesertaID, sessions[i].ID)
@@ -169,16 +181,17 @@ func MySessions(c *fiber.Ctx) error {
 			continue
 		}
 
-		examNama, mapelNama, tryoutNama, jenis := "", "", "", models.ExamKindSemester
+		var series tryout
+		examNama, mapelNama, jenis := "", "", models.ExamKindSemester
 		if id := sessions[i].TryoutID; id != nil {
 			if _, known := tryouts[*id]; !known {
-				var name string
-				if err := db.DB.QueryRow(`SELECT nama FROM tryout WHERE id = ? AND tenant_id = ?`, *id, tenantID).Scan(&name); err != nil {
+				var t tryout
+				if err := db.DB.QueryRow(`SELECT nama, berurutan FROM tryout WHERE id = ? AND tenant_id = ?`, *id, tenantID).Scan(&t.name, &t.sequential); err != nil {
 					return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Jadwal tryout belum dapat dibaca.")
 				}
-				tryouts[*id] = name
+				tryouts[*id] = t
 			}
-			tryoutNama = tryouts[*id]
+			series = tryouts[*id]
 		}
 		hasPackage := false
 		if ex, exErr := examRepo.GetByID(tenantID, sessions[i].ExamID); exErr == nil && ex != nil {
@@ -205,6 +218,10 @@ func MySessions(c *fiber.Ctx) error {
 		}
 
 		enterable := svc.EffectiveEnterable(&sessions[i]) && hasPackage && !submitted
+		untilStart := 0
+		if wait := time.Until(sessions[i].WaktuMulai); series.sequential && wait > 0 {
+			untilStart = int(math.Ceil(wait.Seconds()))
+		}
 		// M1: never disclose session tokens to students; the token is the entry secret.
 		sessions[i].Token = ""
 		out = append(out, sessionItem{
@@ -212,7 +229,9 @@ func MySessions(c *fiber.Ctx) error {
 			ExamNama:    examNama,
 			Jenis:       jenis,
 			MapelNama:   mapelNama,
-			TryoutNama:  tryoutNama,
+			TryoutNama:  series.name,
+			Berurutan:   series.sequential,
+			MulaiDalam:  untilStart,
 			HasPackage:  hasPackage,
 			Submitted:   submitted,
 			Enterable:   enterable,

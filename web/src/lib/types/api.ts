@@ -203,6 +203,10 @@ export interface ExamSession {
 	/** The tryout this exam is a part of. */
 	tryout_id?: number;
 	tryout_nama?: string;
+	/** The parts of the tryout follow each other, and the next one opens by itself. */
+	berurutan?: boolean;
+	/** Seconds until such a part opens, by the clock of the server. */
+	mulai_dalam?: number;
 	/** An elective: only the named students take it. */
 	pilihan?: boolean;
 	/** Named students of a makeup exam or an elective. */

@@ -36,6 +36,7 @@ func RegisterTryoutRoutes(r fiber.Router) {
 	a.Delete("/:id", deleteTryout)
 	a.Post("/:id/token", rotateTryoutToken)
 	a.Post("/:id/parts/:session/extend", extendTryoutPart)
+	a.Post("/:id/parts/:session/start", startTryoutPart)
 	a.Get("/:id/scores/xlsx", exportTryoutScores)
 	a.Post("/:id/calculation", calculateTryout)
 	a.Put("/:id/results", showTryoutResults)
@@ -79,8 +80,12 @@ type tryoutPart struct {
 	Begun       bool      `json:"begun"` // over, running, or already opened by a student
 	Submitted   int       `json:"submitted"`
 	Expected    int       `json:"expected"`
+	// What the committee can do with the part now.
+	Extendable bool `json:"extendable,omitempty"`
+	Startable  bool `json:"startable,omitempty"`
 
 	examID int
+	opened bool
 }
 
 type tryoutClass struct {
@@ -89,12 +94,15 @@ type tryoutClass struct {
 }
 
 type tryoutItem struct {
-	ID      int           `json:"id"`
-	Name    string        `json:"name"`
-	Token   string        `json:"token,omitempty"`
-	State   string        `json:"state"`
-	Classes []tryoutClass `json:"classes"`
-	Parts   []tryoutPart  `json:"parts"`
+	ID    int    `json:"id"`
+	Name  string `json:"name"`
+	Token string `json:"token,omitempty"`
+	// Sequential parts follow each other on one clock, with a pause in between.
+	Sequential bool          `json:"sequential"`
+	GapMinutes int           `json:"gap_minutes"`
+	State      string        `json:"state"`
+	Classes    []tryoutClass `json:"classes"`
+	Parts      []tryoutPart  `json:"parts"`
 }
 
 // sessionTaker is who takes the session s through its classes.
@@ -110,7 +118,7 @@ const sessionOpened = `(EXISTS(SELECT 1 FROM cek_login l WHERE l.session_id=s.id
 // readTryouts loads tryouts with their parts in the order they are held. id 0 reads all.
 // A teacher sees the tryouts of the classes they teach.
 func readTryouts(ctx context.Context, q queryer, tenant, teacher, id int) ([]tryoutItem, error) {
-	rows, err := q.QueryContext(ctx, `SELECT t.id,t.nama,t.token FROM tryout t WHERE t.tenant_id=?1 AND t.deleted_at IS NULL AND (?2=0 OR t.id=?2)
+	rows, err := q.QueryContext(ctx, `SELECT t.id,t.nama,t.token,t.berurutan,t.jeda_menit FROM tryout t WHERE t.tenant_id=?1 AND t.deleted_at IS NULL AND (?2=0 OR t.id=?2)
  AND (?3=0 OR EXISTS(SELECT 1 FROM exam_session s JOIN exam_session_kelas sk ON sk.session_id=s.id
   WHERE s.tryout_id=t.id AND s.deleted_at IS NULL AND sk.kelas_id IN (SELECT a.class_id`+teachingAssignmentTables+`
    WHERE a.tenant_id=t.tenant_id AND a.teacher_id=?3 AND a.revoked_at IS NULL)))
@@ -122,7 +130,7 @@ func readTryouts(ctx context.Context, q queryer, tenant, teacher, id int) ([]try
 	out := []tryoutItem{}
 	for rows.Next() {
 		t := tryoutItem{Classes: []tryoutClass{}, Parts: []tryoutPart{}}
-		if err := rows.Scan(&t.ID, &t.Name, &t.Token); err != nil {
+		if err := rows.Scan(&t.ID, &t.Name, &t.Token, &t.Sequential, &t.GapMinutes); err != nil {
 			return nil, err
 		}
 		if teacher != 0 {
@@ -165,12 +173,11 @@ func readTryoutParts(ctx context.Context, q queryer, t *tryoutItem) error {
 	t.State = "upcoming"
 	for rows.Next() {
 		var p tryoutPart
-		var opened bool
 		if err := rows.Scan(&p.SessionID, &p.examID, &p.SubjectID, &p.Subject, &p.PackageID, &p.PackageName, &p.StartAt, &p.EndAt, &p.Minutes,
-			&p.Elective, &p.State, &opened, &p.Submitted, &p.Expected); err != nil {
+			&p.Elective, &p.State, &p.opened, &p.Submitted, &p.Expected); err != nil {
 			return err
 		}
-		p.Begun = opened || p.State != "upcoming"
+		p.Begun = p.opened || p.State != "upcoming"
 		over = over && p.State == "over"
 		if p.State != "upcoming" {
 			t.State = "running"
@@ -184,6 +191,7 @@ func readTryoutParts(ctx context.Context, q queryer, t *tryoutItem) error {
 	if over && len(t.Parts) > 0 {
 		t.State = "over"
 	}
+	t.mark(time.Now())
 	classes, err := q.QueryContext(ctx, `SELECT DISTINCT k.id,k.nama_kelas FROM exam_session s JOIN exam_session_kelas sk ON sk.session_id=s.id
  JOIN kelas k ON k.id=sk.kelas_id WHERE s.tryout_id=? AND s.deleted_at IS NULL`, t.ID)
 	if err != nil {
@@ -305,21 +313,28 @@ func tryoutOptions(c *fiber.Ctx) error {
 }
 
 type tryoutPartInput struct {
-	SessionID int    `json:"session_id"`
-	SubjectID int    `json:"subject_id"`
-	PackageID int    `json:"package_id"`
-	StartAt   string `json:"start_at"`
-	Minutes   int    `json:"minutes"`
-	Elective  bool   `json:"elective"`
+	SessionID int `json:"session_id"`
+	SubjectID int `json:"subject_id"`
+	// Instead of an id, for a subject that may not exist yet.
+	SubjectName string `json:"subject_name"`
+	PackageID   int    `json:"package_id"`
+	StartAt     string `json:"start_at"`
+	Minutes     int    `json:"minutes"`
+	Elective    bool   `json:"elective"`
 
 	start, end time.Time
 	subject    string
+	fixed      bool // Under way or over: start and end stay as they are.
 }
 
 type tryoutInput struct {
 	Name     string            `json:"name"`
 	ClassIDs []int             `json:"class_ids"`
 	Parts    []tryoutPartInput `json:"parts"`
+	// For parts that follow each other. Their own start times are ignored then.
+	Sequential bool   `json:"sequential"`
+	StartAt    string `json:"start_at"`
+	GapMinutes int    `json:"gap_minutes"`
 }
 
 // check validates everything that does not depend on parts already begun.
@@ -349,21 +364,25 @@ func (in *tryoutInput) check(ctx context.Context, tenant int) error {
 	if known != len(in.ClassIDs) {
 		return quizRefuse("Ada kelas yang sudah tidak tersedia. Muat ulang halamannya.")
 	}
-	seen := map[int]bool{}
+	seen := map[string]bool{}
 	for i := range in.Parts {
 		p := &in.Parts[i]
-		if err := db.DB.QueryRowContext(ctx, `SELECT nama_mapel FROM mapel WHERE id=? AND tenant_id=? AND deleted_at IS NULL`, p.SubjectID, tenant).Scan(&p.subject); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return quizRefuse(fmt.Sprintf("Pilih mapel di baris %d.", i+1))
-			}
+		if err := p.findSubject(ctx, db.DB, tenant, i+1); err != nil {
 			return err
 		}
-		if seen[p.SubjectID] {
+		key := strings.ToLower(p.subject)
+		if seen[key] {
 			return quizRefuse(p.subject + " tertulis dua kali.")
 		}
-		seen[p.SubjectID] = true
+		seen[key] = true
+		if p.fixed {
+			continue
+		}
 		if p.Minutes < 5 || p.Minutes > quizMaxMinutes {
 			return quizRefuse(fmt.Sprintf("Lama %s diisi antara 5 dan %d menit.", p.subject, quizMaxMinutes))
+		}
+		if in.Sequential {
+			continue
 		}
 		if p.start, err = time.Parse(time.RFC3339, p.StartAt); err != nil {
 			return quizRefuse("Isi tanggal dan jam mulai " + p.subject + ".")
@@ -371,6 +390,10 @@ func (in *tryoutInput) check(ctx context.Context, tenant int) error {
 		p.start = p.start.UTC().Truncate(time.Second)
 		p.end = p.start.Add(time.Duration(p.Minutes)*time.Minute + quizEntrySlack)
 	}
+	if in.Sequential {
+		return in.line(time.Now())
+	}
+	in.GapMinutes = 1
 	return in.checkOverlap()
 }
 
@@ -509,8 +532,12 @@ func createTryout(c *fiber.Ctx) error {
 	}
 	start, end := in.span()
 	id, err := saveQuiz(ctx, tenant, func(tx *sql.Tx, token string) (int, error) {
+		if err := in.createSubjects(ctx, tx, tenant); err != nil {
+			return 0, err
+		}
 		var id int
-		if err := tx.QueryRowContext(ctx, `INSERT INTO tryout(tenant_id,nama,token) VALUES(?,?,?) RETURNING id`, tenant, in.Name, token).Scan(&id); err != nil {
+		if err := tx.QueryRowContext(ctx, `INSERT INTO tryout(tenant_id,nama,token,berurutan,jeda_menit) VALUES(?,?,?,?,?) RETURNING id`,
+			tenant, in.Name, token, in.Sequential, in.GapMinutes).Scan(&id); err != nil {
 			return 0, err
 		}
 		for i := range in.Parts {
@@ -560,21 +587,21 @@ func updateTryout(c *fiber.Ctx) error {
 			current[p.SessionID] = p
 		}
 		kept := map[int]bool{}
+		begun := slices.ContainsFunc(old.Parts, func(p tryoutPart) bool { return p.Begun })
+		if begun && in.Sequential != old.Sequential {
+			return &quizRefusal{fiber.StatusConflict, "Tryout ini sudah dimulai, jadi bentuknya tidak bisa diubah."}
+		}
 		for i := range in.Parts { // A part under way ignores what the form says about it.
 			p := &in.Parts[i]
 			if was, ok := current[p.SessionID]; ok && was.Begun {
-				p.SubjectID, p.PackageID, p.Minutes, p.Elective, p.StartAt = was.SubjectID, was.PackageID, was.Minutes, was.Elective, was.StartAt.Format(time.RFC3339)
+				p.SubjectID, p.PackageID, p.Minutes, p.Elective = was.SubjectID, was.PackageID, was.Minutes, was.Elective
+				p.start, p.end, p.fixed = was.StartAt, was.EndAt, true // It may have been given extra time.
 			}
 		}
 		if err := in.check(ctx, tenant); err != nil {
 			return err
 		}
-		for i := range in.Parts {
-			if was, ok := current[in.Parts[i].SessionID]; ok && was.Begun {
-				in.Parts[i].end = was.EndAt // It may have been given extra time.
-			}
-		}
-		if err := in.checkOverlap(); err != nil {
+		if err := in.createSubjects(ctx, tx, tenant); err != nil {
 			return err
 		}
 		start, end := in.span()
@@ -583,7 +610,7 @@ func updateTryout(c *fiber.Ctx) error {
 		} else if taken {
 			return &quizRefusal{fiber.StatusConflict, "Token tryout ini dipakai jadwal lain di tanggal itu. Ganti tokennya lebih dulu."}
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE tryout SET nama=?,updated_at=CURRENT_TIMESTAMP WHERE id=?`, in.Name, id); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE tryout SET nama=?,berurutan=?,jeda_menit=?,updated_at=CURRENT_TIMESTAMP WHERE id=?`, in.Name, in.Sequential, in.GapMinutes, id); err != nil {
 			return err
 		}
 		for i := range in.Parts {
@@ -778,6 +805,9 @@ func extendTryoutPart(c *fiber.Ctx) error {
 		if at < 0 {
 			return sql.ErrNoRows
 		}
+		if old.Sequential {
+			return extendSequence(ctx, tx, tenant, old, at, in.Minutes)
+		}
 		part := old.Parts[at]
 		if part.State != "running" {
 			return &quizRefusal{fiber.StatusConflict, "Waktu hanya bisa ditambah saat mapelnya sedang berjalan."}
@@ -788,10 +818,8 @@ func extendTryoutPart(c *fiber.Ctx) error {
 				return &quizRefusal{fiber.StatusConflict, p.Subject + " dimulai sebelum tambahan waktu ini selesai. Undurkan dulu jam mulainya."}
 			}
 		}
-		if taken, err := tokenTaken(ctx, tx, tenant, id, old.Token, part.StartAt, end); err != nil {
+		if err := refuseTakenToken(ctx, tx, tenant, old, part.StartAt, end); err != nil {
 			return err
-		} else if taken {
-			return &quizRefusal{fiber.StatusConflict, "Token tryout ini dipakai jadwal lain setelah waktu ini. Ganti tokennya lebih dulu."}
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE exam_session SET waktu_selesai=?,durasi_menit=min(1440,?),updated_at=CURRENT_TIMESTAMP WHERE id=?`,
 			end.UTC().Format(sqliteTime), part.Minutes+in.Minutes, session); err != nil {

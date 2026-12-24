@@ -8,7 +8,7 @@
 	import { ApiError, getErrorMessage } from '#lib/utils/errors.js';
 	import { formatDateTime, formatTime, schoolZoneLabel, type SchoolTimezone } from '#lib/utils/format.js';
 	import { QUIZ_STATE } from '#lib/utils/quiz.js';
-	import type { TryoutBook, TryoutPart } from '#lib/utils/tryout.js';
+	import { partWord, type TryoutBook, type TryoutPart } from '#lib/utils/tryout.js';
 	import LoadIssue from '#lib/components/admin/LoadIssue.svelte';
 	import TokenCard from '#lib/components/supervision/TokenCard.svelte';
 	import Button from '#lib/components/ui/Button.svelte';
@@ -36,6 +36,7 @@
 	let loading = $state(true);
 	let busy = $state(false);
 	let adding = $state<TryoutPart>();
+	let starting = $state<TryoutPart>();
 	let rotating = $state(false);
 	let removing = $state(false);
 	let downloading = $state(false);
@@ -78,7 +79,7 @@
 		try {
 			await run();
 			toastState.success(message);
-			adding = undefined;
+			adding = starting = undefined;
 			rotating = false;
 			await load();
 		} catch (e) { toastState.error(getErrorMessage(e, 'Perubahan belum tersimpan.')); }
@@ -135,7 +136,7 @@
 	{/if}
 
 	<div class="top" class:with-token={series && !over}>
-		<section class="card overflow-hidden" aria-label="Mapel">
+		<section class="card overflow-hidden" aria-label={tryout.sequential ? 'Bagian' : 'Mapel'}>
 			<ul>
 				{#each tryout.parts as p (p.session_id)}
 					<li class="part">
@@ -150,10 +151,11 @@
 							{/if}
 						</div>
 						<div class="state"><StatusBadge tone={QUIZ_STATE[p.state].tone}>{QUIZ_STATE[p.state].label}</StatusBadge></div>
-						{#if !teacher && p.state !== 'upcoming'}
+						{#if !teacher && (p.state !== 'upcoming' || p.startable)}
 							<div class="acts">
-								{#if p.state === 'running'}<Button size="sm" variant="secondary" onclick={() => (adding = p)}><Icon name="clock" size={16} />Tambah waktu</Button>{/if}
-								<LinkButton size="sm" variant="secondary" href={`/admin/exam-sessions/live?session_id=${p.session_id}`}><Icon name="eye" size={16} />Pantau</LinkButton>
+								{#if p.startable}<Button size="sm" variant="secondary" onclick={() => (starting = p)}><Icon name="clock" size={16} />Atur mulai</Button>{/if}
+								{#if p.extendable}<Button size="sm" variant="secondary" onclick={() => (adding = p)}><Icon name="clock" size={16} />Tambah waktu</Button>{/if}
+								{#if p.state !== 'upcoming'}<LinkButton size="sm" variant="secondary" href={`/admin/exam-sessions/live?session_id=${p.session_id}`}><Icon name="eye" size={16} />Pantau</LinkButton>{/if}
 							</div>
 						{/if}
 					</li>
@@ -177,7 +179,7 @@
 	{#if adding}
 		{@const part = adding}
 		<Modal open title={`Tambah waktu ${part.subject}`} size="sm" closeOnBackdrop={!busy} onclose={() => (adding = undefined)}>
-			<p class="t-body mb-4 text-[var(--text-secondary)]">Waktu mengerjakan semua siswa yang belum mengumpulkan bertambah, termasuk yang sudah mulai.</p>
+			<p class="t-body mb-4 text-[var(--text-secondary)]">Waktu mengerjakan semua siswa yang belum mengumpulkan bertambah, termasuk yang sudah mulai.{#if tryout.sequential}{' '}Bagian sesudahnya ikut mundur.{#if part.state === 'over'}{' '}Waktunya dihitung dari sekarang, misalnya setelah listrik padam.{/if}{/if}</p>
 			<div class="grid grid-cols-2 gap-2 sm:grid-cols-4">
 				{#each [5, 10, 15, 30] as minutes (minutes)}
 					<Button variant="secondary" disabled={busy} onclick={() => void act(() => apiRequest(`${base}/parts/${part.session_id}/extend`, { method: 'POST', body: { minutes } }), `Waktu ditambah ${minutes} menit.`)}>{minutes} menit</Button>
@@ -185,8 +187,19 @@
 			</div>
 		</Modal>
 	{/if}
+	{#if starting}
+		{@const part = starting}
+		<Modal open title={`Atur mulai ${part.subject}`} size="sm" closeOnBackdrop={!busy} onclose={() => (starting = undefined)}>
+			<p class="t-body mb-4 text-[var(--text-secondary)]">Pilih kapan bagian ini dimulai, dihitung dari sekarang. Bagian sesudahnya ikut menyesuaikan.</p>
+			<div class="grid grid-cols-2 gap-2 sm:grid-cols-3">
+				{#each [0, 2, 5, 10, 15, 30] as minutes (minutes)}
+					<Button variant="secondary" disabled={busy} onclick={() => void act(() => apiRequest(`${base}/parts/${part.session_id}/start`, { method: 'POST', body: { minutes } }), minutes ? `${part.subject} dimulai ${minutes} menit lagi.` : `${part.subject} dimulai.`)}>{minutes ? `${minutes} menit lagi` : 'Sekarang'}</Button>
+				{/each}
+			</div>
+		</Modal>
+	{/if}
 	<ConfirmDialog open={rotating} title="Ganti token tryout?" confirmLabel="Ganti token" loading={busy}
-		message="Token lama tidak bisa dipakai lagi untuk semua mapel. Siswa yang sedang mengerjakan tidak terganggu, tetapi perlu token baru untuk mapel berikutnya."
+		message="Token lama tidak bisa dipakai lagi untuk semua {partWord(tryout.sequential)}. Siswa yang sedang mengerjakan tidak terganggu, tetapi perlu token baru untuk {partWord(tryout.sequential)} berikutnya."
 		onconfirm={() => void act(() => apiRequest(`${base}/token`, { method: 'POST' }), 'Token diganti.')} oncancel={() => (rotating = false)} />
 	<ConfirmDialog open={removing} title="Hapus tryout ini?" confirmLabel="Hapus" variant="danger" loading={busy}
 		message="Belum ada siswa yang mengerjakannya. Soal dan mapel pilihan siswa tetap tersimpan." onconfirm={() => void remove()} oncancel={() => (removing = false)} />

@@ -9,6 +9,7 @@
 	import { getErrorMessage } from '#lib/utils/errors.js';
 	import { formatDateTime, formatScore, type SchoolTimezone } from '#lib/utils/format.js';
 	import { irtNote, reviewNote, scoreReasons, type Share, type StudentPart, type StudentTryout } from '#lib/utils/studentResults.js';
+	import { partWord } from '#lib/utils/tryout.js';
 	import AccountMenu from '#lib/components/ui/AccountMenu.svelte';
 	import BrandMark from '#lib/components/ui/BrandMark.svelte';
 	import Button from '#lib/components/ui/Button.svelte';
@@ -106,7 +107,7 @@
 				{#each list as t (t.id)}
 					<li>
 						<a class="pick" href={`/student/results?id=${t.id}`}>
-							<span class="min-w-0"><span class="t-body block font-semibold">{t.name}</span><span class="t-sm block text-[var(--text-muted)]">{days(t)}, {t.parts.length} mapel</span></span>
+							<span class="min-w-0"><span class="t-body block font-semibold">{t.name}</span><span class="t-sm block text-[var(--text-muted)]">{days(t)}, {t.parts.length} {partWord(t.sequential)}</span></span>
 							<Icon name="arrow-right" size={18} />
 						</a>
 					</li>
@@ -136,7 +137,7 @@
 				<section class="card mt-5 p-5" aria-label={p.subject}>
 					<div class="flex items-center gap-3.5"><SubjectMark name={p.subject} /><h2 class="card-title min-w-0">{p.subject}</h2></div>
 					{#if !p.taken}
-						<p class="t-body mt-4 text-[var(--text-secondary)]">Anda tidak mengikuti mapel ini.</p>
+						<p class="t-body mt-4 text-[var(--text-secondary)]">Anda tidak mengikuti {partWord(t.sequential)} ini.</p>
 					{:else}
 						<dl class="scores">
 							<div><dt>Nilai</dt><dd class="tabular">{@render score(p)}</dd></div>
