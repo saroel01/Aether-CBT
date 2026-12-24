@@ -20,7 +20,8 @@
 	import { answersBody, clearAnswers, dropOldAnswers, loadAnswers, loadByToken, saveAnswers } from '#lib/exam/savedAnswers.js';
 	import { copyOutcome, createAnswerCopy, newestAnswers, readServerCopy, type CopyResult } from '#lib/exam/answerCopy.js';
 	import { progress, type Answer, type Sheet } from '#lib/exam/sheet.js';
-	import { readStudentReceipt } from '#lib/exam/studentReceipt.js';
+	import { LATER_ANSWERS, readStudentReceipt } from '#lib/exam/studentReceipt.js';
+	import { hasAnswers } from '#lib/exam/unsentAnswers.js';
 	import { authState } from '#lib/stores/auth.svelte.js';
 	import { toastState } from '#lib/stores/toast.svelte.js';
 	import { deadlineFromServerRemaining, makeCountdown, type Countdown } from '#lib/timer.js';
@@ -74,6 +75,10 @@
 	let submissionReceiptId = $state('');
 	let submissionErrorDetail = $state('');
 	let receiptDisposition = $state<'rejected' | 'failed' | null>(null);
+	// The server handed in the answers it had, because this device was away when the time ended.
+	let collected = false;
+	let reviewReason = $state('');
+	const laterAnswers = $derived(reviewReason === LATER_ANSWERS);
 	let checkingReceipt = false;
 	let destroyed = false;
 	let localSaveFailed = $state(false);
@@ -242,7 +247,7 @@
 	function savePendingPayload(
 		rawPayload: string,
 		state: ClientSubmissionState = 'local_only',
-		meta?: { receiptId?: string; payloadHash?: string; lastHttpStatus?: number; lastError?: string }
+		meta?: { receiptId?: string; payloadHash?: string; reason?: string; lastHttpStatus?: number; lastError?: string }
 	): boolean {
 		if (!rawPayload) return false;
 		const storage = submissionStorage();
@@ -298,17 +303,20 @@
 		receiptId: string,
 		payloadHash?: string,
 		incomingPayload?: string,
-		detailMessage?: string
+		detailMessage?: string,
+		reason = ''
 	): void {
 		if (retryTimer) {
 			clearTimeout(retryTimer);
 			retryTimer = null;
 		}
+		reviewReason = reason;
 		const payloadToKeep = incomingPayload || pendingPayload || '';
 		if (payloadToKeep) {
 			savePendingPayload(payloadToKeep, 'pending_review', {
 				receiptId,
 				payloadHash,
+				reason,
 				lastHttpStatus: 202,
 				lastError: detailMessage
 			});
@@ -363,16 +371,18 @@
 			const record = readStudentReceipt(res.data, submissionReceiptId);
 			if (!record) return false;
 			if (record.state === 'accepted' || record.state === 'graded') {
+				if (record.savedCopy && !submitted && sendOwnAnswers()) return false;
 				markAcceptedOrGraded(record.state, record.id);
 			} else if (record.state === 'pending_review') {
 				// Never replace a confirmed acceptance with a duplicate review receipt.
 				if (!submitted) {
 					receiptDisposition = null;
-					markQuarantinedForReview(record.id, record.hash);
+					markQuarantinedForReview(record.id, record.hash, undefined, undefined, record.reason);
 				}
 			} else {
 				if (retryTimer) clearTimeout(retryTimer);
 				retryTimer = null;
+				reviewReason = record.reason;
 				receiptDisposition = record.state;
 				submitted = false;
 				showResultModal = false;
@@ -382,7 +392,7 @@
 				submissionPending = false;
 				// Do not discard a captured copy or retry a review decision.
 				if (pendingPayload) savePendingPayload(pendingPayload, 'pending_review', {
-					receiptId: record.id, payloadHash: record.hash
+					receiptId: record.id, payloadHash: record.hash, reason: record.reason
 				});
 			}
 			return true;
@@ -391,6 +401,28 @@
 		} finally {
 			checkingReceipt = false;
 		}
+	}
+
+	/** The server handed in its copy, but the answers on this device may be newer. Sends them. */
+	function sendOwnAnswers(): boolean {
+		if (!pendingPayload) {
+			const own = sheet ? answers : loadByToken(submissionStorage(), scope)?.answers;
+			if (!own || !hasAnswers(own)) return false;
+			savePendingPayload(answersBody(scope, pesertaNoId, own));
+		} else if (!shouldAutoRetry(submissionState)) return false;
+		copier.stop();
+		collected = true;
+		sessionSuperseded = locked = false;
+		forceSubmitSent = submissionPending = true;
+		if (!isSubmitting) scheduleNextRetry(0);
+		return true;
+	}
+
+	/** More time was given after the server handed in its copy: the student goes on where they were. */
+	async function goOnWithMoreTime(): Promise<void> {
+		clearPendingSubmission(submissionStorage(), currentScope());
+		toastState.success('Waktu ujianmu ditambah. Tekan Lanjutkan ujian.');
+		await goto('/student/select-subject', { replaceState: true });
 	}
 
 	async function copyBackupPayload(): Promise<void> {
@@ -443,7 +475,7 @@
 			const meta = parseWebhookResponseMeta(res.status, res.headers, text);
 
 			if (meta.submissionStatus === 'pending_review') {
-				markQuarantinedForReview(meta.receiptId ?? '', meta.payloadHash, pendingPayload, meta.message);
+				markQuarantinedForReview(meta.receiptId ?? '', meta.payloadHash, pendingPayload, meta.message, meta.reason);
 				return;
 			}
 
@@ -493,6 +525,7 @@
 		submissionState = restored.record.state;
 		submissionReceiptId = restored.record.receiptId ?? '';
 		submissionErrorDetail = restored.record.lastError ?? '';
+		reviewReason = restored.record.reason ?? '';
 
 		if (restored.record.state === 'rejected_permanent') {
 			lateRejected = true;
@@ -697,6 +730,7 @@
 			});
 			const res = await apiRequest<RemainingTimeData>(`/student/remaining-time?${q.toString()}`);
 			const data = res.data;
+			if ((collected || laterAnswers) && data.remaining_seconds > 0) return void goOnWithMoreTime();
 			timerReady = true;
 			syncDelayed = false;
 			remainingSeconds = data.remaining_seconds;
@@ -720,7 +754,8 @@
 			}
 		} catch (err: unknown) {
 			if (isSupersededExamLease(err)) {
-				markSessionSuperseded(err);
+				await checkSubmissionReceipt();
+				if (!collected && !submitted) markSessionSuperseded(err);
 			} else syncDelayed = true;
 		}
 	}
@@ -1019,11 +1054,17 @@
 </Modal>
 
 <!-- Received late (202): waiting for a supervisor, not graded. -->
-<Modal open={quarantinedReview && !submitted} title="Angkat tangan, panggil pengawas" size="sm" closeOnBackdrop={false}>
+<Modal open={quarantinedReview && !submitted} title={laterAnswers ? 'Jawaban sudah dikumpulkan' : 'Angkat tangan, panggil pengawas'} size="sm" closeOnBackdrop={false}>
 	<div class="flex flex-col gap-3">
-		<p class="t-body rounded-xl bg-[var(--status-warning-soft)] px-4 py-3 font-medium text-[var(--status-warning)]">
-			Jawaban sudah sampai, tetapi belum dinilai. Pengawas harus memeriksanya lebih dulu.
-		</p>
+		{#if laterAnswers}
+			<p class="t-body text-[var(--text-secondary)]">
+				Saat perangkat ini terputus, server mengumpulkan jawaban terakhir yang sudah tersimpan. Jawabanmu yang lebih baru juga sudah sampai dan menunggu diperiksa pengawas.
+			</p>
+		{:else}
+			<p class="t-body rounded-xl bg-[var(--status-warning-soft)] px-4 py-3 font-medium text-[var(--status-warning)]">
+				Jawaban sudah sampai, tetapi belum dinilai. Pengawas harus memeriksanya lebih dulu.
+			</p>
+		{/if}
 		{@render receiptCode()}
 		{#if pendingPayload || submissionErrorDetail || localSaveError}
 			<details class="t-sm text-[var(--text-secondary)]">
@@ -1042,12 +1083,17 @@
 </Modal>
 
 {#if receiptDisposition}
-	<Modal open={!submitted} title="Angkat tangan, panggil pengawas" size="sm" closeOnBackdrop={false}>
+	{@const kept = receiptDisposition === 'rejected' && laterAnswers}
+	<Modal open={!submitted} title={kept ? 'Jawaban sudah dikumpulkan' : 'Angkat tangan, panggil pengawas'} size="sm" closeOnBackdrop={false}>
 		<div class="flex flex-col gap-3">
-			<p class="t-body rounded-xl bg-[var(--status-danger-soft)] px-4 py-3 font-semibold text-[var(--status-danger)]">
-				{receiptDisposition === 'rejected' ? 'Jawabanmu ditolak.' : 'Jawaban sudah sampai, tetapi belum dapat dinilai.'}
-			</p>
-			<p class="t-body text-[var(--text-secondary)]">Tunjukkan kode ini kepada pengawas.</p>
+			{#if kept}
+				<p class="t-body text-[var(--text-secondary)]">Yang dinilai adalah jawaban yang tersimpan di server. Jawaban yang dikirim sesudahnya tidak dipakai.</p>
+			{:else}
+				<p class="t-body rounded-xl bg-[var(--status-danger-soft)] px-4 py-3 font-semibold text-[var(--status-danger)]">
+					{receiptDisposition === 'rejected' ? 'Jawabanmu ditolak.' : 'Jawaban sudah sampai, tetapi belum dapat dinilai.'}
+				</p>
+				<p class="t-body text-[var(--text-secondary)]">Tunjukkan kode ini kepada pengawas.</p>
+			{/if}
 			{@render receiptCode()}
 			{#if pendingPayload}
 				<details class="t-sm text-[var(--text-secondary)]">

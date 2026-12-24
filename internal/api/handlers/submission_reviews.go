@@ -68,6 +68,8 @@ func GetStudentSubmissionStatus(c *fiber.Ctx) error {
 		"submission_status": status,
 		"quarantine_reason": rec.QuarantineReason,
 		"submitted_at":      rec.SubmittedAt,
+		// Made from the answers saved on the server; the device may hold newer ones.
+		"saved_copy": rec.FromCopy,
 	}, "Submission status retrieved")
 }
 
@@ -200,6 +202,8 @@ func DecideSubmissionReview(c *fiber.Ctx) error {
 			return utils.ErrorResponse(c, fiber.StatusBadRequest, "Alasan keputusan wajib diisi")
 		case errors.Is(err, submission.ErrIntakeNotReviewable):
 			return utils.ErrorResponse(c, fiber.StatusConflict, "Kiriman tidak lagi berada dalam status menunggu pemeriksaan")
+		case errors.Is(err, submission.ErrEssayGraded):
+			return utils.ErrorResponse(c, fiber.StatusConflict, "Esai siswa ini sudah dinilai, jadi jawabannya tidak bisa diganti lagi.")
 		case errors.Is(err, submission.ErrOverwriteRejected):
 			return utils.ErrorResponse(c, fiber.StatusConflict, "Peserta sudah memiliki nilai final; persetujuan ditolak untuk mencegah timpa nilai")
 		default:

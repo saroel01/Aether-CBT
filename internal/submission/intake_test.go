@@ -540,7 +540,7 @@ func TestCheckGraceUsesSessionDuration(t *testing.T) {
 	if err := CheckGrace(ctx, database, 1, "tok-intake-1", late); !errors.Is(err, ErrGraceExceeded) {
 		t.Fatalf("60-minute exam: %v", err)
 	}
-	if _, err := database.Exec(`UPDATE exam_session SET durasi_menit = 120 WHERE id = 7`); err != nil {
+	if _, err := database.Exec(`UPDATE exam_session SET durasi_menit = 120, waktu_selesai = datetime('now', '+3 hours') WHERE id = 7`); err != nil {
 		t.Fatal(err)
 	}
 	if err := CheckGrace(ctx, database, 1, "tok-intake-1", late); err != nil {

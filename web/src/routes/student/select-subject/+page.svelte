@@ -76,10 +76,13 @@
 		void startSession(current);
 	});
 
-	/** Answers of an exam that ended while this device was off still have to be sent. */
+	/** Answers of an exam that ended while this device was off still have to be sent, also when
+	 * the server already handed in the copy it had. */
 	function unsent(): boolean {
 		const exam = sessions.find(wasOpened);
-		if (!exam || exam.submitted || Date.parse(exam.waktu_selesai) > Date.now() || receiptBlocksStart(receipts[exam.id])) return false;
+		if (!exam) return false;
+		const receipt = receipts[exam.id];
+		if (!receipt?.savedCopy && (exam.submitted || Date.parse(exam.waktu_selesai) > Date.now() || receiptBlocksStart(receipt))) return false;
 		return unsentExam(authState.tenantId, authState.attempt);
 	}
 
@@ -174,7 +177,9 @@
 		try {
 			const res = await apiRequest<unknown>(`/student/submission-status?session_id=${id}`, { timeoutMs: 4000 });
 			const receipt = readStudentReceipt(res.data);
-			if (receipt) receipts[id] = receipt;
+			if (!receipt) return;
+			receipts[id] = receipt;
+			if (receipt.savedCopy && unsent()) await goto('/student/exam', { replaceState: true });
 		} catch {
 			// The next refresh asks again.
 		}

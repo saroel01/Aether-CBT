@@ -47,26 +47,44 @@ func SaveExamAnswers(c *fiber.Ctx) error {
 	return utils.SuccessResponse(c, fiber.Map{"rev": rev}, "Jawaban tersimpan")
 }
 
-// fileCopy puts saved answers up for a decision by the supervisor.
-func fileCopy(ctx context.Context, saved *submission.UnsentCopy) (*submission.IntakeResult, error) {
+// fileCopy hands in saved answers. With auto they count at once, otherwise a supervisor decides.
+func fileCopy(ctx context.Context, saved *submission.UnsentCopy, auto bool) (*submission.IntakeResult, error) {
 	detail, err := composeAnswers(ctx, saved.AttemptToken, saved.Copy.Answers)
 	if err != nil {
 		return nil, err
 	}
-	return SubmissionIntake.FileCopy(ctx, saved.AttemptToken, detail, saved.Copy.SavedAt)
+	res, err := SubmissionIntake.FileCopy(ctx, saved.AttemptToken, detail, saved.Copy.SavedAt, auto)
+	if err == nil && auto && SubmissionIntakeNotify != nil {
+		SubmissionIntakeNotify()
+	}
+	return res, err
+}
+
+// collectBeforeLate hands in the saved answers of an attempt before a submission from after
+// its time is looked at. The same answers are then simply received, and other ones wait for a
+// decision without leaving the student empty-handed.
+func collectBeforeLate(ctx context.Context, attemptToken string) {
+	saved, err := submission.ExpiredCopy(ctx, db.DB, attemptToken, time.Now())
+	if err == nil {
+		_, err = fileCopy(ctx, saved, true)
+	}
+	if err != nil && !errors.Is(err, submission.ErrNoCopy) && !errors.Is(err, submission.ErrOverwriteRejected) {
+		log.Printf("[EXAM] collect saved answers of a late device: %v", err)
+	}
 }
 
 // keepUnsentAnswers files the saved answers of an attempt that is about to be closed without
-// a submission, so that they wait for a decision instead of disappearing. It reports whether
+// a submission, so that they do not disappear: with auto they count, otherwise they wait for a
+// decision. It reports whether
 // there were any. Answers that cannot be filed stay in their table; they must not keep the
 // attempt open, because a student with an open attempt cannot start the next exam.
-func keepUnsentAnswers(ctx context.Context, tenant, student, session int) bool {
+func keepUnsentAnswers(ctx context.Context, tenant, student, session int, auto bool) bool {
 	if SubmissionIntake == nil {
 		return false
 	}
 	saved, err := submission.OpenCopy(ctx, db.DB, tenant, student, session)
 	if err == nil {
-		_, err = fileCopy(ctx, saved)
+		_, err = fileCopy(ctx, saved, auto)
 	}
 	if err != nil && !errors.Is(err, submission.ErrNoCopy) && !errors.Is(err, submission.ErrReviewWaiting) && !errors.Is(err, submission.ErrOverwriteRejected) {
 		log.Printf("[EXAM] keep answers of student %d in session %d: %v", student, session, err)
@@ -74,8 +92,9 @@ func keepUnsentAnswers(ctx context.Context, tenant, student, session int) bool {
 	return err == nil
 }
 
-// CollectUnsentCopies files the saved answers of every attempt whose time and grace are over
-// and whose device never handed in. The supervisor decides about each one.
+// CollectUnsentCopies hands in the saved answers of every attempt whose time and grace are
+// over and whose device never did. Nobody has to think of it, and it makes no difference
+// whether the server was running at that moment.
 func CollectUnsentCopies(ctx context.Context, now time.Time) (int, error) {
 	if SubmissionIntake == nil {
 		return 0, nil
@@ -87,7 +106,7 @@ func CollectUnsentCopies(ctx context.Context, now time.Time) (int, error) {
 	filed := 0
 	for i := range list {
 		// One attempt that cannot be read must not hold up the others.
-		if _, err := fileCopy(ctx, &list[i]); err != nil {
+		if _, err := fileCopy(ctx, &list[i], true); err != nil {
 			if ctx.Err() != nil {
 				return filed, ctx.Err()
 			}
@@ -99,11 +118,17 @@ func CollectUnsentCopies(ctx context.Context, now time.Time) (int, error) {
 	return filed, nil
 }
 
-// RunCopyCollector collects unsent answers every minute until ctx is done.
+// RunCopyCollector keeps doing so until ctx is done, and undoes it where students got more
+// time after all.
 func RunCopyCollector(ctx context.Context) {
-	tick := time.NewTicker(time.Minute)
+	tick := time.NewTicker(20 * time.Second)
 	defer tick.Stop()
 	for {
+		if intake := SubmissionIntake; intake != nil {
+			if _, err := intake.ReopenExtended(ctx, time.Now()); err != nil && ctx.Err() == nil {
+				log.Printf("[EXAM] reopen exams with more time: %v", err)
+			}
+		}
 		if _, err := CollectUnsentCopies(ctx, time.Now()); err != nil && ctx.Err() == nil {
 			log.Printf("[EXAM] collect saved answers: %v", err)
 		}
@@ -125,7 +150,7 @@ func submitSavedAnswers(c *fiber.Ctx, tenant, student, session, actor int, role 
 	saved, err := submission.OpenCopy(ctx, db.DB, tenant, student, session)
 	var filed *submission.IntakeResult
 	if err == nil {
-		filed, err = fileCopy(ctx, saved)
+		filed, err = fileCopy(ctx, saved, false)
 	}
 	if err == nil {
 		_, err = SubmissionIntake.DecideQuarantined(ctx, tenant, filed.ReceiptID, "approve", actor, role, "Dikumpulkan dari jawaban yang tersimpan di server")

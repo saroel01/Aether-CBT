@@ -3,7 +3,7 @@
 	import { apiRequest } from '#lib/api/client.js';
 	import { toastState } from '#lib/stores/toast.svelte.js';
 	import type { ForceSubmitResponseData, LiveStudentStatus, StudentLiveState } from '#lib/types/api.js';
-	import { hasSavedAnswers, savedAnswersText } from '#lib/exam/unsentAnswers.js';
+	import { autoCollectedText, hasSavedAnswers, savedAnswersText } from '#lib/exam/unsentAnswers.js';
 	import { getErrorMessage } from '#lib/utils/errors.js';
 	import { formatScore, type SchoolTimezone } from '#lib/utils/format.js';
 	import { subjectHue } from '#lib/utils/subject.js';
@@ -388,7 +388,7 @@
 					{#snippet cells()}
 						<span class="who"><Avatar name={s.nama_peserta} /><span class="min-w-0"><span class="t-body block font-medium">{s.nama_peserta}</span><span class="t-sm tabular block text-[var(--text-muted)]">{s.no_id}</span></span></span>
 						<span class="class t-sm text-[var(--text-muted)]">{#if makeup && s.nama_mapel}<span class="subject-tint chip" style:--hue={subjectHue(s.nama_mapel)}>{s.nama_mapel}</span>{/if}<span class="inline-block">{s.nama_kelas}</span>{#if roomOf(s)}<span class="md:hidden">,&nbsp;</span><span class="md:block {s.placement ? 'font-medium text-[var(--status-warning)]' : ''}">{roomOf(s)}</span>{/if}</span>
-						<span class="state"><StatusBadge tone={statusTone[s.status]}>{statusLabel(s.status)}</StatusBadge></span>
+						<span class="state"><StatusBadge tone={statusTone[s.status]}>{statusLabel(s.status)}</StatusBadge>{#if s.auto_collected}<span class="t-dense mt-1 block text-[var(--text-muted)]">{autoCollectedText(s)}</span>{/if}</span>
 						{#if s.tab_switches > 0}
 							<span class="exits t-sm tabular text-[var(--status-warning)]">{s.tab_switches} kali<span class="phone-only">&nbsp;keluar layar</span></span>
 						{/if}

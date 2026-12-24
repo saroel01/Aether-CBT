@@ -28,6 +28,8 @@ export interface PendingSubmissionRecord {
 	state: ClientSubmissionState;
 	receiptId?: string;
 	payloadHash?: string;
+	/** Why the server keeps it for a decision. */
+	reason?: string;
 	lastHttpStatus?: number;
 	lastError?: string;
 }
@@ -111,6 +113,7 @@ export function savePendingSubmission(
 		state?: ClientSubmissionState;
 		receiptId?: string;
 		payloadHash?: string;
+		reason?: string;
 		lastHttpStatus?: number;
 		lastError?: string;
 		now?: number;
@@ -130,6 +133,7 @@ export function savePendingSubmission(
 	};
 	if (options?.receiptId) record.receiptId = options.receiptId;
 	if (options?.payloadHash) record.payloadHash = options.payloadHash;
+	if (options?.reason) record.reason = options.reason;
 	if (typeof options?.lastHttpStatus === 'number') record.lastHttpStatus = options.lastHttpStatus;
 	if (options?.lastError) record.lastError = options.lastError;
 
@@ -317,6 +321,7 @@ export function parseWebhookResponseMeta(
 	decline?: WebhookDecline;
 	receiptId?: string;
 	payloadHash?: string;
+	reason?: string;
 	message?: string;
 } {
 	const text = bodyText.trim();
@@ -333,7 +338,7 @@ export function parseWebhookResponseMeta(
 	if (parsed.status !== 'success' || !isRecord(parsed.data)) {
 		return { message };
 	}
-	const { receipt_id: receiptId, payload_sha256: payloadHash, submission_status: serverState } = parsed.data;
+	const { receipt_id: receiptId, payload_sha256: payloadHash, submission_status: serverState, quarantine_reason: why } = parsed.data;
 	for (const [name, value] of [
 		['X-Aether-Receipt-Id', receiptId],
 		['X-Aether-Payload-Hash', payloadHash],
@@ -344,7 +349,7 @@ export function parseWebhookResponseMeta(
 	}
 	const submissionStatus = confirmedSubmissionState(status, serverState, receiptId, payloadHash);
 	if (!submissionStatus) return { message };
-	return { submissionStatus, receiptId: receiptId as string, payloadHash: payloadHash as string, message };
+	return { submissionStatus, receiptId: receiptId as string, payloadHash: payloadHash as string, reason: typeof why === 'string' ? why : undefined, message };
 }
 
 // Only actual lease removal/transfer responses should stop the exam timers.

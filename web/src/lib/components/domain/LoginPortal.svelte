@@ -4,8 +4,10 @@
 	import { page } from '$app/state';
 	import { portalPaths, teacherReturn, teacherResumeWithFilters, type LoginPortalRole, type TeacherAnalysisFilters } from '#lib/utils/portal.js';
 	import { apiRequest } from '#lib/api/client.js';
-	import { authState } from '#lib/stores/auth.svelte.js';
+	import { authState, type StoredAttempt } from '#lib/stores/auth.svelte.js';
 	import { toastState } from '#lib/stores/toast.svelte.js';
+	import { isSupersededExamLease } from '#lib/exam/pendingSubmission.js';
+	import { readStudentReceipt } from '#lib/exam/studentReceipt.js';
 	import { unsentExam } from '#lib/exam/unsentExam.js';
 	import type { RemainingTimeData, StaffLoginData, StudentLoginData } from '#lib/types/api.js';
 	import { ApiError, getErrorMessage } from '#lib/utils/errors.js';
@@ -48,8 +50,19 @@
 			const query = new URLSearchParams({ session_id: String(attempt.sessionId), attempt_token: attempt.attemptToken, device_id: authState.getDeviceId() });
 			const { data } = await apiRequest<RemainingTimeData>(`/student/remaining-time?${query}`, { raw401: true });
 			if (data.force_submit && data.remaining_seconds <= 0) leftover = attempt.examLabel || 'ujian terakhir';
+		} catch (err: unknown) {
+			// Moved to another device, closed, or no connection: nothing to offer here. Unless the
+			// server handed in the copy it had, because this device may know more.
+			if (isSupersededExamLease(err) && await copyHandedIn(attempt)) leftover = attempt.examLabel || 'ujian terakhir';
+		}
+	}
+
+	async function copyHandedIn({ sessionId, attemptToken }: StoredAttempt): Promise<boolean> {
+		try {
+			const query = new URLSearchParams({ session_id: String(sessionId), attempt_token: attemptToken });
+			return readStudentReceipt((await apiRequest<unknown>(`/student/submission-status?${query}`, { raw401: true })).data)?.savedCopy ?? false;
 		} catch {
-			// Moved to another device, closed, or no connection: nothing to offer here.
+			return false;
 		}
 	}
 

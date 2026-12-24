@@ -46,7 +46,9 @@ type LiveStudentStatus struct {
 	TotalQuestions int `json:"total_questions"`
 	// AnswersSavedAt is when the server last received the answers of the running attempt.
 	AnswersSavedAt *time.Time `json:"answers_saved_at,omitempty"`
-	Locked         bool       `json:"locked"`
+	// AutoCollected is set when the server handed in the saved answers after the time was over.
+	AutoCollected bool `json:"auto_collected,omitempty"`
+	Locked        bool `json:"locked"`
 	// Status is the effective per-session state: not_logged_in | in_progress | locked |
 	// submitted | closed_no_submission. Computed from leases, receipts, results and history.
 	Status string `json:"status"`
@@ -184,8 +186,9 @@ func queryRoomStatus(tenantID, ruangID, sessionID int, where string, whereArgs [
 		       -- A device transfer copies the running attempt to the history, so skip that copy.
 		       COALESCE(cl.exit_total, 0) + COALESCE((SELECT sum(h.exit_total) FROM cek_login_history h
 		           WHERE h.tenant_id = p.tenant_id AND h.peserta_id = p.id AND h.attempt_status <> 'transferred'` + historyScope + `), 0),
-		       COALESCE(cl.answered_count, 0), COALESCE(cl.total_questions, 0),
+		       COALESCE(cl.answered_count, auto.answered_count, 0), COALESCE(cl.total_questions, auto.total_questions, 0),
 		       (SELECT c.saved_at FROM exam_answer_copy c WHERE c.attempt_id = COALESCE(NULLIF(cl.attempt_id, ''), cl.attempt_token)),
+		       auto.id IS NOT NULL,
 		       EXISTS(SELECT 1 FROM submission_intake si
 		              WHERE si.tenant_id = p.tenant_id AND si.peserta_id = p.id
 		                AND si.session_id = COALESCE(NULLIF(?, 0), cl.session_id)
@@ -201,6 +204,10 @@ func queryRoomStatus(tenantID, ruangID, sessionID int, where string, whereArgs [
 			ORDER BY a.id DESC LIMIT 1
 		)
 		LEFT JOIN mapel m ON m.id = cl.mapel_id AND m.tenant_id = p.tenant_id` + hasilJoin + `
+		LEFT JOIN cek_login_history auto ON auto.id = (
+			SELECT h.id FROM submission_intake i JOIN cek_login_history h
+			  ON h.tenant_id = i.tenant_id AND h.attempt_token = i.attempt_token AND h.attempt_status = 'submitted'
+			WHERE i.receipt_id = ht.receipt_id AND i.collected = 'auto' LIMIT 1)
 		WHERE p.tenant_id = ? AND p.deleted_at IS NULL
 		  AND ` + where
 	args = append(append([]any{}, hasilArgs...), args...) // exits in SELECT
@@ -232,7 +239,7 @@ func queryRoomStatus(tenantID, ruangID, sessionID int, where string, whereArgs [
 			&s.ID, &s.NoID, &s.NamaPeserta, &s.KelasID, &s.NamaKelas,
 			&s.IsLoggedIn, &loginTimeNull, &mapelIDNull, &sessionIDNull, &lockedInt, &namaMapelNull,
 			&skorNull, &skorMaksNull, &hasilStatusNull, &scoreSourceNull, &waktuSelesaiNull, &essays.pending, &essays.points, &essays.max,
-			&s.TabSwitches, &s.AnsweredCount, &s.TotalQuestions, &savedAtNull, &awaitingGrade, &archivedState,
+			&s.TabSwitches, &s.AnsweredCount, &s.TotalQuestions, &savedAtNull, &s.AutoCollected, &awaitingGrade, &archivedState,
 		); err != nil {
 			return nil, err
 		}
@@ -454,7 +461,7 @@ func ForceSubmitStudentSession(c *fiber.Ctx) error {
 	}
 	if mode == "close" {
 		// Closing gives up on the device, not on the answers that already arrived.
-		kept := keepUnsentAnswers(c.UserContext(), tenantID, req.PesertaID, req.SessionID)
+		kept := keepUnsentAnswers(c.UserContext(), tenantID, req.PesertaID, req.SessionID, false)
 		res, closeErr := repository.NewCekLoginRepository(db.DB).ForceClose(
 			tenantID, req.PesertaID, req.SessionID, actorID, role, req.Reason,
 		)

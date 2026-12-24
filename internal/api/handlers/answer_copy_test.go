@@ -257,7 +257,7 @@ func TestSupervisorSeesWhatIsSaved(t *testing.T) {
 
 func TestSupervisorHandsInTheSavedAnswersOfADeadDevice(t *testing.T) {
 	for _, late := range []bool{false, true} {
-		t.Run(fmt.Sprintf("after the time %v", late), func(t *testing.T) {
+		t.Run(fmt.Sprintf("just after the time %v", late), func(t *testing.T) {
 			s := newCopySchool(t)
 			a := s.start("dev-A")
 			body := `{"peserta_id":101,"session_id":1,"mode":"saved"}`
@@ -266,8 +266,7 @@ func TestSupervisorHandsInTheSavedAnswersOfADeadDevice(t *testing.T) {
 			}
 			s.save(a, 1, s.right(a))
 			if late {
-				s.expire()
-				s.collect()
+				s.left(2)
 			}
 			if code, data := s.supervise("force-submit", body); code != 200 || data["receipt_id"] == "" {
 				t.Fatalf("hand in: %d %v", code, data)
@@ -288,95 +287,288 @@ func TestSupervisorHandsInTheSavedAnswersOfADeadDevice(t *testing.T) {
 	}
 }
 
-func TestUnsentAnswersWaitForTheSupervisor(t *testing.T) {
+// grade does what the worker does in the background.
+func (s *copySchool) grade() {
+	s.t.Helper()
+	batch, err := s.intake.ClaimBatch(context.Background(), 50)
+	if err == nil {
+		err = s.intake.ProcessClaimedBatch(context.Background(), batch)
+	}
+	if err != nil {
+		s.t.Fatal(err)
+	}
+}
+
+// left moves the start of the attempt, so that its time ran out this many minutes ago.
+func (s *copySchool) left(minutes int) {
+	s.exec(`UPDATE cek_login SET login_time=?`, time.Now().UTC().Add(-time.Duration(60+minutes)*time.Minute).Format("2006-01-02 15:04:05"))
+}
+
+func (s *copySchool) results(text string) int {
+	s.t.Helper()
+	return s.count(`SELECT count(*) FROM hasil_tes WHERE status='submitted' AND detail_xml LIKE ?`, "%"+text+"%")
+}
+
+func (s *copySchool) submit(d copyDevice, option string) (int, map[string]any) {
+	s.t.Helper()
+	req := answersRequest(s.t, "2026101", d.token, option)
+	req.Header.Set("X-Aether-Client-Protocol", "2")
+	resp, err := s.app.Test(req, -1)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	var out struct {
+		Data map[string]any `json:"data"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&out)
+	return resp.StatusCode, out.Data
+}
+
+func (s *copySchool) decide(receipt any, action string) int {
+	s.t.Helper()
+	code, _, _ := s.call("POST", fmt.Sprintf("/api/supervisor/submission-reviews/%v/decision", receipt), `{"action":"`+action+`","reason":"HP mati"}`)
+	return code
+}
+
+func TestSavedAnswersAreHandedInWhenTheTimeIsOver(t *testing.T) {
 	s := newCopySchool(t)
 	a := s.start("dev-A")
 	s.save(a, 1, s.right(a))
+	s.left(4)
 	if n := s.collect(); n != 0 {
-		t.Fatalf("collected %d while the student still works", n)
+		t.Fatalf("collected %d while the device may still hand in", n)
 	}
-	s.expire()
+	s.left(6)
+	s.exec(`UPDATE cek_login SET locked=1`)
 	if n := s.collect(); n != 1 {
 		t.Fatalf("collected %d", n)
 	}
 	if n := s.collect(); n != 0 {
 		t.Fatalf("collected again: %d", n)
 	}
-	if n := s.count(`SELECT count(*) FROM hasil_tes`); n != 0 {
-		t.Fatal("nobody decided yet")
+	s.grade()
+	if n := s.results("Jakarta"); n != 1 {
+		t.Fatalf("%d results, nobody has to decide", n)
 	}
-	// The device may hold more, so the student's page must not think that it is done.
-	if _, data, _ := s.call("GET", "/api/student/submission-status?attempt_token="+a.token, ""); data["submission_status"] != "not_found" {
+	// It is an ordinary result, so a wave can still be sent back to another server.
+	if n := s.count(`SELECT count(*) FROM submission_intake WHERE status='graded' AND reviewed_by IS NULL AND quarantine_reason=''`); n != 1 {
+		t.Fatalf("%d ordinary submissions", n)
+	}
+	if n := s.count(`SELECT count(*) FROM submission_failure`) + s.count(`SELECT count(*) FROM submission_review_audit`); n != 0 {
+		t.Fatal("nothing failed and nobody reviewed")
+	}
+	list, err := fetchRoomStatus(1, 1, 1)
+	if err != nil || len(list) != 1 || !list[0].AutoCollected || list[0].AnsweredCount != 1 || list[0].TotalQuestions != 2 || list[0].Status != "submitted" {
+		t.Fatalf("the supervisor sees %+v, %v", list, err)
+	}
+	if _, data, _ := s.call("GET", "/api/student/submission-status?attempt_token="+a.token, ""); data["submission_status"] != "graded" || data["saved_copy"] != true {
 		t.Fatalf("the student sees %v", data)
 	}
-	var receipt string
-	if err := db.DB.QueryRow(`SELECT receipt_id FROM submission_intake WHERE status='pending_review' AND quarantine_reason=?`, submission.ServerCopyReason).Scan(&receipt); err != nil {
-		t.Fatal(err)
-	}
-	if n := s.count(`SELECT count(*) FROM submission_failure`); n != 0 {
-		t.Fatal("a copy is not a failed submission")
-	}
-	if code, _, _ := s.call("POST", "/api/supervisor/submission-reviews/"+receipt+"/decision", `{"action":"approve","reason":"HP mati"}`); code != 200 {
-		t.Fatalf("approve: %d", code)
-	}
-	if n := s.count(`SELECT count(*) FROM hasil_tes WHERE detail_xml LIKE '%Jakarta%'`); n != 1 {
-		t.Fatalf("%d results", n)
+}
+
+func TestSavedAnswersAreHandedInAfterTheServerWasOff(t *testing.T) {
+	s := newCopySchool(t)
+	s.save(s.start("dev-A"), 1, 1)
+	// The next morning the schedule is long closed.
+	s.left(14 * 60)
+	s.exec(`UPDATE exam_session SET waktu_mulai=datetime('now','-16 hours'),waktu_selesai=datetime('now','-14 hours'),status='selesai'`)
+	if n := s.collect(); n != 1 {
+		t.Fatalf("collected %d", n)
 	}
 }
 
-func TestDeviceThatReturnsLateStillHandsInItsOwnAnswers(t *testing.T) {
+func TestTheScheduleEndsTheTimeOfAStudentWhoCameLate(t *testing.T) {
 	s := newCopySchool(t)
 	a := s.start("dev-A")
-	s.save(a, 1, 1-s.right(a))
-	s.expire()
-	s.collect()
-	req := answersRequest(t, "2026101", a.token, "Jakarta")
-	req.Header.Set("X-Aether-Client-Protocol", "2")
-	resp, err := s.app.Test(req, -1)
-	if err != nil || resp.StatusCode != http.StatusAccepted {
-		t.Fatalf("late submission: %v %v", resp.StatusCode, err)
+	s.save(a, 1, s.right(a))
+	// Half an hour of the duration is left, but the exam closed six minutes ago.
+	s.left(-30)
+	s.exec(`UPDATE exam_session SET waktu_selesai=datetime('now','-6 minutes')`)
+	if n := s.collect(); n != 1 {
+		t.Fatalf("collected %d", n)
 	}
-	if n := s.count(`SELECT count(*) FROM submission_intake WHERE status='pending_review'`); n != 2 {
-		t.Fatalf("the supervisor chooses between %d", n)
-	}
-	// Approving one of them settles the other.
-	if code, _, _ := s.call("POST", "/api/supervisor/submission-reviews/"+resp.Header.Get("X-Aether-Receipt-Id")+"/decision", `{"action":"approve","reason":"HP mati"}`); code != 200 {
-		t.Fatalf("approve: %d", code)
-	}
-	if n := s.count(`SELECT count(*) FROM submission_intake WHERE status='pending_review'`); n != 0 {
-		t.Fatalf("%d copies still wait", n)
+	if code, _ := s.submit(a, "Bandung"); code != http.StatusAccepted {
+		t.Fatalf("answers from after the end: %d", code)
 	}
 }
 
-func TestExtraTimeAfterACopyWasCollected(t *testing.T) {
+func TestLateDeviceWithTheSameAnswersIsDone(t *testing.T) {
+	for _, collected := range []bool{true, false} {
+		s := newCopySchool(t)
+		a := s.start("dev-A")
+		s.save(a, 1, s.right(a))
+		s.left(30)
+		if collected {
+			s.collect()
+			s.grade()
+		}
+		code, data := s.submit(a, "Jakarta")
+		s.grade()
+		if code != 200 || s.results("Jakarta") != 1 || s.count(`SELECT count(*) FROM submission_intake`) != 1 {
+			t.Fatalf("collected before %v: %d %v", collected, code, data)
+		}
+	}
+}
+
+func TestLateDeviceWithOtherAnswersWaitsForADecision(t *testing.T) {
+	for _, action := range []string{"approve", "reject"} {
+		t.Run(action, func(t *testing.T) {
+			s := newCopySchool(t)
+			a := s.start("dev-A")
+			s.save(a, 1, 1-s.right(a))
+			s.left(30)
+			code, data := s.submit(a, "Jakarta")
+			s.grade()
+			if code != http.StatusAccepted || data["quarantine_reason"] != submission.LaterAnswersReason {
+				t.Fatalf("other answers: %d %v", code, data)
+			}
+			if s.results("Bandung") != 1 {
+				t.Fatal("the answers from before the end must count meanwhile")
+			}
+			if code := s.decide(data["receipt_id"], action); code != 200 {
+				t.Fatalf("%s: %d", action, code)
+			}
+			want := map[string]string{"approve": "Jakarta", "reject": "Bandung"}[action]
+			if s.results(want) != 1 || s.count(`SELECT count(*) FROM hasil_tes`) != 1 {
+				t.Fatalf("after %s the result is not %s", action, want)
+			}
+			if n := s.count(`SELECT count(*) FROM submission_intake WHERE status IN ('graded','approved')`); n != 1 {
+				t.Fatalf("%d submissions count", n)
+			}
+		})
+	}
+}
+
+func TestLateAnswersNeverReplaceAGradedEssay(t *testing.T) {
 	s := newCopySchool(t)
 	a := s.start("dev-A")
 	s.save(a, 1, 1-s.right(a))
-	s.expire()
+	s.left(30)
+	_, data := s.submit(a, "Jakarta")
+	s.grade()
+	s.exec(`CREATE TRIGGER graded_by_the_teacher BEFORE DELETE ON hasil_tes_detail BEGIN SELECT RAISE(ABORT,'graded essay response cannot be replaced'); END`)
+	if code := s.decide(data["receipt_id"], "approve"); code != http.StatusConflict {
+		t.Fatalf("approve: %d", code)
+	}
+	if s.results("Bandung") != 1 {
+		t.Fatal("the result must stay")
+	}
+}
+
+func TestLateDeviceWithoutACopyWaitsForADecision(t *testing.T) {
+	s := newCopySchool(t)
+	a := s.start("dev-A")
+	s.left(30)
+	if code, data := s.submit(a, "Jakarta"); code != http.StatusAccepted || data["quarantine_reason"] != "grace period exceeded" {
+		t.Fatalf("answers nobody saw in time: %d %v", code, data)
+	}
+}
+
+func TestMoreTimeOpensACollectedExamAgain(t *testing.T) {
+	s := newCopySchool(t)
+	a := s.start("dev-A")
+	s.save(a, 7, 1)
+	s.left(10)
 	s.collect()
+	s.grade()
+	reopen := func() int {
+		n, err := s.intake.ReopenExtended(context.Background(), time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if n := reopen(); n != 0 {
+		t.Fatalf("reopened %d without more time", n)
+	}
+	// After a power cut the committee gives everybody 30 minutes more.
 	s.exec(`UPDATE exam_session SET durasi_menit=90`)
-	resp, err := s.app.Test(answersRequest(t, "2026101", a.token, "Jakarta"), -1)
-	if err != nil || resp.StatusCode != 200 {
-		t.Fatalf("submission in the extra time: %v %v", resp.StatusCode, err)
+	if n := reopen(); n != 1 {
+		t.Fatalf("reopened %d", n)
 	}
-	if n := s.count(`SELECT count(*) FROM submission_intake`); n != 1 {
-		t.Fatalf("%d submissions, the copy must give way", n)
+	if n := s.count(`SELECT count(*) FROM hasil_tes`) + s.count(`SELECT count(*) FROM submission_intake`) + s.count(`SELECT count(*) FROM cek_login_history`); n != 0 {
+		t.Fatalf("%d rows of the collected result are left", n)
+	}
+	b := s.start("dev-A")
+	if b.token != a.token {
+		t.Fatal("the student must continue the same attempt")
+	}
+	if pick, _, ok := s.saved(b); !ok || pick != 1 {
+		t.Fatalf("the answers are gone: %d %v", pick, ok)
+	}
+	if code, _ := s.save(b, 8, 0); code != 200 {
+		t.Fatalf("save: %d", code)
+	}
+	if n := s.collect(); n != 0 {
+		t.Fatal("collected although there is time")
+	}
+	s.left(40)
+	if n := s.collect(); n != 1 {
+		t.Fatalf("collected %d after the extra time", n)
 	}
 }
 
-func TestNextExamKeepsTheUnsentAnswersOfTheLastOne(t *testing.T) {
+// After a long power cut the devices kept working while the server was off.
+func TestMoreTimeGoesOnFromTheLaterAnswersOfTheDevice(t *testing.T) {
 	s := newCopySchool(t)
 	a := s.start("dev-A")
-	s.save(a, 1, 1)
+	right := s.right(a)
+	s.save(a, 1, 1-right)
+	s.left(10)
+	s.submit(a, "Jakarta")
+	s.grade()
+	s.exec(`UPDATE exam_session SET durasi_menit=90`)
+	if n, err := s.intake.ReopenExtended(context.Background(), time.Now()); err != nil || n != 1 {
+		t.Fatalf("reopened %d, %v", n, err)
+	}
+	if n := s.count(`SELECT count(*) FROM submission_intake`) + s.count(`SELECT count(*) FROM submission_failure`); n != 0 {
+		t.Fatalf("%d old submissions are left to decide", n)
+	}
+	if pick, _, ok := s.saved(s.start("dev-A")); !ok || pick != right {
+		t.Fatalf("the later answers are gone: %d %v", pick, ok)
+	}
+}
+
+func TestMoreTimeKeepsADecisionThatWasMade(t *testing.T) {
+	s := newCopySchool(t)
+	a := s.start("dev-A")
+	s.save(a, 1, 1-s.right(a))
+	s.left(10)
+	_, data := s.submit(a, "Jakarta")
+	s.grade()
+	if code := s.decide(data["receipt_id"], "reject"); code != 200 {
+		t.Fatalf("reject: %d", code)
+	}
+	s.exec(`UPDATE exam_session SET durasi_menit=90`)
+	if n, err := s.intake.ReopenExtended(context.Background(), time.Now()); err != nil || n != 0 {
+		t.Fatalf("reopened %d, %v", n, err)
+	}
+}
+
+func TestNextExamHandsInTheAnswersOfTheLastOne(t *testing.T) {
+	s := newCopySchool(t)
+	a := s.start("dev-A")
+	s.save(a, 1, s.right(a))
 	s.exec(`UPDATE exam_session SET waktu_mulai=datetime('now','-3 hours'),waktu_selesai=datetime('now','-10 minutes')`)
 	if err := releaseEndedAttempt(context.Background(), 1, 101, 2); err != nil {
 		t.Fatal(err)
 	}
-	if n := s.count(`SELECT count(*) FROM submission_intake WHERE status='pending_review'`); n != 1 {
-		t.Fatalf("%d copies wait", n)
-	}
 	if n := s.count(`SELECT count(*) FROM cek_login`); n != 0 {
 		t.Fatal("the last exam still blocks the next one")
+	}
+	s.grade()
+	if n := s.results("Jakarta"); n != 1 {
+		t.Fatalf("%d results", n)
+	}
+}
+
+func TestDeviceWithNewerAnswersAfterTheSupervisorCollected(t *testing.T) {
+	s := newCopySchool(t)
+	a := s.start("dev-A")
+	s.save(a, 1, 1-s.right(a))
+	s.supervise("force-submit", `{"peserta_id":101,"session_id":1,"mode":"saved"}`)
+	if code, data := s.submit(a, "Jakarta"); code != http.StatusAccepted || data["quarantine_reason"] != submission.LaterAnswersReason {
+		t.Fatalf("newer answers: %d %v", code, data)
 	}
 }
 

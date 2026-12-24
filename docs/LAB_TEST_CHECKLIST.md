@@ -31,6 +31,7 @@ Lembar periksa singkat pendamping [LAB_TEST_GUIDE.md](./LAB_TEST_GUIDE.md). Cent
 - [ ] **Pindah perangkat** membuka ujian di perangkat lain dengan jawaban yang sudah terisi dan sisa waktu yang sama.
 - [ ] **Kumpulkan jawaban sekarang** mengirim jawaban dari perangkat yang masih terbuka dalam ≤ 15 detik.
 - [ ] **Kumpulkan jawaban yang tersimpan** menilai jawaban terakhir dari perangkat yang mati.
+- [ ] Perangkat yang dimatikan sampai waktu habis: 5 menit kemudian jawabannya dinilai sendiri dan pengawas melihat **Dikumpulkan otomatis**.
 - [ ] **Mulai ulang ujian** membuat lembar jawaban kosong. Tidak dipakai untuk ganti perangkat.
 - [ ] Uji putus Wi-Fi singkat saat submit tetap mengirim jawaban otomatis saat Wi-Fi tersambung kembali.
 

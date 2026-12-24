@@ -13,7 +13,7 @@ Guru dapat mengadakan ulangan harian sendiri tanpa jadwal dari admin.
 ## Aturan
 
 - Hanya kelas yang diajar guru itu dan sudah memakai soalnya yang bisa dipilih.
-- Setiap siswa mendapat waktu penuh sejak mulai mengerjakan. Ulangan ditutup 10 menit setelah lama mengerjakan, untuk siswa yang terlambat masuk.
+- Setiap siswa mendapat waktu penuh sejak mulai mengerjakan. Ulangan ditutup 10 menit setelah lama mengerjakan, untuk siswa yang terlambat masuk. Kalau HP siswa mati sampai waktunya habis, jawaban terakhir di server dikumpulkan dan dinilai sendiri 5 menit kemudian.
 - Jam membuka dan menutup ulangan. Tidak ada yang perlu mengaktifkan jadwal.
 - Jika diakhiri lebih awal, HP siswa yang tersambung mengumpulkan jawabannya sendiri dalam waktu sekitar 15 detik.
 - Aplikasi memilih sendiri siswa susulan (belum ikut) dan remedial (nilai akhir di bawah KKM). Siswa yang esainya belum dikoreksi menunggu dulu.

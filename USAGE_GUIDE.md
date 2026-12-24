@@ -136,7 +136,9 @@ Jika satu server melayani beberapa sekolah, akun **Superadmin** dapat menambahka
      3. **Kumpulkan jawaban sekarang**: meminta layar siswa yang masih terbuka mengirim jawabannya, paling lama sekitar 15 detik.
      4. **Kumpulkan jawaban yang tersimpan**: untuk perangkat yang mati dan tidak diganti. Jawaban terakhir di server langsung dinilai dan ujian siswa itu selesai.
      5. **Akhiri tanpa jawaban**: menutup ujian siswa tanpa menilai apa pun. Kalau ada jawaban yang tersimpan di server, jawaban itu masuk ke daftar yang menunggu diperiksa.
-   - **Jawaban yang menunggu diperiksa**: Kalau sebuah perangkat mati sampai waktu habis dan 5 menit toleransinya lewat, jawaban terakhir di server masuk ke daftar ini. Pilih **Setujui dan nilai** atau **Tolak**. Setelah jam tugas pengawas berakhir, daftar ini dibuka admin di **Hasil ujian**. Untuk ulangan harian, guru membukanya di halaman ulangan.
+   - **Dikumpulkan otomatis**: Kalau perangkat siswa mati atau terputus sampai waktunya habis, server mengumpulkan dan menilai sendiri jawaban terakhir yang tersimpan, 5 menit setelah waktu siswa itu habis. Pengawas tidak perlu menekan apa pun. Di daftar siswa muncul tulisan **Dikumpulkan otomatis** dengan jumlah soal yang terjawab. Ini tetap berjalan kalau server sempat mati: jawaban dikumpulkan begitu server menyala lagi.
+   - **Jawaban yang menunggu diperiksa**: Kalau perangkat itu kemudian tersambung dan jawabannya sama, tidak ada yang perlu dilakukan. Kalau jawabannya berbeda, server tidak bisa memastikan kapan jawaban itu ditulis, jadi yang dinilai tetap jawaban dari server dan kiriman baru masuk ke daftar ini. **Setujui dan nilai** membuat kiriman itu menggantikannya, **Tolak** membiarkan nilai yang ada. Kiriman terlambat dari siswa yang jawabannya belum pernah sampai ke server juga masuk ke sini, dan belum dinilai sebelum disetujui.
+   - **Setelah ujian selesai**: Ruang masih bisa dibuka 15 menit setelah jam ujian berakhir untuk melihat hasil pengumpulan. Sesudah itu daftar yang menunggu dibuka admin di **Hasil ujian**. Untuk ulangan harian, guru membukanya di halaman ulangan.
    - **Ganti sandi**: Perubahan berlaku untuk akun guru Anda (minimal 8 karakter). Masuk kembali setelah mengganti kata sandi.
 
 ---
@@ -152,7 +154,7 @@ Jika satu server melayani beberapa sekolah, akun **Superadmin** dapat menambahka
    - Perhatikan sisa waktu di bilah atas dan tekan **Selesai**, lalu **Kumpulkan**, setelah menjawab seluruh soal. **Daftar soal** menunjukkan nomor yang belum dijawab.
    - Jawaban tersimpan sendiri di perangkat, dan salinannya dikirim ke server sekitar 10 detik setelah ada perubahan. Kalau perangkat mati atau halaman dimuat ulang, masuk lagi di perangkat yang sama dan lanjutkan. Kalau perangkatnya rusak, minta pengawas memindahkan perangkat.
    - Kalau sambungan terputus, tetap kerjakan. Tulisan di atas soal berganti menjadi **Tersimpan di perangkat ini** sampai tersambung lagi.
-   - Kalau perangkat baru menyala setelah ujian ditutup, buka alamat ujian di perangkat itu dan tekan **Kirim jawaban**. Kiriman yang terlambat lebih dari 5 menit diperiksa pengawas atau admin dulu.
+   - Kalau perangkat baru menyala setelah ujian ditutup, buka alamat ujian di perangkat itu dan tekan **Kirim jawaban**. Kalau sudah lewat 5 menit, jawaban yang tersimpan di server sudah dikumpulkan lebih dulu, dan kiriman yang berbeda diperiksa pengawas atau admin.
    - Jika Wi-Fi sempat terputus saat menekan kirim, tetap tunggu di halaman tersebut — aplikasi menyimpan jawaban sementara di browser dan mengirim ulang otomatis saat koneksi tersambung kembali.
 
 ---

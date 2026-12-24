@@ -90,6 +90,17 @@ func TestTeacherStaffing(t *testing.T) {
 	if len(cockpit["students"].([]any)) != 1 || len(cockpit["active_sessions"].([]any)) != 1 {
 		t.Fatal(cockpit)
 	}
+	// After the end the supervisor still sees what was collected, but not for long.
+	for _, ago := range []struct{ minutes, status int }{{14, 200}, {16, 403}} {
+		for _, q := range []string{"UPDATE exam_session SET waktu_mulai=datetime('now','-3 hours'),waktu_selesai=datetime('now',?) WHERE id=?",
+			"UPDATE invigilation SET start_at=(SELECT waktu_mulai FROM exam_session WHERE id=session_id),end_at=(SELECT waktu_selesai FROM exam_session WHERE id=session_id) WHERE ?<>'' AND session_id=?"} {
+			exec(q, fmt.Sprintf("-%d minutes", ago.minutes), sid)
+		}
+		call("GET", "/cockpit", nil, token, id, ago.status)
+	}
+	for _, q := range []string{"UPDATE exam_session SET waktu_mulai=?,waktu_selesai=? WHERE id=?", "UPDATE invigilation SET start_at=?,end_at=? WHERE session_id=?"} {
+		exec(q, seed.mulai, seed.selesai, sid)
+	}
 	a["id"] = id
 	a["teacher1_id"] = 5
 	var bid int

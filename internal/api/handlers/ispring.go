@@ -271,6 +271,7 @@ func SubmitExamAnswers(c *fiber.Ctx) error {
 	if in.AttemptToken == "" {
 		return c.Status(fiber.StatusForbidden).SendString("invalid attempt token")
 	}
+	collectBeforeLate(c.Context(), in.AttemptToken)
 	detail, err := composeAnswers(c.Context(), in.AttemptToken, in.Answers)
 	if errors.Is(err, submission.ErrAttemptNotFound) || errors.Is(err, submission.ErrNoPaper) {
 		return c.Status(fiber.StatusForbidden).SendString("active session not found")
@@ -281,7 +282,7 @@ func SubmitExamAnswers(c *fiber.Ctx) error {
 	}
 	return recordSubmission(c, submission.WebhookIntakeRequest{
 		AttemptToken: in.AttemptToken, NoID: in.NoID, SanitizedNoID: SanitizeFormulaField(in.NoID),
-		ScoreRaw: "0", MaxScoreRaw: "0", DetailXML: detail, SubmittedAt: time.Now().UTC(),
+		ScoreRaw: "0", MaxScoreRaw: "0", DetailXML: detail, Answers: in.Answers, SubmittedAt: time.Now().UTC(),
 	})
 }
 

@@ -106,7 +106,7 @@ Prefix seluruh endpoint API: `/api`. Route non-`/api` dilayani oleh SPA fallback
 - `GET /api/exam/content/questions` — Soal untuk satu siswa, tanpa kunci (cookie `aether_exam`, opsional SEB).
 - `GET /api/exam/content/files/:file` — Gambar, suara, dan video soal itu.
 - `POST /api/exam/submit` — Penerima jawaban siswa.
-- `POST /api/exam/answers` — Salinan jawaban ujian yang berjalan, sekitar 10 detik setelah berubah. Pemegangnya ditentukan header `X-Aether-Attempt`; `409` berarti perangkat lain sudah mengambil alih, `403` berarti waktunya habis.
+- `POST /api/exam/answers` — Salinan jawaban ujian yang berjalan, sekitar 10 detik setelah berubah. Pemegangnya ditentukan header `X-Aether-Attempt`; `409` berarti perangkat lain sudah mengambil alih, `403` berarti waktunya habis. Setiap 20 detik server mengumpulkan dan menilai salinan yang waktunya lewat 5 menit tanpa kiriman dari perangkat (`RunCopyCollector`), dan membukanya lagi bila waktu ditambah.
 
 ### B. Autentikasi & Profil (5)
 - `POST /api/auth/login` — Login `admin` / `superadmin`.

@@ -50,7 +50,7 @@ Aether CBT adalah platform Computer-Based Testing (CBT) mandiri, ringan, dan mul
 ### D. Pengawasan & Pelaporan Hasil
 - Kokpit Pengawas (`/supervisor`) menyegarkan data otomatis tiap 4 detik; klien peserta menyinkronkan waktu/status/force-submit tiap 15 detik.
 - Pengumpulan oleh pengawas: `trigger` (memicu pengiriman dari perangkat yang masih aktif via `cek_login.force_submit`), `saved` (menilai jawaban terakhir di `exam_answer_copy` bila perangkat mati), dan `close` (menutup ujian; jawaban yang tersimpan menunggu keputusan).
-- Perangkat yang mati sampai waktu dan toleransi 5 menit habis: jawaban terakhir di server masuk antrean pemeriksaan, dan pengawas atau admin yang memutuskan.
+- Perangkat yang mati sampai waktu dan toleransi 5 menit habis: jawaban terakhir di server dikumpulkan dan dinilai sendiri (`submission_intake.collected='auto'`), juga setelah server sempat mati. Perangkat yang tersambung sesudahnya dengan jawaban sama mendapat tanda terima yang sama; jawaban yang berbeda menunggu keputusan dan hanya menggantikan bila disetujui. Bila waktu ditambah, percobaan itu dibuka lagi dari jawaban terbaru.
 - Halaman terpadu `/admin/results` menyediakan filter gelombang/kelas/ruang/pencarian, ekspor **Excel (XLSX)**, **PDF**, dan **CSV** untuk rekap nilai maupun lembar jawaban esai, tautan cepat ke koreksi esai, serta panel permanen pengiriman gagal (`submission_failure`).
 
 ---

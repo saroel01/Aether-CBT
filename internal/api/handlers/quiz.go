@@ -670,7 +670,7 @@ func releaseEndedAttempt(ctx context.Context, tenant, student, session int) erro
 	if err != nil {
 		return err
 	}
-	keepUnsentAnswers(ctx, tenant, student, open)
+	keepUnsentAnswers(ctx, tenant, student, open, true)
 	_, err = repository.NewCekLoginRepository(db.DB).ForceClose(tenant, student, open, 0, "system", "Ujian sebelumnya sudah berakhir")
 	if errors.Is(err, repository.ErrNotFound) {
 		return nil

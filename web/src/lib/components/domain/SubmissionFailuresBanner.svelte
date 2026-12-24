@@ -5,6 +5,7 @@
 	import type { SubmissionFailure, SubmissionReviewItem } from '#lib/types/api.js';
 	import { getErrorMessage } from '#lib/utils/errors.js';
 	import { formatDateTime, type SchoolTimezone } from '#lib/utils/format.js';
+	import { LATER_ANSWERS } from '#lib/exam/studentReceipt.js';
 	import { reviewReason } from '#lib/exam/unsentAnswers.js';
 	import Button from '#lib/components/ui/Button.svelte';
 	import Icon from '#lib/components/ui/Icon.svelte';
@@ -125,8 +126,10 @@
 							<span class="tabular">{failures.length}</span> pengiriman jawaban bermasalah
 						{/if}
 					</h3>
-					{#if reviews.some((item) => item.status === 'pending_review')}
+					{#if reviews.some((item) => item.status === 'pending_review' && item.quarantine_reason !== LATER_ANSWERS)}
 						<p class="t-sm text-[var(--text-secondary)]">Jawaban ini belum dinilai sebelum disetujui.</p>
+					{:else if reviews.some((item) => item.quarantine_reason === LATER_ANSWERS)}
+						<p class="t-sm text-[var(--text-secondary)]">Nilai siswa ini sudah ada dari jawaban di server. Periksa apakah kiriman yang baru boleh menggantikannya.</p>
 					{/if}
 				</div>
 			</div>
@@ -271,6 +274,9 @@
 				{#if activeDecision.item.nama} ({activeDecision.item.nama}){/if}
 				· Tanda terima <span class="tabular font-medium [overflow-wrap:anywhere]">{activeDecision.item.receipt_id}</span>.
 			</p>
+			{#if activeDecision.item.quarantine_reason === LATER_ANSWERS}
+				<p class="t-body text-[var(--text-secondary)]">{activeDecision.action === 'approve' ? 'Jawaban ini menggantikan jawaban dari server yang sekarang dinilai.' : 'Nilai dari jawaban di server tetap dipakai.'}</p>
+			{/if}
 			{#if reviewUnavailable}<p role="alert">Daftar belum dapat diperbarui. Coba lagi nanti.</p>{/if}
 			<Input
 				id="decision-reason"

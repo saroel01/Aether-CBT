@@ -13,6 +13,9 @@ CREATE TABLE IF NOT EXISTS exam_answer_copy (
     answered INTEGER NOT NULL DEFAULT 0,
     saved_at DATETIME NOT NULL
 );
+-- 'auto' marks a submission that the server made from this table when the time was over.
+ALTER TABLE submission_intake ADD COLUMN collected TEXT NOT NULL DEFAULT '';
+CREATE INDEX IF NOT EXISTS idx_submission_intake_collected ON submission_intake(session_id) WHERE collected = 'auto';
 CREATE INDEX IF NOT EXISTS idx_exam_answer_copy_peserta ON exam_answer_copy(peserta_id);
 CREATE INDEX IF NOT EXISTS idx_cek_login_attempt_token ON cek_login(attempt_token);
 CREATE INDEX IF NOT EXISTS idx_submission_intake_attempt ON submission_intake(attempt_id);
