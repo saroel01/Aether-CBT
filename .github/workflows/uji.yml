@@ -5,20 +5,6 @@ on:
 permissions:
   contents: read
 jobs:
-  netsh:
-    runs-on: windows-latest
-    steps:
-      - shell: pwsh
-        run: |
-          $ErrorActionPreference='Continue'
-          Copy-Item C:\Windows\System32\where.exe C:\coba.exe
-          "== A quoted whole arg"; & netsh advfirewall firewall add rule "name=aether test" dir=in action=block program=C:\coba.exe protocol=TCP profile=public; "kode $LASTEXITCODE"
-          "== B tanpa spasi"; & netsh advfirewall firewall add rule name=aethertest dir=in action=block program=C:\coba.exe protocol=TCP profile=public; "kode $LASTEXITCODE"
-          "== C temp path"; $p=Join-Path $env:TEMP 'coba.exe'; Copy-Item C:\coba.exe $p; $p; & netsh advfirewall firewall add rule name=aethertest dir=in action=block program=$p protocol=TCP profile=public; "kode $LASTEXITCODE"
-          "== D delete name=all"; & netsh advfirewall firewall delete rule name=all dir=in program=C:\coba.exe; "kode $LASTEXITCODE"
-          Get-Service mpssvc | Format-List Name,Status
-          reg query HKLM\SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\PublicProfile
-          reg query HKLM\SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\FirewallRules | Select-String coba
   panel:
     runs-on: windows-latest
     steps:
@@ -38,15 +24,16 @@ jobs:
       - shell: pwsh
         run: |
           Get-ChildItem desktop\build\bin | Format-Table Name,Length
-          function Izin { reg query HKLM\SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\FirewallRules | Select-String -SimpleMatch 'aether-cbt-proctor' }
+          function Izin { reg query HKLM\SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\FirewallRules | Select-String -SimpleMatch 'Aether CBT Proctor' }
           "== sebelum"; Izin
           $dir="C:\Program Files\Aether CBT\Aether CBT Proctor"
-          & netsh advfirewall firewall add rule name=blokir dir=in action=block "program=$dir\aether-cbt-proctor.exe" protocol=TCP profile=public
+          & netsh advfirewall firewall add rule name=blokir dir=in action=block "program=$dir\Aether CBT Proctor.exe" protocol=TCP profile=public
           Start-Process -Wait "desktop\build\bin\Aether CBT Proctor-amd64-installer.exe" /S
           Get-ChildItem $dir | Format-Table Name,Length
           "== sesudah pasang"; Izin
           New-Item -ItemType Directory -Force "$env:APPDATA\AetherCBT" | Out-Null
-          $p = Start-Process "$dir\aether-cbt-proctor.exe" -PassThru
+          '{"port":3000,"autoStartServer":true}' | Set-Content -Encoding ascii "$env:APPDATA\AetherCBT\desktop-config.json"
+          $p = Start-Process "$dir\Aether CBT Proctor.exe" -PassThru
           Start-Sleep 25
           Add-Type -AssemblyName System.Windows.Forms,System.Drawing
           function Foto($nama) {
@@ -61,6 +48,15 @@ jobs:
           }
           "berjalan: $(-not $p.HasExited)"
           Foto awal
+          Add-Type -Namespace W -Name U -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetCursorPos(int x,int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f,uint x,uint y,uint d,int e); [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h,int x,int y,int w,int t,bool r); [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);'
+          function Klik($x,$y) { [W.U]::SetCursorPos($x,$y) | Out-Null; [W.U]::mouse_event(2,0,0,0,0); [W.U]::mouse_event(4,0,0,0,0); Start-Sleep 3 }
+          $p.Refresh(); [W.U]::MoveWindow($p.MainWindowHandle,0,0,1024,760,$true) | Out-Null; [W.U]::SetForegroundWindow($p.MainWindowHandle) | Out-Null; Start-Sleep 2
+          Klik 110 320; Foto bantuan
+          Klik 110 233; Foto data
+          Klik 110 150; Foto beranda
+          $ip=(Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notlike '127.*' } | Select-Object -First 1).IPAddress
+          "alamat $ip : $((Invoke-WebRequest "http://${ip}:3000/api/health" -UseBasicParsing).StatusCode)"
+          Get-Content "$env:APPDATA\AetherCBT\data\logs\*.log"
           Get-ChildItem -Recurse "$env:APPDATA\AetherCBT" | Select-Object -ExpandProperty FullName
           Stop-Process -Id $p.Id -Force; Start-Sleep 2
           Start-Process -Wait "$dir\uninstall.exe" "/S _?=$dir"
