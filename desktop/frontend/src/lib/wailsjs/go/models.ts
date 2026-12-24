@@ -81,12 +81,63 @@ export namespace main {
 	        this.message = source["message"];
 	    }
 	}
+	export class SafetyStatus {
+	    diskFreeBytes: number;
+	    diskLow: boolean;
+	    lastAutoBackup: string;
+	    autoBackupDir: string;
+	    autoBackupFailed: boolean;
+	    backupCopyState: string;
+	    otherDeviceSeen: boolean;
+	    power: sysops.PowerStatus;
+	    canSleep: boolean;
+	    now: string;
+	    clockBehind: boolean;
+	    logFile: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new SafetyStatus(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.diskFreeBytes = source["diskFreeBytes"];
+	        this.diskLow = source["diskLow"];
+	        this.lastAutoBackup = source["lastAutoBackup"];
+	        this.autoBackupDir = source["autoBackupDir"];
+	        this.autoBackupFailed = source["autoBackupFailed"];
+	        this.backupCopyState = source["backupCopyState"];
+	        this.otherDeviceSeen = source["otherDeviceSeen"];
+	        this.power = this.convertValues(source["power"], sysops.PowerStatus);
+	        this.canSleep = source["canSleep"];
+	        this.now = source["now"];
+	        this.clockBehind = source["clockBehind"];
+	        this.logFile = source["logFile"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class SaveConfigInput {
 	    host: string;
 	    port: number;
 	    dataDir: string;
 	    soalDir: string;
-	    autoStartServer: boolean;
 	    theme: string;
 	
 	    static createFrom(source: any = {}) {
@@ -99,7 +150,6 @@ export namespace main {
 	        this.port = source["port"];
 	        this.dataDir = source["dataDir"];
 	        this.soalDir = source["soalDir"];
-	        this.autoStartServer = source["autoStartServer"];
 	        this.theme = source["theme"];
 	    }
 	}
@@ -108,36 +158,6 @@ export namespace main {
 
 export namespace ops {
 	
-	export class ActiveSessionToken {
-	    sessionId: number;
-	    sessionName: string;
-	    examName: string;
-	    subjectName: string;
-	    token: string;
-	    status: string;
-	    startTime: string;
-	    endTime: string;
-	    hasPackage: boolean;
-	    classCount: number;
-	
-	    static createFrom(source: any = {}) {
-	        return new ActiveSessionToken(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.sessionId = source["sessionId"];
-	        this.sessionName = source["sessionName"];
-	        this.examName = source["examName"];
-	        this.subjectName = source["subjectName"];
-	        this.token = source["token"];
-	        this.status = source["status"];
-	        this.startTime = source["startTime"];
-	        this.endTime = source["endTime"];
-	        this.hasPackage = source["hasPackage"];
-	        this.classCount = source["classCount"];
-	    }
-	}
 	export class AdminAccountInput {
 	    username: string;
 	    password: string;
@@ -252,64 +272,6 @@ export namespace ops {
 	        this.detail = source["detail"];
 	    }
 	}
-	export class ExamReadiness {
-	    databaseExists: boolean;
-	    adminCount: number;
-	    studentCount: number;
-	    classCount: number;
-	    roomCount: number;
-	    subjectCount: number;
-	    soalPackageCount: number;
-	    examCount: number;
-	    scheduledCount: number;
-	    activeCount: number;
-	    sessionsMissingPackage: number;
-	    sessionsMissingClasses: number;
-	    readyActiveCount: number;
-	    blockingReasons: string[];
-	    sessions: ActiveSessionToken[];
-	
-	    static createFrom(source: any = {}) {
-	        return new ExamReadiness(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.databaseExists = source["databaseExists"];
-	        this.adminCount = source["adminCount"];
-	        this.studentCount = source["studentCount"];
-	        this.classCount = source["classCount"];
-	        this.roomCount = source["roomCount"];
-	        this.subjectCount = source["subjectCount"];
-	        this.soalPackageCount = source["soalPackageCount"];
-	        this.examCount = source["examCount"];
-	        this.scheduledCount = source["scheduledCount"];
-	        this.activeCount = source["activeCount"];
-	        this.sessionsMissingPackage = source["sessionsMissingPackage"];
-	        this.sessionsMissingClasses = source["sessionsMissingClasses"];
-	        this.readyActiveCount = source["readyActiveCount"];
-	        this.blockingReasons = source["blockingReasons"];
-	        this.sessions = this.convertValues(source["sessions"], ActiveSessionToken);
-	    }
-	
-		convertValues(a: any, classs: any, asMap: boolean = false): any {
-		    if (!a) {
-		        return a;
-		    }
-		    if (a.slice && a.map) {
-		        return (a as any[]).map(elem => this.convertValues(elem, classs));
-		    } else if ("object" === typeof a) {
-		        if (asMap) {
-		            for (const key of Object.keys(a)) {
-		                a[key] = new classs(a[key]);
-		            }
-		            return a;
-		        }
-		        return new classs(a);
-		    }
-		    return a;
-		}
-	}
 
 }
 
@@ -329,6 +291,8 @@ export namespace server {
 	    locked: boolean;
 	    loginTime: string;
 	    lastActivity: string;
+	    connected: boolean;
+	    lastSeenUnix: number;
 	
 	    static createFrom(source: any = {}) {
 	        return new ActiveParticipant(source);
@@ -349,6 +313,8 @@ export namespace server {
 	        this.locked = source["locked"];
 	        this.loginTime = source["loginTime"];
 	        this.lastActivity = source["lastActivity"];
+	        this.connected = source["connected"];
+	        this.lastSeenUnix = source["lastSeenUnix"];
 	    }
 	}
 	export class LANDevice {
@@ -454,6 +420,7 @@ export namespace settings {
 	    soalDir: string;
 	    autoStartServer: boolean;
 	    theme: string;
+	    backupCopyDir: string;
 	    configPath: string;
 	
 	    static createFrom(source: any = {}) {
@@ -468,6 +435,7 @@ export namespace settings {
 	        this.soalDir = source["soalDir"];
 	        this.autoStartServer = source["autoStartServer"];
 	        this.theme = source["theme"];
+	        this.backupCopyDir = source["backupCopyDir"];
 	        this.configPath = source["configPath"];
 	    }
 	}
@@ -494,30 +462,15 @@ export namespace sysops {
 	        this.manualCommand = source["manualCommand"];
 	    }
 	}
-	export class AutostartStatus {
-	    enabled: boolean;
-	    location: string;
-	    detail: string;
-	
-	    static createFrom(source: any = {}) {
-	        return new AutostartStatus(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.enabled = source["enabled"];
-	        this.location = source["location"];
-	        this.detail = source["detail"];
-	    }
-	}
 	export class FirewallStatus {
 	    backend: string;
 	    available: boolean;
 	    active: boolean;
 	    port: number;
 	    ruleExists: boolean;
+	    open: boolean;
+	    blocked: boolean;
 	    ruleName: string;
-	    needsElevation: boolean;
 	    openCommand: string;
 	    closeCommand: string;
 	    detail: string;
@@ -533,8 +486,9 @@ export namespace sysops {
 	        this.active = source["active"];
 	        this.port = source["port"];
 	        this.ruleExists = source["ruleExists"];
+	        this.open = source["open"];
+	        this.blocked = source["blocked"];
 	        this.ruleName = source["ruleName"];
-	        this.needsElevation = source["needsElevation"];
 	        this.openCommand = source["openCommand"];
 	        this.closeCommand = source["closeCommand"];
 	        this.detail = source["detail"];
@@ -570,11 +524,25 @@ export namespace sysops {
 	        this.isDefaultRoute = source["isDefaultRoute"];
 	    }
 	}
+	export class PowerStatus {
+	    hasBattery: boolean;
+	    onBattery: boolean;
+	    percent: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new PowerStatus(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.hasBattery = source["hasBattery"];
+	        this.onBattery = source["onBattery"];
+	        this.percent = source["percent"];
+	    }
+	}
 	export class PrivilegeStatus {
 	    os: string;
 	    isElevated: boolean;
-	    canElevateGui: boolean;
-	    detail: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new PrivilegeStatus(source);
@@ -584,8 +552,6 @@ export namespace sysops {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.os = source["os"];
 	        this.isElevated = source["isElevated"];
-	        this.canElevateGui = source["canElevateGui"];
-	        this.detail = source["detail"];
 	    }
 	}
 	export class RouterTestResult {

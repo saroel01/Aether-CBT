@@ -15,12 +15,13 @@
 	interface Props {
 		switcher: Snippet;
 		logs: LogEntry[];
+		logFile: string;
 		onClear: () => Promise<void>;
 	}
 
-	let { logs, switcher, onClear }: Props = $props();
+	let { logs, logFile, switcher, onClear }: Props = $props();
 
-	type FilterLevel = 'all' | 'info' | 'warn' | 'error' | 'http';
+	type FilterLevel = 'all' | 'info' | 'warn' | 'error';
 	let filter = $state<FilterLevel>('all');
 	let query = $state('');
 	let confirmClear = $state(false);
@@ -31,8 +32,7 @@
 		{ value: 'all', label: 'Semua' },
 		{ value: 'info', label: 'Informasi' },
 		{ value: 'warn', label: 'Peringatan' },
-		{ value: 'error', label: 'Kesalahan' },
-		{ value: 'http', label: 'Kunjungan' }
+		{ value: 'error', label: 'Kesalahan' }
 	];
 
 	const filteredLogs = $derived.by(() => {
@@ -81,8 +81,6 @@
 				return 'text-[var(--status-danger)] font-semibold';
 			case 'warn':
 				return 'text-[var(--status-warning)] font-semibold';
-			case 'http':
-				return 'text-[var(--accent)] font-medium';
 			default:
 				return 'text-[var(--status-success)] font-medium';
 		}
@@ -97,7 +95,7 @@
 			</Button>
 			<Button variant="secondary" disabled={!logs.length} onclick={() => (confirmClear = true)}>
 				<Icon name="trash" size={15} />
-				<span>Hapus semua</span>
+				<span>Kosongkan</span>
 			</Button>
 	</PageHead>
 	{@render switcher()}
@@ -156,16 +154,16 @@
 		</div>
 
 		<div class="border-t border-[var(--border-default)] bg-[var(--bg-subtle)] px-5 py-2 t-dense tabular text-[var(--text-muted)]">
-			{filteredLogs.length} dari {logs.length} catatan. Hanya 500 catatan terakhir yang disimpan.
+			{filteredLogs.length} dari {logs.length} catatan.{#if logFile}{' '}Catatan lengkap hari ini ada di <span class="break-all select-text">{logFile}</span>{/if}
 		</div>
 	</section>
 </div>
 
 <ConfirmDialog
 	open={confirmClear}
-	title="Hapus semua catatan?"
-	message={`${logs.length} catatan akan dihapus, termasuk yang sedang tidak tampil.`}
-	confirmLabel="Hapus semua" danger
+	title="Kosongkan tampilan catatan?"
+	message="Catatan di layar ini hilang. Berkas catatan harian tetap tersimpan."
+	confirmLabel="Kosongkan"
 	oncancel={() => (confirmClear = false)}
 	onconfirm={() => { confirmClear = false; void onClear(); }}
 />

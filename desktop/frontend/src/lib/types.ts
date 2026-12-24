@@ -3,7 +3,7 @@ export type ServerState = 'stopped' | 'starting' | 'running' | 'stopping' | 'err
 export type ThemePreference = 'light' | 'dark' | 'system';
 export type ResolvedTheme = 'light' | 'dark';
 
-export type LogLevel = 'info' | 'warn' | 'error' | 'http';
+export type LogLevel = 'info' | 'warn' | 'error';
 export type PortalRole = 'admin' | 'teacher' | 'student';
 export type NavTab = 'dashboard' | 'clients' | 'network' | 'settings' | 'maintenance' | 'logs';
 
@@ -30,6 +30,8 @@ export interface PublicConfig {
 	soalDir: string;
 	autoStartServer: boolean;
 	theme: ThemePreference;
+	/** Second place for automatic backups, empty when unused. */
+	backupCopyDir: string;
 	configPath: string;
 }
 
@@ -38,7 +40,6 @@ export interface SaveConfigInput {
 	port: number;
 	dataDir: string;
 	soalDir: string;
-	autoStartServer: boolean;
 	theme: ThemePreference;
 }
 
@@ -74,8 +75,6 @@ export interface RouterTestResult {
 export interface PrivilegeStatus {
 	os: string;
 	isElevated: boolean;
-	canElevateGui: boolean;
-	detail: string;
 }
 
 export interface FirewallStatus {
@@ -84,8 +83,10 @@ export interface FirewallStatus {
 	active: boolean;
 	port: number;
 	ruleExists: boolean;
+	/** Nothing on this computer keeps other devices out. */
+	open: boolean;
+	blocked: boolean;
 	ruleName: string;
-	needsElevation: boolean;
 	openCommand: string;
 	closeCommand: string;
 	detail: string;
@@ -114,12 +115,6 @@ export interface StaticIPConfig {
 	dnsSecondary: string;
 }
 
-export interface AutostartStatus {
-	enabled: boolean;
-	location: string;
-	detail: string;
-}
-
 export interface DoctorCheck {
 	name: string;
 	ok: boolean;
@@ -141,13 +136,24 @@ export interface SafetyStatus {
 	lastAutoBackup: string;
 	autoBackupDir: string;
 	autoBackupFailed: boolean;
+	/** Empty when no second folder is chosen. */
+	backupCopyState: '' | 'ok' | 'waiting' | 'missing' | 'failed';
+	/** A phone or another computer opened the exam since the server or network last changed. */
+	otherDeviceSeen: boolean;
+	power: { hasBattery: boolean; onBattery: boolean; percent: number };
+	canSleep: boolean;
+	/** RFC 3339, this computer's clock. */
+	now: string;
+	clockBehind: boolean;
+	logFile: string;
 }
 
 export interface AdminAccountInput {
 	username: string;
 	password: string;
 	fullName: string;
-	role: 'admin' | 'superadmin';
+	/** Empty: a new account becomes an admin, an existing one keeps its role. */
+	role: string;
 	tenantId: number;
 	force: boolean;
 }
@@ -188,6 +194,9 @@ export interface ActiveParticipant {
 	locked: boolean;
 	loginTime: string;
 	lastActivity: string;
+	connected: boolean;
+	/** 0 when not seen since the server started. */
+	lastSeenUnix: number;
 }
 
 export interface LANDevice {

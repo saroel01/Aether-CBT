@@ -4,7 +4,7 @@
 	import ConfirmDialog from '../lib/components/ConfirmDialog.svelte';
 	import Icon from '../lib/components/Icon.svelte';
 	import PageHead from '../lib/components/PageHead.svelte';
-	import StatusBadge from '../lib/components/StatusBadge.svelte';
+	import StatusBadge, { type StatusTone } from '../lib/components/StatusBadge.svelte';
 	import { connectionName } from '../lib/utils/readiness';
 	import { subjectHue } from '../lib/utils/subject';
 	import Input from '../lib/components/Input.svelte';
@@ -17,7 +17,8 @@
 		ServerStatus,
 		ConnectedClientsSnapshot,
 		NetworkOverview,
-		RouterTestResult
+		RouterTestResult,
+		SafetyStatus
 	} from '../lib/types';
 	import { copyToClipboard, formatRelativeSeconds, getErrorMessage } from '../lib/utils/format';
 
@@ -25,6 +26,7 @@
 		switcher: Snippet;
 		section: 'clients' | 'network';
 		network: NetworkOverview | null;
+		safety: SafetyStatus | null;
 		clients: ConnectedClientsSnapshot;
 		serverPort: number;
 		clientError: boolean;
@@ -33,7 +35,7 @@
 		onRefreshClients: () => Promise<void>;
 	}
 
-	let { section, switcher, network, clients, clientError, serverPort, status, onRefreshNetwork, onRefreshClients }: Props = $props();
+	let { section, switcher, network, safety, clients, clientError, serverPort, status, onRefreshNetwork, onRefreshClients }: Props = $props();
 
 	let refreshing = $state(false);
 	let testingGateway = $state('');
@@ -51,7 +53,7 @@
 	let staticDnsSecondary = $state('');
 	let staticBusy = $state(false);
 	let editing = $state(false);
-	let confirmMode = $state<'none' | 'static' | 'dhcp' | 'close-port' | 'open-port' | 'relaunch'>('none');
+	let confirmMode = $state<'none' | 'static' | 'dhcp' | 'close-port' | 'open-port'>('none');
 	let updatedIp = $state('');
 	const updatedLanUrl = $derived(updatedIp && status.state === 'running' &&
 		(!status.host || status.host === '0.0.0.0' || status.host === updatedIp) &&
@@ -67,8 +69,18 @@
 	const filter = $derived(query.trim().toLowerCase());
 	const sessions = $derived(clients.activeSessions.filter(row => [
 		row.noId, row.fullName, row.className, row.roomName, row.sessionName, row.subjectName,
-		row.locked ? 'terkunci' : row.tabSwitchCount ? 'keluar layar' : 'mengerjakan'
+		row.connected ? 'mengerjakan' : 'terputus', row.locked ? 'terkunci' : '', row.tabSwitchCount ? 'keluar layar' : ''
 	].join(' ').toLowerCase().includes(filter)));
+	const connected = $derived(sessions.filter((row) => row.connected).length);
+	// Old packages do not report how far a student is.
+	const hasProgress = $derived(clients.activeSessions.some((row) => row.totalQuestions > 0));
+	const firewall = $derived(network?.firewall);
+	const access = $derived<{ tone: StatusTone; label: string; detail: string }>(
+		!firewall ? { tone: 'neutral', label: 'Belum dapat dibaca', detail: 'Tekan Muat ulang untuk mencoba lagi.' }
+		: safety?.otherDeviceSeen ? { tone: 'success', label: 'Sudah terbukti', detail: 'HP atau komputer lain sudah berhasil membuka ujian dari komputer ini.' }
+		: firewall.blocked ? { tone: 'danger', label: 'Diblokir', detail: firewall.detail }
+		: firewall.open ? { tone: 'success', label: 'Diizinkan', detail: firewall.detail }
+		: { tone: 'warning', label: 'Belum pasti', detail: firewall.detail });
 	const devices = $derived(clients.lanDevices.filter(row =>
 		[row.ip, row.clientLabel, row.lastPath].join(' ').toLowerCase().includes(filter)));
 	const rowCount = $derived(clientTab === 'sessions' ? sessions.length : devices.length);
@@ -164,19 +176,6 @@
 		}
 	}
 
-	async function handleRelaunchAdmin(): Promise<void> {
-		try {
-			const res = await desktopApi.relaunchAsAdmin();
-			if (res.success) {
-				toastState.success(res.message);
-			} else {
-				toastState.warning(res.message);
-			}
-		} catch (err) {
-			toastState.error(getErrorMessage(err, 'Gagal menjalankan ulang sebagai Administrator.'));
-		}
-	}
-
 	async function executeConfirmedStaticAction(): Promise<void> {
 		const mode = confirmMode;
 		if ((mode !== 'static' && mode !== 'dhcp') || !currentIface) { confirmMode = 'none'; return; }
@@ -264,7 +263,7 @@
 					placeholder={clientTab === 'sessions' ? 'Cari nama, ruang, atau kelas' : 'Cari alamat atau peramban'} /></div>
 				<SegmentedControl options={clientTabs} value={clientTab} ariaLabel="Yang ditampilkan" compact
 					onchange={(next) => { clientTab = next; query = ''; pageIndex = 0; }} />
-				{#if !clientError}<span class="muted tabular ml-auto">{rowCount} {clientTab === 'sessions' ? 'siswa' : 'perangkat'}</span>{/if}
+				{#if !clientError}<span class="muted tabular ml-auto">{clientTab === 'sessions' ? `${connected} terhubung, ${rowCount - connected} terputus` : `${rowCount} perangkat`}</span>{/if}
 			</div>
 
 			{#if clientError}
@@ -278,18 +277,20 @@
 				</p>
 			{:else if clientTab === 'sessions'}
 				<table>
-					<thead><tr><th>Siswa</th><th>Ruang</th><th>Ujian</th><th>Dijawab</th><th>Status</th></tr></thead>
+					<thead><tr><th>Siswa</th><th>Ruang</th><th>Ujian</th>{#if hasProgress}<th>Dijawab</th>{/if}<th>Status</th></tr></thead>
 					<tbody>
 						{#each sessions.slice(10 * page, 10 * page + 10) as row (row.noId + row.sessionName)}
 							<tr>
 								<td><strong>{row.fullName}</strong><span>{row.noId}, {row.className}</span></td>
 								<td>{row.roomName}</td>
 								<td><i class="subject-tint" style:--hue={subjectHue(row.subjectName)}>{row.subjectName}</i></td>
-								<td class="tabular">{row.answeredCount} dari {row.totalQuestions}</td>
+								{#if hasProgress}<td class="tabular whitespace-nowrap">{row.totalQuestions ? `${row.answeredCount} dari ${row.totalQuestions}` : '-'}</td>{/if}
 								<td>
-									{#if row.locked}<StatusBadge tone="danger">Terkunci</StatusBadge><span class="mt-1 block">{row.tabSwitchCount} kali keluar layar</span>
-									{:else if row.tabSwitchCount > 0}<StatusBadge tone="warning">{row.tabSwitchCount} kali keluar layar</StatusBadge>
+									{#if !row.connected}<StatusBadge tone="neutral">Terputus</StatusBadge>
+									{:else if row.locked}<StatusBadge tone="danger">Terkunci</StatusBadge>
 									{:else}<StatusBadge tone="accent">Mengerjakan</StatusBadge>{/if}
+									{#if !row.connected && row.lastSeenUnix}<span class="mt-1 block">Terakhir {formatRelativeSeconds(row.lastSeenUnix).toLowerCase()}</span>{/if}
+									{#if row.tabSwitchCount > 0}<span class="mt-1 block">{row.tabSwitchCount} kali keluar layar</span>{/if}
 								</td>
 							</tr>
 						{/each}
@@ -346,25 +347,17 @@
 			<section class="card grid gap-4 p-5">
 				<div class="flex items-center justify-between gap-3">
 					<h2 class="card-title">Izin perangkat lain</h2>
-					{#if network}
-						<StatusBadge tone={network.firewall.ruleExists ? 'success' : 'warning'}>{network.firewall.ruleExists ? 'Diizinkan' : 'Belum pasti'}</StatusBadge>
-					{/if}
+					<StatusBadge tone={access.tone}>{access.label}</StatusBadge>
 				</div>
-				<p class="t-sm text-[var(--text-secondary)]">{network ? network.firewall.detail : 'Status belum dapat dibaca.'}</p>
+				<p class="t-sm text-[var(--text-secondary)]">{access.detail}</p>
 				<div class="flex flex-wrap gap-2">
-					{#if !network?.firewall.ruleExists}<Button loading={firewallBusy} disabled={!network || staticBusy} onclick={() => (confirmMode = 'open-port')}>Izinkan</Button>{/if}
-					<Button variant="secondary" loading={firewallBusy} disabled={!network || staticBusy} onclick={() => (confirmMode = 'close-port')}>Cabut izin</Button>
+					{#if firewall && !firewall.open && !safety?.otherDeviceSeen}<Button loading={firewallBusy} disabled={staticBusy} onclick={() => (confirmMode = 'open-port')}>Izinkan</Button>{/if}
+					{#if firewall?.ruleExists}<Button variant="secondary" loading={firewallBusy} disabled={staticBusy} onclick={() => (confirmMode = 'close-port')}>Cabut izin</Button>{/if}
 				</div>
-				{#if network?.privilege.os === 'windows' && !network.privilege.isElevated}
-					<div class="note-box flex flex-wrap items-center justify-between gap-3">
-						<p class="t-sm">Windows meminta hak administrator untuk mengubah izin.</p>
-						<Button variant="secondary" size="sm" onclick={() => (confirmMode = 'relaunch')}>Buka sebagai administrator</Button>
-					</div>
-				{/if}
-				{#if network?.firewall.openCommand}
+				{#if firewall?.openCommand && !firewall.open}
 					<details>
 						<summary class="text-link">Atur lewat terminal</summary>
-						<div class="mt-2">{@render command('Perintah izin', network.firewall.openCommand)}</div>
+						<div class="mt-2">{@render command('Perintah izin', firewall.openCommand)}</div>
 					</details>
 				{/if}
 			</section>
@@ -451,17 +444,8 @@
 <ConfirmDialog
 	open={confirmMode === 'open-port'}
 	title="Izinkan perangkat lain masuk?"
-	message={`Perangkat di jaringan ini dapat membuka ujian lewat port ${serverPort}. Pastikan komputer tersambung ke jaringan sekolah.`}
+	message={`HP dan komputer lain di jaringan ini dapat membuka ujian. ${network?.privilege.os === 'windows' ? 'Windows akan bertanya sekali, pilih Ya.' : 'Kata sandi komputer ini akan diminta.'}`}
 	confirmLabel="Izinkan"
 	onconfirm={() => { confirmMode = 'none'; void handleFirewallAction(true); }}
-	oncancel={() => (confirmMode = 'none')}
-/>
-
-<ConfirmDialog
-	open={confirmMode === 'relaunch'}
-	title="Buka sebagai administrator?"
-	message="Aplikasi ini akan ditutup dan server mati. Perangkat siswa dan pengawas akan terputus."
-	confirmLabel="Buka ulang" danger
-	onconfirm={() => { confirmMode = 'none'; void handleRelaunchAdmin(); }}
 	oncancel={() => (confirmMode = 'none')}
 />

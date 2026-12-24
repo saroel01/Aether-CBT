@@ -5,7 +5,6 @@ import type {
 	AdminStatus,
 	ArchiveBackupResult,
 	ArchiveRestoreResult,
-	AutostartStatus,
 	ConnectedClientsSnapshot,
 	DoctorCheck,
 	LogEntry,
@@ -36,11 +35,11 @@ interface WailsAppBindings {
 	GetConnectedClients(): Promise<ConnectedClientsSnapshot>;
 	OpenFirewallPort(port: number): Promise<ActionResult>;
 	CloseFirewallPort(port: number): Promise<ActionResult>;
-	RelaunchAsAdmin(): Promise<ActionResult>;
 	ApplyStaticIP(cfg: StaticIPConfig): Promise<ActionResult>;
 	RevertToDHCP(ifaceName: string): Promise<ActionResult>;
-	GetAutostartStatus(): Promise<AutostartStatus>;
-	SetAutostart(enabled: boolean): Promise<AutostartStatus>;
+	GetStartsItself(): Promise<boolean>;
+	SetStartsItself(on: boolean): Promise<boolean>;
+	SetBackupCopyDir(dir: string): Promise<PublicConfig>;
 	RunDoctor(): Promise<DoctorCheck[]>;
 	GetAdminStatus(): Promise<AdminStatus>;
 	GetSafetyStatus(): Promise<SafetyStatus>;
@@ -170,10 +169,6 @@ export const desktopApi = {
 		return requireApp().CloseFirewallPort(port);
 	},
 
-	async relaunchAsAdmin(): Promise<ActionResult> {
-		return requireApp().RelaunchAsAdmin();
-	},
-
 	async applyStaticIP(cfg: StaticIPConfig): Promise<ActionResult> {
 		return requireApp().ApplyStaticIP(cfg);
 	},
@@ -182,12 +177,17 @@ export const desktopApi = {
 		return requireApp().RevertToDHCP(ifaceName);
 	},
 
-	async getAutostartStatus(): Promise<AutostartStatus> {
-		return requireApp().GetAutostartStatus();
+	async getStartsItself(): Promise<boolean> {
+		return requireApp().GetStartsItself();
 	},
 
-	async setAutostart(enabled: boolean): Promise<AutostartStatus> {
-		return requireApp().SetAutostart(enabled);
+	async setStartsItself(on: boolean): Promise<boolean> {
+		return requireApp().SetStartsItself(on);
+	},
+
+	/** An empty dir stops copying backups. */
+	async setBackupCopyDir(dir: string): Promise<PublicConfig> {
+		return requireApp().SetBackupCopyDir(dir);
 	},
 
 	async runDoctor(): Promise<DoctorCheck[]> {
@@ -208,6 +208,10 @@ export const desktopApi = {
 
 	onCloseRequested(callback: () => void): () => void {
 		return subscribeEvent('app:close-requested', callback);
+	},
+
+	onNetworkChanged(callback: () => void): () => void {
+		return subscribeEvent('network:changed', callback);
 	},
 
 	async saveAdminAccount(input: AdminAccountInput): Promise<AdminAccountResult> {

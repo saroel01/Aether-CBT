@@ -9,7 +9,6 @@
 	import { desktopApi } from '../lib/bridge';
 	import { toastState } from '../lib/stores/toast.svelte';
 	import type {
-		AutostartStatus,
 		NetworkOverview,
 		PortCheckResult,
 		PublicConfig
@@ -18,25 +17,24 @@
 
 	interface Props {
 		config: PublicConfig;
-		autostart: AutostartStatus | null;
+		startsItself: boolean | null;
 		network: NetworkOverview | null;
 		serverRunning: boolean;
 		themeBusy: boolean;
 		dirty?: boolean;
 		onConfigSaved: (next: PublicConfig, restartNow: boolean) => Promise<void>;
-		onAutostartChanged: (next: AutostartStatus) => void;
+		onStartsItself: (next: boolean) => void;
 	}
 
-	let { config, autostart, network, serverRunning, themeBusy, dirty = $bindable(false), onConfigSaved, onAutostartChanged }: Props =
+	let { config, startsItself, network, serverRunning, themeBusy, dirty = $bindable(false), onConfigSaved, onStartsItself }: Props =
 		$props();
 
 	let host = $state('');
 	let portText = $state('3000');
 	let dataDir = $state('');
 	let soalDir = $state('');
-	let autoStartServer = $state(false);
 	const changed = $derived(host !== config.host || portText !== String(config.port) ||
-		dataDir !== config.dataDir || soalDir !== config.soalDir || autoStartServer !== config.autoStartServer);
+		dataDir !== config.dataDir || soalDir !== config.soalDir);
 	$effect(() => { dirty = changed; });
 
 	function readPort() {
@@ -47,7 +45,7 @@
 	let portCheck = $state<PortCheckResult | null>(null);
 	let checkingPort = $state(false);
 	let saving = $state(false);
-	let autostartBusy = $state(false);
+	let startBusy = $state(false);
 	let confirmRestartOpen = $state(false);
 
 	async function executeSaveAndRestart(): Promise<void> {
@@ -60,7 +58,6 @@
 		portText = String(config.port || 3000);
 		dataDir = config.dataDir;
 		soalDir = config.soalDir;
-		autoStartServer = config.autoStartServer;
 	});
 
 	$effect(() => {
@@ -140,7 +137,6 @@
 				port: portNum,
 				dataDir: dataDir.trim(),
 				soalDir: soalDir.trim(),
-				autoStartServer,
 				theme: config.theme
 			});
 			await onConfigSaved(saved, restartNow);
@@ -151,20 +147,15 @@
 		}
 	}
 
-	async function handleToggleAutostart(next: boolean): Promise<void> {
-		autostartBusy = true;
+	async function toggleStartsItself(next: boolean): Promise<void> {
+		startBusy = true;
 		try {
-			const updated = await desktopApi.setAutostart(next);
-			onAutostartChanged(updated);
-			toastState.success(
-				updated.enabled
-					? 'Aplikasi akan terbuka saat komputer dinyalakan.'
-					: 'Aplikasi tidak lagi terbuka otomatis.'
-			);
+			onStartsItself(await desktopApi.setStartsItself(next));
+			toastState.success(next ? 'Server akan menyala sendiri.' : 'Server tidak lagi menyala sendiri.');
 		} catch (err) {
 			toastState.error(getErrorMessage(err, 'Pengaturan belum berubah.'));
 		} finally {
-			autostartBusy = false;
+			startBusy = false;
 		}
 	}
 </script>
@@ -220,7 +211,7 @@
 						{/if}
 					</div>
 				{:else}
-					<p class="t-sm text-[var(--text-muted)]">Biasanya 3000. Pilihan lain: 80, 443, atau 1024 sampai 65535.</p>
+					<p class="t-sm text-[var(--text-muted)]">Biasanya 3000. Pilihan lain: {network?.privilege.os === 'linux' ? '' : '80, 443, atau '}1024 sampai 65535.</p>
 				{/if}
 			</div>
 
@@ -258,11 +249,6 @@
 			</div>
 		</div>
 
-		<div class="mt-4 border-t border-[var(--border-default)] pt-4">
-			<Switch checked={autoStartServer} disabled={saving}
-				label="Nyalakan server saat aplikasi dibuka"
-				onchange={(next) => (autoStartServer = next)} />
-		</div>
 		<div class="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border-default)] pt-4">
 			<span class="t-sm text-[var(--text-muted)]">
 				{changed ? 'Perubahan belum disimpan' : ''}
@@ -281,19 +267,17 @@
 		</div>
 	</section>
 
-	<!-- Startup & Appearance -->
 	<section class="card p-5">
-		<h2 class="card-title">Saat komputer dinyalakan</h2>
-
+		<h2 class="card-title">Saat komputer dihidupkan</h2>
 		<div class="mt-4">
-				<Switch
-					checked={autostart?.enabled ?? false}
-					disabled={autostartBusy || !autostart}
-					label="Buka aplikasi ini secara otomatis"
-					description={autostart ? '' : 'Status belum dapat dibaca.'}
-					onchange={handleToggleAutostart}
-				/>
-			</div>
+			<Switch
+				checked={startsItself ?? false}
+				disabled={startBusy || startsItself === null}
+				label="Buka aplikasi dan nyalakan server sendiri"
+				description={startsItself === null ? 'Status belum dapat dibaca.' : 'Berguna kalau listrik padam di tengah ujian.'}
+				onchange={toggleStartsItself}
+			/>
+		</div>
 	</section>
 </div>
 

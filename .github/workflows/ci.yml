@@ -90,7 +90,7 @@ jobs:
           cache-dependency-path: desktop/frontend/package-lock.json
       - name: desktop frontend check & build
         working-directory: desktop/frontend
-        run: npm ci && npm run check && npm run build
+        run: npm ci && npm run check && npm test && npm run build
       - name: desktop Go vet, test & Windows cross-build
         working-directory: desktop
         shell: bash

@@ -22,16 +22,16 @@ export function CloseFirewallPort(arg1) {
   return window['go']['main']['App']['CloseFirewallPort'](arg1);
 }
 
+export function ConfirmQuit() {
+  return window['go']['main']['App']['ConfirmQuit']();
+}
+
 export function GenerateQRDataURL(arg1) {
   return window['go']['main']['App']['GenerateQRDataURL'](arg1);
 }
 
 export function GetAdminStatus() {
   return window['go']['main']['App']['GetAdminStatus']();
-}
-
-export function GetAutostartStatus() {
-  return window['go']['main']['App']['GetAutostartStatus']();
 }
 
 export function GetConfig() {
@@ -42,10 +42,6 @@ export function GetConnectedClients() {
   return window['go']['main']['App']['GetConnectedClients']();
 }
 
-export function GetExamReadiness() {
-  return window['go']['main']['App']['GetExamReadiness']();
-}
-
 export function GetLogs() {
   return window['go']['main']['App']['GetLogs']();
 }
@@ -54,8 +50,16 @@ export function GetNetworkOverview() {
   return window['go']['main']['App']['GetNetworkOverview']();
 }
 
+export function GetSafetyStatus() {
+  return window['go']['main']['App']['GetSafetyStatus']();
+}
+
 export function GetServerStatus() {
   return window['go']['main']['App']['GetServerStatus']();
+}
+
+export function GetStartsItself() {
+  return window['go']['main']['App']['GetStartsItself']();
 }
 
 export function OpenFirewallPort(arg1) {
@@ -68,10 +72,6 @@ export function OpenPortal(arg1) {
 
 export function PickDirectory(arg1, arg2) {
   return window['go']['main']['App']['PickDirectory'](arg1, arg2);
-}
-
-export function RelaunchAsAdmin() {
-  return window['go']['main']['App']['RelaunchAsAdmin']();
 }
 
 export function RestartServer() {
@@ -98,8 +98,12 @@ export function SaveConfig(arg1) {
   return window['go']['main']['App']['SaveConfig'](arg1);
 }
 
-export function SetAutostart(arg1) {
-  return window['go']['main']['App']['SetAutostart'](arg1);
+export function SetBackupCopyDir(arg1) {
+  return window['go']['main']['App']['SetBackupCopyDir'](arg1);
+}
+
+export function SetStartsItself(arg1) {
+  return window['go']['main']['App']['SetStartsItself'](arg1);
 }
 
 export function StartServer() {
