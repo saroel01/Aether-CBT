@@ -410,7 +410,7 @@ ISI PAKET:
 2. aether-cbt-proctor.exe
    -> Versi portable (langsung klik dua kali tanpa instalasi).
 3. contoh-paket-soal.zip
-   -> Contoh paket soal iSpring "Air dan Perubahan Wujud" (12 soal dengan
+   -> Contoh paket soal iSpring "Air dan Perubahan Wujud" (13 soal dengan
       gambar), siap diunggah di Halaman admin.
 4. contoh-peserta.csv
    -> Contoh berkas CSV peserta siap impor (buat kelas "X IPA 1" &
@@ -471,7 +471,7 @@ ISI PAKET:
 2. aether-cbt-proctor
    -> Versi portable tanpa instalasi (Ubuntu 24.04+ / Debian 13+).
 3. contoh-paket-soal.zip
-   -> Contoh paket soal iSpring "Air dan Perubahan Wujud" (12 soal dengan
+   -> Contoh paket soal iSpring "Air dan Perubahan Wujud" (13 soal dengan
       gambar), siap diunggah di Halaman admin.
 4. contoh-peserta.csv
    -> Contoh berkas CSV peserta siap impor (buat kelas "X IPA 1" &
