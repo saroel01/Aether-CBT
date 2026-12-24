@@ -134,7 +134,7 @@ Guru memilih penugasan dari `GET /api/teacher/schedule`. Header `X-Staffing-ID` 
 - `POST /api/supervisor/unlock` — Membuka kunci peserta yang **Terkunci**.
 - `POST /api/supervisor/transfer-device` — Memindahkan ujian ke perangkat lain; jawaban di server ikut.
 - `POST /api/supervisor/reset` — Mengulang ujian peserta dari awal tanpa jawabannya.
-- `POST /api/supervisor/force-submit` — Kirim paksa 2 mode (`mode: "trigger"` | `"close"`).
+- `POST /api/supervisor/force-submit` — Mengumpulkan atau menutup ujian peserta (`mode: "trigger"` | `"saved"` | `"close"`).
 - `GET /api/supervisor/submission-failures` — Daftar pengiriman gagal permanen (`submission_failure`).
 
 ### E. Hasil, Koreksi Esai, Ekspor, & Analisis (8)
