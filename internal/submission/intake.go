@@ -16,6 +16,7 @@ import (
 	"time"
 
 	ispringparser "github.com/saroel01/aether-cbt/internal/ispring"
+	"github.com/saroel01/aether-cbt/internal/soal"
 )
 
 const (
@@ -39,6 +40,7 @@ var (
 	ErrReviewReasonRequired = errors.New("submission: review reason is required")
 	ErrAttemptNotFound      = errors.New("submission: active session not found")
 	ErrAttemptLocked        = errors.New("submission: session is locked")
+	ErrEssayGraded          = errors.New("submission: an essay of this result was graded already")
 	ErrAttemptSuperseded    = errors.New("submission: attempt token superseded or reset")
 )
 
@@ -52,6 +54,7 @@ type WebhookIntakeRequest struct {
 	ScoreRaw      string
 	MaxScoreRaw   string
 	DetailXML     string
+	Answers       []soal.Answer // the same as on the device, kept in case the student gets more time
 	SubmittedAt   time.Time
 }
 
@@ -70,6 +73,8 @@ type IntakeRequest struct {
 	DetailXML        string
 	Quarantine       bool
 	QuarantineReason string
+	Answers          []soal.Answer
+	Collected        string // collectedAuto when the server handed in the saved answers
 	SubmittedAt      time.Time
 }
 
@@ -87,6 +92,7 @@ type IntakeResult struct {
 
 // IntakeRecord represents one row from submission_intake.
 type IntakeRecord struct {
+	FromCopy         bool // made from the answers saved on the server
 	CurrentAttempt   bool
 	ID               int64
 	ReceiptID        string
@@ -339,6 +345,7 @@ func (s *IntakeService) RecordWebhookSubmission(ctx context.Context, req Webhook
 		ScoreRaw:         req.ScoreRaw,
 		MaxScoreRaw:      req.MaxScoreRaw,
 		DetailXML:        req.DetailXML,
+		Answers:          req.Answers,
 		Quarantine:       quarantine,
 		QuarantineReason: quarantineReason,
 		SubmittedAt:      now,
@@ -398,13 +405,14 @@ func (s *IntakeService) recordFinalSubmissionTx(
 	// 1. Check canonical final submission in submission_intake first (Single Source of Truth).
 	var existingReceipt, existingHash, existingStatus string
 	var existingSubmittedAt time.Time
+	var existingCopy, replaceable bool
 	err := tx.QueryRowContext(ctx, `
-		SELECT receipt_id, payload_sha256, status, submitted_at
+		SELECT receipt_id, payload_sha256, status, submitted_at, `+fromCopy+`
 		FROM submission_intake
 		WHERE tenant_id = ? AND validasi = ?
 		  AND status IN ('accepted', 'grading', 'graded', 'approved')
 		LIMIT 1
-	`, req.TenantID, req.Validasi).Scan(&existingReceipt, &existingHash, &existingStatus, &existingSubmittedAt)
+	`, req.TenantID, req.Validasi).Scan(&existingReceipt, &existingHash, &existingStatus, &existingSubmittedAt, &existingCopy)
 	if err == nil {
 		if existingHash == hash {
 			return &IntakeResult{
@@ -416,9 +424,15 @@ func (s *IntakeService) recordFinalSubmissionTx(
 				SubmittedAt:   existingSubmittedAt,
 			}, nil
 		}
-		return nil, ErrOverwriteRejected
+		if !existingCopy || req.Collected != "" || req.QuarantineReason == ServerCopyReason {
+			return nil, ErrOverwriteRejected
+		}
+		// The device was away when its saved answers were handed in. What it holds must not
+		// get lost, and must not count by itself either.
+		replaceable = true
+		req.Quarantine, req.QuarantineReason = true, LaterAnswersReason
 	}
-	if !errors.Is(err, sql.ErrNoRows) {
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("intake lookup canonical: %w", err)
 	}
 
@@ -431,7 +445,7 @@ func (s *IntakeService) recordFinalSubmissionTx(
 		WHERE tenant_id = ? AND validasi = ?
 		LIMIT 1
 	`, req.TenantID, req.Validasi).Scan(&htStatus, &htXML, &htReceipt, &htHash)
-	if err == nil && htStatus == "submitted" {
+	if err == nil && htStatus == "submitted" && !replaceable {
 		storedHash := htHash.String
 		if storedHash == "" && htXML.Valid {
 			storedHash = PayloadHash(htXML.String)
@@ -488,15 +502,17 @@ func (s *IntakeService) recordFinalSubmissionTx(
 			return nil, fmt.Errorf("intake lookup quarantine dedup: %w", err)
 		}
 
+		// The server's own copy never uses up the attempts of the student's device.
+		serverCopy := req.QuarantineReason == ServerCopyReason
 		var qCount int
 		if err := tx.QueryRowContext(ctx, `
 			SELECT COUNT(*)
 			FROM submission_intake
-			WHERE tenant_id = ? AND validasi = ? AND status IN ('pending_review', 'rejected')
-		`, req.TenantID, req.Validasi).Scan(&qCount); err != nil {
+			WHERE tenant_id = ? AND validasi = ? AND status IN ('pending_review', 'rejected') AND quarantine_reason <> ?
+		`, req.TenantID, req.Validasi, ServerCopyReason).Scan(&qCount); err != nil {
 			return nil, fmt.Errorf("intake count quarantine: %w", err)
 		}
-		if qCount >= s.maxQuarantine {
+		if qCount >= s.maxQuarantine && !serverCopy {
 			return nil, ErrQuarantineCapReached
 		}
 
@@ -524,6 +540,11 @@ func (s *IntakeService) recordFinalSubmissionTx(
 		); err != nil {
 			return nil, fmt.Errorf("intake insert quarantine: %w", err)
 		}
+		if reason == LaterAnswersReason {
+			if err := keepLaterAnswers(ctx, tx, req.AttemptID, req.Answers, now); err != nil {
+				return nil, err
+			}
+		}
 
 		// Record in submission_failure (once per attempt_token + reason) for existing banners.
 		var sfExists int
@@ -531,7 +552,7 @@ func (s *IntakeService) recordFinalSubmissionTx(
 			SELECT COUNT(*) FROM submission_failure
 			WHERE tenant_id = ? AND attempt_token = ? AND error_message = ?
 		`, req.TenantID, req.AttemptToken, reason).Scan(&sfExists)
-		if sfExists == 0 {
+		if sfExists == 0 && !serverCopy && reason != LaterAnswersReason {
 			_, _ = tx.ExecContext(ctx, `
 				INSERT INTO submission_failure (tenant_id, no_id, validasi, attempt_token, error_message, submitted_at)
 				VALUES (?, ?, ?, ?, ?, ?)
@@ -551,6 +572,9 @@ func (s *IntakeService) recordFinalSubmissionTx(
 	}
 
 	// 4. Normal on-time acceptance: insert canonical 'accepted' row atomically before ACK.
+	if err := dropCopies(ctx, tx, req.TenantID, req.Validasi, 0); err != nil {
+		return nil, err
+	}
 	receiptID, err := generateReceiptID()
 	if err != nil {
 		return nil, err
@@ -559,12 +583,12 @@ func (s *IntakeService) recordFinalSubmissionTx(
 		INSERT INTO submission_intake (
 			receipt_id, tenant_id, peserta_id, no_id, session_id, mapel_id,
 			attempt_id, attempt_token, validasi, payload_sha256,
-			score_raw, max_score_raw, detail_xml, status, submitted_at,
+			score_raw, max_score_raw, detail_xml, status, submitted_at, collected,
 			created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'accepted', ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'accepted', ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
 	`, receiptID, req.TenantID, req.PesertaID, req.NoID, req.SessionID, req.MapelID,
 		req.AttemptID, req.AttemptToken, req.Validasi, hash,
-		req.ScoreRaw, req.MaxScoreRaw, req.DetailXML, now,
+		req.ScoreRaw, req.MaxScoreRaw, req.DetailXML, now, req.Collected,
 	); err != nil {
 		return nil, fmt.Errorf("intake insert accepted: %w", err)
 	}
@@ -843,24 +867,43 @@ func (s *IntakeService) DecideQuarantined(
 	}
 
 	if action == "approve" {
+		// The attempt may have moved to another device after its answers were filed.
+		if rec.QuarantineReason == ServerCopyReason {
+			err := tx.QueryRowContext(ctx, `SELECT attempt_token FROM cek_login WHERE tenant_id = ? AND peserta_id = ? AND attempt_id = ?`,
+				rec.TenantID, rec.PesertaID, rec.AttemptID).Scan(&rec.AttemptToken)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return nil, fmt.Errorf("review find attempt: %w", err)
+			}
+		}
 		// Ensure no conflicting canonical submission already exists.
-		var existingReceipt, existingHash string
+		var existingID int64
+		var existingStatus string
+		var existingCopy bool
 		checkErr := tx.QueryRowContext(ctx, `
-			SELECT receipt_id, payload_sha256
+			SELECT id, status, `+fromCopy+`
 			FROM submission_intake
 			WHERE tenant_id = ? AND validasi = ?
 			  AND status IN ('accepted', 'grading', 'graded', 'approved')
 			  AND id != ?
 			LIMIT 1
-		`, rec.TenantID, rec.Validasi, rec.ID).Scan(&existingReceipt, &existingHash)
+		`, rec.TenantID, rec.Validasi, rec.ID).Scan(&existingID, &existingStatus, &existingCopy)
 		if checkErr == nil {
-			return nil, ErrOverwriteRejected
+			if !existingCopy || (existingStatus != IntakeStatusGraded && existingStatus != IntakeStatusApproved) {
+				return nil, ErrOverwriteRejected
+			}
+			// Answers of the student's own device take the place of the copy the server kept.
+			if err := makeRoomForLaterAnswers(ctx, tx, rec, existingID); err != nil {
+				return nil, err
+			}
 		}
-		if !errors.Is(checkErr, sql.ErrNoRows) {
+		if checkErr != nil && !errors.Is(checkErr, sql.ErrNoRows) {
 			return nil, fmt.Errorf("review check conflict: %w", checkErr)
 		}
 
 		if err := gradeAndPersistIntakeTx(ctx, tx, rec, IntakeStatusApproved, now); err != nil {
+			if strings.Contains(err.Error(), "graded essay response cannot be replaced") {
+				return nil, ErrEssayGraded
+			}
 			return nil, fmt.Errorf("review grade approved submission: %w", err)
 		}
 		if _, err := tx.ExecContext(ctx, `
@@ -910,6 +953,19 @@ func (s *IntakeService) DecideQuarantined(
 	return &rec, nil
 }
 
+// makeRoomForLaterAnswers lets grading overwrite the result of a copy. The decision itself is
+// written to the audit by the caller.
+func makeRoomForLaterAnswers(ctx context.Context, tx *sql.Tx, rec IntakeRecord, copyID int64) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM submission_intake WHERE id = ?`, copyID); err != nil {
+		return fmt.Errorf("replace saved answers: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE hasil_tes SET status = 'in_progress', waktu_selesai = ? WHERE tenant_id = ? AND validasi = ?`,
+		rec.SubmittedAt, rec.TenantID, rec.Validasi); err != nil {
+		return fmt.Errorf("replace result of saved answers: %w", err)
+	}
+	return nil
+}
+
 // GetByReceipt fetches one intake row scoped to tenant.
 func (s *IntakeService) GetByReceipt(ctx context.Context, tenantID int, receiptID string) (*IntakeRecord, error) {
 	var rec IntakeRecord
@@ -952,8 +1008,10 @@ func (s *IntakeService) GetStatusForStudent(ctx context.Context, tenantID, peser
 	if attemptToken == "" && sessionID <= 0 {
 		return nil, ErrIntakeNotFound
 	}
-	where := "tenant_id = ? AND peserta_id = ?"
-	args := []any{tenantID, pesertaID}
+	// A copy that the server made says nothing to the student until it counts: the device can
+	// still hand in its own answers.
+	where := "tenant_id = ? AND peserta_id = ? AND NOT (quarantine_reason = ? AND status IN ('pending_review', 'rejected'))"
+	args := []any{tenantID, pesertaID, ServerCopyReason}
 	if attemptToken != "" {
 		where += " AND attempt_token = ?"
 		args = append(args, attemptToken)
@@ -969,7 +1027,7 @@ func (s *IntakeService) GetStatusForStudent(ctx context.Context, tenantID, peser
 
 	var rec IntakeRecord
 	err := s.db.QueryRowContext(ctx, `
-		SELECT receipt_id, payload_sha256, status, quarantine_reason, submitted_at,
+		SELECT receipt_id, payload_sha256, status, quarantine_reason, submitted_at, `+fromCopy+`,
 		       EXISTS (SELECT 1 FROM cek_login active
 		               WHERE active.tenant_id = candidate.tenant_id
 		                 AND active.peserta_id = candidate.peserta_id
@@ -986,7 +1044,7 @@ func (s *IntakeService) GetStatusForStudent(ctx context.Context, tenantID, peser
 		END, id DESC
 		LIMIT 1
 	`, args...).Scan(
-		&rec.ReceiptID, &rec.PayloadSHA256, &rec.Status, &rec.QuarantineReason, &rec.SubmittedAt, &rec.CurrentAttempt,
+		&rec.ReceiptID, &rec.PayloadSHA256, &rec.Status, &rec.QuarantineReason, &rec.SubmittedAt, &rec.FromCopy, &rec.CurrentAttempt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrIntakeNotFound
@@ -1181,7 +1239,18 @@ func gradeAndPersistIntakeTx(ctx context.Context, tx *sql.Tx, rec IntakeRecord, 
 		return fmt.Errorf("close active cek_login: %w", err)
 	}
 
-	// 7. Transition submission_intake to finalStatus atomically.
+	// 7. The result is settled, so the copies the server kept have done their work.
+	if err := dropCopies(ctx, tx, rec.TenantID, rec.Validasi, rec.ID); err != nil {
+		return err
+	}
+	// After an automatic one the saved answers stay: with more time the student goes on.
+	if _, err := tx.ExecContext(ctx, `DELETE FROM exam_answer_copy WHERE attempt_id = ? AND tenant_id = ?
+		AND NOT EXISTS (SELECT 1 FROM submission_intake WHERE id = ? AND collected = ?)`,
+		rec.AttemptID, rec.TenantID, rec.ID, collectedAuto); err != nil {
+		return fmt.Errorf("drop answer copy: %w", err)
+	}
+
+	// 8. Transition submission_intake to finalStatus atomically.
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE submission_intake
 		SET status = ?, graded_at = ?, last_error = '', updated_at = CURRENT_TIMESTAMP

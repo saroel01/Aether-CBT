@@ -33,7 +33,7 @@ Pilih **Berurutan (UTBK)** di formulir tryout. Formulirnya langsung berisi tujuh
 - Semua siswa mengikuti jam yang sama. Siswa bisa masuk sampai satu jam sebelumnya dan menunggu di halamannya. Siswa yang terlambat masuk hanya mendapat sisa waktu bagian itu.
 - Siswa menekan **Mulai ujian** sekali. Saat waktu habis, jawabannya terkirim sendiri, lalu bagian berikutnya terbuka setelah jeda. Siswa yang selesai lebih cepat menunggu, dan bagian yang sudah lewat tidak bisa dibuka lagi.
 - Panitia bisa menekan **Atur mulai** untuk memajukan atau mengundurkan bagian berikutnya, dan **Tambah waktu** untuk bagian yang sedang dikerjakan. Bagian sesudahnya ikut bergeser.
-- Setelah listrik padam, **Tambah waktu** juga membuka lagi bagian terakhir yang sempat dikerjakan, selama belum ada siswa yang membuka bagian sesudahnya dan belum lewat dua jam. Kalau server mati sebentar, siswa tetap mengerjakan di perangkatnya dan jawabannya terkirim setelah tersambung.
+- Setelah listrik padam, **Tambah waktu** juga membuka lagi bagian terakhir yang sempat dikerjakan, selama belum ada siswa yang membuka bagian sesudahnya dan belum lewat dua jam. Siswa yang jawabannya sudah dikumpulkan otomatis melanjutkan dari jawaban terakhirnya. Kalau server mati sebentar, siswa tetap mengerjakan di perangkatnya dan jawabannya terkirim setelah tersambung.
 - Mapel pilihan tidak tersedia di bentuk ini.
 - Soal dari guru mapel mana pun boleh dipakai untuk sebuah bagian. Aplikasi membuat salinannya untuk bagian itu, jadi soal, kelas, dan mapel gurunya tidak berubah.
 - Halaman **Pantau** admin pindah sendiri ke bagian berikutnya begitu bagian itu mulai.

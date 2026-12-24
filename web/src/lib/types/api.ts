@@ -301,6 +301,10 @@ export interface LiveStudentStatus {
 	tab_switches: number;
 	answered_count: number;
 	total_questions: number;
+	/** When the server last received the answers of the running attempt. */
+	answers_saved_at?: string | null;
+	/** The server handed in the saved answers after the time was over. */
+	auto_collected?: boolean;
 	locked: boolean;
 	status: StudentLiveState;
 }
@@ -358,7 +362,7 @@ export interface StartSessionData {
 }
 
 export interface ForceSubmitResponseData {
-	mode: 'trigger' | 'close';
+	mode: 'trigger' | 'close' | 'saved';
 	attempt_id?: string;
 	has_server_submission?: boolean;
 	receipt_id?: string;

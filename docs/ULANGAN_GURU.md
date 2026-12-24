@@ -7,13 +7,13 @@ Guru dapat mengadakan ulangan harian sendiri tanpa jadwal dari admin.
 1. Unggah soal di menu **Mengajar**, lalu tekan **Adakan ulangan** di soal itu. Bisa juga dari menu **Ulangan**.
 2. Pilih kelas, waktu mulai, lama mengerjakan, dan KKM.
 3. Bagikan token kepada siswa. **Tampilkan token** menampilkannya sepenuh layar dengan kode QR.
-4. Pantau siswa di halaman yang sama. Guru bisa membuka kunci, memindahkan perangkat, menambah waktu, dan mengakhiri ulangan.
+4. Pantau siswa di halaman yang sama. Guru bisa membuka kunci, memindahkan perangkat tanpa kehilangan jawaban yang sudah tersimpan di server, mengumpulkan jawaban siswa yang HP-nya mati, menambah waktu, dan mengakhiri ulangan.
 5. Setelah selesai, buka **Nilai**, unduh Excel, lalu adakan susulan atau remedial bila perlu.
 
 ## Aturan
 
 - Hanya kelas yang diajar guru itu dan sudah memakai soalnya yang bisa dipilih.
-- Setiap siswa mendapat waktu penuh sejak mulai mengerjakan. Ulangan ditutup 10 menit setelah lama mengerjakan, untuk siswa yang terlambat masuk.
+- Setiap siswa mendapat waktu penuh sejak mulai mengerjakan. Ulangan ditutup 10 menit setelah lama mengerjakan, untuk siswa yang terlambat masuk. Kalau HP siswa mati sampai waktunya habis, jawaban terakhir di server dikumpulkan dan dinilai sendiri 5 menit kemudian.
 - Jam membuka dan menutup ulangan. Tidak ada yang perlu mengaktifkan jadwal.
 - Jika diakhiri lebih awal, HP siswa yang tersambung mengumpulkan jawabannya sendiri dalam waktu sekitar 15 detik.
 - Aplikasi memilih sendiri siswa susulan (belum ikut) dan remedial (nilai akhir di bawah KKM). Siswa yang esainya belum dikoreksi menunggu dulu.

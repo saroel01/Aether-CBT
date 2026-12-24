@@ -287,14 +287,14 @@ func TestEndedAttemptDoesNotBlockTheNextExam(t *testing.T) {
 	next, _, _ := s.create(s.bu, nil)
 	s.exec(`INSERT INTO cek_login(tenant_id,peserta_id,mapel_id,session_id,attempt_token) VALUES(1,12,2,?,'lama')`, old)
 	repo := repository.NewCekLoginRepository(s.d)
-	if err := releaseEndedAttempt(1, 12, next); err != nil {
+	if err := releaseEndedAttempt(t.Context(), 1, 12, next); err != nil {
 		t.Fatal(err)
 	}
 	if err := repo.Start(1, 12, next, "baru"); err == nil {
 		t.Fatal("a running exam must keep its attempt")
 	}
 	s.finish(old)
-	if err := releaseEndedAttempt(1, 12, next); err != nil {
+	if err := releaseEndedAttempt(t.Context(), 1, 12, next); err != nil {
 		t.Fatal(err)
 	}
 	if err := repo.Start(1, 12, next, "baru"); err != nil {

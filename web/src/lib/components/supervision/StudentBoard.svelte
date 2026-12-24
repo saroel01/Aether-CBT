@@ -3,8 +3,9 @@
 	import { apiRequest } from '#lib/api/client.js';
 	import { toastState } from '#lib/stores/toast.svelte.js';
 	import type { ForceSubmitResponseData, LiveStudentStatus, StudentLiveState } from '#lib/types/api.js';
+	import { autoCollectedText, hasSavedAnswers, savedAnswersText } from '#lib/exam/unsentAnswers.js';
 	import { getErrorMessage } from '#lib/utils/errors.js';
-	import { formatScore } from '#lib/utils/format.js';
+	import { formatScore, type SchoolTimezone } from '#lib/utils/format.js';
 	import { subjectHue } from '#lib/utils/subject.js';
 	import Avatar from '#lib/components/ui/Avatar.svelte';
 	import Button from '#lib/components/ui/Button.svelte';
@@ -30,6 +31,7 @@
 		/** Names the room of each student, when more than one room is shown. */
 		showRoom?: boolean;
 		canAct: boolean;
+		zone?: SchoolTimezone | null;
 		loading?: boolean;
 		emptyHint?: string;
 		/** Reloads the students after an action. */
@@ -45,11 +47,19 @@
 		makeup = false,
 		showRoom = false,
 		canAct,
+		zone,
 		loading = false,
 		emptyHint = 'Pastikan siswa sudah dimasukkan ke kelas dan ruang untuk jadwal ujian ini.',
 		onchanged,
 		notice
 	}: Props = $props();
+
+	// Every way to end an exam for a student, in the words of its dialog.
+	const ending: Record<ForceSubmitResponseData['mode'], { title: string; confirm: string }> = {
+		trigger: { title: 'Kumpulkan jawaban sekarang?', confirm: 'Kumpulkan jawaban' },
+		saved: { title: 'Kumpulkan jawaban yang tersimpan?', confirm: 'Kumpulkan jawaban' },
+		close: { title: 'Akhiri tanpa jawaban?', confirm: 'Akhiri tanpa jawaban' }
+	};
 
 	type FilterMode = 'all' | StudentLiveState;
 
@@ -63,7 +73,7 @@
 		student: LiveStudentStatus;
 	} | null>(null);
 	let forceSubmitTarget = $state<LiveStudentStatus | null>(null);
-	let forceSubmitMode = $state<'trigger' | 'close'>('trigger');
+	let forceSubmitMode = $state<ForceSubmitResponseData['mode']>('trigger');
 	let transferTarget = $state<LiveStudentStatus | null>(null);
 	let transferReason = $state('');
 	let actionLoading = $state(false);
@@ -152,11 +162,11 @@
 		return s.placement === 'no_room' ? 'Belum punya ruang' : (s.nama_ruang ?? '');
 	}
 
-	function openAction(student: LiveStudentStatus, type: 'unlock' | 'reset' | 'transfer' | 'trigger' | 'close'): void {
+	function openAction(student: LiveStudentStatus, type: 'unlock' | 'reset' | 'transfer' | ForceSubmitResponseData['mode']): void {
 		actionsFor = null;
 		const target = { ...student, session_id: student.session_id ?? sessionId };
 		if (type === 'transfer') openTransfer(target);
-		else if (type === 'trigger' || type === 'close') openForceSubmit(target, type);
+		else if (type === 'trigger' || type === 'close' || type === 'saved') openForceSubmit(target, type);
 		else confirmAction = { type, student: target };
 	}
 
@@ -186,7 +196,7 @@
 			toastState.success(
 				type === 'unlock'
 					? `Kunci ${student.nama_peserta} sudah dibuka.`
-					: `Ujian ${student.nama_peserta} diulang dari awal. Riwayat lama disimpan.`
+					: `Ujian ${student.nama_peserta} diulang dari awal.`
 			);
 			confirmAction = null;
 			await onchanged();
@@ -236,7 +246,7 @@
 		}
 	}
 
-	function openForceSubmit(student: LiveStudentStatus, mode: 'trigger' | 'close'): void {
+	function openForceSubmit(student: LiveStudentStatus, mode: ForceSubmitResponseData['mode']): void {
 		forceSubmitTarget = student;
 		forceSubmitMode = mode;
 	}
@@ -259,10 +269,14 @@
 			});
 			if (forceSubmitMode === 'trigger') {
 				toastState.success(`Perintah dikirim ke perangkat ${forceSubmitTarget.nama_peserta}. Tunggu status selesai.`);
+			} else if (forceSubmitMode === 'saved') {
+				toastState.success(`Jawaban ${forceSubmitTarget.nama_peserta} yang tersimpan sudah dikumpulkan.`);
 			} else if (res.data?.has_server_submission) {
 				toastState.success(
 					`Ujian ${forceSubmitTarget.nama_peserta} diakhiri. Jawabannya sudah diterima (${res.data.receipt_id || 'tersimpan'}).`
 				);
+			} else if (hasSavedAnswers(forceSubmitTarget)) {
+				toastState.success(`Ujian ${forceSubmitTarget.nama_peserta} diakhiri. Jawaban yang tersimpan menunggu diperiksa.`);
 			} else {
 				toastState.warning(
 					`Ujian ${forceSubmitTarget.nama_peserta} diakhiri tanpa jawaban.`
@@ -374,7 +388,7 @@
 					{#snippet cells()}
 						<span class="who"><Avatar name={s.nama_peserta} /><span class="min-w-0"><span class="t-body block font-medium">{s.nama_peserta}</span><span class="t-sm tabular block text-[var(--text-muted)]">{s.no_id}</span></span></span>
 						<span class="class t-sm text-[var(--text-muted)]">{#if makeup && s.nama_mapel}<span class="subject-tint chip" style:--hue={subjectHue(s.nama_mapel)}>{s.nama_mapel}</span>{/if}<span class="inline-block">{s.nama_kelas}</span>{#if roomOf(s)}<span class="md:hidden">,&nbsp;</span><span class="md:block {s.placement ? 'font-medium text-[var(--status-warning)]' : ''}">{roomOf(s)}</span>{/if}</span>
-						<span class="state"><StatusBadge tone={statusTone[s.status]}>{statusLabel(s.status)}</StatusBadge></span>
+						<span class="state"><StatusBadge tone={statusTone[s.status]}>{statusLabel(s.status)}</StatusBadge>{#if s.auto_collected}<span class="t-dense mt-1 block text-[var(--text-muted)]">{autoCollectedText(s)}</span>{/if}</span>
 						{#if s.tab_switches > 0}
 							<span class="exits t-sm tabular text-[var(--status-warning)]">{s.tab_switches} kali<span class="phone-only">&nbsp;keluar layar</span></span>
 						{/if}
@@ -402,6 +416,7 @@
 		{@const target = selectedStudent}
 		<p class="t-body font-semibold">{target.nama_peserta}</p>
 		<p class="t-sm text-[var(--text-muted)]">{target.no_id}, {target.nama_kelas}{#if makeup && target.nama_mapel}, {target.nama_mapel}{/if}</p>
+		<p class="t-sm mt-2 text-[var(--text-secondary)]">{savedAnswersText(target, zone ?? undefined)}</p>
 		<div class="mt-4 grid gap-2">
 			<Button variant="secondary" onclick={() => openAction(target, 'transfer')}><Icon name="device-move" size={16} />Pindah perangkat</Button>
 			<Button variant="secondary" onclick={() => openAction(target, 'reset')}><Icon name="restart" size={16} />Mulai ulang ujian</Button>
@@ -409,8 +424,12 @@
 		<div class="mt-4 grid gap-2 border-t border-[var(--border-default)] pt-4">
 			<Button variant="secondary" onclick={() => openAction(target, 'trigger')}><Icon name="send" size={16} />Kumpulkan jawaban sekarang</Button>
 			<p class="t-sm mb-2 text-[var(--text-muted)]">Ujian siswa selesai dengan jawaban yang ada di layarnya.</p>
+			{#if hasSavedAnswers(target)}
+				<Button variant="secondary" onclick={() => openAction(target, 'saved')}><Icon name="server" size={16} />Kumpulkan jawaban yang tersimpan</Button>
+				<p class="t-sm mb-2 text-[var(--text-muted)]">Untuk perangkat yang mati dan tidak diganti. Ujian siswa selesai dengan jawaban terakhir di server.</p>
+			{/if}
 			<Button variant="danger" onclick={() => openAction(target, 'close')}><Icon name="sheet-off" size={16} />Akhiri tanpa jawaban</Button>
-			<p class="t-sm text-[var(--text-muted)]">Jawaban yang belum terkirim bisa hilang.</p>
+			<p class="t-sm text-[var(--text-muted)]">{hasSavedAnswers(target) ? 'Jawaban yang tersimpan di server menunggu keputusan pengawas atau admin.' : 'Jawaban yang belum terkirim bisa hilang.'}</p>
 		</div>
 	{:else}
 		<p>Status siswa berubah atau tidak tersedia. Periksa kembali daftar siswa.</p>
@@ -418,19 +437,25 @@
 </Modal>
 
 <!-- Force submit / close without answers: the mode is chosen in the actions dialog. -->
-<Modal closeOnBackdrop={!actionLoading} open={forceSubmitTarget !== null} onclose={() => (forceSubmitTarget = null)} title={forceSubmitMode === 'trigger' ? 'Kumpulkan jawaban sekarang?' : 'Akhiri tanpa jawaban?'} size="sm">
+<Modal closeOnBackdrop={!actionLoading} open={forceSubmitTarget !== null} onclose={() => (forceSubmitTarget = null)} title={ending[forceSubmitMode].title} size="sm">
 	{#if forceSubmitTarget}
 		<p class="t-body text-[var(--text-secondary)]">
 			<strong class="text-[var(--text-primary)]">{forceSubmitTarget.nama_peserta}</strong> ({forceSubmitTarget.no_id}).
-			{forceSubmitMode === 'trigger'
-				? 'Perangkat siswa diminta mengirim jawaban. Layar ujiannya harus masih terbuka dan tersambung. Periksa statusnya setelah ini.'
-				: 'Ujian diakhiri tanpa menunggu perangkat siswa. Jawaban yang belum terkirim bisa hilang. Pakai hanya jika perangkat tidak bisa dipakai lagi.'}
+			{#if forceSubmitMode === 'trigger'}
+				Perangkat siswa diminta mengirim jawaban. Layar ujiannya harus masih terbuka dan tersambung. Periksa statusnya setelah ini.
+			{:else if forceSubmitMode === 'saved'}
+				{savedAnswersText(forceSubmitTarget, zone ?? undefined)} Jawaban itu langsung dinilai dan ujian siswa ini selesai. Jika siswa masih mau melanjutkan, pilih Pindah perangkat.
+			{:else}
+				Ujian diakhiri tanpa menunggu perangkat siswa. {hasSavedAnswers(forceSubmitTarget)
+					? 'Jawaban yang tersimpan di server masuk ke daftar jawaban yang menunggu diperiksa.'
+					: 'Jawaban yang belum terkirim bisa hilang.'} Pakai hanya jika perangkat tidak bisa dipakai lagi.
+			{/if}
 		</p>
 	{/if}
 	{#snippet footer()}
 		<Button variant="secondary" onclick={() => (forceSubmitTarget = null)} disabled={actionLoading}>Batal</Button>
 		<Button variant={forceSubmitMode === 'close' ? 'danger' : 'primary'} loading={actionLoading} onclick={executeForceSubmit}>
-			{forceSubmitMode === 'trigger' ? 'Kumpulkan jawaban' : 'Akhiri tanpa jawaban'}
+			{ending[forceSubmitMode].confirm}
 		</Button>
 	{/snippet}
 </Modal>
@@ -442,6 +467,12 @@
 			<p class="t-body text-[var(--text-secondary)]">
 				Akses <strong class="text-[var(--text-primary)]">{transferTarget.nama_peserta}</strong> ({transferTarget.no_id}) di perangkat lama akan dicabut. Siswa dapat masuk di perangkat baru tanpa mengulang waktu ujian.
 			</p>
+			{#if hasSavedAnswers(transferTarget)}
+				<p class="t-body text-[var(--text-secondary)]">{savedAnswersText(transferTarget, zone ?? undefined)} Siswa melanjutkan dari sana.</p>
+			{:else}
+				<p class="t-body rounded-xl bg-[var(--status-warning-soft)] px-4 py-3 text-[var(--status-warning)]" role="alert">Belum ada jawaban siswa ini di server. Di perangkat baru ia mulai dari lembar kosong.</p>
+			{/if}
+			<p class="t-sm text-[var(--text-muted)]">Jika perangkat lama masih menyala tetapi terputus, sambungkan dulu dan tunggu sebentar agar jawaban terakhirnya ikut.</p>
 			<Input
 				id="transfer-reason"
 				label="Alasan pindah perangkat"
@@ -465,7 +496,7 @@
 	title={confirmAction?.type === 'unlock' ? 'Buka kunci siswa ini?' : 'Mulai ulang ujian siswa ini?'}
 	message={confirmAction?.type === 'unlock'
 		? `${confirmAction.student.nama_peserta} dapat melanjutkan ujian.`
-		: `${confirmAction?.student.nama_peserta ?? ''} (${confirmAction?.student.no_id ?? ''}) harus mengerjakan dari awal. Pekerjaan lama disimpan sebagai arsip. Jika hanya ganti perangkat, pilih Pindah perangkat agar sisa waktu tetap.`}
+		: `${confirmAction?.student.nama_peserta ?? ''} (${confirmAction?.student.no_id ?? ''}) harus mengerjakan dari awal. Semua jawaban yang sudah diisi tidak ikut. Jika hanya ganti perangkat, pilih Pindah perangkat agar jawaban dan sisa waktu tetap.`}
 	confirmLabel={confirmAction?.type === 'unlock' ? 'Buka kunci' : 'Mulai ulang'}
 	variant={confirmAction?.type === 'unlock' ? 'primary' : 'danger'}
 	loading={actionLoading}

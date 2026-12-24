@@ -18,6 +18,9 @@ export interface SavedAnswers {
 	answers: Answer[];
 	unsure: boolean[];
 	index: number;
+	/** How new these answers are, compared with the copy on the server; 0 from before there was one. */
+	epoch: number;
+	rev: number;
 }
 
 const key = (s: AnswerScope): string => `${PREFIX}:${s.tenantId}:${s.pesertaId}:${s.sessionId}`;
@@ -32,7 +35,9 @@ function read(raw: string | null): SavedAnswers | null {
 			version: 1, attemptKey: v.attemptKey, attemptToken: v.attemptToken, answers: v.answers,
 			savedAt: typeof v.savedAt === 'number' ? v.savedAt : 0,
 			unsure: Array.isArray(v.unsure) ? v.unsure.map(Boolean) : [],
-			index: Number.isInteger(v.index) ? v.index! : 0
+			index: Number.isInteger(v.index) ? v.index! : 0,
+			epoch: Number.isInteger(v.epoch) ? v.epoch! : 0,
+			rev: Number.isInteger(v.rev) ? v.rev! : 0
 		};
 	} catch {
 		return null;
@@ -59,7 +64,7 @@ export function loadByToken(storage: StorageLike | null, scope: AnswerScope): Sa
 	return saved && saved.attemptToken === scope.attemptToken ? saved : null;
 }
 
-export function saveAnswers(storage: StorageLike | null, scope: AnswerScope, data: Pick<SavedAnswers, 'attemptKey' | 'answers' | 'unsure' | 'index'>, now = Date.now()): boolean {
+export function saveAnswers(storage: StorageLike | null, scope: AnswerScope, data: Pick<SavedAnswers, 'attemptKey' | 'answers' | 'unsure' | 'index' | 'epoch' | 'rev'>, now = Date.now()): boolean {
 	if (!storage) return false;
 	try {
 		const record: SavedAnswers = { version: 1, attemptToken: scope.attemptToken, savedAt: now, ...data };

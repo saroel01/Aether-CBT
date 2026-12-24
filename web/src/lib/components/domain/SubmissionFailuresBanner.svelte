@@ -5,6 +5,8 @@
 	import type { SubmissionFailure, SubmissionReviewItem } from '#lib/types/api.js';
 	import { getErrorMessage } from '#lib/utils/errors.js';
 	import { formatDateTime, type SchoolTimezone } from '#lib/utils/format.js';
+	import { LATER_ANSWERS } from '#lib/exam/studentReceipt.js';
+	import { reviewReason } from '#lib/exam/unsentAnswers.js';
 	import Button from '#lib/components/ui/Button.svelte';
 	import Icon from '#lib/components/ui/Icon.svelte';
 	import Input from '#lib/components/ui/Input.svelte';
@@ -124,8 +126,10 @@
 							<span class="tabular">{failures.length}</span> pengiriman jawaban bermasalah
 						{/if}
 					</h3>
-					{#if reviews.some((item) => item.status === 'pending_review')}
-						<p class="t-sm text-[var(--text-secondary)]">Jawaban yang terlambat belum dinilai sebelum disetujui.</p>
+					{#if reviews.some((item) => item.status === 'pending_review' && item.quarantine_reason !== LATER_ANSWERS)}
+						<p class="t-sm text-[var(--text-secondary)]">Jawaban ini belum dinilai sebelum disetujui.</p>
+					{:else if reviews.some((item) => item.quarantine_reason === LATER_ANSWERS)}
+						<p class="t-sm text-[var(--text-secondary)]">Nilai siswa ini sudah ada dari jawaban di server. Periksa apakah kiriman yang baru boleh menggantikannya.</p>
 					{/if}
 				</div>
 			</div>
@@ -180,7 +184,7 @@
 										</StatusBadge>
 									</td>
 									<td class="t-sm py-2 pr-4 text-[var(--text-secondary)]">
-										{item.quarantine_reason || item.last_error || '-'}
+										{reviewReason(item.quarantine_reason || item.last_error)}
 									</td>
 									<td class="t-sm tabular py-2 pr-4 text-[var(--text-muted)]">{formatDateTime(item.submitted_at, zone)}</td>
 									<td class="t-sm py-2 text-right">
@@ -219,7 +223,7 @@
 							{#each failures as item (item.id)}
 								<tr>
 									<td class="t-sm tabular py-2 pr-4 font-medium text-[var(--text-primary)]">{item.no_id}</td>
-									<td class="t-sm py-2 pr-4 text-[var(--status-warning)]">{item.error_message}</td>
+									<td class="t-sm py-2 pr-4 text-[var(--status-warning)]">{reviewReason(item.error_message)}</td>
 									<td class="t-sm tabular py-2 text-[var(--text-muted)]">{formatDateTime(item.submitted_at, zone)}</td>
 								</tr>
 							{/each}
@@ -270,6 +274,9 @@
 				{#if activeDecision.item.nama} ({activeDecision.item.nama}){/if}
 				· Tanda terima <span class="tabular font-medium [overflow-wrap:anywhere]">{activeDecision.item.receipt_id}</span>.
 			</p>
+			{#if activeDecision.item.quarantine_reason === LATER_ANSWERS}
+				<p class="t-body text-[var(--text-secondary)]">{activeDecision.action === 'approve' ? 'Jawaban ini menggantikan jawaban dari server yang sekarang dinilai.' : 'Nilai dari jawaban di server tetap dipakai.'}</p>
+			{/if}
 			{#if reviewUnavailable}<p role="alert">Daftar belum dapat diperbarui. Coba lagi nanti.</p>{/if}
 			<Input
 				id="decision-reason"
