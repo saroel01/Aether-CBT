@@ -9,6 +9,19 @@ type Paper struct {
 	Items   []PaperItem `json:"q"`
 }
 
+// Drawn is the number of questions one student receives, pages to read included.
+func (d *Document) Drawn() int {
+	total := 0
+	for _, group := range d.Groups {
+		n := len(group.Questions)
+		if group.Draw > 0 && group.Draw < n {
+			n = group.Draw
+		}
+		total += n
+	}
+	return total
+}
+
 // PaperItem is one question of a paper. An empty order means the order of the document.
 type PaperItem struct {
 	Question int     `json:"i"`

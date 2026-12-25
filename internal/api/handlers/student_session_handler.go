@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"math"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/saroel01/aether-cbt/internal/db"
 	"github.com/saroel01/aether-cbt/internal/models"
 	"github.com/saroel01/aether-cbt/internal/repository"
+	"github.com/saroel01/aether-cbt/internal/soalpkg"
 	"github.com/saroel01/aether-cbt/internal/utils"
 )
 
@@ -142,6 +144,24 @@ func (r resolvedSession) sessionFor(tenantID, pesertaID int) *models.ExamSession
 	return r.session
 }
 
+// questionsPerStudent is only information before the start, so a package that cannot be read
+// gives 0 and the page leaves the number out.
+func questionsPerStudent(tenantID, packageID int) int {
+	var uuid string
+	if err := db.DB.QueryRow(`SELECT package_uuid FROM soal_package WHERE id = ? AND tenant_id = ?`, packageID, tenantID).Scan(&uuid); err != nil {
+		return 0
+	}
+	slug, err := tenantSlug(tenantID)
+	if err != nil {
+		return 0
+	}
+	doc, err := soalpkg.LoadDocument(filepath.Join(soalStorageDir, slug, uuid))
+	if err != nil {
+		return 0
+	}
+	return doc.Drawn()
+}
+
 // MySessions returns the sessions the student is linked to, enriched with exam name,
 // package readiness, and submission status (so submitted or unpackaged sessions cannot be started).
 func MySessions(c *fiber.Ctx) error {
@@ -166,7 +186,7 @@ func MySessions(c *fiber.Ctx) error {
 		Berurutan  bool `json:"berurutan,omitempty"`
 		MulaiDalam int  `json:"mulai_dalam,omitempty"` // seconds, so the clock of the phone does not matter
 		HasPackage bool `json:"has_package"`
-		// Questions one student gets; left out when the package does not tell.
+		// Questions one student gets, counted as the exam counts them.
 		QuestionCount int  `json:"question_count,omitempty"`
 		Submitted     bool `json:"submitted"`
 		Enterable     bool `json:"enterable"`
@@ -223,10 +243,8 @@ func MySessions(c *fiber.Ctx) error {
 
 		enterable := svc.EffectiveEnterable(&sessions[i]) && hasPackage && !submitted
 		questions := 0
-		if packageID != nil && !submitted {
-			// Only information for the student, so a package that cannot tell leaves it out.
-			_ = db.DB.QueryRow(`SELECT COALESCE(json_extract(grading_summary_json,'$.questions_per_student'),0) FROM soal_package WHERE id = ? AND tenant_id = ?`,
-				*packageID, tenantID).Scan(&questions)
+		if enterable {
+			questions = questionsPerStudent(tenantID, *packageID)
 		}
 		untilStart := 0
 		if wait := time.Until(sessions[i].WaktuMulai); series.sequential && wait > 0 {

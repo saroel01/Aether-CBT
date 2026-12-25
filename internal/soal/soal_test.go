@@ -132,6 +132,9 @@ func TestSheetGivesNothingAway(t *testing.T) {
 func TestDrawTakesPartOfAGroup(t *testing.T) {
 	doc := sample()
 	doc.Groups = []Group{{Draw: 2, Questions: []int{0, 1, 2}}, {Draw: 9, Questions: []int{3, 4}}}
+	if doc.Drawn() != 4 {
+		t.Fatalf("Drawn = %d, want the 4 a student gets", doc.Drawn())
+	}
 	seen := map[int]bool{}
 	for seed := range uint64(50) {
 		p := NewPaper(doc, rand.New(rand.NewPCG(seed, 1)).Perm)
