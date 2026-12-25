@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"math"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/saroel01/aether-cbt/internal/db"
 	"github.com/saroel01/aether-cbt/internal/models"
 	"github.com/saroel01/aether-cbt/internal/repository"
+	"github.com/saroel01/aether-cbt/internal/soalpkg"
 	"github.com/saroel01/aether-cbt/internal/utils"
 )
 
@@ -142,6 +144,24 @@ func (r resolvedSession) sessionFor(tenantID, pesertaID int) *models.ExamSession
 	return r.session
 }
 
+// questionsPerStudent is only information before the start, so a package that cannot be read
+// gives 0 and the page leaves the number out.
+func questionsPerStudent(tenantID, packageID int) int {
+	var uuid string
+	if err := db.DB.QueryRow(`SELECT package_uuid FROM soal_package WHERE id = ? AND tenant_id = ?`, packageID, tenantID).Scan(&uuid); err != nil {
+		return 0
+	}
+	slug, err := tenantSlug(tenantID)
+	if err != nil {
+		return 0
+	}
+	doc, err := soalpkg.LoadDocument(filepath.Join(soalStorageDir, slug, uuid))
+	if err != nil {
+		return 0
+	}
+	return doc.Drawn()
+}
+
 // MySessions returns the sessions the student is linked to, enriched with exam name,
 // package readiness, and submission status (so submitted or unpackaged sessions cannot be started).
 func MySessions(c *fiber.Ctx) error {
@@ -166,8 +186,10 @@ func MySessions(c *fiber.Ctx) error {
 		Berurutan  bool `json:"berurutan,omitempty"`
 		MulaiDalam int  `json:"mulai_dalam,omitempty"` // seconds, so the clock of the phone does not matter
 		HasPackage bool `json:"has_package"`
-		Submitted  bool `json:"submitted"`
-		Enterable  bool `json:"enterable"`
+		// Questions one student gets, counted as the exam counts them.
+		QuestionCount int  `json:"question_count,omitempty"`
+		Submitted     bool `json:"submitted"`
+		Enterable     bool `json:"enterable"`
 	}
 	type tryout struct {
 		name       string
@@ -194,8 +216,10 @@ func MySessions(c *fiber.Ctx) error {
 			series = tryouts[*id]
 		}
 		hasPackage := false
+		var packageID *int
 		if ex, exErr := examRepo.GetByID(tenantID, sessions[i].ExamID); exErr == nil && ex != nil {
-			hasPackage = ex.SoalPackageID != nil
+			packageID = ex.SoalPackageID
+			hasPackage = packageID != nil
 			jenis = ex.Jenis
 			minutes := sessions[i].Minutes(ex)
 			sessions[i].DurasiMenit = &minutes
@@ -218,6 +242,10 @@ func MySessions(c *fiber.Ctx) error {
 		}
 
 		enterable := svc.EffectiveEnterable(&sessions[i]) && hasPackage && !submitted
+		questions := 0
+		if enterable {
+			questions = questionsPerStudent(tenantID, *packageID)
+		}
 		untilStart := 0
 		if wait := time.Until(sessions[i].WaktuMulai); series.sequential && wait > 0 {
 			untilStart = int(math.Ceil(wait.Seconds()))
@@ -225,16 +253,17 @@ func MySessions(c *fiber.Ctx) error {
 		// M1: never disclose session tokens to students; the token is the entry secret.
 		sessions[i].Token = ""
 		out = append(out, sessionItem{
-			ExamSession: sessions[i],
-			ExamNama:    examNama,
-			Jenis:       jenis,
-			MapelNama:   mapelNama,
-			TryoutNama:  series.name,
-			Berurutan:   series.sequential,
-			MulaiDalam:  untilStart,
-			HasPackage:  hasPackage,
-			Submitted:   submitted,
-			Enterable:   enterable,
+			ExamSession:   sessions[i],
+			ExamNama:      examNama,
+			Jenis:         jenis,
+			MapelNama:     mapelNama,
+			TryoutNama:    series.name,
+			Berurutan:     series.sequential,
+			MulaiDalam:    untilStart,
+			HasPackage:    hasPackage,
+			QuestionCount: questions,
+			Submitted:     submitted,
+			Enterable:     enterable,
 		})
 	}
 	return utils.SuccessResponse(c, out, "Sessions retrieved")

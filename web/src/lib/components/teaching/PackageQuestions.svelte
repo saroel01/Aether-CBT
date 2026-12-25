@@ -160,7 +160,7 @@
 {#snippet side()}{#if questions.length}{@render list()}<TextSize bind:value={scale} class="g" />{/if}{/snippet}
 
 {#snippet foot()}
-	<button type="button" class="btn quiet ic" aria-label="Soal sebelumnya" disabled={index === 0} onclick={() => go(index - 1)}><Glyph name="left" /></button>
+	<button type="button" class="btn ic" aria-label="Soal sebelumnya" disabled={index === 0} onclick={() => go(index - 1)}><Glyph name="left" /></button>
 	<button type="button" class="btn pri" disabled={index >= questions.length - 1} onclick={() => go(index + 1)}>Berikutnya<Glyph name="right" /></button>
 {/snippet}
 
@@ -176,7 +176,7 @@
 						{#if q.needs_points}<p>Belum ada nilai maksimal. Isi dulu supaya jawaban siswa bisa dikoreksi.</p>{/if}
 						<form class="nilai" onsubmit={savePoints}>
 							<input inputmode="decimal" aria-label="Nilai maksimal" placeholder={q.points ? number.format(q.points) : '10'} bind:value={points} autocomplete="off" />
-							<button type="submit" class="btn sec" disabled={saving || !points.trim()}>{q.needs_points ? 'Simpan nilai' : 'Ubah nilai'}</button>
+							<button type="submit" class="btn" disabled={saving || !points.trim()}>{q.needs_points ? 'Simpan nilai' : 'Ubah nilai'}</button>
 						</form>
 						{#if saveIssue}<p class="salah" role="alert">{saveIssue}</p>{/if}
 					{:else if q.needs_points}<p>Belum ada nilai maksimal, jadi jawabannya tidak ikut dinilai.</p>{/if}
@@ -212,7 +212,7 @@
 			{/key}
 		{:else if busy}<p class="memuat" role="status">Memuat soal…</p>
 		{:else}
-			<div class="memuat" role="alert"><div><p>{issue || 'Paket ini tidak berisi soal.'}</p>{#if issue}<button type="button" class="btn sec" onclick={load}>Coba lagi</button>{/if}</div></div>
+			<div class="memuat" role="alert"><div><p>{issue || 'Paket ini tidak berisi soal.'}</p>{#if issue}<button type="button" class="btn" onclick={load}>Coba lagi</button>{/if}</div></div>
 		{/if}
 	</ExamFrame>
 </dialog>

@@ -18,6 +18,8 @@ func TestGetActiveExamInfoUsesCustomTitleAndActiveFlagWithOptionalFields(t *test
 		t.Fatal(err)
 	}
 
+	SetAntiCheatLockThreshold(4)
+	defer SetAntiCheatLockThreshold(3)
 	app.Get("/api/student/active-info", GetActiveExamInfo)
 	resp := doJSON(t, app, http.MethodGet, "/api/student/active-info", nil)
 	defer resp.Body.Close()
@@ -31,10 +33,14 @@ func TestGetActiveExamInfoUsesCustomTitleAndActiveFlagWithOptionalFields(t *test
 			Footer   string `json:"footer_text"`
 			IsActive bool   `json:"is_exam_active"`
 			Zone     string `json:"timezone"`
+			Limit    int    `json:"infraction_limit"`
 		} `json:"data"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
 		t.Fatal(err)
+	}
+	if result.Data.Limit != 4 {
+		t.Errorf("infraction_limit = %d, want the configured 4", result.Data.Limit)
 	}
 	if result.Data.Title != "Asesmen Akhir Semester" || result.Data.IsActive ||
 		result.Data.Proctor != "" || result.Data.Footer != "" || result.Data.Zone != "Asia/Makassar" {

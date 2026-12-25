@@ -190,6 +190,8 @@ export interface ExamSession {
 	mapel_nama?: string;
 	durasi_menit?: number;
 	has_package?: boolean;
+	/** Questions one student gets, counted as the exam counts them. */
+	question_count?: number;
 	submitted?: boolean;
 	kelas_ids?: number[];
 	ruang_ids?: number[];
@@ -350,6 +352,8 @@ export interface ActiveExamInfo {
 	footer_text: string;
 	is_exam_active: boolean;
 	timezone?: string;
+	/** Leaving the exam this many times locks it. */
+	infraction_limit?: number;
 }
 
 export interface StartSessionData {
@@ -375,10 +379,13 @@ export interface RemainingTimeData {
 	is_active: boolean;
 	locked: boolean;
 	force_submit: boolean;
+	infraction_count?: number;
+	infraction_limit?: number;
 }
 
 export interface InfractionData {
 	infraction_count: number;
+	infraction_limit?: number;
 	locked: boolean;
 }
 

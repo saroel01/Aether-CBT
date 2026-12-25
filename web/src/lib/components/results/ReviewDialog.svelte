@@ -92,15 +92,15 @@
 	<button type="button" class="dfs" aria-label="Daftar soal" disabled={!questions.length} onclick={() => (listOpen = true)}><Glyph name="grid" /><span>Daftar</span></button>
 {/snippet}
 
-{#snippet side()}{#if questions.length}<h2>Nomor soal</h2>{@render numbers()}<TextSize bind:value={scale} class="g" />{/if}{/snippet}
+{#snippet side()}{#if questions.length}<h2>Daftar soal</h2>{@render numbers()}<TextSize bind:value={scale} class="g" />{/if}{/snippet}
 
 {#snippet foot()}
-	<button type="button" class="btn quiet ic" aria-label="Soal sebelumnya" disabled={index === 0} onclick={() => go(index - 1)}><Glyph name="left" /></button>
+	<button type="button" class="btn ic" aria-label="Soal sebelumnya" disabled={index === 0} onclick={() => go(index - 1)}><Glyph name="left" /></button>
 	<button type="button" class="btn pri" disabled={index >= questions.length - 1} onclick={() => go(index + 1)}>Berikutnya<Glyph name="right" /></button>
 {/snippet}
 
 {#snippet overlay()}
-	{#if listOpen}<SheetDialog title="Nomor soal" onclose={() => (listOpen = false)}>{@render numbers()}<TextSize bind:value={scale} /></SheetDialog>{/if}
+	{#if listOpen}<SheetDialog title="Daftar soal" onclose={() => (listOpen = false)}>{@render numbers()}<TextSize bind:value={scale} /></SheetDialog>{/if}
 {/snippet}
 
 <svelte:window onkeydown={keys} />
@@ -130,7 +130,7 @@
 			{/key}
 		{:else if busy}<p class="memuat" role="status">Memuat pembahasan…</p>
 		{:else}
-			<div class="memuat" role="alert"><div><p>{issue || 'Tidak ada soal untuk ditampilkan.'}</p>{#if issue}<button type="button" class="btn sec" onclick={load}>Coba lagi</button>{/if}</div></div>
+			<div class="memuat" role="alert"><div><p>{issue || 'Tidak ada soal untuk ditampilkan.'}</p>{#if issue}<button type="button" class="btn" onclick={load}>Coba lagi</button>{/if}</div></div>
 		{/if}
 	</ExamFrame>
 </dialog>

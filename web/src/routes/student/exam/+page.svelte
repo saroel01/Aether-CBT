@@ -21,6 +21,7 @@
 	import { copyOutcome, createAnswerCopy, newestAnswers, readServerCopy, type CopyResult } from '#lib/exam/answerCopy.js';
 	import { progress, type Answer, type Sheet } from '#lib/exam/sheet.js';
 	import { LATER_ANSWERS, readStudentReceipt } from '#lib/exam/studentReceipt.js';
+	import { leaveWarning } from '#lib/exam/leaving.js';
 	import { hasAnswers } from '#lib/exam/unsentAnswers.js';
 	import { authState } from '#lib/stores/auth.svelte.js';
 	import { toastState } from '#lib/stores/toast.svelte.js';
@@ -54,6 +55,8 @@
 
 	// Anti-cheat & submission state
 	let tabSwitchCount = $state(0);
+	let leaveLimit = $state(0);
+	const leaveNote = $derived(leaveWarning(tabSwitchCount, leaveLimit));
 	let showCheatModal = $state(false);
 	let locked = $state(false);
 	let submitted = $state(false);
@@ -106,6 +109,8 @@
 	let loadingSheet = $state(false);
 
 	const resultVisible = $derived(submitted || submissionPending || lateRejected || quarantinedReview || receiptDisposition !== null || sessionSuperseded);
+	/** The time ran out, so the student did not press Kumpulkan. */
+	let timeUp = $state(false);
 	const sheetClosed = $derived(submitted || quarantinedReview);
 	const allowFinish = $derived(!!sheet && !locked && !resultVisible && !forceSubmitSent);
 	const scope = $derived({ tenantId, pesertaId, sessionId, attemptToken });
@@ -171,7 +176,7 @@
 			if (ahead) copier.changed();
 			void files.loadAll(data.sheet.files);
 			// Time can run out before the questions have loaded.
-			if (timerReady && remainingSeconds <= 0) triggerForceSubmit();
+			if (timerReady && remainingSeconds <= 0) triggerForceSubmit(true);
 		} catch {
 			if (!destroyed) loadError = isOnline ? 'Muat ulang soal. Kalau masih kosong, panggil pengawas.' : 'Sambungan terputus. Soal dimuat lagi setelah tersambung.';
 		} finally {
@@ -421,7 +426,7 @@
 	/** More time was given after the server handed in its copy: the student goes on where they were. */
 	async function goOnWithMoreTime(): Promise<void> {
 		clearPendingSubmission(submissionStorage(), currentScope());
-		toastState.success('Waktu ujianmu ditambah. Tekan Lanjutkan ujian.');
+		toastState.success('Waktu ujian Anda ditambah. Tekan Lanjutkan ujian.');
 		await goto('/student/select-subject', { replaceState: true });
 	}
 
@@ -584,6 +589,7 @@
 				}
 			});
 			tabSwitchCount = res.data.infraction_count;
+			leaveLimit = res.data.infraction_limit ?? leaveLimit;
 			if (res.data.locked) {
 				locked = true;
 				showCheatModal = false;
@@ -708,11 +714,12 @@
 
 	// ---- Server Time Sync & Force Submit ----
 	/** Hands in the answers on the screen, or those kept on this device if the questions cannot be loaded. */
-	function triggerForceSubmit(): void {
+	function triggerForceSubmit(outOfTime = false): void {
 		if (forceSubmitSent || resultVisible || checkingReceipt || locked) return;
 		const final = sheet ? answers : loadByToken(submissionStorage(), scope)?.answers;
 		if (!final) return;
 		forceSubmitSent = true;
+		timeUp = outOfTime;
 		retryCount = 0;
 		savePendingPayload(answersBody(scope, pesertaNoId, final));
 		submissionPending = true;
@@ -733,6 +740,9 @@
 			if ((collected || laterAnswers) && data.remaining_seconds > 0) return void goOnWithMoreTime();
 			timerReady = true;
 			syncDelayed = false;
+			leaveLimit = data.infraction_limit ?? leaveLimit;
+			// The own count can be ahead for a moment; only opening the lock starts it again.
+			tabSwitchCount = locked && !data.locked ? data.infraction_count ?? 0 : Math.max(tabSwitchCount, data.infraction_count ?? 0);
 			remainingSeconds = data.remaining_seconds;
 			countdown = makeCountdown(deadlineFromServerRemaining(data.remaining_seconds));
 
@@ -750,7 +760,7 @@
 			}
 
 			if (data.force_submit || data.remaining_seconds <= 0) {
-				triggerForceSubmit();
+				triggerForceSubmit(true);
 			}
 		} catch (err: unknown) {
 			if (isSupersededExamLease(err)) {
@@ -870,10 +880,10 @@
 			remainingSeconds = next;
 			if (next > 300 && next <= 600 && !warned10) {
 				warned10 = true;
-				toastState.info('Waktu tinggal kurang dari 10 menit.');
+				toastState.info('Waktu tinggal kurang dari 10 menit.', 8000);
 			}
 			if (next <= 0) {
-				triggerForceSubmit();
+				triggerForceSubmit(true);
 			}
 		}, 1000);
 
@@ -926,8 +936,7 @@
 
 
 <div
-	role="application"
-	aria-label="Ruang ujian aktif"
+	role="presentation"
 	oncontextmenu={blockClipboardEvent}
 	oncopy={blockClipboardEvent}
 	oncut={blockClipboardEvent}
@@ -938,7 +947,7 @@
 		<StudentExam {sheet} {files} label={examLabel} student={authState.user?.full_name?.trim() ?? ''} {answers} {unsure} {index}
 			onanswer={setAnswer} onunsure={toggleUnsure} onmove={moveTo} remaining={timerReady ? remainingSeconds : undefined}
 			online={isOnline} reconnected={showReconnectedBanner} timeDelayed={syncDelayed} saved={answersSaved} copied={!copyFailing}
-			blocked={locked || showCheatModal || resultVisible} canFinish={allowFinish} onfinish={triggerForceSubmit} />
+			blocked={locked || showCheatModal || resultVisible} canFinish={allowFinish} onfinish={() => triggerForceSubmit()} />
 	{:else if !sheetClosed && loadError}
 		<div role="alert" class="grid h-full place-content-center overflow-y-auto px-4 py-6 text-center">
 			<h1 class="t-section text-[var(--text-primary)]">Soal belum bisa ditampilkan</h1>
@@ -976,40 +985,37 @@
 
 {#snippet receiptCode()}
 	{#if submissionReceiptId}
-		<p class="t-body tabular [overflow-wrap:anywhere] rounded-xl bg-[var(--bg-subtle)] px-4 py-3 select-text">
-			<span class="t-sm block text-[var(--text-muted)]">Kode tanda terima</span>
+		<p class="t-sm tabular [overflow-wrap:anywhere] rounded-lg bg-[var(--bg-subtle)] px-4 py-3 select-text">
+			<span class="block text-[var(--text-muted)]">Kode tanda terima</span>
 			<strong class="font-semibold">{submissionReceiptId}</strong>
 		</p>
 	{/if}
 {/snippet}
 
-<Modal open={showCheatModal && !locked && !resultVisible} title="Kamu keluar dari layar ujian" size="sm" closeOnBackdrop={false}>
+<Modal open={showCheatModal && !locked && !resultVisible} title="Anda keluar dari layar ujian" icon="alert" tone="warning" size="sm" closeOnBackdrop={false}>
 	<p class="t-body text-[var(--text-secondary)]">
-		Tetap di layar ujian. Jika terus terulang, ujian akan dikunci. Tercatat <strong class="tabular text-[var(--status-warning)]">{tabSwitchCount} kali</strong>.
+		Tercatat <strong class="tabular text-[var(--status-warning)]">{leaveNote.count}</strong>. {leaveNote.next} Tetap di layar ujian.
 	</p>
 	{#snippet footer()}
-		<Button onclick={() => (showCheatModal = false)}>Lanjutkan ujian</Button>
+		<Button size="lg" onclick={() => (showCheatModal = false)}>Lanjutkan ujian</Button>
 	{/snippet}
 </Modal>
 
-<Modal open={locked && !submitted && !quarantinedReview && !receiptDisposition && !sessionSuperseded} title="Angkat tangan, panggil pengawas" size="sm" closeOnBackdrop={false}>
-	<div class="flex items-start gap-3">
-		<Icon name="lock" size={22} class="mt-0.5 shrink-0 text-[var(--status-warning)]" />
-		<p class="t-body text-[var(--text-secondary)]">
-			Ujianmu dikunci. Minta pengawas membuka kunci. Halaman ini akan terbuka kembali sendiri.
-		</p>
-	</div>
+<Modal open={locked && !submitted && !quarantinedReview && !receiptDisposition && !sessionSuperseded} title="Angkat tangan, panggil pengawas" icon="lock" tone="warning" size="sm" closeOnBackdrop={false}>
+	<p class="t-body text-[var(--text-secondary)]">
+		Ujian Anda dikunci. Minta pengawas membuka kunci. Halaman ini akan terbuka kembali sendiri.
+	</p>
 </Modal>
 
-<Modal open={submissionPending && !submitted && !lateRejected && !quarantinedReview && !locked && !sessionSuperseded} title="Sedang mengirim, jangan tutup halaman ini" size="sm" closeOnBackdrop={false}>
+<Modal open={submissionPending && !submitted && !lateRejected && !quarantinedReview && !locked && !sessionSuperseded} title="Sedang mengirim, jangan tutup halaman ini" icon="send" tone={localSaveFailed ? 'danger' : 'accent'} size="sm" closeOnBackdrop={false}>
 	<div class="flex flex-col gap-3">
 		{#if localSaveFailed}
-			<p class="t-body rounded-xl bg-[var(--status-danger-soft)] px-4 py-3 font-medium text-[var(--status-danger)]" role="alert">
+			<p class="t-body rounded-lg bg-[var(--status-danger-soft)] px-4 py-3 font-medium text-[var(--status-danger)]" role="alert">
 				Angkat tangan, panggil pengawas. Jangan tutup atau muat ulang halaman ini, karena jawaban tidak dapat dicadangkan di perangkat ini.
 			</p>
 		{:else}
 			<p class="t-body text-[var(--text-secondary)]">
-				Jawabanmu belum pasti diterima. Tunggu di halaman ini, pengiriman diulang otomatis. Jika lama, panggil pengawas.
+				Jawaban Anda belum pasti diterima. Tunggu di halaman ini, pengiriman diulang otomatis. Jika lama, panggil pengawas.
 			</p>
 		{/if}
 		<details class="t-sm text-[var(--text-secondary)]">
@@ -1023,14 +1029,14 @@
 		</details>
 	</div>
 	{#snippet footer()}
-		<Button loading={isSubmitting} onclick={() => void retrySubmission()}>Coba kirim sekarang</Button>
+		<Button size="lg" loading={isSubmitting} onclick={() => void retrySubmission()}>Coba kirim sekarang</Button>
 	{/snippet}
 </Modal>
 
 <!-- Permanent rejection: the local copy is kept and nothing claims the answer was accepted. -->
-<Modal open={lateRejected && !submitted && !locked && !sessionSuperseded} title="Angkat tangan, panggil pengawas" size="sm" closeOnBackdrop={false}>
+<Modal open={lateRejected && !submitted && !locked && !sessionSuperseded} title="Angkat tangan, panggil pengawas" icon="alert" tone="danger" size="sm" closeOnBackdrop={false}>
 	<div class="flex flex-col gap-3">
-		<p class="t-body rounded-xl bg-[var(--status-danger-soft)] px-4 py-3 font-semibold text-[var(--status-danger)]" role="alert">
+		<p class="t-body rounded-lg bg-[var(--status-danger-soft)] px-4 py-3 font-semibold text-[var(--status-danger)]" role="alert">
 			Jawaban yang dikirim dari perangkat ini ditolak.
 		</p>
 		<p class="t-body text-[var(--text-secondary)]">
@@ -1049,19 +1055,19 @@
 		</details>
 	</div>
 	{#snippet footer()}
-		<Button variant="secondary" onclick={handleFinishAndExit}>Kembali ke daftar ujian</Button>
+		<Button size="lg" variant="secondary" onclick={handleFinishAndExit}>Kembali ke daftar ujian</Button>
 	{/snippet}
 </Modal>
 
 <!-- Received late (202): waiting for a supervisor, not graded. -->
-<Modal open={quarantinedReview && !submitted} title={laterAnswers ? 'Jawaban sudah dikumpulkan' : 'Angkat tangan, panggil pengawas'} size="sm" closeOnBackdrop={false}>
+<Modal open={quarantinedReview && !submitted} title={laterAnswers ? 'Jawaban sudah dikumpulkan' : 'Angkat tangan, panggil pengawas'} icon={laterAnswers ? 'check' : 'alert'} tone={laterAnswers ? 'success' : 'warning'} bare size="sm" closeOnBackdrop={false}>
 	<div class="flex flex-col gap-3">
 		{#if laterAnswers}
 			<p class="t-body text-[var(--text-secondary)]">
-				Saat perangkat ini terputus, server mengumpulkan jawaban terakhir yang sudah tersimpan. Jawabanmu yang lebih baru juga sudah sampai dan menunggu diperiksa pengawas.
+				Saat perangkat ini terputus, server mengumpulkan jawaban terakhir yang sudah tersimpan. Jawaban Anda yang lebih baru juga sudah sampai dan menunggu diperiksa pengawas.
 			</p>
 		{:else}
-			<p class="t-body rounded-xl bg-[var(--status-warning-soft)] px-4 py-3 font-medium text-[var(--status-warning)]">
+			<p class="t-body rounded-lg bg-[var(--status-warning-soft)] px-4 py-3 font-medium text-[var(--status-warning)]">
 				Jawaban sudah sampai, tetapi belum dinilai. Pengawas harus memeriksanya lebih dulu.
 			</p>
 		{/if}
@@ -1078,19 +1084,19 @@
 		{/if}
 	</div>
 	{#snippet footer()}
-		<Button onclick={handleFinishAndExit}>Kembali ke daftar ujian</Button>
+		<Button size="lg" onclick={handleFinishAndExit}>Kembali ke daftar ujian</Button>
 	{/snippet}
 </Modal>
 
 {#if receiptDisposition}
 	{@const kept = receiptDisposition === 'rejected' && laterAnswers}
-	<Modal open={!submitted} title={kept ? 'Jawaban sudah dikumpulkan' : 'Angkat tangan, panggil pengawas'} size="sm" closeOnBackdrop={false}>
+	<Modal open={!submitted} title={kept ? 'Jawaban sudah dikumpulkan' : 'Angkat tangan, panggil pengawas'} icon={kept ? 'check' : 'alert'} tone={kept ? 'success' : 'danger'} bare={sheetClosed} size="sm" closeOnBackdrop={false}>
 		<div class="flex flex-col gap-3">
 			{#if kept}
 				<p class="t-body text-[var(--text-secondary)]">Yang dinilai adalah jawaban yang tersimpan di server. Jawaban yang dikirim sesudahnya tidak dipakai.</p>
 			{:else}
-				<p class="t-body rounded-xl bg-[var(--status-danger-soft)] px-4 py-3 font-semibold text-[var(--status-danger)]">
-					{receiptDisposition === 'rejected' ? 'Jawabanmu ditolak.' : 'Jawaban sudah sampai, tetapi belum dapat dinilai.'}
+				<p class="t-body rounded-lg bg-[var(--status-danger-soft)] px-4 py-3 font-semibold text-[var(--status-danger)]">
+					{receiptDisposition === 'rejected' ? 'Jawaban Anda ditolak.' : 'Jawaban sudah sampai, tetapi belum dapat dinilai.'}
 				</p>
 				<p class="t-body text-[var(--text-secondary)]">Tunjukkan kode ini kepada pengawas.</p>
 			{/if}
@@ -1103,14 +1109,14 @@
 			{/if}
 		</div>
 		{#snippet footer()}
-			<Button onclick={handleFinishAndExit}>Kembali ke daftar ujian</Button>
+			<Button size="lg" onclick={handleFinishAndExit}>Kembali ke daftar ujian</Button>
 		{/snippet}
 	</Modal>
 {/if}
 
-<Modal open={sessionSuperseded && !submitted && !quarantinedReview && !receiptDisposition} title="Angkat tangan, panggil pengawas" size="sm" closeOnBackdrop={false}>
+<Modal open={sessionSuperseded && !submitted && !quarantinedReview && !receiptDisposition} title="Angkat tangan, panggil pengawas" icon="alert" tone="warning" size="sm" closeOnBackdrop={false}>
 	<p class="t-body text-[var(--text-secondary)]">
-		Ujianmu tidak lagi aktif di perangkat ini. Jawaban di perangkat ini tidak dapat diperbarui lagi.
+		Ujian Anda tidak lagi aktif di perangkat ini. Jawaban di perangkat ini tidak dapat diperbarui lagi.
 	</p>
 	{#if supersededMessage}
 		<details class="t-sm mt-2 text-[var(--text-secondary)]">
@@ -1119,26 +1125,22 @@
 		</details>
 	{/if}
 	{#snippet footer()}
-		<Button onclick={handleFinishAndExit}>Kembali ke daftar ujian</Button>
+		<Button size="lg" onclick={handleFinishAndExit}>Kembali ke daftar ujian</Button>
 	{/snippet}
 </Modal>
 
-<Modal open={showResultModal} title={nextPart ? 'Bagian ini selesai' : 'Jawaban sudah terkirim'} size="sm" closeOnBackdrop={false}>
-	<div class="flex flex-col gap-3">
-		<div class="flex items-start gap-3">
-			<Icon name="check" size={22} class="mt-0.5 shrink-0 text-[var(--status-success)]" />
-			<p class="t-body text-[var(--text-secondary)]">
-				{#if nextPart}Jawabanmu sudah diterima. Bagian berikutnya: <strong class="font-semibold text-[var(--text-primary)]">{nextPart}</strong>.{:else}Jawabanmu sudah diterima. Kamu boleh keluar.{/if}
-			</p>
-		</div>
-		{#if submissionReceiptId}
-			<details class="t-sm text-[var(--text-secondary)]">
-				{@render staffSummary()}
-				<p class="tabular [overflow-wrap:anywhere] select-text">Kode tanda terima: {submissionReceiptId}</p>
-			</details>
-		{/if}
-	</div>
+<Modal open={showResultModal} title={nextPart ? 'Bagian ini selesai' : 'Jawaban sudah terkirim'} icon="check" tone="success" bare size="sm" closeOnBackdrop={false}>
+	<p class="t-body text-[var(--text-secondary)]">
+		{#if timeUp}Waktu ujian habis, jadi jawaban dikumpulkan otomatis.{:else}Jawaban Anda sudah diterima.{/if}
+		{#if nextPart}Bagian berikutnya: <strong class="font-semibold text-[var(--text-primary)]">{nextPart}</strong>.{:else}Anda boleh keluar.{/if}
+	</p>
+	{#if submissionReceiptId}
+		<details class="t-sm mt-1 text-[var(--text-secondary)]">
+			{@render staffSummary()}
+			<p class="tabular [overflow-wrap:anywhere] select-text">Kode tanda terima: {submissionReceiptId}</p>
+		</details>
+	{/if}
 	{#snippet footer()}
-		<Button onclick={handleFinishAndExit}>{nextPart ? 'Lanjut' : 'Kembali ke daftar ujian'}</Button>
+		<Button size="lg" onclick={handleFinishAndExit}>{nextPart ? 'Lanjut' : 'Kembali ke daftar ujian'}</Button>
 	{/snippet}
 </Modal>

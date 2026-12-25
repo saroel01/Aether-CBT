@@ -50,6 +50,10 @@
 		natural = { w: img.naturalWidth, h: img.naturalHeight };
 		scale = 1;
 		base = Math.min(stage.clientWidth / natural.w, stage.clientHeight / natural.h, natural.w < 300 ? 2.5 : 4);
+		// A table of a question opens as large as it is, also when it is wider than the phone.
+		if (picture.option === undefined && !onmark) scale = Math.min(MAX, Math.max(1, Math.min(1 / base, stage.clientHeight / (natural.h * base))));
+		x = 0;
+		y = 0;
 		settle();
 	}
 	function zoomTo(next: number, cx: number, cy: number): void {
@@ -141,14 +145,14 @@
 		</div>
 	</div>
 	<div class="lbb">
-		{#if pictures.length > 1}<button type="button" class="btn g ic" aria-label="Gambar sebelumnya" disabled={at === 0} onclick={() => at -= 1}><Glyph name="left" /></button>{/if}
-		<button type="button" class="btn g ic" aria-label="Perkecil" disabled={scale <= 1} onclick={() => step(1 / 1.5)}><Glyph name="minus" /></button>
-		<button type="button" class="btn g ic" aria-label="Perbesar" disabled={scale >= MAX} onclick={() => step(1.5)}><Glyph name="plus" /></button>
+		{#if pictures.length > 1}<button type="button" class="btn ic" aria-label="Gambar sebelumnya" disabled={at === 0} onclick={() => at -= 1}><Glyph name="left" /></button>{/if}
+		<button type="button" class="btn ic" aria-label="Perkecil" disabled={scale <= 1} onclick={() => step(1 / 1.5)}><Glyph name="minus" /></button>
+		<button type="button" class="btn ic" aria-label="Perbesar" disabled={scale >= MAX} onclick={() => step(1.5)}><Glyph name="plus" /></button>
 		{#if onpick && picture.option !== undefined}
-			<button type="button" class="btn {chosen ? 'g' : 'w'}" onclick={() => onpick(picture.option!)}>
+			<button type="button" class="btn {chosen ? "" : "w"}" onclick={() => onpick(picture.option!)}>
 				{#if chosen}<Glyph name="check" />Dipilih{:else}Pilih {letter(picture.option)}{/if}
 			</button>
 		{/if}
-		{#if pictures.length > 1}<button type="button" class="btn g ic" aria-label="Gambar berikutnya" disabled={at === pictures.length - 1} onclick={() => at += 1}><Glyph name="right" /></button>{/if}
+		{#if pictures.length > 1}<button type="button" class="btn ic" aria-label="Gambar berikutnya" disabled={at === pictures.length - 1} onclick={() => at += 1}><Glyph name="right" /></button>{/if}
 	</div>
 </div>

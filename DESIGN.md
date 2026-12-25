@@ -75,6 +75,22 @@ Isian di layar sentuh selalu 16px agar ponsel tidak memperbesar halaman.
 - Tidak ada garis tebal di satu sisi kotak, gradasi di luar bidang biru malam, kaca buram, tulisan kecil di atas judul, atau emoji.
 - Pilihan tema (terang, gelap, ikuti perangkat) berada di menu akun.
 
+## Layar ujian
+
+Layar soal siswa, pratinjau soal guru, dan pembahasan memakai satu lembar gaya, `components/exam/soal.css`.
+
+- Sudut 8px untuk semua yang ditekan, diisi, atau dibaca di dalam lembar, 14px untuk lembar soal, 16px untuk jendela.
+- Tombol satu bentuk: berbingkai, 48px di ponsel dan 44px di komputer. Hanya satu tombol berwarna penuh di setiap layar. Bila masih ada soal yang belum selesai, tombol itu “Periksa lagi”, bukan “Kumpulkan”.
+- Tulisan: soal 17px (18px di komputer), pilihan 16px, tombol 15px, keterangan 14px. Tidak ada ukuran lain di dalam soal, kecuali tulisan Arab yang 1,4 kali lebih besar.
+- Jarak: 8px antarpilihan, 12px di dalam kotak, 20px antara soal dan jawaban, 16px tepi layar ponsel. Kepala, soal, dan kaki segaris di kiri dan kanan.
+- Pilihan jawaban selalu kotak terpisah, baik satu jawaban, beberapa jawaban, maupun gambar. Garis putus berarti kotak kosong yang harus diisi, garis penuh berwarna berarti sudah terisi.
+- Di daftar soal, nomor berwarna penuh sudah dijawab, nomor berbingkai belum.
+- Di komputer lebar lembar selalu sama. Soal dengan bacaan atau gambar dibagi dua, dan kedua sisi bergulir sendiri. Di ponsel, tombol “Lihat jawaban” muncul bila pilihannya berada di bawah layar.
+- Tidak ada tombol atau kotak di atas gambar soal. Bagian gambar yang harus diberi nama ditandai angka, dan kotaknya berada di samping atau di bawah gambar.
+- Petunjuk cara menjawab hanya untuk jenis soal yang caranya tidak terlihat dari bentuknya.
+- Pesan muncul di bilah yang tingginya tetap. Isi soal tidak pernah bergeser karena pesan.
+- Siswa disapa “Anda”.
+
 ## Ikon
 
 Satu set buatan sendiri untuk web, layar ujian, dan panel desktop: `lib/icons.ts`, salinannya sama persis di `web/` dan `desktop/frontend/`.

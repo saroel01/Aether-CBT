@@ -185,7 +185,9 @@ func TestMySessions(t *testing.T) {
 	testutil.SeedRuang(t, database, 1, 1, "Ruang A")
 	testutil.SeedPeserta(t, database, 1, 1, 1, 1, "2026001", "Siswa")
 	testutil.SeedMapel(t, database, 1, 1, "Kimia", "KIM")
-	testutil.SeedExam(t, database, 1, 1, 1, nil)
+	testutil.SeedSoalPackage(t, database, 10, 1, "Pkg", "u10")
+	useExamPackage(t, "u10")
+	testutil.SeedExam(t, database, 1, 1, 1, intPtr(10))
 	testutil.SeedExamSession(t, database, 1, 1, 1, fmtTime(now.Add(-time.Hour)), fmtTime(now.Add(time.Hour)), "TOK", "terjadwal")
 	if _, err := database.Exec(`INSERT INTO exam_session_kelas (session_id, kelas_id) VALUES (1, 1)`); err != nil {
 		t.Fatal(err)
@@ -202,6 +204,9 @@ func TestMySessions(t *testing.T) {
 	}
 	if got := data[0].(map[string]interface{})["durasi_menit"]; got != float64(90) {
 		t.Errorf("durasi_menit = %v, want the exam's 90", got)
+	}
+	if got := data[0].(map[string]interface{})["question_count"]; got != float64(2) {
+		t.Errorf("question_count = %v, want the two questions of the package", got)
 	}
 }
 

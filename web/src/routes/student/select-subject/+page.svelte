@@ -10,6 +10,7 @@
 	import { normalizeSchoolTimezone } from '#lib/api/school.js';
 	import { formatDateTime, formatTime, toLocalDateTimeInput } from '#lib/utils/format.js';
 	import { formatHMS } from '#lib/timer.js';
+	import { leaveRule } from '#lib/exam/leaving.js';
 	import { unsentExam } from '#lib/exam/unsentExam.js';
 	import { duePart } from '#lib/utils/tryout.js';
 	import AccountMenu from '#lib/components/ui/AccountMenu.svelte';
@@ -310,6 +311,7 @@
 						<p class="tabular mt-4 flex flex-wrap items-center gap-x-5 gap-y-1.5">
 							<span class="flex items-center gap-2"><Icon name="calendar" size={16} />{schedule(current)}</span>
 							{#if current.durasi_menit}<span class="flex items-center gap-2"><Icon name="clock" size={16} />{current.durasi_menit} menit</span>{/if}
+							{#if current.question_count}<span class="flex items-center gap-2"><Icon name="file-text" size={16} />{current.question_count} soal</span>{/if}
 						</p>
 					</div>
 					<div class="p-5 sm:p-7">
@@ -320,6 +322,13 @@
 								<span class="t-sm tabular block text-[var(--text-muted)]">Nomor peserta {authState.user?.no_id}</span>
 							</p>
 						</div>
+						{#if ready || (wait && wait < 3600)}
+							<ul class="rules t-body mt-5">
+								<li><Icon name="lock" size={18} /><span><strong>Tetap di layar ujian.</strong> Membuka aplikasi lain, pindah tab, atau mematikan layar dicatat sebagai keluar. {leaveRule(examInfo?.infraction_limit ?? 0)}</span></li>
+								<li><Icon name="wifi-off" size={18} /><span><strong>Kalau sambungan putus, tetap kerjakan.</strong> Jawaban Anda disimpan di perangkat ini.</span></li>
+								<li><Icon name="clock" size={18} /><span><strong>Saat waktu habis,</strong> jawaban dikumpulkan otomatis.</span></li>
+							</ul>
+						{/if}
 						<div class="mt-5">
 							{#if ready}
 								<Button size="lg" fullWidth disabled={startingId !== null} loading={startingId === current.id} onclick={() => startSession(current)}>
@@ -412,6 +421,10 @@
 <style>
 	.lead { padding: 1.5rem 1.25rem; color: #C9D4EE; background: radial-gradient(130% 140% at 0% 0%, #2B4585 0%, transparent 62%), var(--night); }
 	.lead h1 { color: #fff; }
+	.rules { display: grid; gap: .625rem; color: var(--text-secondary); }
+	.rules li { display: flex; gap: .625rem; }
+	.rules li > :global(svg) { flex: none; margin-top: .2rem; color: var(--text-muted); }
+	.rules strong { font-weight: 600; color: var(--text-primary); }
 	.clock { font-size: 2.5rem; font-weight: 600; line-height: 1.3; letter-spacing: -.02em; }
 	@media (min-width: 40rem) { .lead { padding: 1.75rem; } }
 </style>

@@ -78,6 +78,7 @@ func RecordInfraction(c *fiber.Ctx) error {
 		}
 		return utils.SuccessResponse(c, fiber.Map{
 			"infraction_count": count,
+			"infraction_limit": antiCheatLockThreshold,
 			"locked":           locked,
 		}, "Infraction recorded")
 	}
