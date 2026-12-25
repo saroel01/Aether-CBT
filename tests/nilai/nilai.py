@@ -483,7 +483,7 @@ def ulas():
 
 with sync_playwright() as pw:
     B = pw.chromium.launch(executable_path=os.environ["AETHER_TEST_CHROME"], ignore_default_args=["--hide-scrollbars"])
-    DAFTAR = [seret, guru, ("hp-b", HP), ("lab-b", LAB), ("besar-b", BESAR), ("gelap-b", HP, True)]
+    DAFTAR = [salah_tekan, papan_ketik, pesan, alur_hp, alur_lab, ("hp-b", HP), ("lab-b", LAB), ("gelap-b", HP, True), kimia_hp, kimia_lab, info_hp, info_lab, gelap, putar, pelanggaran, waktu, habis, monitor_lama, esai, lambat, gambar_gagal, ulas]
     for f in DAFTAR:
         if isinstance(f, tuple): attempt("berat " + f[0], lambda: berat(f[1], f[0], *f[2:]))
         else: attempt(f.__name__, f)

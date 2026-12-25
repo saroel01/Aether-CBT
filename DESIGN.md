@@ -86,6 +86,7 @@ Layar soal siswa, pratinjau soal guru, dan pembahasan memakai satu lembar gaya, 
 - Pilihan jawaban selalu kotak terpisah, baik satu jawaban, beberapa jawaban, maupun gambar. Garis putus berarti kotak kosong yang harus diisi, garis penuh berwarna berarti sudah terisi.
 - Di daftar soal, nomor berwarna penuh sudah dijawab, nomor berbingkai belum.
 - Di komputer lebar lembar selalu sama. Soal dengan bacaan atau gambar dibagi dua, dan kedua sisi bergulir sendiri. Di ponsel, tombol “Lihat jawaban” muncul bila pilihannya berada di bawah layar.
+- Tidak ada tombol atau kotak di atas gambar soal. Bagian gambar yang harus diberi nama ditandai angka, dan kotaknya berada di samping atau di bawah gambar.
 - Petunjuk cara menjawab hanya untuk jenis soal yang caranya tidak terlihat dari bentuknya.
 - Pesan muncul di bilah yang tingginya tetap. Isi soal tidak pernah bergeser karena pesan.
 - Siswa disapa “Anda”.
