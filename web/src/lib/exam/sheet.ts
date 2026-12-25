@@ -37,6 +37,12 @@ export interface Answer {
 export type Progress = 'empty' | 'part' | 'done';
 
 export const letter = (i: number): string => String.fromCharCode(65 + i);
+
+/** The mark in front of an option: B and S for true and false, letters for the rest. */
+export function optionMark(q: Question, i: number): string {
+	const word = q.type === 'trueFalse' ? plain(optionHtml(q, q.options?.[i] ?? {})) : '';
+	return word === 'Benar' ? 'B' : word === 'Salah' ? 'S' : letter(i);
+}
 const range = (n: number): number[] => Array.from({ length: n }, (_, i) => i);
 
 /** Types whose options stay visible in a tray next to the places they go to. */
@@ -135,23 +141,18 @@ export const currentOrder = (q: Question, a: Answer | undefined): number[] =>
 
 export function howTo(q: Question): string {
 	switch (q.type) {
-		case 'single': return 'Pilih satu jawaban yang benar.';
-		case 'trueFalse': return 'Pernyataan ini benar atau salah?';
+		// Where the options or the empty field say it all, a line of help on every question is only noise.
+		case 'single': case 'trueFalse': case 'text': case 'number': case 'blanks': case 'select': case 'essay': return '';
 		case 'multiple': return q.limit ? `Boleh pilih lebih dari satu, paling banyak ${q.limit}` : 'Boleh pilih lebih dari satu';
-		case 'text': return 'Tulis jawabanmu di kotak ini.';
-		case 'number': return 'Tulis jawabanmu dengan angka.';
-		case 'order': return 'Tekan tanda panah untuk memindahkan baris sampai urutannya benar.';
-		case 'match': return 'Tekan sebuah kotak, lalu tekan pasangannya. Bisa juga digeser ke kotaknya.';
-		case 'blanks': return 'Tulis jawabanmu di kotak yang kosong.';
-		case 'select': return 'Tekan kotak di dalam kalimat, lalu pilih kata yang tepat.';
-		case 'words': return 'Tekan sebuah kotak, lalu tekan katanya. Bisa juga digeser ke kotaknya.';
+		case 'order': return 'Tekan panah untuk memindahkan baris sampai urutannya benar.';
+		case 'match': return 'Tekan sebuah kotak, lalu tekan pasangannya.';
+		case 'words': return 'Tekan sebuah kotak, lalu tekan katanya.';
 		case 'place': return q.options?.some(o => o.media?.length)
-			? 'Tekan sebuah kotak, lalu tekan gambarnya. Bisa juga digeser. Satu kotak boleh berisi lebih dari satu.'
-			: 'Tekan sebuah kotak, lalu tekan pilihannya. Bisa juga digeser. Satu kotak boleh berisi lebih dari satu.';
+			? 'Tekan sebuah kotak, lalu tekan gambarnya. Satu kotak boleh berisi lebih dari satu.'
+			: 'Tekan sebuah kotak, lalu tekan pilihannya. Satu kotak boleh berisi lebih dari satu.';
 		case 'hotspot': return takesSeveral(q)
 			? `Boleh tandai lebih dari satu bagian gambar${q.limit ? `, paling banyak ${q.limit}` : ''}`
-			: 'Tekan bagian gambar yang menjadi jawabanmu.';
-		case 'essay': return 'Tulis jawabanmu dengan kalimat sendiri.';
+			: 'Tekan bagian gambar yang menjadi jawaban Anda.';
 		case 'info': return '';
 	}
 }
@@ -199,3 +200,14 @@ export const withFiles = (html: string | undefined, url: (file: number) => strin
 		const address = url(Number(n));
 		return address ? `<img data-file="${n}" src="${address}"` : `<img data-file="${n}"`;
 	});
+
+const ARABIC = '\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFC';
+const ARABIC_RUN = new RegExp(`[${ARABIC}](?:[${ARABIC}\\s\\u200c-\\u200f()]*[${ARABIC}])?`, 'g');
+
+/** Text of a teacher, made ready to read: a wide table scrolls by itself, Arabic is larger and
+ * runs from right to left. */
+export const readable = (html: string | undefined, url: (file: number) => string): string =>
+	withFiles(html, url)
+		.replace(/<table\b/gi, '<div class="gulir"><table').replace(/<\/table>/gi, '</table></div>')
+		.replace(/<p(?=[\s>])(?![^>]*\sdir=)/gi, '<p dir="auto"')
+		.split(/(<[^>]+>)/).map(part => (part.startsWith('<') ? part : part.replace(ARABIC_RUN, '<span class="arab" lang="ar" dir="rtl">$&</span>'))).join('');

@@ -45,8 +45,10 @@
 	const empty = $derived(numbers(i => states[i] === 'empty'));
 	const partly = $derived(numbers(i => states[i] === 'part'));
 	const doubtful = $derived(numbers(i => !!unsure[i]));
+	const unfinished = $derived(empty.length + partly.length);
 	const low = $derived(remaining !== undefined && remaining <= 300);
 	let desktop = $state(false);
+	let landscape = $state(false);
 	let scale = $state(1);
 	let hideTime = $state(false);
 	let dialog = $state<'' | 'numbers' | 'finish'>('');
@@ -63,7 +65,10 @@
 		if (i < 0 || i >= questions.length || i === index) return;
 		onmove(i);
 		void tick().then(() => {
-			document.querySelector('.soal main')?.scrollTo({ top: 0 });
+			const main = document.querySelector<HTMLElement>('.soal main');
+			main?.scrollTo({ top: 0 });
+			// Whoever listens hears the new question, and Tab goes on from there.
+			main?.focus({ preventScroll: true });
 			document.querySelector('.soal .side [aria-current]')?.scrollIntoView({ block: 'nearest' });
 		});
 	}
@@ -74,6 +79,16 @@
 	}
 	/** Keys never change an answer by accident. After a press arrows scroll; whoever comes to the
 	 * options with Tab walks through them with arrows and chooses with Space or Enter. */
+	/** What the arrows scroll: the text of a long question, else the whole question. */
+	function scroller(): Element | null {
+		const main = document.querySelector('.soal main');
+		return [...document.querySelectorAll('.soal .split>.left,.soal .split>.ans')].find(el => el.scrollHeight > el.clientHeight + 1 && getComputedStyle(el).overflowY === 'auto') ?? main;
+	}
+	function spoken(seconds: number): string {
+		const h = Math.floor(seconds / 3600);
+		const m = Math.floor(seconds / 60) % 60;
+		return `Sisa waktu ${h ? h + ' jam ' : ''}${h || m ? m + ' menit' : 'kurang dari 1 menit'}`;
+	}
 	function keys(e: KeyboardEvent): void {
 		if (e.key === 'Tab') pressed = false;
 		if (blocked || dialog || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || document.querySelector('.soal [role=dialog]')) return;
@@ -87,7 +102,7 @@
 		else if (step && option && marked) {
 			const all = [...option.closest('[role=radiogroup],[role=group]')?.querySelectorAll<HTMLInputElement>('input:enabled') ?? []];
 			all[all.indexOf(option) + step]?.focus();
-		} else if (step && !el?.closest('.side')) document.querySelector('.soal main')?.scrollBy({ top: step * 60 });
+		} else if (step && !el?.closest('.side')) scroller()?.scrollBy({ top: step * 60 });
 		else if (e.key === 'Enter' && option && marked) option.click();
 		// Space after a press must not undo it.
 		else if (!(e.key === ' ' && option && !marked)) return;
@@ -139,15 +154,14 @@
 	<h1 class="ttl"><b>{label}</b>{#if student}<small>{student}</small>{/if}</h1>
 	<span class="gap"></span>
 	{#if desktop}<span class="stt">{@render bar()}</span>{/if}
-	<button type="button" class="tm num" class:low class:off={hideTime && !low} aria-label="Sisa waktu. Tekan untuk {hideTime ? 'menampilkan' : 'menyembunyikan'}"
-		onclick={() => hideTime = !hideTime}>
-		{hideTime && !low ? (desktop ? 'Tampilkan waktu' : 'Waktu') : remaining === undefined ? '--:--' : clock(remaining)}
-	</button>
+	{#if low || !hideTime}
+		<span class="tm num" class:low role="timer" aria-label={remaining === undefined ? 'Sisa waktu belum diketahui' : spoken(remaining)}>{remaining === undefined ? '--:--' : clock(remaining)}</span>
+	{/if}
 	{#if canFullscreen && desktop}
-		<button type="button" class="btn ic layar" aria-label={fullscreen ? 'Keluar dari layar penuh' : 'Layar penuh'} onclick={() => void toggleFullscreen()}><Glyph name="full" /></button>
+		<button type="button" class="btn ic" aria-label={fullscreen ? 'Keluar dari layar penuh' : 'Layar penuh'} onclick={() => void toggleFullscreen()}><Glyph name="full" /></button>
 	{/if}
 	<button type="button" class="dfs" aria-label="Daftar soal" onclick={() => dialog = 'numbers'}><Glyph name="grid" /><span>Daftar<i>{' soal'}</i></span></button>
-	<span class="rel" aria-hidden="true">{#each questions as _, i (i)}<i class={i === index ? 'c' : unsure[i] ? 'r' : states[i] === 'done' ? 'd' : ''}></i>{/each}</span>
+	<span class="rel" aria-hidden="true" style:--p="{100 * (1 - unfinished / questions.length)}%"></span>
 {/snippet}
 
 {#snippet message(icon: GlyphName, text: string, role: 'alert' | 'status', good = false)}
@@ -157,31 +171,43 @@
 <!-- One place that is always there, so a message never moves the options under a finger. -->
 {#snippet bar()}
 	{@const notice = toastState.items.at(-1)}
-	{@const left = empty.length + partly.length}
 	{#if !saved}{@render message('alert', 'Jawaban tidak tersimpan. Jangan tutup halaman ini, panggil pengawas.', 'alert')}
 	{:else if notice}{@render message(notice.tone === 'success' ? 'check' : notice.tone === 'info' ? 'clock' : 'alert', notice.message, 'status', notice.tone === 'success')}
-	{:else if !online}{@render message('off', 'Sambungan terputus. Tetap kerjakan, jawabanmu aman dan dikirim nanti.', 'alert')}
-	{:else if low}{@render message('clock', ((remaining ?? 0) <= 60 ? 'Kurang dari 1 menit, lalu jawabanmu dikumpulkan.' : 'Waktu hampir habis.') + (left ? ` ${left} soal belum selesai.` : ' Semua soal sudah dijawab.'), 'status')}
+	{:else if !online}{@render message('off', 'Sambungan terputus. Tetap kerjakan, jawaban Anda aman dan dikirim nanti.', 'alert')}
+	{:else if low}{@render message('clock', ((remaining ?? 0) <= 60 ? 'Kurang dari 1 menit, lalu jawaban Anda dikumpulkan.' : 'Waktu hampir habis.') + (unfinished ? ` ${unfinished} soal belum selesai.` : ' Semua soal sudah dijawab.'), 'status')}
 	{:else if timeDelayed}{@render message('clock', 'Waktu belum diperbarui. Kalau terus begini, panggil pengawas.', 'status')}
 	{:else if reconnected}{@render message('check', 'Sudah tersambung lagi.', 'status', true)}
-	{:else}<span class="aman">{@render saving()}</span>{/if}
+	{:else}<span class="aman">{@render saving()}<span class="maju num">{unfinished ? `${unfinished} belum selesai` : 'Semua sudah dijawab'}</span></span>{/if}
 {/snippet}
 
 {#snippet strip()}
-	{#if !desktop}<div class="pita">{@render bar()}</div>{/if}
+	{#if !desktop}<div class="pita" role="region" aria-label="Keadaan ujian">{@render bar()}</div>{/if}
+{/snippet}
+
+{#snippet settings()}
+	<TextSize bind:value={scale} />
+	<div class="fsz">
+		<span>Sisa waktu</span>
+		<div class="seg" role="group" aria-label="Sisa waktu">
+			<button type="button" aria-pressed={!hideTime} onclick={() => hideTime = false}>Tampil</button>
+			<button type="button" aria-pressed={hideTime} onclick={() => hideTime = true}>Sembunyi</button>
+		</div>
+	</div>
 {/snippet}
 
 {#snippet side()}
-	<h2>Nomor soal</h2>
+	<h2>Daftar soal<small class="num">{unfinished ? `${unfinished} belum selesai` : 'Semua dijawab'}</small></h2>
 	<div class="cells">{@render cells(numbers(() => true))}</div>
 	{@render legend()}
-	<TextSize bind:value={scale} />
-	<button type="button" class="btn sec" disabled={!canFinish} onclick={() => dialog = 'finish'}>Kumpulkan</button>
+	<div class="atur">
+		{@render settings()}
+		<button type="button" class="btn" disabled={!canFinish} onclick={() => dialog = 'finish'}>Kumpulkan</button>
+	</div>
 {/snippet}
 
 {#snippet foot()}
-	<button type="button" class="btn quiet ic" aria-label="Soal sebelumnya" disabled={index === 0} onclick={() => go(index - 1)}><Glyph name="left" /></button>
-	<button type="button" class="btn quiet flag" aria-pressed={!!unsure[index]} onclick={() => onunsure(index)}><Glyph name="flag" />Ragu-ragu</button>
+	<button type="button" class="btn ic" aria-label="Soal sebelumnya" disabled={index === 0} onclick={() => go(index - 1)}><Glyph name="left" /></button>
+	<button type="button" class="btn flag" aria-pressed={!!unsure[index]} onclick={() => onunsure(index)}><Glyph name="flag" />Ragu-ragu</button>
 	{#if index < questions.length - 1}
 		<button type="button" class="btn pri" onclick={() => go(index + 1)}>Berikutnya<Glyph name="right" /></button>
 	{:else}
@@ -191,28 +217,28 @@
 
 {#snippet overlay()}
 	{#if dialog === 'numbers'}
-		<SheetDialog title="Nomor soal" onclose={() => dialog = ''}>
+		<SheetDialog title="Daftar soal" onclose={() => dialog = ''}>
 			<div class="cells">{@render cells(numbers(() => true))}</div>
 			{@render legend()}
-			<TextSize bind:value={scale} />
-			<div class="acts"><button type="button" class="btn sec" disabled={!canFinish} onclick={() => dialog = 'finish'}>Selesai dan kumpulkan</button></div>
+			<div class="atur">{@render settings()}</div>
+			<div class="acts"><button type="button" class="btn" disabled={!canFinish} onclick={() => dialog = 'finish'}>Selesai dan kumpulkan</button></div>
 		</SheetDialog>
 	{:else if dialog === 'finish'}
 		<SheetDialog title={empty.length || partly.length ? 'Masih ada soal yang belum selesai' : 'Kumpulkan jawaban?'} onclose={() => dialog = ''}>
+			<p class="ingat">Setelah dikumpulkan, jawaban tidak bisa diubah lagi.</p>
 			{#each [{ list: empty, text: 'belum dijawab' }, { list: partly, text: 'belum lengkap' }, { list: doubtful, text: 'masih ragu-ragu' }].filter(g => g.list.length) as group (group.text)}
-				<div class="sum"><b>{group.list.length} {group.text}</b><div class="miss">{@render cells(group.list)}</div></div>
+				<div class="sum"><b>{group.list.length} {group.text}</b><div class="cells">{@render cells(group.list)}</div></div>
 			{/each}
-			<p>Setelah dikumpulkan, jawaban tidak bisa diubah lagi.</p>
 			<div class="acts">
-				<button type="button" class="btn sec" onclick={() => dialog = ''}>Periksa lagi</button>
-				<button type="button" class="btn pri" onclick={() => { dialog = ''; onfinish(); }}>Kumpulkan</button>
+				<button type="button" class="btn" class:pri={unfinished} onclick={() => dialog = ''}>Periksa lagi</button>
+				<button type="button" class="btn" class:pri={!unfinished} onclick={() => { dialog = ''; onfinish(); }}>Kumpulkan</button>
 			</div>
 		</SheetDialog>
 	{/if}
 {/snippet}
 
-<ExamFrame {head} {strip} {side} {foot} {overlay} bind:desktop {scale} label="Soal nomor {index + 1}">
+<ExamFrame {head} {strip} {side} {foot} {overlay} bind:desktop bind:landscape {scale} label="Soal nomor {index + 1}">
 	{#key index}
-		<QuestionSheet question={q} number={index + 1} answer={answers[index]} onanswer={a => onanswer(index, a)} {files} {desktop} />
+		<QuestionSheet question={q} number={index + 1} answer={answers[index]} onanswer={a => onanswer(index, a)} {files} {desktop} {landscape} />
 	{/key}
 </ExamFrame>

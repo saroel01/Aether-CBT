@@ -11,15 +11,21 @@
 		overlay?: Snippet;
 		/** True when the numbers have their own column next to the question. */
 		desktop?: boolean;
+		/** True on a phone held sideways. */
+		landscape?: boolean;
 		scale?: number;
 		mode?: string;
 		label: string;
 	}
-	let { head, strip, side, foot, children, overlay, desktop = $bindable(false), scale = 1, mode = '', label }: Props = $props();
+	let { head, strip, side, foot, children, overlay, desktop = $bindable(false), landscape = $bindable(false), scale = 1, mode = '', label }: Props = $props();
 	let root = $state<HTMLDivElement>();
 
 	onMount(() => {
-		const measure = () => { if (root) desktop = root.clientWidth >= 900 && root.clientHeight > 500; };
+		const measure = () => {
+			if (!root) return;
+			desktop = root.clientWidth >= 900 && root.clientHeight > 500;
+			landscape = root.clientWidth >= 560 && root.clientHeight <= 500;
+		};
 		measure();
 		const watch = new ResizeObserver(measure);
 		if (root) watch.observe(root);
@@ -34,7 +40,7 @@
 		<div class="bd">
 			<aside class="side" aria-label="Daftar soal">{@render side()}</aside>
 			<div class="col">
-				<main aria-label={label}>{@render children()}</main>
+				<main aria-label={label} tabindex="-1">{@render children()}</main>
 				{#if desktop}<div class="ft"><div class="fi">{@render foot()}</div></div>{/if}
 			</div>
 		</div>
