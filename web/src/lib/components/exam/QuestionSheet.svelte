@@ -540,7 +540,7 @@
 					{:else if t.area}{@render spot(i, t.area)}{/if}
 				{/each}
 			</span></div>
-			<div class="tools"><button type="button" class="btn" onclick={() => enlarge(canvas.file)}><Glyph name="big" />Perbesar gambar</button></div></div>
+			<div class="tools"><button type="button" class="btn" onclick={() => enlarge(canvas.file)}><Glyph name="big" />Perbesar</button></div></div>
 			{#if q.targets?.some(t => !t.area)}{@render bins()}{/if}
 			{#if numbered}
 				<div class="pairs">
@@ -569,7 +569,7 @@
 				</span>
 			</div>
 			<div class="tools">
-				<button type="button" class="btn" onclick={() => enlarge(canvas.file)}><Glyph name="big" />Perbesar gambar</button>
+				<button type="button" class="btn" onclick={() => enlarge(canvas.file)}><Glyph name="big" />Perbesar</button>
 				{#if !teacher}<button type="button" class="btn" disabled={!answer?.points?.length} onclick={() => set({ points: [] })}>Hapus tanda</button>{/if}
 			</div></div>
 		{:else}

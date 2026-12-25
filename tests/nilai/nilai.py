@@ -409,24 +409,33 @@ def sentuh_baki():
 
 
 def guru():
+    """Pratinjau guru dengan semua jenis soal; isi soalnya tiruan, layarnya asli."""
+    from PIL import Image, ImageDraw
+    import io
+    im = Image.new("RGB", (860, 589), "#dfeaf5"); d = ImageDraw.Draw(im)
+    for k in range(6): d.ellipse([60 + 130 * k, 90 + 60 * k, 180 + 130 * k, 200 + 60 * k], fill=["#27A571", "#4A72D4", "#DD8F24"][k % 3])
+    b = io.BytesIO(); im.save(b, "PNG")
+    soal = []
+    for i, q in enumerate(BERAT + [{"type": "hotspot", "html": "Tandai lingkaran hijau.", "media": [img]}, {"type": "text", "html": "Apa nama proses gas menjadi cair?"}, {"type": "number", "html": "Berapa pH air murni?"}, {"type": "essay", "html": "Jelaskan mengapa es mengapung."}, {"type": "trueFalse", "html": "Air mendidih pada 100 derajat Celsius.", "options": it("True", "False")}]):
+        t = q["type"]
+        k = {"multiple": {"picks": [0, 2, 3]}, "single": {"picks": [1]}, "trueFalse": {"picks": [0]}, "order": {"order": list(range(7))}, "match": {"slots": [0, 1, 2, 3, 4, 5]}, "words": {"slots": [0, 1, 2, 3]},
+             "select": {"slots": [0, 0, 0]}, "blanks": {"accepted": [["H2SO4"], ["98"]]}, "text": {"accepted": [["mengembun", "pengembunan", "kondensasi"]]}, "number": {"rule": "6,5 sampai 7,5"},
+             "hotspot": {"areas": [{"correct": True, "shape": "oval", "box": [.07, .15, .14, .19]}]}, "place": {"slots": [0, 1, 2, 3, 4, 5] if i == 6 else [2, 0, 2, 1, 2, 0, 1, 2]}}.get(t, {})
+        soal.append({**q, "question_id": "q%d" % i, "group_name": "Laju reaksi" if i < 9 else "Campuran", "points": 0 if t == "essay" else 10, "needs_points": t == "essay", "solution": k})
     for nama, dev, dark in (("hp", HP, False), ("lab", LAB, False), ("lab-gelap", LAB, True)):
         ctx = B.new_context(base_url=base, ignore_https_errors=True, service_workers="block", locale="id-ID", color_scheme="dark" if dark else "light", **dev)
         p = ctx.new_page(); p.set_default_timeout(9000); p.goto("/admin")
         p.locator("form:visible input:visible").first.fill("ltadmin"); p.locator("form:visible input[type=password]").fill("adminpass123"); p.locator("form:visible button[type=submit]").click()
         p.wait_for_timeout(2500); p.goto("/admin/teaching"); p.wait_for_timeout(1500)
-        b = p.get_by_role("button", name="Lihat soal"); n = b.count(); print("lihat soal", n)
-        for k in range(n):
-            b.nth(k).click(); p.locator(".soal .sheet").wait_for()
-            jml = p.locator(".soal .ttl small").text_content(); print(jml)
-            if "13 soal" in jml or k == n - 1: break
-            p.keyboard.press("Escape"); p.wait_for_timeout(300)
-        for i in (1, 2, 3, 6, 7, 9, 10, 11, 12, 13):
-            for _ in range(14):
-                if int(re.search(r"\d+", p.locator(".soal .pos b").text_content()).group()) >= i: break
-                p.get_by_role("button", name="Berikutnya").click(); p.wait_for_timeout(80)
-            t = p.get_by_role("switch")
-            if i % 2 and t.count() and t.get_attribute("aria-checked") == "false": t.click()
-            shot(p, f"guru-{nama}-{i:02d}", 350)
+        ctx.route(re.compile(r"/api/.*packages/\d+/questions$"), lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps({"success": True, "status": "success", "message": "", "data": {"show_key": True, "can_edit": True, "questions": soal}})))
+        ctx.route(re.compile(r"/api/.*packages/\d+/files/\d+"), lambda r: r.fulfill(status=200, content_type="image/png", body=b.getvalue()))
+        p.get_by_role("button", name="Lihat soal").first.click(); p.locator(".soal .sheet").wait_for(); p.wait_for_timeout(500)
+        t = p.get_by_role("switch")
+        for i in range(1, len(soal) + 1):
+            if i == 8 and t.get_attribute("aria-checked") == "true" and nama == "lab": t.click()
+            if i == 10 and t.get_attribute("aria-checked") == "false": t.click()
+            shot(p, f"guru-{nama}-{i:02d}", 250)
+            if i < len(soal): p.get_by_role("button", name="Berikutnya").click()
         if nama == "hp": p.get_by_role("button", name="Daftar soal").click(); shot(p, "guru-hp-daftar")
 
 
@@ -458,7 +467,7 @@ def ulas():
 
 with sync_playwright() as pw:
     B = pw.chromium.launch(executable_path=os.environ["AETHER_TEST_CHROME"], ignore_default_args=["--hide-scrollbars"])
-    DAFTAR = [alur_hp, alur_lab, ("hp-b", HP), ("lab-b", LAB), ("besar-b", BESAR), ("gelap-b", LAB, True), kimia_hp, kimia_lab, info_lab, putar, papan_ketik, salah_tekan, pesan, guru, ulas]
+    DAFTAR = [guru, ulas, ("hp-b", HP), ("lab-b", LAB), ("besar-b", BESAR), info_hp, kimia_lab, gelap, putar, waktu]
     for f in DAFTAR:
         if isinstance(f, tuple): attempt("berat " + f[0], lambda: berat(f[1], f[0], *f[2:]))
         else: attempt(f.__name__, f)

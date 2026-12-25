@@ -324,9 +324,9 @@
 	.guru .tray{position:static;margin:20px 0 0!important;padding:0!important;background:none;border:0}
 	.guru .ps{max-height:none}
 	.guru .piece{box-shadow:0 0 0 1px var(--border-default);touch-action:auto}
-	.info{margin-top:24px;padding-top:16px;border-top:1px solid var(--border-default);display:grid;grid-template-columns:auto 1fr;gap:8px 20px;font-size:14px}
-	.info dt{color:var(--text-muted)}
-	.info dd p+p,.info dd form{margin-top:6px}
+	dl.info{margin-top:24px;padding-top:16px;border-top:1px solid var(--border-default);display:grid;grid-template-columns:auto 1fr;gap:8px 20px;font-size:14px}
+	dl.info dt{color:var(--text-muted)}
+	dl.info dd p+p,dl.info dd form{margin-top:6px}
 	.tog{display:flex;align-items:center;gap:10px;min-height:44px;font-weight:500;font-size:14px;padding:0 8px}
 	.tog .tk{all:unset}
 	.tog span::first-letter{text-transform:uppercase}
@@ -453,7 +453,8 @@
 		.guru .side .cells{overflow:visible;min-height:auto}
 		.side .cell{height:34px;font-size:14px;border-radius:6px}
 		.side .cell.c{outline-offset:1px}
-		.side .leg{gap:4px 14px;margin-top:14px}
+		.side .leg{gap:4px 14px;margin:14px 0}
+		.side>.fsz{margin-top:0}
 		.side .atur{margin-top:auto;gap:8px}
 		.side .fsz{font-size:14px}
 		.side .seg button{min-width:36px;min-height:32px;padding:0 10px}
@@ -468,7 +469,7 @@
 		.fig{width:fit-content;min-width:min(240px,100%);max-width:100%}
 		.fig:has(.wait){width:100%}
 		.fig img{max-height:max(260px,calc(100cqh - 400px))}
-		.fig.peta img{max-height:max(280px,calc(100cqh - 440px))}
+		.fig.peta img{max-height:max(280px,calc(100cqh - 500px))}
 		.kanvas{display:flex;flex-wrap:wrap;align-items:flex-start;gap:12px}
 		.kanvas .tools{grid-auto-flow:row;margin:0}
 		.tiles.n4{grid-template-columns:repeat(4,1fr)}
