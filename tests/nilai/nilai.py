@@ -353,7 +353,7 @@ def lambat():
 
 def papan_ketik():
     """Keyboard saja: sorotan berpindah, dan hanya Spasi atau Enter yang memilih."""
-    p = masuk("JJJ357", LAB)
+    p = masuk("KKK357", LAB)
     pilih = lambda: p.evaluate("() => [...document.querySelectorAll('.ans input')].map((x, i) => x.checked ? i : -1).filter(i => i >= 0)")
     fokus = lambda: p.evaluate("() => { const e = document.activeElement; return [[...document.querySelectorAll('.ans input')].indexOf(e), e.matches(':focus-visible')]; }")
     pos = lambda: p.evaluate("() => document.querySelector('.side [aria-current]').innerText")
@@ -390,6 +390,7 @@ def pesan():
         r["soal"] = p.locator(".q").bounding_box()["y"]
         p.context.set_offline(False); p.locator(".pesan.baik").wait_for(timeout=15000); r["tersambung"] = y(); shot(p, f"pesan-{nama}-2", 100)
         H[nama] = r; save("pesan", H)
+    p = masuk("DDD357", dict(HP, viewport={"width": 320, "height": 568})); shot(p, "pesan-hp320-1menit"); H["1menit"] = p.locator(".pesan").bounding_box(); save("pesan", H)
     p = masuk("CCC357", LAB); shot(p, "pesan-lab-5menit"); p = masuk("CCC357", HP, dark=True); shot(p, "pesan-gelap-5menit")
 
 
