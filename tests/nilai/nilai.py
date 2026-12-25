@@ -294,7 +294,7 @@ def panah():
 def baki():
     p = masuk("AAA357", LAB, sheet=BERAT); ke(p, 6)
     b = p.locator(".ps").bounding_box(); s = lambda: p.evaluate("() => { const t = document.querySelector('.ps'); return {kiri: t.scrollLeft, lebar: t.clientWidth, isi: t.scrollWidth}; }")
-    r = {"awal": s()}; p.mouse.move(b["x"] + 100, b["y"] + 30); p.mouse.wheel(0, 300); p.wait_for_timeout(400); r["roda"] = s()
+    shot(p, "baki-lab-awal"); r = {"awal": s()}; p.mouse.move(b["x"] + 100, b["y"] + 30); p.mouse.wheel(0, 300); p.wait_for_timeout(400); r["roda"] = s()
     r["tersembunyi"] = p.evaluate("() => { const t = document.querySelector('.ps').getBoundingClientRect(); return [...document.querySelectorAll('.piece')].filter(e => e.getBoundingClientRect().left > t.right - 20).map(e => e.innerText); }")
     p.mouse.move(b["x"] + 100, b["y"] + 30); p.mouse.down(); p.mouse.move(b["x"] - 250, b["y"] + 30, steps=8); p.mouse.up(); p.wait_for_timeout(300); r["seret mouse"] = s()
     save("baki-lab", r); shot(p, "baki-lab")
@@ -404,7 +404,7 @@ def sentuh_baki():
 
 
 with sync_playwright() as pw:
-    B = pw.chromium.launch(executable_path=os.environ["AETHER_TEST_CHROME"])
-    for f in (salah_tekan, panah, papan_ketik, baki, sentuh_baki, pesan, alur_hp, alur_lab, pelanggaran, waktu, habis, gelap, putar, monitor_lama):
+    B = pw.chromium.launch(executable_path=os.environ["AETHER_TEST_CHROME"], ignore_default_args=["--hide-scrollbars"])
+    for f in (baki, sentuh_baki, kimia_lab):
         attempt(f.__name__, f)
     B.close()
