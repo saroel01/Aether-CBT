@@ -186,9 +186,7 @@ func TestMySessions(t *testing.T) {
 	testutil.SeedPeserta(t, database, 1, 1, 1, 1, "2026001", "Siswa")
 	testutil.SeedMapel(t, database, 1, 1, "Kimia", "KIM")
 	testutil.SeedSoalPackage(t, database, 10, 1, "Pkg", "u10")
-	if _, err := database.Exec(`UPDATE soal_package SET grading_summary_json='{"total_questions":80,"questions_per_student":45}' WHERE id=10`); err != nil {
-		t.Fatal(err)
-	}
+	useExamPackage(t, "u10")
 	testutil.SeedExam(t, database, 1, 1, 1, intPtr(10))
 	testutil.SeedExamSession(t, database, 1, 1, 1, fmtTime(now.Add(-time.Hour)), fmtTime(now.Add(time.Hour)), "TOK", "terjadwal")
 	if _, err := database.Exec(`INSERT INTO exam_session_kelas (session_id, kelas_id) VALUES (1, 1)`); err != nil {
@@ -207,8 +205,8 @@ func TestMySessions(t *testing.T) {
 	if got := data[0].(map[string]interface{})["durasi_menit"]; got != float64(90) {
 		t.Errorf("durasi_menit = %v, want the exam's 90", got)
 	}
-	if got := data[0].(map[string]interface{})["question_count"]; got != float64(45) {
-		t.Errorf("question_count = %v, want the 45 one student gets", got)
+	if got := data[0].(map[string]interface{})["question_count"]; got != float64(2) {
+		t.Errorf("question_count = %v, want the two questions of the package", got)
 	}
 }
 

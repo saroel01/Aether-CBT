@@ -52,6 +52,8 @@
 	let dialog = $state<'' | 'numbers' | 'finish'>('');
 	let fullscreen = $state(false);
 	let canFullscreen = $state(false);
+	/** The option in focus was pressed, not reached with the keyboard. */
+	let pressed = false;
 
 	function numbers(match: (i: number) => boolean): number[] {
 		return questions.map((_, i) => i).filter(match);
@@ -70,14 +72,15 @@
 		const h = Math.floor(seconds / 3600);
 		return (h ? h + ':' : '') + two(Math.floor(seconds / 60) % 60) + ':' + two(seconds % 60);
 	}
-	/** Keys never change an answer by accident: arrows walk through the options or scroll, and
-	 * only Space or Enter on the option with the visible ring chooses. */
+	/** Keys never change an answer by accident. After a press arrows scroll; whoever comes to the
+	 * options with Tab walks through them with arrows and chooses with Space or Enter. */
 	function keys(e: KeyboardEvent): void {
+		if (e.key === 'Tab') pressed = false;
 		if (blocked || dialog || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || document.querySelector('.soal [role=dialog]')) return;
 		const el = e.target instanceof HTMLElement ? e.target : undefined;
 		const option = el instanceof HTMLInputElement && (el.type === 'radio' || el.type === 'checkbox') ? el : undefined;
 		if (el instanceof HTMLTextAreaElement || (el instanceof HTMLInputElement && !option) || el?.closest('audio,video')) return;
-		const marked = option?.matches(':focus-visible') ?? false;
+		const marked = !!option && !pressed;
 		const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
 		if (e.key === 'ArrowRight') go(index + 1);
 		else if (e.key === 'ArrowLeft') go(index - 1);
@@ -86,7 +89,7 @@
 			all[all.indexOf(option) + step]?.focus();
 		} else if (step && !el?.closest('.side')) document.querySelector('.soal main')?.scrollBy({ top: step * 60 });
 		else if (e.key === 'Enter' && option && marked) option.click();
-		// After a click the option has focus without a ring: Space there must not undo the click.
+		// Space after a press must not undo it.
 		else if (!(e.key === ' ' && option && !marked)) return;
 		e.preventDefault();
 	}
@@ -112,7 +115,7 @@
 	});
 </script>
 
-<svelte:window onkeydown={keys} />
+<svelte:window onkeydown={keys} onpointerdown={() => pressed = true} />
 
 {#snippet cells(list: number[])}
 	{#each list as i (i)}
@@ -155,10 +158,10 @@
 {#snippet bar()}
 	{@const notice = toastState.items.at(-1)}
 	{@const left = empty.length + partly.length}
-	{#if !saved}{@render message('alert', 'Jawabanmu tidak bisa disimpan di sini. Jangan tutup halaman ini, panggil pengawas.', 'alert')}
+	{#if !saved}{@render message('alert', 'Jawaban tidak tersimpan. Jangan tutup halaman ini, panggil pengawas.', 'alert')}
 	{:else if notice}{@render message(notice.tone === 'success' ? 'check' : notice.tone === 'info' ? 'clock' : 'alert', notice.message, 'status', notice.tone === 'success')}
-	{:else if !online}{@render message('off', 'Sambungan terputus. Tetap kerjakan, jawabanmu aman dan dikirim setelah tersambung.', 'alert')}
-	{:else if low}{@render message('clock', ((remaining ?? 0) <= 60 ? 'Kurang dari 1 menit lagi, lalu jawabanmu dikumpulkan.' : 'Waktu hampir habis.') + (left ? ` ${left} soal belum selesai dijawab.` : ' Semua soal sudah dijawab.'), 'status')}
+	{:else if !online}{@render message('off', 'Sambungan terputus. Tetap kerjakan, jawabanmu aman dan dikirim nanti.', 'alert')}
+	{:else if low}{@render message('clock', ((remaining ?? 0) <= 60 ? 'Kurang dari 1 menit, lalu jawabanmu dikumpulkan.' : 'Waktu hampir habis.') + (left ? ` ${left} soal belum selesai.` : ' Semua soal sudah dijawab.'), 'status')}
 	{:else if timeDelayed}{@render message('clock', 'Waktu belum diperbarui. Kalau terus begini, panggil pengawas.', 'status')}
 	{:else if reconnected}{@render message('check', 'Sudah tersambung lagi.', 'status', true)}
 	{:else}<span class="aman">{@render saving()}</span>{/if}

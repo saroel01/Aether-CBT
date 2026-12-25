@@ -578,6 +578,9 @@
 		.pair:has(.pi) .slot{min-height:72px}
 		.tray{margin-top:20px;padding-block:14px 18px}
 	}
+	/* Dengan mouse baki tidak bisa digeser ke samping, jadi pilihannya turun ke bawah. */
+	@media not (pointer:coarse){.left>.tray .ps{max-height:25cqh}
+	}
 	@media(hover:hover) and (pointer:fine){.opt:hover:not(:has(input:checked)),.ql:hover:not([aria-current]){background:var(--bg-canvas)}
 		.tile:hover:not(:has(input:checked)){box-shadow:inset 0 0 0 1px var(--border-control)}
 		.pri:hover{background:var(--accent-hover)}

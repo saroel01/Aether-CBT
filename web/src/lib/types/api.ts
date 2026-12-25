@@ -190,7 +190,7 @@ export interface ExamSession {
 	mapel_nama?: string;
 	durasi_menit?: number;
 	has_package?: boolean;
-	/** Questions one student gets, when the package tells. */
+	/** Questions one student gets, counted as the exam counts them. */
 	question_count?: number;
 	submitted?: boolean;
 	kelas_ids?: number[];
