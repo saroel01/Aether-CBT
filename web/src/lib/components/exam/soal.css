@@ -157,7 +157,7 @@
 	button.nomor{position:absolute;translate:-50% -50%;box-shadow:0 0 0 2px #fff}
 	button.nomor::after{content:"";position:absolute;inset:-8px}
 	button.nomor.on{background:#17694A}
-	button.nomor.act{box-shadow:0 0 0 2px #fff,0 0 0 5px #4A72D4}
+	button.nomor.act,button.nomor.over{box-shadow:0 0 0 2px #fff,0 0 0 5px #4A72D4}
 	.bins{display:grid;grid-template-columns:repeat(auto-fit,minmax(104px,1fr));gap:12px}
 	.bin{font-weight:500;font-size:calc(15px*var(--fs,1));text-align:center}
 	.bin .slot{margin-top:8px;width:100%;min-width:0;min-height:116px;padding:8px;flex-direction:column;flex-wrap:nowrap;text-align:center;font-size:calc(14px*var(--fs,1))}
@@ -211,13 +211,7 @@
 	.tools .btn{padding:0 12px}
 	.tools{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:8px;margin-top:8px}
 	.fig.peta{overflow:visible;cursor:default}
-	.kanvas+*{margin-top:12px}
-	.slot.titik{position:absolute;transform:translate(-50%,-50%);min-width:0;min-height:0;padding:2px 4px;font-size:calc(13.5px*var(--fs,1));line-height:1.2;color:#3F4A60;background:rgba(255,255,255,.92);border:1.5px solid #26427F}
-	.slot.titik.on{background:#fff;color:#121A2C}
-	.slot.titik.act,.slot.titik.over{background:#EAEFFA;color:#26427F;box-shadow:0 0 0 1px #26427F,0 0 0 4px rgba(74,114,212,.45)}
-	.slot.titik .pi{width:auto;max-width:100%;height:auto;max-height:52px}
-	.slot.titik .in,.slot.titik .add{min-height:28px;min-width:0}
-	.slot.titik .in svg{display:none}
+	.kanvas+*,.gbr+.pairs{margin-top:12px}
 	.areas{position:absolute;inset:0;width:100%;height:100%;fill:rgba(39,165,113,.16);pointer-events:none}
 	.areas .luar{stroke:#fff;stroke-width:6;vector-effect:non-scaling-stroke}
 	.areas .dalam{fill:none;stroke:#27A571;stroke-width:3;vector-effect:non-scaling-stroke}
@@ -316,7 +310,6 @@
 	.kunci .slot.on{border-color:var(--status-success-vivid);background:var(--bg-surface);color:var(--text-primary)}
 	.kunci .slot svg{display:none}
 	.kunci .row .nn{color:var(--status-success)}
-	.kunci .slot.titik.on{background:#fff;color:#121A2C}
 	.guru .row{padding-left:12px}
 	.acc{display:flex;flex-wrap:wrap;gap:8px}
 	.acc span{padding:9px 14px;border-radius:var(--r);box-shadow:inset 0 0 0 1.5px var(--status-success-vivid);font-weight:500;font-size:calc(16px*var(--fs,1))}
@@ -327,7 +320,7 @@
 	dl.info{margin-top:24px;padding-top:16px;border-top:1px solid var(--border-default);display:grid;grid-template-columns:auto 1fr;gap:8px 20px;font-size:14px}
 	dl.info dt{color:var(--text-muted)}
 	dl.info dd p+p,dl.info dd form{margin-top:6px}
-	.tog{display:flex;align-items:center;gap:10px;min-height:44px;font-weight:500;font-size:14px;padding:0 8px}
+	.tog{display:flex;flex:none;align-items:center;gap:8px;min-height:44px;font-weight:500;font-size:14px;margin-right:4px}
 	.tog .tk{all:unset}
 	.tog span::first-letter{text-transform:uppercase}
 	.tog span{display:inline-block;white-space:nowrap}
@@ -470,8 +463,11 @@
 		.fig:has(.wait){width:100%}
 		.fig img{max-height:max(260px,calc(100cqh - 400px))}
 		.fig.peta img{max-height:max(280px,calc(100cqh - 500px))}
-		.kanvas{display:flex;flex-wrap:wrap;align-items:flex-start;gap:12px}
-		.kanvas .tools{grid-auto-flow:row;margin:0}
+		.kanvas{display:flex;align-items:flex-start;gap:20px}
+		.gbr{flex:0 1 auto;max-width:64%}
+		.gbr:last-child{max-width:100%}
+		.gbr .tools{justify-content:start;grid-auto-columns:minmax(120px,auto)}
+		.gbr+.pairs{flex:1 1 300px;margin:0}
 		.tiles.n4{grid-template-columns:repeat(4,1fr)}
 		.tiles.banyak{grid-template-columns:repeat(3,1fr)}
 		.tiles.n2 .pic{aspect-ratio:auto;height:max(180px,calc(100cqh - 430px))}

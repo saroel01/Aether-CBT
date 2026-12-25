@@ -50,8 +50,6 @@
 	const figures = $derived(images.filter(m => m !== canvas));
 	const tray = $derived(hasTray(q));
 	const portrait = $derived(!teacher && !desktop && !landscape);
-	/** On a phone the names would cover the picture, so it carries numbers and the names stand below. */
-	const numbered = $derived(portrait && q.type === 'place' && !!canvas);
 	const slots = $derived(slotCount(q));
 	const optionPicture = (o: Item | undefined): Media | undefined => pictures(o?.media)[0];
 	const withPictures = $derived((q.options ?? []).some(o => optionPicture(o)));
@@ -359,9 +357,9 @@
 	</button>
 {/snippet}
 
-{#snippet bin(n: number, cls = '', style = '')}
+{#snippet bin(n: number)}
 	{@const inside = contents(q, answer, n)}
-	<div data-slot={n} class="slot {cls}" {style} class:on={inside.length} class:act={active === n} class:siap={held >= 0 && !inside.length} class:over={over === n}
+	<div data-slot={n} class="slot" class:on={inside.length} class:act={active === n} class:siap={held >= 0 && !inside.length} class:over={over === n}
 		role="group" aria-label={targetName(n)}>
 		{#each inside as option (option)}
 			{@const item = q.options?.[option]}
@@ -531,26 +529,28 @@
 				{/each}
 			</div>
 		{:else if q.type === 'place' && canvas}
-			<div class="kanvas"><div class="fig hs peta"><span class="hsw">
+			<div class="kanvas"><div class="gbr"><div class="fig hs peta"><span class="hsw">
 				{@render image(canvas, 'Gambar soal')}
 				{#each q.targets ?? [] as t, i (i)}
-					{#if t.area && numbered}
-						<button type="button" class="nomor" class:on={contents(q, answer, i).length} class:act={active === i} style:left="{(t.area[0] + t.area[2] / 2) * 100}%" style:top="{(t.area[1] + t.area[3] / 2) * 100}%"
+					<!-- Names would cover the picture, so it carries numbers and the boxes stand next to it. -->
+					{#if t.area}
+						<button type="button" class="nomor" data-slot={i} disabled={teacher} class:over={over === i} class:on={contents(q, answer, i).length} class:act={active === i} style:left="{(t.area[0] + t.area[2] / 2) * 100}%" style:top="{(t.area[1] + t.area[3] / 2) * 100}%"
 							aria-label="Isi {targetName(i)}" onclick={e => pressSlot(i, e.currentTarget)}>{i + 1}</button>
-					{:else if t.area}{@render spot(i, t.area)}{/if}
+					{/if}
 				{/each}
 			</span></div>
 			<div class="tools"><button type="button" class="btn" onclick={() => enlarge(canvas.file)}><Glyph name="big" />Perbesar</button></div></div>
+				{#if q.targets?.some(t => t.area)}
+					<div class="pairs">
+						{#each q.targets ?? [] as t, i (i)}{#if t.area}<div class="pair bernomor"><span class="nomor">{i + 1}</span>{@render bin(i)}</div>{/if}{/each}
+					</div>
+				{/if}
+			</div>
 			{#if q.targets?.some(t => !t.area)}{@render bins()}{/if}
-			{#if numbered}
-				<div class="pairs">
-					{#each q.targets ?? [] as t, i (i)}{#if t.area}<div class="pair bernomor"><span class="nomor">{i + 1}</span>{@render bin(i)}</div>{/if}{/each}
-				</div>
-			{/if}
 		{:else if q.type === 'place'}
 			{@render bins()}
 		{:else if q.type === 'hotspot' && canvas}
-			<div class="kanvas"><div class="fig hs">
+			<div class="kanvas"><div class="gbr"><div class="fig hs">
 				<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 				<span class="hsw" onclick={press}>
 					{@render image(canvas, 'Gambar soal')}
@@ -571,7 +571,7 @@
 			<div class="tools">
 				<button type="button" class="btn" onclick={() => enlarge(canvas.file)}><Glyph name="big" />Perbesar</button>
 				{#if !teacher}<button type="button" class="btn" disabled={!answer?.points?.length} onclick={() => set({ points: [] })}>Hapus tanda</button>{/if}
-			</div></div>
+			</div></div></div>
 		{:else}
 			{@render paragraphs()}
 		{/if}
@@ -584,10 +584,6 @@
 		<button type="button" onclick={jump}><Glyph name={atAnswers ? 'up' : 'down'} />{atAnswers ? 'Kembali ke soal' : 'Lihat jawaban'}</button>
 	</div>
 {/if}
-
-{#snippet spot(n: number, a: [number, number, number, number])}
-	{@render bin(n, 'titik', `left:${(a[0] + a[2] / 2) * 100}%;top:${(a[1] + a[3] / 2) * 100}%;width:max(${a[2] * 100}%,44px);height:max(${a[3] * 100}%,36px)`)}
-{/snippet}
 
 {#snippet bins()}
 	<div class="bins n{q.targets?.length}">

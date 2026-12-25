@@ -439,6 +439,22 @@ def guru():
         if nama == "hp": p.get_by_role("button", name="Daftar soal").click(); shot(p, "guru-hp-daftar")
 
 
+def seret():
+    """Menggeser dengan mouse: pilihan ke tanda di gambar, kata ke kotak, dan baris urutan."""
+    p = masuk("AAA357", LAB, sheet=BERAT); r = {}
+    def tarik(a, b, dy=0):
+        x, y = a.bounding_box(), b.bounding_box()
+        p.mouse.move(x["x"] + x["width"] / 2, x["y"] + x["height"] / 2); p.mouse.down()
+        p.mouse.move(y["x"] + y["width"] / 2, y["y"] + y["height"] / 2 + dy, steps=12)
+    ke(p, 7); tarik(p.locator(".piece").nth(0), p.locator("button.nomor").nth(2)); shot(p, "seret-gambar"); p.mouse.up(); p.wait_for_timeout(300)
+    r["gambar"] = p.locator(".pair .slot").all_inner_texts(); shot(p, "seret-gambar-isi")
+    ke(p, 5); tarik(p.locator(".piece").nth(1), p.locator(".para .slot").nth(1)); p.mouse.up(); p.wait_for_timeout(300); r["kata"] = p.locator(".para .slot").all_inner_texts()
+    ke(p, 9); a = p.locator(".row .tx").all_inner_texts(); tarik(p.locator(".grab").nth(0), p.locator(".row").nth(2)); shot(p, "seret-urutan"); p.mouse.up(); p.wait_for_timeout(300)
+    r["urutan"] = [[a.index(t) for t in p.locator(".row .tx").all_inner_texts()]]; shot(p, "seret-urutan-jadi")
+    save("seret", r)
+    p = masuk("AAA357", PUTAR, sheet=BERAT); [(ke(p, i), shot(p, f"putar-b-{i:02d}")) for i in (4, 6, 7, 9, 12)]
+
+
 def ulas():
     for nama, dev, dark in (("hp", HP, False), ("lab", LAB, False)):
         ctx = B.new_context(base_url=base, ignore_https_errors=True, service_workers="block", locale="id-ID", **dev)
@@ -467,7 +483,7 @@ def ulas():
 
 with sync_playwright() as pw:
     B = pw.chromium.launch(executable_path=os.environ["AETHER_TEST_CHROME"], ignore_default_args=["--hide-scrollbars"])
-    DAFTAR = [guru, ulas, ("hp-b", HP), ("lab-b", LAB), ("besar-b", BESAR), info_hp, kimia_lab, gelap, putar, waktu]
+    DAFTAR = [seret, guru, ("hp-b", HP), ("lab-b", LAB), ("besar-b", BESAR), ("gelap-b", HP, True)]
     for f in DAFTAR:
         if isinstance(f, tuple): attempt("berat " + f[0], lambda: berat(f[1], f[0], *f[2:]))
         else: attempt(f.__name__, f)
