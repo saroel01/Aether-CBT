@@ -231,20 +231,83 @@ def habis():
     shot(p, "hp-1menit"); p.get_by_text(re.compile("sudah terkirim|Sedang mengirim")).first.wait_for(timeout=80000); shot(p, "hp-waktu-habis", 1500)
 
 
+RINGKAS = """() => [...document.querySelectorAll('.ans .opt,.ans .row,.ans .pair,.ans .tile')].map(e => { const r = e.getBoundingClientRect(), m = document.querySelector('.soal main').getBoundingClientRect(); return r.top >= m.top - 2 && r.bottom <= m.bottom + 2; })"""
+
+
+def paket(token, dev, pre, shots=6):
+    p = masuk(token, dev)
+    n = int(p.evaluate("() => document.querySelectorAll('.side .cell').length"))
+    hasil, foto = {}, {}
+    for i in range(1, n + 1):
+        ke(p, i); u = p.evaluate(UKUR)
+        u["jenis"] = p.evaluate("() => { const a = document.querySelector('.ans'); return a.querySelector('.pairs') ? 'pasangan' : a.querySelector('.seq') ? 'urutan' : a.querySelector('.multi') ? 'banyak' : a.querySelectorAll('.opt').length == 2 ? 'benarsalah' : 'tunggal'; }")
+        u["geser"] = p.locator(".ps.rol").count(); u["pilihanAwal"] = p.evaluate(RINGKAS)
+        p.locator(".soal main").evaluate("e => e.scrollTo(0, e.scrollHeight)"); u["pilihanAkhir"] = p.evaluate(RINGKAS)
+        u["kalimatTanya"] = p.evaluate("() => { const q = document.querySelector('.q'), m = document.querySelector('.soal main').getBoundingClientRect(), l = (q.lastElementChild || q).getBoundingClientRect(); return l.bottom > m.top + 10 && l.top < m.bottom - 10; }")
+        k = u["jenis"]
+        if foto.get(k, 0) < (2 if k == "tunggal" else 1):
+            foto[k] = foto.get(k, 0) + 1; shot(p, f"{pre}-{k}{foto[k]}-akhir", 100)
+            p.locator(".soal main").evaluate("e => e.scrollTo(0, 0)"); shot(p, f"{pre}-{k}{foto[k]}-awal", 100)
+        hasil[i] = u
+    save("ukur-" + pre, hasil)
+    return p, hasil
+
+
 def kimia_hp():
-    p = semua("KKK357", HP, "hp-k", range(1, 81), (1, 2, 5, 12, 20, 25, 30, 66, 73))
-    ke(p, 2); p.locator(".soal main").evaluate("e => e.scrollTo(0, e.scrollHeight)"); shot(p, "hp-k-02-bawah")
-    ke(p, 25); p.locator(".soal main").evaluate("e => e.scrollTo(0, e.scrollHeight)"); shot(p, "hp-k-25-bawah"); p.locator(".pair .slot").first.click(); shot(p, "hp-k-25-aktif")
-    ke(p, 2); p.locator(".fig .big").click(); shot(p, "hp-k-02-besar"); p.keyboard.press("Escape")
-    ke(p, 80); p.get_by_role("button", name="Selesai", exact=True).click(); shot(p, "hp-k-kumpul")
-    save("kumpul-80-kosong", p.evaluate("() => { const d = document.querySelector('.dlg'), b = [...d.querySelectorAll('.acts .btn')].at(-1).getBoundingClientRect(); return {tinggiDialog: d.clientHeight, isi: d.scrollHeight, tombolY: Math.round(b.y), layar: innerHeight}; }"))
-    p.keyboard.press("Escape"); p.get_by_role("button", name="Daftar soal").click(); shot(p, "hp-k-daftar")
-    p.get_by_role("button", name="Sangat besar").click(); shot(p, "hp-k-daftar-besar"); p.keyboard.press("Escape"); ke(p, 2); shot(p, "hp-k-02-huruf-besar"); save("ukur-huruf-besar", p.evaluate(UKUR))
+    p, h = paket("KKK357", HP, "hp-kim")
+    i = next(k for k, u in h.items() if u["jenis"] == "pasangan"); ke(p, i); p.locator(".pair .slot").first.click(); shot(p, "hp-kim-pasangan-aktif")
+    ke(p, 45); p.get_by_role("button", name="Selesai", exact=True).click(); shot(p, "hp-kim-kumpul")
+    save("kumpul-45-kosong", p.evaluate("() => { const d = document.querySelector('.dlg'), b = [...d.querySelectorAll('.acts .btn')].at(-1).getBoundingClientRect(); return {tinggiDialog: d.clientHeight, isi: d.scrollHeight, tombolY: Math.round(b.y), layar: innerHeight}; }"))
+    p.keyboard.press("Escape"); p.get_by_role("button", name="Daftar soal").click(); shot(p, "hp-kim-daftar")
+    p.locator(".dlg .seg button").nth(2).click(); shot(p, "hp-kim-daftar-besar"); p.keyboard.press("Escape")
+    i = next(k for k, u in h.items() if u["jenis"] == "tunggal"); ke(p, i); shot(p, "hp-kim-huruf-besar"); save("ukur-huruf-besar", p.evaluate(UKUR))
+    b = p.locator(".fig .big"); i = next(k for k in h if (ke(p, k) or b.count()))
+    w = p.locator(".fig img").first.bounding_box(); b.first.scroll_into_view_if_needed(); shot(p, "hp-kim-gambar"); b.first.click(); shot(p, "hp-kim-gambar-besar")
+    save("perbesar", {"di soal": w["width"], "setelah Perbesar": p.locator(".lbw img").bounding_box()["width"]})
+    p.get_by_role("button", name="Perbesar", exact=True).click(); p.get_by_role("button", name="Perbesar", exact=True).click(); shot(p, "hp-kim-gambar-besar2")
 
 
-def kimia_lab():
-    p = semua("KKK357", LAB, "lab-k", range(1, 81), (1, 2, 5, 12, 25, 30))
-    ke(p, 2); p.locator(".soal main").evaluate("e => e.scrollTo(0, e.scrollHeight)"); shot(p, "lab-k-02-bawah")
+def kimia_lab(): paket("KKK357", LAB, "lab-kim")
+def info_hp(): paket("JJJ357", HP, "hp-inf")
+def info_lab():
+    p, h = paket("JJJ357", LAB, "lab-inf"); p.locator(".side").evaluate("e => e.scrollTo(0, 0)"); ke(p, 60); shot(p, "lab-inf-60")
+    save("sisi-60", p.evaluate("() => { const s = document.querySelector('.side'), b = s.querySelector('.btn.sec').getBoundingClientRect(); return {tinggi: s.clientHeight, isi: s.scrollHeight, kumpulkanY: Math.round(b.y), layar: innerHeight}; }"))
+
+
+def salah_tekan():
+    """Sambungan putus tepat sebelum jari menyentuh pilihan."""
+    p = masuk("JJJ357", HP); 
+    b = p.locator(".opt").nth(3); b.scroll_into_view_if_needed(); p.wait_for_timeout(300); shot(p, "geser-1")
+    r = b.bounding_box(); x, y = r["x"] + 80, r["y"] + r["height"] / 2
+    kena = lambda: p.evaluate("([x, y]) => { const o = document.elementFromPoint(x, y)?.closest('.opt'); return o ? o.innerText.replace(/\\s+/g, ' ') : null; }", [x, y])
+    a = kena(); p.context.set_offline(True); p.wait_for_timeout(500); c = kena(); p.touchscreen.tap(x, y); p.wait_for_timeout(200)
+    shot(p, "geser-2"); save("salah-tekan", {"yang dituju": a, "yang ada di titik itu sekarang": c, "titik": [x, y], "terpilih": p.evaluate("() => document.querySelector('.opt:has(input:checked)')?.innerText")})
+
+
+def panah():
+    p = masuk("JJJ357", LAB); ke(p, 2)
+    p.locator(".opt").nth(1).click(); p.mouse.move(700, 640); shot(p, "panah-1"); p.keyboard.press("ArrowDown"); shot(p, "panah-2")
+    ke(p, 3); p.keyboard.press("Tab"); p.locator(".soal main").click(position={"x": 4, "y": 4}); p.keyboard.press("c")
+    save("huruf-tanpa-fokus", p.evaluate("() => document.querySelector('.opt:has(input:checked)')?.innerText"))
+
+
+def baki():
+    p = masuk("AAA357", LAB, sheet=BERAT); ke(p, 6)
+    b = p.locator(".ps").bounding_box(); s = lambda: p.evaluate("() => { const t = document.querySelector('.ps'); return {kiri: t.scrollLeft, lebar: t.clientWidth, isi: t.scrollWidth}; }")
+    r = {"awal": s()}; p.mouse.move(b["x"] + 100, b["y"] + 30); p.mouse.wheel(0, 300); p.wait_for_timeout(400); r["roda"] = s()
+    r["tersembunyi"] = p.evaluate("() => { const t = document.querySelector('.ps').getBoundingClientRect(); return [...document.querySelectorAll('.piece')].filter(e => e.getBoundingClientRect().left > t.right - 20).map(e => e.innerText); }")
+    p.mouse.move(b["x"] + 100, b["y"] + 30); p.mouse.down(); p.mouse.move(b["x"] - 250, b["y"] + 30, steps=8); p.mouse.up(); p.wait_for_timeout(300); r["seret mouse"] = s()
+    save("baki-lab", r); shot(p, "baki-lab")
+
+
+def esai():
+    p = masuk("AAA357", HP); ke(p, 13); t = p.locator("textarea"); t.tap(); t.fill("Air laut menguap karena panas matahari. " * 8)
+    p.set_viewport_size({"width": 360, "height": 360}); t.press("End"); p.keyboard.press("Control+End"); p.keyboard.type(" Lalu uapnya", delay=20); shot(p, "hp-esai-mengetik")
+    save("esai", p.evaluate("() => { const t = document.querySelector('textarea').getBoundingClientRect(), m = document.querySelector('.soal main').getBoundingClientRect(); return {terlihat: Math.round(Math.min(t.bottom, m.bottom) - Math.max(t.top, m.top)), layar: innerHeight}; }"))
+
+
+def monitor_lama():
+    p = masuk("KKK357", dict(viewport={"width": 1024, "height": 620}, device_scale_factor=1)); ke(p, 2); shot(p, "lama-02"); ke(p, 30); shot(p, "lama-30")
 
 
 def berat(dev, pre, dark=False):
@@ -289,8 +352,6 @@ def lambat():
 
 with sync_playwright() as pw:
     B = pw.chromium.launch(executable_path=os.environ["AETHER_TEST_CHROME"])
-    attempt("alur_hp", alur_hp); attempt("alur_lab", alur_lab); attempt("keyboard", keyboard); attempt("pelanggaran", pelanggaran); attempt("waktu", waktu)
-    attempt("kimia_hp", kimia_hp); attempt("kimia_lab", kimia_lab)
-    attempt("berat_hp", lambda: berat(HP, "hp-b")); attempt("berat_lab", lambda: berat(LAB, "lab-b"))
-    attempt("putar", putar); attempt("gelap", gelap); attempt("gambar_gagal", gambar_gagal); attempt("lambat", lambat); attempt("habis", habis)
+    for f in (salah_tekan, panah, baki, esai, monitor_lama, kimia_hp, kimia_lab, info_hp, info_lab):
+        attempt(f.__name__, f)
     B.close()
