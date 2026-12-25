@@ -2,9 +2,10 @@
 	import { onMount, tick, untrack } from 'svelte';
 	import type { QuestionFiles } from '#lib/exam/files.svelte.js';
 	import { progress, type Answer, type Sheet } from '#lib/exam/sheet.js';
+	import { toastState } from '#lib/stores/toast.svelte.js';
 	import { supportsFullscreen, toggleFullscreen } from '#lib/utils/platform.js';
 	import ExamFrame from './ExamFrame.svelte';
-	import Glyph from './Glyph.svelte';
+	import Glyph, { type GlyphName } from './Glyph.svelte';
 	import QuestionSheet from './QuestionSheet.svelte';
 	import SheetDialog from './SheetDialog.svelte';
 	import TextSize from './TextSize.svelte';
@@ -49,7 +50,6 @@
 	let scale = $state(1);
 	let hideTime = $state(false);
 	let dialog = $state<'' | 'numbers' | 'finish'>('');
-	let current = $state<ReturnType<typeof QuestionSheet>>();
 	let fullscreen = $state(false);
 	let canFullscreen = $state(false);
 
@@ -70,16 +70,31 @@
 		const h = Math.floor(seconds / 3600);
 		return (h ? h + ':' : '') + two(Math.floor(seconds / 60) % 60) + ':' + two(seconds % 60);
 	}
+	/** Keys never change an answer by accident: arrows walk through the options or scroll, and
+	 * only Space or Enter on the option with the visible ring chooses. */
 	function keys(e: KeyboardEvent): void {
 		if (blocked || dialog || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || document.querySelector('.soal [role=dialog]')) return;
 		const el = e.target instanceof HTMLElement ? e.target : undefined;
-		const radio = el instanceof HTMLInputElement && el.type === 'radio';
-		if (el instanceof HTMLTextAreaElement || (el instanceof HTMLInputElement && !radio && el.type !== 'checkbox') || el?.closest('audio,video')) return;
-		if (current?.choose(e.key)) e.preventDefault();
-		// Arrow keys inside a group of options move between the options.
-		else if (e.key === 'ArrowRight' && !radio) go(index + 1);
-		else if (e.key === 'ArrowLeft' && !radio) go(index - 1);
+		const option = el instanceof HTMLInputElement && (el.type === 'radio' || el.type === 'checkbox') ? el : undefined;
+		if (el instanceof HTMLTextAreaElement || (el instanceof HTMLInputElement && !option) || el?.closest('audio,video')) return;
+		const marked = option?.matches(':focus-visible') ?? false;
+		const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
+		if (e.key === 'ArrowRight') go(index + 1);
+		else if (e.key === 'ArrowLeft') go(index - 1);
+		else if (step && option && marked) {
+			const all = [...option.closest('[role=radiogroup],[role=group]')?.querySelectorAll<HTMLInputElement>('input:enabled') ?? []];
+			all[all.indexOf(option) + step]?.focus();
+		} else if (step && !el?.closest('.side')) document.querySelector('.soal main')?.scrollBy({ top: step * 60 });
+		else if (e.key === 'Enter' && option && marked) option.click();
+		// After a click the option has focus without a ring: Space there must not undo the click.
+		else if (!(e.key === ' ' && option && !marked)) return;
+		e.preventDefault();
 	}
+	// Notices belong to the bar of the exam. Under a dialog the bar is covered, so there they stay in front.
+	$effect(() => {
+		toastState.inline = !blocked;
+		return () => { toastState.inline = false; };
+	});
 	$effect(() => { if (blocked) untrack(() => { dialog = ''; }); });
 	$effect(() => {
 		const size = scale;
@@ -120,7 +135,7 @@
 	<div class="pos num"><b>Soal {index + 1}</b><small>dari {questions.length} soal</small></div>
 	<h1 class="ttl"><b>{label}</b>{#if student}<small>{student}</small>{/if}</h1>
 	<span class="gap"></span>
-	<span class="stt">{@render saving()}</span>
+	{#if desktop}<span class="stt">{@render bar()}</span>{/if}
 	<button type="button" class="tm num" class:low class:off={hideTime && !low} aria-label="Sisa waktu. Tekan untuk {hideTime ? 'menampilkan' : 'menyembunyikan'}"
 		onclick={() => hideTime = !hideTime}>
 		{hideTime && !low ? (desktop ? 'Tampilkan waktu' : 'Waktu') : remaining === undefined ? '--:--' : clock(remaining)}
@@ -132,18 +147,25 @@
 	<span class="rel" aria-hidden="true">{#each questions as _, i (i)}<i class={i === index ? 'c' : unsure[i] ? 'r' : states[i] === 'done' ? 'd' : ''}></i>{/each}</span>
 {/snippet}
 
+{#snippet message(icon: GlyphName, text: string, role: 'alert' | 'status', good = false)}
+	<span class="pesan" class:baik={good} {role}><Glyph name={icon} /><span>{text}</span></span>
+{/snippet}
+
+<!-- One place that is always there, so a message never moves the options under a finger. -->
+{#snippet bar()}
+	{@const notice = toastState.items.at(-1)}
+	{@const left = empty.length + partly.length}
+	{#if !saved}{@render message('alert', 'Jawabanmu tidak bisa disimpan di sini. Jangan tutup halaman ini, panggil pengawas.', 'alert')}
+	{:else if notice}{@render message(notice.tone === 'success' ? 'check' : notice.tone === 'info' ? 'clock' : 'alert', notice.message, 'status', notice.tone === 'success')}
+	{:else if !online}{@render message('off', 'Sambungan terputus. Tetap kerjakan, jawabanmu aman dan dikirim setelah tersambung.', 'alert')}
+	{:else if low}{@render message('clock', ((remaining ?? 0) <= 60 ? 'Kurang dari 1 menit lagi, lalu jawabanmu dikumpulkan.' : 'Waktu hampir habis.') + (left ? ` ${left} soal belum selesai dijawab.` : ' Semua soal sudah dijawab.'), 'status')}
+	{:else if timeDelayed}{@render message('clock', 'Waktu belum diperbarui. Kalau terus begini, panggil pengawas.', 'status')}
+	{:else if reconnected}{@render message('check', 'Sudah tersambung lagi.', 'status', true)}
+	{:else}<span class="aman">{@render saving()}</span>{/if}
+{/snippet}
+
 {#snippet strip()}
-	{#if !saved}
-		<div class="strip" role="alert"><Glyph name="alert" /><span>Jawabanmu tidak bisa disimpan di perangkat ini. Jangan tutup halaman ini dan panggil pengawas.</span></div>
-	{:else if !online}
-		<div class="strip" role="alert"><Glyph name="off" /><span>Sambungan terputus. Tetap kerjakan, jawabanmu aman di perangkat ini dan dikirim setelah tersambung.</span></div>
-	{:else if low}
-		<div class="strip" role="status"><Glyph name="clock" /><span>{(remaining ?? 0) <= 60 ? 'Waktu tinggal kurang dari 1 menit. Jawabanmu dikumpulkan otomatis.' : 'Waktu hampir habis.'} {empty.length + partly.length ? `Masih ada ${empty.length + partly.length} soal yang belum selesai dijawab.` : 'Semua soal sudah dijawab.'}</span></div>
-	{:else if timeDelayed}
-		<div class="strip" role="status"><Glyph name="clock" /><span>Waktu belum diperbarui. Kalau terus begini, panggil pengawas.</span></div>
-	{:else if reconnected}
-		<div class="strip baik" role="status"><Glyph name="check" /><span>Sudah tersambung lagi.</span></div>
-	{/if}
+	{#if !desktop}<div class="pita">{@render bar()}</div>{/if}
 {/snippet}
 
 {#snippet side()}
@@ -188,6 +210,6 @@
 
 <ExamFrame {head} {strip} {side} {foot} {overlay} bind:desktop {scale} label="Soal nomor {index + 1}">
 	{#key index}
-		<QuestionSheet bind:this={current} question={q} number={index + 1} answer={answers[index]} onanswer={a => onanswer(index, a)} {files} {desktop} />
+		<QuestionSheet question={q} number={index + 1} answer={answers[index]} onanswer={a => onanswer(index, a)} {files} {desktop} />
 	{/key}
 </ExamFrame>

@@ -46,6 +46,8 @@ func GetActiveExamInfo(c *fiber.Ctx) error {
 			"footer_text":    "",
 			"is_exam_active": true,
 			"timezone":       zone,
+
+			"infraction_limit": antiCheatLockThreshold,
 		}, "Default settings retrieved")
 	}
 	if err != nil {
@@ -58,6 +60,9 @@ func GetActiveExamInfo(c *fiber.Ctx) error {
 		"footer_text":    footer,
 		"is_exam_active": isActive,
 		"timezone":       zone,
+
+		// Students read before they start how often they may leave the exam.
+		"infraction_limit": antiCheatLockThreshold,
 	}, "Active exam settings retrieved")
 }
 
@@ -334,6 +339,8 @@ func GetRemainingTime(c *fiber.Ctx) error {
 			"remaining_seconds": remaining,
 			"is_active":         remaining > 0 && !cek.Locked,
 			"locked":            cek.Locked,
+			"infraction_count":  cek.TabSwitchCount,
+			"infraction_limit":  antiCheatLockThreshold,
 			// At zero on the server's clock the exam page submits by itself. It polls this, so a
 			// lost message at the moment of expiry cannot lose the signal, and it submits only once.
 			"force_submit": remaining <= 0 || cek.ForceSubmit,

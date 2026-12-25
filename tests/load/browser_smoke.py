@@ -131,8 +131,21 @@ def smoke(browser, db):
     teacher.get_by_role("heading", name="Ulangan Bab 2", exact=True).wait_for()
     token = teacher.locator(".token-card .code").inner_text()
     student = login(browser, "/student/login", "LT0001", "siswa123", token)
+    student.get_by_text("Pada kali ke-3, ujian dikunci").wait_for()
     student.get_by_role("button", name="Mulai ujian").click()
     student.get_by_text("Jakarta", exact=True).click()
+    for key in ("ArrowDown", "ArrowUp", "ArrowRight", "a", "b", " "):
+        student.keyboard.press(key)
+    expect(student.get_by_role("radio", name=re.compile("Jakarta"))).to_be_checked()
+    student.set_viewport_size({"width": 360, "height": 660})
+    student.locator(".pita").wait_for()
+    top = student.locator(".opt").first.bounding_box()["y"]
+    student.context.set_offline(True)
+    student.get_by_text("Sambungan terputus").wait_for()
+    assert student.locator(".opt").first.bounding_box()["y"] == top, "A message moved the options"
+    student.context.set_offline(False)
+    student.set_viewport_size({"width": 1280, "height": 720})
+    print("Keys and messages left the answer of the student alone.")
     student.get_by_role("button", name="Selesai").click()
     student.get_by_role("dialog").get_by_role("button", name="Kumpulkan").click()
     student.get_by_role("dialog").get_by_text("Kode tanda terima:").wait_for(state="attached")

@@ -44,6 +44,9 @@ func TestRecordInfraction_LocksAtThreshold(t *testing.T) {
 	}
 	body0 := decodeJSON(t, resp)
 	data, _ := body0["data"].(map[string]interface{})
+	if data["infraction_limit"] != float64(3) {
+		t.Errorf("infraction_limit = %v, want the 3 that locks", data["infraction_limit"])
+	}
 	if data["locked"] != true {
 		t.Errorf("expected locked=true at threshold, got %v", data["locked"])
 	}
