@@ -21,6 +21,7 @@
 	import { copyOutcome, createAnswerCopy, newestAnswers, readServerCopy, type CopyResult } from '#lib/exam/answerCopy.js';
 	import { progress, type Answer, type Sheet } from '#lib/exam/sheet.js';
 	import { LATER_ANSWERS, readStudentReceipt } from '#lib/exam/studentReceipt.js';
+	import { leaveWarning } from '#lib/exam/leaving.js';
 	import { hasAnswers } from '#lib/exam/unsentAnswers.js';
 	import { authState } from '#lib/stores/auth.svelte.js';
 	import { toastState } from '#lib/stores/toast.svelte.js';
@@ -54,6 +55,8 @@
 
 	// Anti-cheat & submission state
 	let tabSwitchCount = $state(0);
+	let leaveLimit = $state(0);
+	const leaveNote = $derived(leaveWarning(tabSwitchCount, leaveLimit));
 	let showCheatModal = $state(false);
 	let locked = $state(false);
 	let submitted = $state(false);
@@ -584,6 +587,7 @@
 				}
 			});
 			tabSwitchCount = res.data.infraction_count;
+			leaveLimit = res.data.infraction_limit ?? leaveLimit;
 			if (res.data.locked) {
 				locked = true;
 				showCheatModal = false;
@@ -733,6 +737,9 @@
 			if ((collected || laterAnswers) && data.remaining_seconds > 0) return void goOnWithMoreTime();
 			timerReady = true;
 			syncDelayed = false;
+			leaveLimit = data.infraction_limit ?? leaveLimit;
+			// The own count can be ahead for a moment; only opening the lock starts it again.
+			tabSwitchCount = locked && !data.locked ? data.infraction_count ?? 0 : Math.max(tabSwitchCount, data.infraction_count ?? 0);
 			remainingSeconds = data.remaining_seconds;
 			countdown = makeCountdown(deadlineFromServerRemaining(data.remaining_seconds));
 
@@ -870,7 +877,7 @@
 			remainingSeconds = next;
 			if (next > 300 && next <= 600 && !warned10) {
 				warned10 = true;
-				toastState.info('Waktu tinggal kurang dari 10 menit.');
+				toastState.info('Waktu tinggal kurang dari 10 menit.', 8000);
 			}
 			if (next <= 0) {
 				triggerForceSubmit();
@@ -985,7 +992,7 @@
 
 <Modal open={showCheatModal && !locked && !resultVisible} title="Kamu keluar dari layar ujian" size="sm" closeOnBackdrop={false}>
 	<p class="t-body text-[var(--text-secondary)]">
-		Tetap di layar ujian. Jika terus terulang, ujian akan dikunci. Tercatat <strong class="tabular text-[var(--status-warning)]">{tabSwitchCount} kali</strong>.
+		Tercatat <strong class="tabular text-[var(--status-warning)]">{leaveNote.count}</strong>. {leaveNote.next} Tetap di layar ujian.
 	</p>
 	{#snippet footer()}
 		<Button onclick={() => (showCheatModal = false)}>Lanjutkan ujian</Button>

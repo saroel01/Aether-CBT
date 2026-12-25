@@ -8,6 +8,8 @@ export interface ToastItem {
 
 class ToastState {
 	items = $state<ToastItem[]>([]);
+	/** True while the exam shows the messages in its own bar, clear of its buttons. */
+	inline = $state(false);
 	private timers = new Map<string, ReturnType<typeof setTimeout>>();
 
 	add(tone: ToastTone, message: string, durationMs = 4200): string {

@@ -236,13 +236,14 @@
 		if (e.target instanceof HTMLImageElement && e.target.dataset.file) enlarge(Number(e.target.dataset.file));
 	}
 
-	/* Options that do not fit become a row that slides sideways. */
+	/* Options that do not fit become a row that slides sideways under a finger. A mouse cannot
+	   slide it, so there they wrap and scroll down. */
 	let pieces = $state<HTMLDivElement>();
 	let sliding = $state(false);
 	async function measure(): Promise<void> {
 		sliding = false;
 		await tick();
-		if (!pieces || teacher) return;
+		if (!pieces || teacher || !matchMedia('(pointer: coarse)').matches) return;
 		const left = pieces.closest<HTMLElement>('.left');
 		sliding = pieces.scrollHeight > pieces.clientHeight + 2
 			|| (!!left && getComputedStyle(left).display === 'flex' && left.scrollHeight > left.clientHeight + 2);
@@ -268,13 +269,6 @@
 		const texts = Array.from({ length: slots }, (_, i) => answer?.texts?.[i] ?? '');
 		texts[gap] = typed(e);
 		set({ texts });
-	}
-	/** A letter chooses an option on a computer. */
-	export function choose(key: string): boolean {
-		const i = key.length === 1 ? key.toUpperCase().charCodeAt(0) - 65 : -1;
-		if (teacher || zoom || menu || !isChoice(q) || i < 0 || i >= (q.options?.length ?? 0)) return false;
-		set(pick(q, answer, i));
-		return true;
 	}
 	const points = new Intl.NumberFormat('id-ID', { maximumFractionDigits: 2 });
 	const outline = (a: KeyArea): string => a.shape === 'freeform' && a.points?.length
