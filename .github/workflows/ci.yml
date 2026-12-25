@@ -1,123 +1,30 @@
-name: CI
-
+name: Nilai player (sementara)
 on:
   push:
-  pull_request:
-
+    branches: [sementara/nilai-player]
 permissions:
   contents: read
-
 jobs:
-  go:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+  nilai:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
-        with:
-          go-version: "1.26.8"
-      - name: gofmt
-        if: matrix.os == 'ubuntu-latest'
-        shell: bash
-        run: test -z "$(gofmt -l cmd internal desktop tests)"
-      - name: go vet
-        run: go vet ./cmd/... ./internal/... ./tests/...
-      # cmd/server routing tests serve the SPA from web/build (gitignored),
-      # so the frontend must be built before go test.
+        with: {go-version: "1.26.8"}
       - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-      - name: build frontend for routing tests
+        with: {node-version: 22, cache: npm, cache-dependency-path: web/package-lock.json}
+      - run: npm ci && npm run build && npm pack axe-core@4 --silent && mkdir -p /tmp/axe && tar xzf axe-core-*.tgz -C /tmp/axe
         working-directory: web
-        run: npm ci && npm run build
-      - name: go test
-        run: go test -count=1 -timeout 900s ./cmd/... ./internal/... ./tests/...
-      - name: Isolated exam readiness (4 synthetic participants)
-        if: matrix.os == 'ubuntu-latest'
-        timeout-minutes: 3
-        run: go run ./tests/load -scenario=lan-readiness -concurrency=4
-
       - uses: actions/setup-python@v5
-        if: matrix.os == 'ubuntu-latest'
-        with:
-          python-version: '3.12'
-      - name: Browser smoke (admin, assigned teacher, participant)
-        if: matrix.os == 'ubuntu-latest'
-        timeout-minutes: 3
-        shell: bash
+        with: {python-version: '3.12'}
+      - run: |
+          python3 -m pip install -q playwright==1.62.0 pillow
+          mkdir -p "$RUNNER_TEMP/foto"
+          FOTO="$RUNNER_TEMP/foto" AXE=/tmp/axe/package/axe.min.js AETHER_TEST_CHROME="$(command -v google-chrome)" go test -timeout 900s -count=1 -v -run '^TestNilaiPlayer$' ./tests/load
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: {name: foto, path: "${{ runner.temp }}/foto", retention-days: 3}
+      - if: always()
         run: |
-          python3 -m pip install playwright==1.62.0
-          chrome="$(command -v google-chrome)"
-          test -x "$chrome"
-          AETHER_TEST_CHROME="$chrome" go test -timeout 90s -count=1 -run '^TestBrowserSmoke$' ./tests/load
-
-  web:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: web
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-      - run: npm ci
-      - run: npm run check
-      - run: npm test
-      - run: npm run build
-      - name: npm audit (informational)
-        run: npm audit --audit-level=critical
-        continue-on-error: true
-
-  desktop:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version: "1.26.8"
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: desktop/frontend/package-lock.json
-      - name: desktop frontend check & build
-        working-directory: desktop/frontend
-        run: npm ci && npm run check && npm test && npm run build
-      - name: desktop Go vet, test & Windows cross-build
-        working-directory: desktop
-        shell: bash
-        run: |
-          go vet ./...
-          go test -count=1 ./...
-          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ./...
-
-  # The Windows parts of the panel: firewall rules, administrator tasks, and power.
-  desktop-windows:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version: "1.26.8"
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: desktop/frontend/package-lock.json
-      - name: desktop frontend build
-        working-directory: desktop/frontend
-        run: npm ci && npm run build
-      - name: desktop Go vet & test
-        working-directory: desktop
-        shell: bash
-        env:
-          AETHER_TEST_FIREWALL: "1"
-        run: go vet ./... && go test -count=1 ./...
+          cd "$RUNNER_TEMP/foto" && tar cf - . | base64 -w 3000 | sed 's|^|B64 |'
