@@ -462,7 +462,7 @@
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 <div class="sheet {layout(q)}" class:tinggi={tall && !tray} bind:this={root} onclick={pressText}>
 	<span class="no num">{number}</span>
-	<div class="left">
+	<div class="left" {...(desktop && /\bsplit\b(?! wide)/.test(layout(q)) ? { tabindex: 0, role: 'region', 'aria-label': 'Bacaan soal' } : {})}>
 		<div class="ask">
 			<div class="q" class:long={isLong(q)} dir="auto">{@render rich(q.html)}</div>
 			{#each other as m (m.file)}{@render sound(m)}{/each}
@@ -531,7 +531,7 @@
 				{/each}
 			</div>
 		{:else if q.type === 'place' && canvas}
-			<div class="fig hs peta"><span class="hsw">
+			<div class="kanvas"><div class="fig hs peta"><span class="hsw">
 				{@render image(canvas, 'Gambar soal')}
 				{#each q.targets ?? [] as t, i (i)}
 					{#if t.area && numbered}
@@ -540,8 +540,8 @@
 					{:else if t.area}{@render spot(i, t.area)}{/if}
 				{/each}
 			</span></div>
+			<div class="tools"><button type="button" class="btn" onclick={() => enlarge(canvas.file)}><Glyph name="big" />Perbesar gambar</button></div></div>
 			{#if q.targets?.some(t => !t.area)}{@render bins()}{/if}
-			<div class="tools"><button type="button" class="btn" onclick={() => enlarge(canvas.file)}><Glyph name="big" />Perbesar gambar</button></div>
 			{#if numbered}
 				<div class="pairs">
 					{#each q.targets ?? [] as t, i (i)}{#if t.area}<div class="pair bernomor"><span class="nomor">{i + 1}</span>{@render bin(i)}</div>{/if}{/each}
@@ -550,7 +550,7 @@
 		{:else if q.type === 'place'}
 			{@render bins()}
 		{:else if q.type === 'hotspot' && canvas}
-			<div class="fig hs">
+			<div class="kanvas"><div class="fig hs">
 				<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 				<span class="hsw" onclick={press}>
 					{@render image(canvas, 'Gambar soal')}
@@ -571,7 +571,7 @@
 			<div class="tools">
 				<button type="button" class="btn" onclick={() => enlarge(canvas.file)}><Glyph name="big" />Perbesar gambar</button>
 				{#if !teacher}<button type="button" class="btn" disabled={!answer?.points?.length} onclick={() => set({ points: [] })}>Hapus tanda</button>{/if}
-			</div>
+			</div></div>
 		{:else}
 			{@render paragraphs()}
 		{/if}
@@ -581,7 +581,7 @@
 </div>
 {#if tall && !(tray && atAnswers)}
 	<div class="loncat">
-		<button type="button" class="btn" onclick={jump}><Glyph name={atAnswers ? 'up' : 'down'} />{atAnswers ? 'Kembali ke soal' : 'Lihat jawaban'}</button>
+		<button type="button" onclick={jump}><Glyph name={atAnswers ? 'up' : 'down'} />{atAnswers ? 'Kembali ke soal' : 'Lihat jawaban'}</button>
 	</div>
 {/if}
 

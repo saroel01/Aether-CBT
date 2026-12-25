@@ -408,9 +408,55 @@ def sentuh_baki():
     save("baki-lab-isi", p.locator(".pair .slot").first.inner_text())
 
 
+def guru():
+    for nama, dev, dark in (("hp", HP, False), ("lab", LAB, False), ("lab-gelap", LAB, True)):
+        ctx = B.new_context(base_url=base, ignore_https_errors=True, service_workers="block", locale="id-ID", color_scheme="dark" if dark else "light", **dev)
+        p = ctx.new_page(); p.set_default_timeout(9000); p.goto("/admin")
+        p.locator("form:visible input:visible").first.fill("ltadmin"); p.locator("form:visible input[type=password]").fill("adminpass123"); p.locator("form:visible button[type=submit]").click()
+        p.wait_for_timeout(2500); p.goto("/admin/teaching"); p.wait_for_timeout(1500)
+        b = p.get_by_role("button", name="Lihat soal"); n = b.count(); print("lihat soal", n)
+        for k in range(n):
+            b.nth(k).click(); p.locator(".soal .sheet").wait_for()
+            if p.locator(".soal .cell,.soal .ql").count() < 30 or k == n - 1: break
+            p.keyboard.press("Escape"); p.wait_for_timeout(300)
+        for i in (1, 2, 3, 6, 7, 9, 10, 11, 12, 13):
+            p.evaluate("() => document.querySelector('.soal main').focus()")
+            while int(re.search(r"\d+", p.locator(".soal .pos b").text_content()).group()) < i: p.keyboard.press("ArrowRight"); p.wait_for_timeout(80)
+            t = p.get_by_role("switch")
+            if i % 2 and t.count() and t.get_attribute("aria-checked") == "false": t.click()
+            shot(p, f"guru-{nama}-{i:02d}", 350)
+        if nama == "hp": p.get_by_role("button", name="Daftar soal").click(); shot(p, "guru-hp-daftar")
+
+
+def ulas():
+    for nama, dev, dark in (("hp", HP, False), ("lab", LAB, False)):
+        ctx = B.new_context(base_url=base, ignore_https_errors=True, service_workers="block", locale="id-ID", **dev)
+        soal = []
+        for i, q in enumerate(BERAT):
+            pilih = q["type"] in ("single", "multiple")
+            kunci = {"picks": [0, 2, 3]} if q["type"] == "multiple" else {"picks": [0]} if pilih else {"order": list(range(7))} if q["type"] == "order" else {"slots": [0, 1, 2, 3, 4, 5]} if q["type"] == "match" else None
+            jawab = {"picks": [2]} if q["type"] == "single" and i % 2 else {"picks": [0]} if pilih else {"slots": [0, 2, 1, 3, 4, 5]} if q["type"] == "match" else {"order": [1, 0, 2, 3, 4, 5, 6]} if q["type"] == "order" else {}
+            hasil = "info" if q["type"] == "info" else "partial" if q["type"] in ("multiple", "match", "order") else "empty" if not jawab else "wrong" if i % 2 else "right"
+            soal.append({**q, "media": q.get("media", []) and [], "outcome": hasil, "awarded": 1, "max": 2, "answer": jawab, **({"key": kunci} if kunci else {}), "right_share": 64})
+        bagian = {"session_id": 1, "subject": "Kimia", "start_at": "2026-12-20T01:00:00Z", "taken": True, "score": 72, "questions": 13, "right": 5, "partial": 3, "wrong": 3, "empty": 2, "essays": 0, "varied": False, "review": "open"}
+        ok = lambda d: json.dumps({"success": True, "status": "success", "message": "", "data": d})
+        p = ctx.new_page(); p.set_default_timeout(9000)
+        p.goto("/student/login"); p.locator("form:visible input:visible").first.fill("LT%04d" % next(nomor)); p.locator("form:visible input[type=password]").fill("siswa123")
+        p.get_by_label("Token ujian").fill("AAA357"); p.locator("form:visible button[type=submit]").click(); p.get_by_role("button", name="Mulai ujian").wait_for()
+        ctx.route(re.compile(r"/api/.*student/results$"), lambda r: r.fulfill(status=200, content_type="application/json", body=ok([{"id": 1, "name": "Tryout 1", "sequential": False, "start_at": "2026-12-20T01:00:00Z", "end_at": "2026-12-20T03:00:00Z", "parts": [bagian]}])))
+        ctx.route(re.compile(r"/api/.*results/1/parts/1$"), lambda r: r.fulfill(status=200, content_type="application/json", body=ok({"questions": soal})))
+        p.goto("/student/results"); b = p.get_by_role("button", name="Lihat pembahasan")
+        try: b.wait_for()
+        except Exception: shot(p, "ulas-gagal"); raise
+        b.click(); p.locator(".soal .sheet").wait_for()
+        for i in range(1, 14):
+            if i in (2, 3, 4, 6, 9, 13): shot(p, f"ulas-{nama}-{i:02d}", 300)
+            if i < 13: p.get_by_role("button", name="Berikutnya").click(); p.wait_for_timeout(100)
+
+
 with sync_playwright() as pw:
     B = pw.chromium.launch(executable_path=os.environ["AETHER_TEST_CHROME"], ignore_default_args=["--hide-scrollbars"])
-    DAFTAR = [alur_hp, alur_lab, ("hp-b", HP), ("lab-b", LAB), ("besar-b", BESAR), ("gelap-b", HP, True), kimia_hp, kimia_lab, gelap, putar, pelanggaran, waktu, habis, pesan]
+    DAFTAR = [alur_hp, alur_lab, ("hp-b", HP), ("lab-b", LAB), ("besar-b", BESAR), ("gelap-b", LAB, True), kimia_hp, kimia_lab, info_lab, putar, papan_ketik, salah_tekan, pesan, guru, ulas]
     for f in DAFTAR:
         if isinstance(f, tuple): attempt("berat " + f[0], lambda: berat(f[1], f[0], *f[2:]))
         else: attempt(f.__name__, f)

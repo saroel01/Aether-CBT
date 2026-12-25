@@ -114,7 +114,7 @@
 
 {#if open}
 	<div
-		class="fixed inset-0 z-50 flex items-center justify-center p-2 max-sm:has-[input:not([type=radio])]:items-start sm:p-4"
+		class="fixed inset-0 z-50 flex items-center justify-center {icon ? 'p-4' : 'p-2'} max-sm:has-[input:not([type=radio])]:items-start sm:p-4"
 		role="dialog"
 		aria-modal="true"
 		aria-label={title}

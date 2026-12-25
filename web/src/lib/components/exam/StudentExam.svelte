@@ -181,7 +181,7 @@
 {/snippet}
 
 {#snippet strip()}
-	{#if !desktop}<div class="pita">{@render bar()}</div>{/if}
+	{#if !desktop}<div class="pita" role="region" aria-label="Keadaan ujian">{@render bar()}</div>{/if}
 {/snippet}
 
 {#snippet settings()}
@@ -225,10 +225,10 @@
 		</SheetDialog>
 	{:else if dialog === 'finish'}
 		<SheetDialog title={empty.length || partly.length ? 'Masih ada soal yang belum selesai' : 'Kumpulkan jawaban?'} onclose={() => dialog = ''}>
+			<p class="ingat">Setelah dikumpulkan, jawaban tidak bisa diubah lagi.</p>
 			{#each [{ list: empty, text: 'belum dijawab' }, { list: partly, text: 'belum lengkap' }, { list: doubtful, text: 'masih ragu-ragu' }].filter(g => g.list.length) as group (group.text)}
 				<div class="sum"><b>{group.list.length} {group.text}</b><div class="cells">{@render cells(group.list)}</div></div>
 			{/each}
-			<p>Setelah dikumpulkan, jawaban tidak bisa diubah lagi.</p>
 			<div class="acts">
 				<button type="button" class="btn" class:pri={unfinished} onclick={() => dialog = ''}>Periksa lagi</button>
 				<button type="button" class="btn" class:pri={!unfinished} onclick={() => { dialog = ''; onfinish(); }}>Kumpulkan</button>
