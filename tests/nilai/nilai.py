@@ -7,7 +7,7 @@ assert re.fullmatch(r"https://127\.0\.0\.1:[0-9]+", base)
 OUT = os.environ["FOTO"]
 AXE = open(os.environ["AXE"]).read()
 data = {}
-nomor = iter(range(2, 31))
+nomor = iter(range(2, 61))
 HP = dict(viewport={"width": 360, "height": 660}, device_scale_factor=2, has_touch=True, is_mobile=True)
 HPB = dict(viewport={"width": 390, "height": 760}, device_scale_factor=2, has_touch=True, is_mobile=True)
 PUTAR = dict(viewport={"width": 760, "height": 340}, device_scale_factor=2, has_touch=True, is_mobile=True)
@@ -143,7 +143,7 @@ def alur_hp():
     ke(p, 1); p.locator(".opt").first.click()
     ke(p, 3); p.locator(".opt").nth(0).click(); p.locator(".opt").nth(1).click(); shot(p, "hp-a-03-dipilih")
     ke(p, 7); p.locator(".pair .slot").first.click(); shot(p, "hp-a-07-aktif"); p.locator(".piece").first.click(); shot(p, "hp-a-07-terisi")
-    ke(p, 11); p.locator(".hsw").click(position={"x": 200, "y": 150}); shot(p, "hp-a-11-ditandai")
+    ke(p, 11); p.locator(".hsw").click(position={"x": 160, "y": 120}); shot(p, "hp-a-11-ditandai")
     ke(p, 13); p.locator("textarea").tap(); p.locator("textarea").fill("Air laut menguap karena panas matahari. " * 8)
     p.set_viewport_size({"width": 360, "height": 350}); shot(p, "hp-a-13-keyboard"); p.set_viewport_size(HP["viewport"])
     p.get_by_role("button", name="Ragu-ragu").click(); shot(p, "hp-a-13-ragu")
@@ -220,9 +220,9 @@ def waktu():
     p = masuk("BBB357", HP)
     p.wait_for_timeout(1300); shot(p, "hp-10menit", 100)
     save("toast-10menit", p.evaluate("() => { const t = document.querySelector('[aria-live=polite].fixed'); const f = document.querySelector('.ft'); const v = r => ({y:Math.round(r.y),h:Math.round(r.height)}); return {toast: t && v(t.getBoundingClientRect()), kaki: v(f.getBoundingClientRect()), menutupi: t ? document.elementFromPoint(innerWidth-60, f.getBoundingClientRect().y+30)?.closest('[role=alert]') !== null : null}; }"))
-    p.locator(".tm").click(); shot(p, "hp-waktu-sembunyi")
+    p.get_by_role("button", name="Daftar soal").click(); p.get_by_role("button", name="Sembunyi").click(); p.keyboard.press("Escape"); shot(p, "hp-waktu-sembunyi")
     p = masuk("CCC357", HP); shot(p, "hp-5menit"); ke(p, 25); shot(p, "hp-5menit-pasangan")
-    p = masuk("CCC357", LAB); shot(p, "lab-5menit"); p.locator(".tm").click(); shot(p, "lab-5menit-tekan")
+    p = masuk("CCC357", LAB); shot(p, "lab-5menit")
 
 
 def habis():
@@ -271,7 +271,7 @@ def kimia_lab(): paket("KKK357", LAB, "lab-kim")
 def info_hp(): paket("JJJ357", HP, "hp-inf")
 def info_lab():
     p, h = paket("JJJ357", LAB, "lab-inf"); p.locator(".side").evaluate("e => e.scrollTo(0, 0)"); ke(p, 60); shot(p, "lab-inf-60")
-    save("sisi-60", p.evaluate("() => { const s = document.querySelector('.side'), b = s.querySelector('.btn.sec').getBoundingClientRect(); return {tinggi: s.clientHeight, isi: s.scrollHeight, kumpulkanY: Math.round(b.y), layar: innerHeight}; }"))
+    save("sisi-60", p.evaluate("() => { const s = document.querySelector('.side'), b = s.querySelector('.atur > .btn').getBoundingClientRect(); return {tinggi: s.clientHeight, isi: s.scrollHeight, kumpulkanY: Math.round(b.y), layar: innerHeight}; }"))
 
 
 def salah_tekan():
@@ -313,6 +313,11 @@ def monitor_lama():
 def berat(dev, pre, dark=False):
     p = semua("AAA357", dev, pre, range(1, 14), range(1, 14), sheet=BERAT, dark=dark)
     if pre == "hp-b":
+        for i in (2, 4, 6, 9, 13):
+            ke(p, i); t = p.locator(".loncat .btn")
+            if t.count(): t.click(); shot(p, f"hp-b-{i:02d}-jawab")
+        ke(p, 4); [p.locator(".opt").nth(i).click() for i in range(3)]; shot(p, "hp-b-04-penuh")
+        ke(p, 9); g = p.locator(".sq").nth(1); g.click(); shot(p, "hp-b-09-pindah")
         ke(p, 5); p.locator(".para .slot").first.click(); p.locator(".piece").first.click(); shot(p, "hp-b-05-isi")
         ke(p, 7); p.locator("[data-slot]").first.click(); shot(p, "hp-b-07-aktif")
         ke(p, 10); p.locator(".slot.mn").first.click(); shot(p, "hp-b-10-daftar"); p.keyboard.press("Escape")
@@ -405,6 +410,8 @@ def sentuh_baki():
 
 with sync_playwright() as pw:
     B = pw.chromium.launch(executable_path=os.environ["AETHER_TEST_CHROME"], ignore_default_args=["--hide-scrollbars"])
-    for f in (baki, sentuh_baki, kimia_lab):
-        attempt(f.__name__, f)
+    DAFTAR = [alur_hp, alur_lab, ("hp-b", HP), ("lab-b", LAB), ("besar-b", BESAR), ("gelap-b", HP, True), kimia_hp, kimia_lab, gelap, putar, pelanggaran, waktu, habis, pesan]
+    for f in DAFTAR:
+        if isinstance(f, tuple): attempt("berat " + f[0], lambda: berat(f[1], f[0], *f[2:]))
+        else: attempt(f.__name__, f)
     B.close()

@@ -15,8 +15,8 @@
 <script lang="ts">
 	import { onDestroy, tick, type Snippet } from 'svelte';
 	import {
-		contents, currentOrder, hasTray, howTo, isChoice, isFull, isLong, isUsed, layout, letter, mark, optionHtml, pick, pickedText, pictures, plain, put,
-		slotCount, takeOut, takesSeveral, withFiles, wordCount, type Answer, type Item, type Media, type Question
+		contents, currentOrder, hasTray, howTo, isChoice, isFull, isLong, isUsed, layout, letter, mark, optionHtml, optionMark, pick, pickedText, pictures, plain, put,
+		readable, slotCount, takeOut, takesSeveral, wordCount, type Answer, type Item, type Media, type Question
 	} from '#lib/exam/sheet.js';
 	import type { QuestionFiles } from '#lib/exam/files.svelte.js';
 	import Glyph from './Glyph.svelte';
@@ -31,12 +31,14 @@
 		onanswer?: (answer: Answer) => void;
 		files: QuestionFiles;
 		desktop: boolean;
+		/** A phone held sideways, with the question and the answer next to each other. */
+		landscape?: boolean;
 		solution?: Solution;
 		/** What the student answered, shown next to the key when they read their result. */
 		mine?: Answer;
 		info?: Snippet;
 	}
-	const { question: q, number, answer: given, onanswer, files, desktop, solution, mine, info }: Props = $props();
+	const { question: q, number, answer: given, onanswer, files, desktop, landscape = false, solution, mine, info }: Props = $props();
 
 	const uid = $props.id();
 	const teacher = $derived(!onanswer);
@@ -47,8 +49,9 @@
 	const canvas = $derived(q.type === 'hotspot' || (q.type === 'place' && q.targets?.some(t => t.area)) ? images[0] : undefined);
 	const figures = $derived(images.filter(m => m !== canvas));
 	const tray = $derived(hasTray(q));
-	// Next to a long question the options belong under the places they go to.
-	const trayBeside = $derived(tray && !teacher && desktop && /\bsplit\b(?! wide)/.test(layout(q)));
+	const portrait = $derived(!teacher && !desktop && !landscape);
+	/** On a phone the names would cover the picture, so it carries numbers and the names stand below. */
+	const numbered = $derived(portrait && q.type === 'place' && !!canvas);
 	const slots = $derived(slotCount(q));
 	const optionPicture = (o: Item | undefined): Media | undefined => pictures(o?.media)[0];
 	const withPictures = $derived((q.options ?? []).some(o => optionPicture(o)));
@@ -97,7 +100,7 @@
 		const from = (e.currentTarget as HTMLElement).getBoundingClientRect();
 		const frame = root!.closest('.soal')!.getBoundingClientRect();
 		const lift = e.pointerType === 'touch' ? 18 : 0;
-		const scroller = root!.closest('main');
+		const scroller = [root!.querySelector<HTMLElement>('.ans'), root!.closest('main')].find(el => el && el.scrollHeight > el.clientHeight + 1 && getComputedStyle(el).overflowY === 'auto');
 		const move = (m: PointerEvent): void => {
 			if (m.pointerId !== e.pointerId) return;
 			const dx = m.clientX - e.clientX;
@@ -142,7 +145,7 @@
 
 	/* Putting rows in order, with arrows or by dragging the handle. */
 	const order = $derived(q.type === 'order' ? (teacher && !solution?.order ? sorted : currentOrder(q, answer)) : []);
-	let row = $state.raw<{ from: number; to: number; dy: number; height: number }>();
+	let row = $state.raw<{ from: number; to: number; dy: number; step: number }>();
 	let list = $state<HTMLOListElement>();
 	function reorder(from: number, to: number): void {
 		const next = [...order];
@@ -161,6 +164,7 @@
 		e.preventDefault();
 		const rects = [...list.children].map(el => el.getBoundingClientRect());
 		const own = rects[from]!;
+		const step = own.height + (rects.length > 1 ? rects[1]!.top - rects[0]!.bottom : 0);
 		const move = (m: PointerEvent): void => {
 			if (m.pointerId !== e.pointerId) return;
 			const dy = Math.min(rects.at(-1)!.bottom - own.bottom, Math.max(rects[0]!.top - own.top, m.clientY - e.clientY));
@@ -170,7 +174,7 @@
 				if (i > from && own.bottom + dy > middle) to = i;
 				if (i < from && own.top + dy < middle) to = Math.min(to, i);
 			});
-			row = { from, to, dy, height: own.height };
+			row = { from, to, dy, step };
 		};
 		const end = (m: PointerEvent): void => {
 			if (m.pointerId !== e.pointerId) return;
@@ -186,7 +190,7 @@
 			row = undefined;
 			stopDrag = undefined;
 		};
-		row = { from, to: from, dy: 0, height: own.height };
+		row = { from, to: from, dy: 0, step };
 		addEventListener('pointermove', move);
 		addEventListener('pointerup', end);
 		addEventListener('pointercancel', end);
@@ -194,8 +198,8 @@
 	function shift(i: number): string {
 		if (!row) return '';
 		if (i === row.from) return `translateY(${row.dy}px)`;
-		if (i > row.from && i <= row.to) return `translateY(${-row.height - 1}px)`;
-		if (i < row.from && i >= row.to) return `translateY(${row.height + 1}px)`;
+		if (i > row.from && i <= row.to) return `translateY(${-row.step}px)`;
+		if (i < row.from && i >= row.to) return `translateY(${row.step}px)`;
 		return '';
 	}
 	function rowNumber(i: number): number {
@@ -256,6 +260,39 @@
 		return () => watch.disconnect();
 	});
 
+	/* On a phone the options of a long question start below the screen. A button that keeps its
+	   place leads to them and back. */
+	let tall = $state(false);
+	let atAnswers = $state(false);
+	$effect(() => {
+		const main = root?.closest('main');
+		const answers = root?.querySelector<HTMLElement>('.ans');
+		if (!main || !answers || !portrait || q.type === 'info') { tall = false; return; }
+		const look = (): void => {
+			const top = answers.getBoundingClientRect().top - main.getBoundingClientRect().top;
+			tall = top + main.scrollTop > main.clientHeight - 60;
+			atAnswers = top < main.clientHeight - 130;
+		};
+		const watch = new ResizeObserver(look);
+		watch.observe(main);
+		watch.observe(root!);
+		main.addEventListener('scroll', look, { passive: true });
+		look();
+		return () => { watch.disconnect(); main.removeEventListener('scroll', look); };
+	});
+	function jump(): void {
+		const main = root?.closest('main');
+		const answers = root?.querySelector<HTMLElement>('.ans');
+		if (!main || !answers) return;
+		if (atAnswers) { main.scrollTo({ top: 0 }); return; }
+		// The question itself is the last paragraph; it stays in view when there is room.
+		const top = main.getBoundingClientRect().top - main.scrollTop;
+		const options = answers.getBoundingClientRect().top - top;
+		const ask = root!.querySelector('.q > :last-child')?.getBoundingClientRect();
+		const from = ask && options - (ask.top - top) < main.clientHeight * 0.4 ? ask.top - top : options;
+		main.scrollTo({ top: from - 24 });
+	}
+
 	const typed = (e: Event): string => (e.currentTarget as HTMLInputElement | HTMLTextAreaElement).value;
 	function type(e: Event): void {
 		let text = typed(e);
@@ -275,7 +312,7 @@
 		? a.points.map(p => `${(a.box[0] + p[0] * a.box[2]) * 100},${(a.box[1] + p[1] * a.box[3]) * 100}`).join(' ') : '';
 </script>
 
-{#snippet rich(html: string | undefined)}{@html withFiles(html, files.url)}{/snippet}
+{#snippet rich(html: string | undefined)}{@html readable(html, files.url)}{/snippet}
 
 {#snippet image(m: Media, alt: string, cls = '')}
 	{@const url = files.url(m.file)}
@@ -360,7 +397,7 @@
 					<span class="pic">{#if pic}{@render image(pic, plain(o.html) || 'Pilihan ' + letter(i))}{/if}</span>
 				{/if}
 				<span class={tiles ? 'cap' : 'baris'}>
-					<span class="mk">{#if several}<Glyph name="check" />{:else}{letter(i)}{/if}</span>
+					<span class="mk">{#if several}<Glyph name="check" />{:else}{optionMark(q, i)}{/if}</span>
 					{#if several}<b class="hrf">{letter(i)}</b>{/if}
 					<span class="tx">{@render rich(optionHtml(q, o))}{@render sounds(o)}{#if chosen}<em class="jwb">Jawaban Anda</em>{/if}</span>
 					{#if teacher && solution?.scores?.length}<span class="poin num">{points.format(solution.scores[i] ?? 0)}</span>{/if}
@@ -402,7 +439,8 @@
 					{:else if allFilled}Semua terisi. Tekan kotak untuk mengubahnya.
 					{:else}{q.type === 'match' ? 'Pilihan pasangan' : withPictures ? 'Pilihan gambar' : q.type === 'words' ? 'Pilihan kata' : 'Pilihan'}{/if}
 				</span>
-				{#if withPictures}<button type="button" onclick={() => enlarge(optionPicture(q.options?.find(o => optionPicture(o)))!.file)}>Perbesar</button>{/if}
+				{#if tall && atAnswers}<button type="button" onclick={jump}><Glyph name="up" />Ke soal</button>
+				{:else if withPictures}<button type="button" onclick={() => enlarge(optionPicture(q.options?.find(o => optionPicture(o)))!.file)}>Perbesar</button>{/if}
 			</h2>
 			<div class="ps n{q.options?.length}" class:rol={sliding} bind:this={pieces}>
 				{#each shown as i (i)}
@@ -422,7 +460,7 @@
 {/snippet}
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-<div class="sheet {layout(q)}" bind:this={root} onclick={pressText}>
+<div class="sheet {layout(q)}" class:tinggi={tall && !tray} bind:this={root} onclick={pressText}>
 	<span class="no num">{number}</span>
 	<div class="left">
 		<div class="ask">
@@ -435,7 +473,7 @@
 				</div>
 			{/each}
 		</div>
-		{#if !teacher && !trayBeside}{@render options()}{/if}
+		{#if !teacher && landscape}{@render options()}{/if}
 	</div>
 	<div class="ans">
 		{#if takesSeveral(q)}
@@ -449,7 +487,7 @@
 		{:else if q.type === 'text' || q.type === 'number'}
 			{#if teacher}{@render accepted(q.type === 'number' ? (solution?.rule ? [solution.rule] : undefined) : solution?.accepted?.[0])}
 			{:else}
-				<input class="field" class:num={q.type === 'number'} aria-label={q.type === 'number' ? 'Jawaban angka' : 'Jawaban'} placeholder={q.type === 'number' ? '0' : 'Jawabanmu'}
+				<input class="field" class:num={q.type === 'number'} aria-label={q.type === 'number' ? 'Jawaban angka' : 'Jawaban'} placeholder={q.type === 'number' ? 'Tulis angka' : 'Tulis jawaban'}
 					inputmode={q.type === 'number' ? 'decimal' : undefined} autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="done" maxlength="2000"
 					value={answer?.text ?? ''} oninput={type} onkeydown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} />
 			{/if}
@@ -457,7 +495,7 @@
 			{#if teacher && mine}<div class="tulisan">{mine.text ?? ''}</div>
 			{:else if teacher}{@render accepted(undefined, 'Dibaca dan dinilai oleh guru')}
 			{:else}
-				<textarea class="field" aria-label="Jawaban esai" placeholder="Tulis jawabanmu di sini" maxlength="20000" value={answer?.text ?? ''} oninput={type}></textarea>
+				<textarea class="field" aria-label="Jawaban esai" placeholder="Tulis jawaban" maxlength="20000" value={answer?.text ?? ''} oninput={type}></textarea>
 				<p class="count num">{wordCount(answer?.text)}</p>
 			{/if}
 		{:else if q.type === 'order'}
@@ -466,6 +504,7 @@
 					{@const o = q.options![option]!}
 					{@const pic = optionPicture(o)}
 					<li class="row" data-row={option} class:drag={row?.from === i} class:geser={row && row.from !== i} style:transform={shift(i)}>
+						{#if !teacher}<span class="grab" aria-hidden="true" onpointerdown={e => grabRow(e, i)}><Glyph name="grip" /></span>{/if}
 						<span class="nn num">{teacher && !solution?.order ? '' : rowNumber(i)}</span>
 						{#if pic}{@render thumb(pic, plain(o.html) || 'gambar')}{/if}
 						<span class="tx">{@render rich(o.html)}</span>
@@ -474,13 +513,12 @@
 								<button type="button" class="sq" aria-label="Naikkan" disabled={i === 0} onclick={() => nudge(i, -1)}><Glyph name="up" /></button>
 								<button type="button" class="sq" aria-label="Turunkan" disabled={i === order.length - 1} onclick={() => nudge(i, 1)}><Glyph name="down" /></button>
 							</span>
-							<span class="sq grab" aria-hidden="true" onpointerdown={e => grabRow(e, i)}><Glyph name="grip" /></span>
 						{/if}
 					</li>
 				{/each}
 			</ol>
 			{#if !teacher && !answer?.order?.length}
-				<button type="button" class="link" onclick={() => set({ order })}><Glyph name="check" />Urutannya sudah sesuai</button>
+				<button type="button" class="btn sesuai" onclick={() => set({ order })}><Glyph name="check" />Urutannya sudah sesuai</button>
 			{/if}
 		{:else if q.type === 'match'}
 			<div class="pairs">
@@ -496,11 +534,19 @@
 			<div class="fig hs peta"><span class="hsw">
 				{@render image(canvas, 'Gambar soal')}
 				{#each q.targets ?? [] as t, i (i)}
-					{#if t.area}{@render spot(i, t.area)}{/if}
+					{#if t.area && numbered}
+						<button type="button" class="nomor" class:on={contents(q, answer, i).length} class:act={active === i} style:left="{(t.area[0] + t.area[2] / 2) * 100}%" style:top="{(t.area[1] + t.area[3] / 2) * 100}%"
+							aria-label="Isi {targetName(i)}" onclick={e => pressSlot(i, e.currentTarget)}>{i + 1}</button>
+					{:else if t.area}{@render spot(i, t.area)}{/if}
 				{/each}
 			</span></div>
 			{#if q.targets?.some(t => !t.area)}{@render bins()}{/if}
-			<div class="tools"><button type="button" class="btn sec" onclick={() => enlarge(canvas.file)}><Glyph name="big" />Perbesar</button></div>
+			<div class="tools"><button type="button" class="btn" onclick={() => enlarge(canvas.file)}><Glyph name="big" />Perbesar gambar</button></div>
+			{#if numbered}
+				<div class="pairs">
+					{#each q.targets ?? [] as t, i (i)}{#if t.area}<div class="pair bernomor"><span class="nomor">{i + 1}</span>{@render bin(i)}</div>{/if}{/each}
+				</div>
+			{/if}
 		{:else if q.type === 'place'}
 			{@render bins()}
 		{:else if q.type === 'hotspot' && canvas}
@@ -523,16 +569,21 @@
 				</span>
 			</div>
 			<div class="tools">
-				<button type="button" class="btn sec" onclick={() => enlarge(canvas.file)}><Glyph name="big" />Perbesar</button>
-				{#if !teacher}<button type="button" class="btn quiet" disabled={!answer?.points?.length} onclick={() => set({ points: [] })}>Hapus tanda</button>{/if}
+				<button type="button" class="btn" onclick={() => enlarge(canvas.file)}><Glyph name="big" />Perbesar gambar</button>
+				{#if !teacher}<button type="button" class="btn" disabled={!answer?.points?.length} onclick={() => set({ points: [] })}>Hapus tanda</button>{/if}
 			</div>
 		{:else}
 			{@render paragraphs()}
 		{/if}
-		{#if teacher || trayBeside}{@render options()}{/if}
+		{#if teacher || !landscape}{@render options()}{/if}
 		{@render info?.()}
 	</div>
 </div>
+{#if tall && !(tray && atAnswers)}
+	<div class="loncat">
+		<button type="button" class="btn" onclick={jump}><Glyph name={atAnswers ? 'up' : 'down'} />{atAnswers ? 'Kembali ke soal' : 'Lihat jawaban'}</button>
+	</div>
+{/if}
 
 {#snippet spot(n: number, a: [number, number, number, number])}
 	{@render bin(n, 'titik', `left:${(a[0] + a[2] / 2) * 100}%;top:${(a[1] + a[3] / 2) * 100}%;width:max(${a[2] * 100}%,44px);height:max(${a[3] * 100}%,36px)`)}
@@ -570,7 +621,7 @@
 				</button>
 			{/each}
 		</div>
-		{#if current !== undefined}<button type="button" class="btn quiet kos" onclick={() => { set(takeOut(q, answer, n, current)); close(); }}>Kosongkan kotak ini</button>{/if}
+		{#if current !== undefined}<button type="button" class="btn kos" onclick={() => { set(takeOut(q, answer, n, current)); close(); }}>Kosongkan kotak ini</button>{/if}
 	</SheetDialog>
 {/if}
 

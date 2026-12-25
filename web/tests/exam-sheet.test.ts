@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { contents, isUsed, layout, mark, optionHtml, pick, pickedText, progress, put, takeOut, takesSeveral, withFiles, type Question } from '../src/lib/exam/sheet.ts';
+import { contents, isUsed, layout, mark, optionHtml, optionMark, pick, pickedText, progress, put, readable, takeOut, takesSeveral, withFiles, type Question } from '../src/lib/exam/sheet.ts';
 import { answersBody, clearAnswers, dropOldAnswers, loadAnswers, loadByToken, saveAnswers } from '../src/lib/exam/savedAnswers.ts';
 import { normalizeSubmissionPayload, submissionTarget } from '../src/lib/exam/pendingSubmission.ts';
 
@@ -76,6 +76,10 @@ test('wording and pictures', () => {
 	assert.equal(optionHtml({ type: 'single', html: '' }, { html: 'True' }), 'True');
 	assert.equal(withFiles('<img data-file="3" alt="">', n => 'blob:' + n), '<img data-file="3" src="blob:3" alt="">');
 	assert.equal(withFiles('<img data-file="3">', () => ''), '<img data-file="3">');
+	assert.deepEqual([{ html: 'True' }, { html: 'False' }].map((_, i, all) => optionMark({ type: 'trueFalse', html: '', options: all }, i)), ['B', 'S']);
+	assert.equal(optionMark({ type: 'single', html: '', options: two }, 1), 'B');
+	assert.equal(readable('<p>Lihat</p><table><tr><td>1</td></tr></table>', () => ''), '<p dir="auto">Lihat</p><div class="gulir"><table><tr><td>1</td></tr></table></div>');
+	assert.equal(readable('<b title="قال">قال الله</b> x', () => ''), '<b title="قال"><span class="arab" lang="ar" dir="rtl">قال الله</span></b> x');
 	assert.equal(layout({ type: 'single', html: 'x', media: [{ kind: 'image', file: 0 }] }), 'split foto');
 	assert.equal(layout({ type: 'single', html: 'x' }), '');
 });

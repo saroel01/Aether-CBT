@@ -92,7 +92,7 @@ func TestNilaiPlayer(t *testing.T) {
 			x(`INSERT OR IGNORE INTO exam_session_kelas (session_id, kelas_id) VALUES (?, 1)`, id)
 			x(`INSERT OR IGNORE INTO exam_session_ruang (session_id, ruang_id) VALUES (?, 1)`, id)
 		}
-		for i := 2; i <= 30; i++ {
+		for i := 2; i <= 60; i++ {
 			x(`INSERT INTO peserta (tenant_id, no_id, password, nama_peserta, kelas_id, ruang_id) VALUES (1, ?, ?, ?, 1, 1)`, fmt.Sprintf("LT%04d", i), pw, fmt.Sprintf("Siswa Contoh %d", i))
 		}
 		d.Close()
