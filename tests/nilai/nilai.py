@@ -417,11 +417,13 @@ def guru():
         b = p.get_by_role("button", name="Lihat soal"); n = b.count(); print("lihat soal", n)
         for k in range(n):
             b.nth(k).click(); p.locator(".soal .sheet").wait_for()
-            if p.locator(".soal .cell,.soal .ql").count() < 30 or k == n - 1: break
+            jml = p.locator(".soal .ttl small").text_content(); print(jml)
+            if "13 soal" in jml or k == n - 1: break
             p.keyboard.press("Escape"); p.wait_for_timeout(300)
         for i in (1, 2, 3, 6, 7, 9, 10, 11, 12, 13):
-            p.evaluate("() => document.querySelector('.soal main').focus()")
-            while int(re.search(r"\d+", p.locator(".soal .pos b").text_content()).group()) < i: p.keyboard.press("ArrowRight"); p.wait_for_timeout(80)
+            for _ in range(14):
+                if int(re.search(r"\d+", p.locator(".soal .pos b").text_content()).group()) >= i: break
+                p.get_by_role("button", name="Berikutnya").click(); p.wait_for_timeout(80)
             t = p.get_by_role("switch")
             if i % 2 and t.count() and t.get_attribute("aria-checked") == "false": t.click()
             shot(p, f"guru-{nama}-{i:02d}", 350)
