@@ -154,7 +154,7 @@ def alur_hp():
     ke(p, 3)
     y = lambda: p.locator(".opt").first.bounding_box()["y"]
     a = y(); p.context.set_offline(True); p.wait_for_timeout(600); b = y(); shot(p, "hp-putus")
-    p.context.set_offline(False); p.locator(".strip.baik").wait_for(timeout=15000); c = y(); shot(p, "hp-tersambung", 100); p.wait_for_timeout(4500)
+    p.context.set_offline(False); p.locator(".pesan.baik").wait_for(timeout=15000); c = y(); shot(p, "hp-tersambung", 100); p.wait_for_timeout(4500)
     save("geser-putus", {"sebelum": a, "putus": b, "tersambung": c, "sesudah": y()})
     # Kumpul saat server tidak menjawab, lalu berhasil
     p.context.route("**/exam/submit", lambda r: r.abort())
@@ -350,8 +350,60 @@ def lambat():
     save("lambat", r)
 
 
+
+def papan_ketik():
+    """Keyboard saja: sorotan berpindah, dan hanya Spasi atau Enter yang memilih."""
+    p = masuk("JJJ357", LAB)
+    pilih = lambda: p.evaluate("() => [...document.querySelectorAll('.ans input')].map((x, i) => x.checked ? i : -1).filter(i => i >= 0)")
+    fokus = lambda: p.evaluate("() => { const e = document.activeElement; return [[...document.querySelectorAll('.ans input')].indexOf(e), e.matches(':focus-visible')]; }")
+    pos = lambda: p.evaluate("() => document.querySelector('.side [aria-current]').innerText")
+    gulir = lambda: p.evaluate("() => document.querySelector('.soal main').scrollTop")
+    r = {}
+    p.locator(".opt").nth(1).click(); r["klik B"] = pilih()
+    for k in ("ArrowDown", "ArrowDown", "ArrowUp", "d", "a", " ", "Enter"):
+        p.keyboard.press(k); p.wait_for_timeout(120); r.setdefault("sesudah klik", []).append([k, pilih(), gulir(), pos()])
+    p.keyboard.press("ArrowRight"); p.wait_for_timeout(300); r["panah kanan"] = pos()
+    p.keyboard.press("ArrowLeft"); p.wait_for_timeout(300); r["panah kiri"] = [pos(), pilih()]
+    ke(p, 3)
+    for n in range(1, 95):
+        p.keyboard.press("Tab")
+        if fokus()[0] >= 0: break
+    r["tab"] = [fokus(), pilih()]
+    for k in ("ArrowDown", "ArrowDown", "ArrowUp", "ArrowUp", "ArrowUp", "ArrowDown"):
+        p.keyboard.press(k); p.wait_for_timeout(100); r.setdefault("jalan", []).append([k, fokus(), pilih()])
+    shot(p, "ketik-sorot"); p.keyboard.press("Enter"); r["Enter"] = pilih()
+    p.keyboard.press("ArrowDown"); p.keyboard.press(" "); p.wait_for_timeout(150); r["bawah lalu Spasi"] = pilih(); shot(p, "ketik-pilih")
+    p2 = masuk("AAA357", LAB); ke(p2, 3); p = p2
+    p.locator(".opt").nth(0).click(); r["banyak klik"] = pilih(); p.keyboard.press(" "); p.keyboard.press("Enter"); p.keyboard.press("ArrowDown"); p.wait_for_timeout(150); r["banyak sesudah Spasi, Enter, bawah"] = pilih()
+    save("papan-ketik", r)
+
+
+def pesan():
+    """Tinggi bilah pesan tetap: pilihan tidak bergeser, di setiap ukuran layar."""
+    H = {}
+    for nama, dev, tok in (("hp", HP, "AAA357"), ("hp320", dict(HP, viewport={"width": 320, "height": 568}), "AAA357"), ("putar", PUTAR, "AAA357"), ("lab", LAB, "AAA357"), ("lama", dict(viewport={"width": 920, "height": 620}, device_scale_factor=1), "AAA357")):
+        p = masuk(tok, dev); ke(p, 3)
+        y = lambda: round(p.locator(".opt").first.bounding_box()["y"], 1)
+        r = {"biasa": y()}; shot(p, f"pesan-{nama}-0")
+        p.context.set_offline(True); p.get_by_text("Sambungan terputus").wait_for(); r["putus"] = y(); shot(p, f"pesan-{nama}-1")
+        r["kotak"] = p.locator(".pesan").bounding_box(); r["hd"] = p.locator(".hd").bounding_box()["height"]
+        r["soal"] = p.locator(".q").bounding_box()["y"]
+        p.context.set_offline(False); p.locator(".pesan.baik").wait_for(timeout=15000); r["tersambung"] = y(); shot(p, f"pesan-{nama}-2", 100)
+        H[nama] = r; save("pesan", H)
+    p = masuk("CCC357", LAB); shot(p, "pesan-lab-5menit"); p = masuk("CCC357", HP, dark=True); shot(p, "pesan-gelap-5menit")
+
+
+def sentuh_baki():
+    """Baki di HP tetap digeser dengan jari."""
+    p = masuk("AAA357", HP, sheet=BERAT); ke(p, 6); shot(p, "baki-hp")
+    save("baki-hp", p.evaluate("() => { const t = document.querySelector('.ps'); return {rol: t.className, isi: t.scrollWidth, lebar: t.clientWidth}; }"))
+    p = masuk("AAA357", LAB, sheet=BERAT); ke(p, 6)
+    p.locator(".piece").last.scroll_into_view_if_needed(); p.locator(".piece").last.click(); p.locator(".pair .slot").first.click(); shot(p, "baki-lab-isi")
+    save("baki-lab-isi", p.locator(".pair .slot").first.inner_text())
+
+
 with sync_playwright() as pw:
     B = pw.chromium.launch(executable_path=os.environ["AETHER_TEST_CHROME"])
-    for f in (salah_tekan, panah, baki, esai, monitor_lama, kimia_hp, kimia_lab, info_hp, info_lab):
+    for f in (salah_tekan, panah, papan_ketik, baki, sentuh_baki, pesan, alur_hp, alur_lab, pelanggaran, waktu, habis, gelap, putar, monitor_lama):
         attempt(f.__name__, f)
     B.close()

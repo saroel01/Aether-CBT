@@ -84,7 +84,8 @@ func TestNilaiPlayer(t *testing.T) {
 			b, _ := os.ReadFile(filepath.Join(pk(e.pkg), "index.html"))
 			key, _ := ispring.ExtractAnswerKey(b)
 			kj, _ := json.Marshal(key)
-			x(`INSERT OR IGNORE INTO soal_package (id, tenant_id, nama, package_uuid, entry_path, total_size, answer_key, answer_key_status, client_key_exposure) VALUES (?, 1, ?, ?, 'index.html', 65536, ?, 'full', 'server_only')`, id, e.name, e.pkg, string(kj))
+			gj, _ := json.Marshal(ispring.SummarizeKey(key))
+			x(`INSERT OR IGNORE INTO soal_package (id, tenant_id, nama, package_uuid, entry_path, total_size, answer_key, answer_key_status, client_key_exposure, grading_summary_json) VALUES (?, 1, ?, ?, 'index.html', 65536, ?, 'full', 'server_only', ?)`, id, e.name, e.pkg, string(kj), string(gj))
 			x(`INSERT INTO exam (id, tenant_id, mapel_id, soal_package_id, nama, durasi_menit) VALUES (?, 1, 1, (SELECT id FROM soal_package WHERE package_uuid=?), ?, ?)`, id, e.pkg, e.name, e.min)
 			x(`INSERT INTO exam_session (id, tenant_id, exam_id, nama, waktu_mulai, waktu_selesai, token, status, key_exposure_policy) VALUES (?, 1, ?, ?, ?, ?, ?, 'aktif', 'allow_legacy_embedded')`,
 				id, id, e.name, now.Add(-10*time.Minute).Format(f), now.Add(120*time.Minute).Format(f), e.token)
