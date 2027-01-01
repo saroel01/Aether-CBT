@@ -20,8 +20,10 @@ import (
 	"github.com/gofiber/fiber/v2"
 	"github.com/saroel01/aether-cbt/internal/api/middleware"
 	"github.com/saroel01/aether-cbt/internal/db"
+	"github.com/saroel01/aether-cbt/internal/ispring"
 	"github.com/saroel01/aether-cbt/internal/repository"
 	"github.com/saroel01/aether-cbt/internal/service"
+	"github.com/saroel01/aether-cbt/internal/soal"
 	"github.com/saroel01/aether-cbt/internal/soalpkg"
 	"github.com/saroel01/aether-cbt/internal/submission"
 	"github.com/saroel01/aether-cbt/internal/testutil"
@@ -31,11 +33,15 @@ import (
 // The admin principal is supplied by test middleware. The score and answer rows
 // come from the real intake and grading pipeline, not prefilled result tables.
 func TestHandoffRoundTripGradedAnswerHTTP(t *testing.T) {
-	testHandoffRoundTrip(t, false, "")
+	testHandoffRoundTrip(t, false, "", "")
 }
 
 func TestHandoffRoundTripDeviceTransferHTTP(t *testing.T) {
-	testHandoffRoundTrip(t, true, "")
+	testHandoffRoundTrip(t, true, "", "")
+}
+
+func TestHandoffRoundTripCrafterHTTP(t *testing.T) {
+	testHandoffRoundTrip(t, false, "", "ujian-nilai")
 }
 
 func TestHandoffRoundTripVPSProxy(t *testing.T) {
@@ -43,10 +49,10 @@ func TestHandoffRoundTripVPSProxy(t *testing.T) {
 	if nginx == "" {
 		t.Skip("set AETHER_TEST_NGINX to the Nginx executable for the large loopback integration test")
 	}
-	testHandoffRoundTrip(t, false, nginx)
+	testHandoffRoundTrip(t, false, nginx, "")
 }
 
-func testHandoffRoundTrip(t *testing.T, withTransfer bool, nginx string) {
+func testHandoffRoundTrip(t *testing.T, withTransfer bool, nginx, crafterSample string) {
 	t.Helper()
 	original := db.DB
 	defer func() { db.DB = original }()
@@ -154,10 +160,14 @@ func testHandoffRoundTrip(t *testing.T, withTransfer bool, nginx string) {
 		zipLimit = 10 << 20
 	}
 	must(z.Close())
-	pkg, err := soalpkg.Store(bytes.NewReader(b.Bytes()), src.root, soalpkg.StoreOptions{TenantSlug: "default", MaxFiles: 4, MaxBytes: zipLimit})
+	content := b.Bytes()
+	if crafterSample != "" {
+		content, zipLimit = crafterZIP(t, crafterSample), 4<<20
+	}
+	pkg, err := soalpkg.Store(bytes.NewReader(content), src.root, soalpkg.StoreOptions{TenantSlug: "default", MaxFiles: 50, MaxBytes: zipLimit})
 	must(err)
 	src.sid = 10
-	exec(src, "INSERT INTO soal_package(id,tenant_id,nama,package_uuid,answer_key,answer_key_status,checksum) VALUES(10,1,'Test',?,?,?,?)", pkg.PackageUUID, pkg.AnswerKeyJSON, pkg.AnswerKeyStatus, pkg.Checksum)
+	exec(src, "INSERT INTO soal_package(id,tenant_id,nama,package_uuid,entry_path,answer_key,answer_key_status,checksum) VALUES(10,1,'Test',?,?,?,?,?)", pkg.PackageUUID, pkg.EntryPath, pkg.AnswerKeyJSON, pkg.AnswerKeyStatus, pkg.Checksum)
 	exec(src, "INSERT INTO exam(id,tenant_id,mapel_id,soal_package_id) VALUES(10,1,10,10)")
 	exec(src, `INSERT INTO exam_session(id,tenant_id,exam_id,nama,waktu_mulai,waktu_selesai,token,status) VALUES(10,1,10,'Pagi',datetime('now','+1 hour'),datetime('now','+3 hours'),'ABC123','terjadwal')`)
 	exec(src, "INSERT INTO exam_session_kelas(session_id,kelas_id) VALUES(10,10)")
@@ -263,7 +273,39 @@ func testHandoffRoundTrip(t *testing.T, withTransfer bool, nginx string) {
 			t.Fatalf("failed return must not seal the session, got %s", state)
 		}
 	}
-	const xml = `<quizReport version="1"><questions><multipleChoiceQuestion id="q1" evaluationEnabled="true" maxPoints="10" awardedPoints="10" status="correct"><direction><text>2 + 2 = ?</text></direction><answers correctAnswerIndex="0" userAnswerIndex="0"><answer><text>4</text></answer><answer><text>5</text></answer></answers></multipleChoiceQuestion></questions></quizReport>`
+	xml := `<quizReport version="1"><questions><multipleChoiceQuestion id="q1" evaluationEnabled="true" maxPoints="10" awardedPoints="10" status="correct"><direction><text>2 + 2 = ?</text></direction><answers correctAnswerIndex="0" userAnswerIndex="0"><answer><text>4</text></answer><answer><text>5</text></answer></answers></multipleChoiceQuestion></questions></quizReport>`
+	points, response := 10.0, `{"choices":["4"]}`
+	if crafterSample != "" {
+		// The other server draws the paper and judges the answers from its own copy.
+		var uuid, entry string
+		must(lan.db.QueryRow("SELECT package_uuid,entry_path FROM soal_package").Scan(&uuid, &entry))
+		if !soalpkg.MadeInCrafter(entry) {
+			t.Fatalf("entry %q", entry)
+		}
+		doc, err := soalpkg.LoadDocument(filepath.Join(lan.root, "default", uuid))
+		must(err)
+		key, err := ispring.ReadKey(pkg.AnswerKeyJSON)
+		must(err)
+		paper, err := doc.Arrange(min(1, len(doc.Packs)), "0000002a")
+		must(err)
+		answers := make([]soal.Answer, len(paper.Items))
+		for i, item := range paper.Items {
+			q := &doc.Questions[item.Question]
+			k, _ := key.Question(q.ID)
+			answers[i] = solved(q, k, item)
+		}
+		composed, refused, err := soal.Compose(doc, paper, answers)
+		must(err)
+		if len(refused) > 0 {
+			t.Fatal(refused)
+		}
+		xml, points, response = composed, key.MaxScore, ""
+		for _, q := range key.Questions {
+			if q.Type == ispring.KeyTypeEssay {
+				points -= q.Points
+			}
+		}
+	}
 	svc := submission.NewIntakeService(lan.db)
 	ctx := t.Context()
 	_, err = svc.RecordFinalSubmission(ctx, submission.IntakeRequest{TenantID: 1, PesertaID: 20, NoID: "001", MapelID: sql.NullInt64{Valid: true, Int64: 20}, SessionID: sql.NullInt64{Valid: true, Int64: lan.sid}, AttemptID: "attempt-001", AttemptToken: token, Validasi: fmt.Sprintf("1_001_%d", lan.sid), ScoreRaw: "10", MaxScoreRaw: "10", DetailXML: xml, SubmittedAt: time.Now().UTC()})
@@ -295,8 +337,8 @@ func testHandoffRoundTrip(t *testing.T, withTransfer bool, nginx string) {
 	  JOIN submission_intake i ON i.receipt_id=h.receipt_id
 	  JOIN exam_session s ON s.id=h.exam_session_id
 	  WHERE s.status='selesai' AND h.tenant_id=1 AND h.peserta_id=10 AND h.mapel_id=10
-	  AND h.exam_session_id=10 AND h.skor=10 AND d.answer_state='answered' AND d.response_json='{"choices":["4"]}' AND h.detail_xml=? AND i.status='graded'`, xml).Scan(&count))
-	if count != 1 {
+	  AND h.exam_session_id=10 AND h.skor=?1 AND d.answer_state='answered' AND ?2 IN ('',d.response_json) AND h.detail_xml=?3 AND i.status='graded'`, points, response, xml).Scan(&count))
+	if count != 1 && (crafterSample == "" || count == 0) {
 		t.Fatalf("expected one remapped, graded answer, got %d", count)
 	}
 	if withTransfer {

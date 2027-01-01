@@ -102,11 +102,14 @@ func readBlueprint(c *fiber.Ctx, tx *sql.Tx) (*blueprintDocument, error) {
 	if err != nil {
 		return nil, err
 	}
-	var source ispring.AnswerKey
-	if len(key) > maxAnalysisKeyBytes || json.Unmarshal([]byte(key), &source) != nil || source.Version != ispring.AnswerKeyVersion || len(source.Questions) == 0 || len(source.Questions) > maxAnalysisItems {
+	if len(key) > maxAnalysisKeyBytes {
 		return nil, errBlueprintUnavailable
 	}
-	bank := newResponseBank(id, d.name, source)
+	source, err := ispring.ReadKey(key)
+	if err != nil || source == nil || len(source.Questions) == 0 || len(source.Questions) > maxAnalysisItems {
+		return nil, errBlueprintUnavailable
+	}
+	bank := newResponseBank(id, d.name, *source)
 	if bank == nil {
 		return nil, errBlueprintUnavailable
 	}

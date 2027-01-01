@@ -53,7 +53,7 @@ type Question struct {
 	UserPairs   [][2]string     // premise -> response chosen by the student (matching)
 	UserOrder   []string        // item texts in the order the student arranged them (sequence)
 	UserPoints  [][2]float64    // places pressed on a picture, as fractions of it (hotspot)
-	Crafter     json.RawMessage // the answer as Aether Quiz Crafter judges it
+	Crafter     json.RawMessage `json:",omitempty"` // the answer as Aether Quiz Crafter judges it
 }
 
 type quizReportXML struct {

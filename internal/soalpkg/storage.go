@@ -16,6 +16,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/saroel01/aether-cbt/internal/crafter"
 	"github.com/saroel01/aether-cbt/internal/ispring"
 )
 
@@ -29,7 +30,7 @@ type StoreOptions struct {
 // StoreResult describes an extracted package.
 type StoreResult struct {
 	PackageUUID    string  // the uuid folder name under data/soal/{slug}/
-	EntryPath      string  // relative entry HTML, always "index.html"
+	EntryPath      string  // file with the questions: "index.html" or "quiz.json"
 	IspringVersion *string // best-effort iSpring version from index.html (Req 3.6a), nil if unknown
 	TotalSize      int64   // uploaded archive size in bytes
 	Checksum       string  // sha256 hex of the uploaded archive (audit/dedup)
@@ -45,7 +46,7 @@ type StoreResult struct {
 // Error Handling section.
 var (
 	ErrNotZip       = errors.New("soalpkg: uploaded file is not a valid ZIP archive")
-	ErrMissingIndex = errors.New("soalpkg: package has no index.html at its root")
+	ErrMissingIndex = errors.New("soalpkg: package has no index.html or quiz.json at its root")
 	ErrTooLarge     = errors.New("soalpkg: package exceeds the configured size limit")
 	ErrTooManyFiles = errors.New("soalpkg: package exceeds the configured file-count limit")
 	ErrZipSlip      = errors.New("soalpkg: package entry escapes the package directory (zip-slip)")
@@ -131,29 +132,28 @@ func Store(r io.Reader, baseDir string, opts StoreOptions) (*StoreResult, error)
 		return nil, err
 	}
 
-	keyJSON, keyStatus, summaryJSON := extractAnswerKey(destDir)
-	return &StoreResult{
-		PackageUUID:        packageUUID,
-		EntryPath:          "index.html",
-		IspringVersion:     version,
-		TotalSize:          n,
-		Checksum:           checksum,
-		AnswerKeyJSON:      keyJSON,
-		AnswerKeyStatus:    keyStatus,
-		ClientKeyExposure:  "server_only",
-		GradingSummaryJSON: summaryJSON,
-	}, nil
+	res := &StoreResult{PackageUUID: packageUUID, EntryPath: entryIspring, IspringVersion: version, TotalSize: n, Checksum: checksum, ClientKeyExposure: "server_only"}
+	if _, err := os.Stat(filepath.Join(destDir, entryIspring)); errors.Is(err, os.ErrNotExist) {
+		// A quiz of Crafter says itself what belongs to it, so nothing is guessed.
+		quiz, err := crafter.Open(destDir)
+		if err == nil {
+			err = quiz.Verify(destDir)
+		}
+		if err != nil {
+			_ = os.RemoveAll(destDir)
+			return nil, err
+		}
+		res.EntryPath = crafter.Entry
+	}
+	res.AnswerKeyJSON, res.AnswerKeyStatus, res.GradingSummaryJSON = extractAnswerKey(destDir)
+	return res, nil
 }
 
-// extractAnswerKey reads the extracted index.html and serializes its iSpring answer key
-// (audit C1, D1). Extraction is best-effort: any failure yields ("", "none", "") and never fails
-// the upload, so packages without player data still upload and are scored client-side.
+// extractAnswerKey reads the answer key of the extracted package (audit C1, D1). Extraction is
+// best-effort: any failure yields ("", "none", "") and never fails the upload; the check that
+// follows tells the teacher what is wrong.
 func extractAnswerKey(destDir string) (string, string, string) {
-	html, err := os.ReadFile(filepath.Join(destDir, "index.html"))
-	if err != nil {
-		return "", ispring.AnswerKeyNone, ""
-	}
-	key, err := ispring.ExtractAnswerKey(html)
+	key, err := ReadStoredKey(destDir, nil)
 	if err != nil {
 		return "", ispring.AnswerKeyNone, ""
 	}
@@ -209,17 +209,24 @@ func isRootIndex(f *zip.File, stripPrefix string) bool {
 	return strings.EqualFold(name, "index.html")
 }
 
-// detectRootPrefix locates index.html either at archive root ("") or inside a single
+// detectRootPrefix locates index.html, or the quiz of Crafter, either at archive root ("") or inside a single
 // top-level wrapper directory ("<Folder>/", common when zipped via macOS Finder or Windows
 // Explorer). Returns ("", false) if no valid root index.html exists.
 func detectRootPrefix(zr *zip.Reader) (string, bool) {
+	if prefix, ok := rootPrefix(zr, entryIspring); ok {
+		return prefix, true
+	}
+	return rootPrefix(zr, crafter.Entry)
+}
+
+func rootPrefix(zr *zip.Reader, entry string) (string, bool) {
 	// 1. Direct root index.html takes precedence.
 	for _, f := range zr.File {
 		name := strings.TrimPrefix(entryName(f), "./")
 		if isIgnoredArchiveMeta(name) {
 			continue
 		}
-		if strings.EqualFold(name, "index.html") {
+		if strings.EqualFold(name, entry) {
 			return "", true
 		}
 	}
@@ -247,7 +254,7 @@ func detectRootPrefix(zr *zip.Reader) (string, bool) {
 		} else if singleTop != top {
 			return "", false
 		}
-		if strings.EqualFold(name[slash+1:], "index.html") {
+		if strings.EqualFold(name[slash+1:], entry) {
 			hasIndexInTop = true
 		}
 	}

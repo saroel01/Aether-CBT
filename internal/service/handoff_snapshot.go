@@ -101,9 +101,8 @@ func ReadWaveSnapshot(ctx context.Context, tx *sql.Tx, tenantID, sessionID int64
 	if s.KeyPolicy == models.KeyExposurePolicyForbidClientKey && s.KeyExposure != models.ClientKeyExposureServerOnly {
 		return s, ids, fmt.Errorf("%w: kebijakan ujian tidak mengizinkan kunci tertanam di paket iSpring", ErrHandoffConflict)
 	}
-	var key ispring.AnswerKey
-	if err := json.Unmarshal([]byte(answerKey), &key); err != nil ||
-		key.Version != ispring.AnswerKeyVersion || key.Status != s.PackageAssurance || len(key.Questions) == 0 {
+	key, err := ispring.ReadKey(answerKey)
+	if err != nil || key == nil || key.Status != s.PackageAssurance || len(key.Questions) == 0 {
 		return s, ids, fmt.Errorf("%w: paket tidak memiliki kunci soal yang dapat diverifikasi", ErrHandoffConflict)
 	}
 	// A scored essay must have a portable item ID and a known maximum so
@@ -129,7 +128,7 @@ func ReadWaveSnapshot(ctx context.Context, tx *sql.Tx, tenantID, sessionID int64
 		return s, ids, err
 	}
 	if err == nil {
-		s.Blueprint, err = normalizeHandoffBlueprint([]byte(labels), &key)
+		s.Blueprint, err = normalizeHandoffBlueprint([]byte(labels), key)
 		if err != nil {
 			return s, ids, err
 		}

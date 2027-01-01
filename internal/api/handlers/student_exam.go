@@ -273,7 +273,7 @@ func StartExamSession(c *fiber.Ctx) error {
 	}
 
 	if _, err := submission.EnsurePaper(c.UserContext(), db.DB, submission.PaperOwner{
-		AttemptID: startRes.AttemptID, TenantID: tenantID, PesertaID: req.PesertaID, PackageID: pkg.ID}, doc); err != nil {
+		AttemptID: startRes.AttemptID, TenantID: tenantID, PesertaID: req.PesertaID, PackageID: pkg.ID, SessionID: req.SessionID}, doc); err != nil {
 		log.Printf("[EXAM] paper for student %d: %v", req.PesertaID, err)
 		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Soal belum bisa disiapkan. Tekan Mulai ujian sekali lagi.")
 	}

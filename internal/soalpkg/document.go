@@ -1,12 +1,9 @@
 package soalpkg
 
 import (
-	"fmt"
-	"os"
 	"path/filepath"
 	"sync"
 
-	"github.com/saroel01/aether-cbt/internal/ispring"
 	"github.com/saroel01/aether-cbt/internal/soal"
 )
 
@@ -61,10 +58,9 @@ func LoadDocument(packageDir string) (*soal.Document, error) {
 }
 
 func readDocument(dir string) (*soal.Document, error) {
-	html, err := os.ReadFile(filepath.Join(dir, "index.html"))
+	s, err := open(inFolder(dir))
 	if err != nil {
-		return nil, fmt.Errorf("soalpkg: read package entry: %w", err)
+		return nil, err
 	}
-	doc, _, err := ispring.ReadDocument(html)
-	return doc, err
+	return s.document()
 }

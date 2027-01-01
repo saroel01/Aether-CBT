@@ -3,7 +3,6 @@ package handlers
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"log"
 	"math"
@@ -108,11 +107,11 @@ func storedKey(ctx context.Context, q interface {
 	if err := q.QueryRowContext(ctx, `SELECT COALESCE(answer_key,'') FROM soal_package WHERE id=?`, packageID).Scan(&raw); err != nil {
 		return nil, err
 	}
-	key := &ispring.AnswerKey{}
-	if raw == "" {
-		return key, nil
+	key, err := ispring.ReadKey(raw)
+	if key == nil {
+		key = &ispring.AnswerKey{}
 	}
-	return key, json.Unmarshal([]byte(raw), key)
+	return key, err
 }
 
 // getPackageFile serves a picture, sound or video of a package by its number.
@@ -153,10 +152,6 @@ func setEssayPoints(c *fiber.Ctx) error {
 	if err != nil {
 		return teachingError(c)
 	}
-	html, err := os.ReadFile(filepath.Join(dir, "index.html"))
-	if err != nil {
-		return utils.ErrorResponse(c, 404, "Berkas soal tidak ada di server. Unggah ulang soal ini.")
-	}
 	tx, err := db.DB.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
 	if err != nil {
 		return teachingError(c)
@@ -173,14 +168,17 @@ func setEssayPoints(c *fiber.Ctx) error {
 	for question, p := range in.Points {
 		points[question] = p
 	}
-	key, err := ispring.ExtractAnswerKeyWith(html, points)
+	key, err := soalpkg.ReadStoredKey(dir, points)
+	if errors.Is(err, os.ErrNotExist) {
+		return utils.ErrorResponse(c, 404, "Berkas soal tidak ada di server. Unggah ulang soal ini.")
+	}
 	if err != nil {
 		return utils.ErrorResponse(c, 422, "Isi soal ini tidak bisa dibaca.")
 	}
 	saved := key.EssayPoints()
 	for question := range in.Points {
 		if saved[question] == 0 {
-			return utils.ErrorResponse(c, 400, "Nilai soal ini sudah diatur di iSpring.")
+			return utils.ErrorResponse(c, 400, "Nilai soal ini sudah diatur di berkas soalnya.")
 		}
 	}
 	if err := service.SetPackageKey(ctx, tx, tenant, id, key); err != nil {

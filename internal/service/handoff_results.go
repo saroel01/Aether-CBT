@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"reflect"
 	"regexp"
 	"slices"
@@ -147,11 +148,11 @@ func resultContext(ctx context.Context, tx *sql.Tx, h Handoff, ids SnapshotLocal
 	if blocked != "" {
 		return wave, nil, fmt.Errorf("%w: %s", ErrHandoffConflict, blocked)
 	}
-	var key ispring.AnswerKey
-	if err = json.Unmarshal([]byte(raw), &key); err != nil || key.Status != wave.PackageAssurance || submission.PayloadHash(raw) != wave.KeyHash {
+	key, err := ispring.ReadKey(raw)
+	if err != nil || key == nil || key.Status != wave.PackageAssurance || submission.PayloadHash(raw) != wave.KeyHash {
 		return wave, nil, ErrHandoffConflict
 	}
-	return wave, &key, nil
+	return wave, key, nil
 }
 
 // Verification never corrects a score. If the package, grading rules or any
@@ -320,7 +321,7 @@ func ReadWaveResults(ctx context.Context, tx *sql.Tx, h Handoff, ids SnapshotLoc
 			}
 			if grades.AutomaticScore != nil {
 				final := s.Score
-				s.FinalScore, s.Score, s.Corrections = &final, *grades.AutomaticScore, grades.Corrections
+				s.FinalScore, s.Score, s.Corrections = &final, math.Max(0, *grades.AutomaticScore), grades.Corrections
 				if !(final >= 0 && final <= s.MaxScore) || len(grades.Corrections) == 0 || len(grades.Corrections) > maxWaveEssayRevisions {
 					return nil, ErrHandoffConflict
 				}

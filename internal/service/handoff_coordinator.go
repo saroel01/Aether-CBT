@@ -276,7 +276,7 @@ func (h HandoffCoordinator) Import(ctx context.Context, tenantID, sessionID int6
 			if err != nil || digest != msg.Digest {
 				return out, ErrHandoffConflict
 			}
-			if _, err := msg.Wave.checkedKey(); err != nil {
+			if _, _, err := msg.Wave.checkedKey(); err != nil {
 				return out, err
 			}
 			return HandoffImportResult{Status: phase, SessionID: existing.SessionID, Deduplicated: true}, nil

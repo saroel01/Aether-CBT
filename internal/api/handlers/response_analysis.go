@@ -3,7 +3,6 @@ package handlers
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -193,15 +192,15 @@ func readBanks(ctx context.Context, tx *sql.Tx, tenantID int, scope string, args
 		if lo == "" || lo != hi || lo != submission.PayloadHash(key) {
 			continue
 		}
-		var source ispring.AnswerKey
-		if json.Unmarshal([]byte(key), &source) != nil || source.Version != ispring.AnswerKeyVersion {
+		source, err := ispring.ReadKey(key)
+		if err != nil {
 			continue
 		}
 		total += len(source.Questions)
 		if total > maxAnalysisItems {
 			return nil, errAnalysisLimit
 		}
-		if b := newResponseBank(id, name, source); b != nil {
+		if b := newResponseBank(id, name, *source); b != nil {
 			banks[id] = b
 			revisions[id] = blueprintRevision(tenantID, id, uuid, checksum, lo)
 		}

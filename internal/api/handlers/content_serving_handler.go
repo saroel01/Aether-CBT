@@ -56,7 +56,7 @@ func examPaper(c *fiber.Ctx) (*service.ContentContext, string, *soal.Document, *
 	}
 	// Attempts that were open during an update get their paper here.
 	paper, err := submission.EnsurePaper(c.UserContext(), db.DB, submission.PaperOwner{
-		AttemptID: ctx.AttemptID, TenantID: ctx.TenantID, PesertaID: ctx.PesertaID, PackageID: ctx.PackageID}, doc)
+		AttemptID: ctx.AttemptID, TenantID: ctx.TenantID, PesertaID: ctx.PesertaID, PackageID: ctx.PackageID, SessionID: ctx.SessionID}, doc)
 	return ctx, dir, doc, paper, err
 }
 

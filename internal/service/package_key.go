@@ -6,12 +6,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
-	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/saroel01/aether-cbt/internal/ispring"
 	"github.com/saroel01/aether-cbt/internal/models"
+	"github.com/saroel01/aether-cbt/internal/soalpkg"
 	"github.com/saroel01/aether-cbt/internal/submission"
 )
 
@@ -46,15 +46,11 @@ func RefreshPackageKeys(ctx context.Context, database *sql.DB, soalDir string) (
 	rows.Close()
 	changed := 0
 	for _, p := range packages {
-		html, err := os.ReadFile(filepath.Join(soalDir, p.slug, p.uuid, "index.html"))
-		if err != nil {
-			continue
-		}
 		var old ispring.AnswerKey
 		if p.current != "" && json.Unmarshal([]byte(p.current), &old) != nil {
 			continue
 		}
-		key, err := ispring.ExtractAnswerKeyWith(html, old.EssayPoints())
+		key, err := soalpkg.ReadStoredKey(filepath.Join(soalDir, p.slug, p.uuid), old.EssayPoints())
 		if err != nil || key.Status == ispring.AnswerKeyNone {
 			continue
 		}

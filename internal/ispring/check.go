@@ -40,6 +40,7 @@ type CheckReport struct {
 	WarningCount   int       `json:"warning_count"`
 	QuizTitle      string    `json:"quiz_title"` // title typed in iSpring; students see the exam's title
 	Findings       []Finding `json:"findings"`
+	Source         string    `json:"source,omitempty"` // "crafter" for a quiz made in Aether Quiz Crafter
 }
 
 func (r *CheckReport) add(f Finding) {

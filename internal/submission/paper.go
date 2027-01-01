@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"sync"
 
 	"github.com/saroel01/aether-cbt/internal/soal"
 )
@@ -20,6 +21,7 @@ var ErrNoPaper = errors.New("submission: attempt has no paper")
 type PaperOwner struct {
 	AttemptID                      string
 	TenantID, PesertaID, PackageID int
+	SessionID                      int // students of one session share the packages evenly
 }
 
 // EnsurePaper returns the paper of an attempt and draws one on the first call. Reloading,
@@ -29,22 +31,68 @@ func EnsurePaper(ctx context.Context, database *sql.DB, owner PaperOwner, doc *s
 	if !errors.Is(err, ErrNoPaper) {
 		return paper, err
 	}
+	if len(doc.Packs) > 1 {
+		// A whole class presses Start at once; each must see what the one before received.
+		drawing.Lock()
+		defer drawing.Unlock()
+	}
+	paper, err = draw(ctx, database, owner, doc)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := json.Marshal(paper)
+	if err != nil {
+		return nil, err
+	}
+	// Two requests at once keep the first paper.
+	if _, err := database.ExecContext(ctx, `INSERT INTO exam_paper(attempt_id,tenant_id,peserta_id,package_id,paper,session_id,pack) VALUES(?,?,?,?,?,nullif(?,0),?) ON CONFLICT(attempt_id) DO NOTHING`,
+		owner.AttemptID, owner.TenantID, owner.PesertaID, owner.PackageID, string(raw), owner.SessionID, paper.Pack); err != nil {
+		return nil, fmt.Errorf("store paper: %w", err)
+	}
+	paper, _, err = readPaper(ctx, database, owner.AttemptID)
+	return paper, err
+}
+
+var drawing sync.Mutex
+
+func draw(ctx context.Context, database *sql.DB, owner PaperOwner, doc *soal.Document) (*soal.Paper, error) {
 	var seed [16]byte
 	if _, err := cryptorand.Read(seed[:]); err != nil {
 		return nil, err
 	}
 	random := rand.New(rand.NewPCG(binary.LittleEndian.Uint64(seed[:8]), binary.LittleEndian.Uint64(seed[8:])))
-	raw, err := json.Marshal(soal.NewPaper(doc, random.Perm))
+	if doc.Arrange == nil {
+		return soal.NewPaper(doc, random.Perm), nil
+	}
+	if len(doc.Packs) == 0 {
+		return doc.Arrange(0, fmt.Sprintf("%08x", random.Uint32()))
+	}
+	used := make([]int, len(doc.Packs)+1)
+	rows, err := database.QueryContext(ctx, `SELECT pack,count(*) FROM exam_paper WHERE session_id=? AND package_id=? AND pack>0 GROUP BY pack`, owner.SessionID, owner.PackageID)
 	if err != nil {
+		return nil, fmt.Errorf("count packages: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var pack, n int
+		if err := rows.Scan(&pack, &n); err != nil {
+			return nil, err
+		}
+		if pack <= len(doc.Packs) {
+			used[pack] = n
+		}
+	}
+	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	// Two requests at once keep the first paper.
-	if _, err := database.ExecContext(ctx, `INSERT INTO exam_paper(attempt_id,tenant_id,peserta_id,package_id,paper) VALUES(?,?,?,?,?) ON CONFLICT(attempt_id) DO NOTHING`,
-		owner.AttemptID, owner.TenantID, owner.PesertaID, owner.PackageID, string(raw)); err != nil {
-		return nil, fmt.Errorf("store paper: %w", err)
+	// The first of a random order with the lowest count, so that neighbours cannot guess.
+	pack := 0
+	for _, i := range random.Perm(len(doc.Packs)) {
+		if pack == 0 || used[i+1] < used[pack] {
+			pack = i + 1
+		}
 	}
-	paper, _, err = readPaper(ctx, database, owner.AttemptID)
-	return paper, err
+	return doc.Arrange(pack, "")
 }
 
 func readPaper(ctx context.Context, database *sql.DB, attemptID string) (*soal.Paper, int, error) {

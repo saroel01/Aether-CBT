@@ -74,19 +74,18 @@ type Source struct {
 	Draft    quiz.Draft
 }
 
-// Is reports whether an extracted package comes from Crafter.
-func Is(dir string) bool {
-	info, err := os.Stat(filepath.Join(dir, Entry))
-	return err == nil && info.Mode().IsRegular()
-}
-
 var extensions = map[string]string{"image/png": ".png", "image/jpeg": ".jpg", "audio/wav": ".wav", "audio/mpeg": ".mp3", "video/mp4": ".mp4", "video/webm": ".webm"}
 
 func mediaPath(a quiz.Asset) string { return "media/" + a.Digest + extensions[a.MediaType] }
 
 // Open reads the quiz of an extracted package.
 func Open(dir string) (*Source, error) {
-	head, err := os.ReadFile(filepath.Join(dir, manifestFile))
+	return Read(func(name string) ([]byte, error) { return os.ReadFile(filepath.Join(dir, name)) })
+}
+
+// Read reads the quiz through file, which returns one file of the package.
+func Read(file func(name string) ([]byte, error)) (*Source, error) {
+	head, err := file(manifestFile)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("%w: no %s", ErrDamaged, manifestFile)
 	} else if err != nil {
@@ -112,7 +111,7 @@ func Open(dir string) (*Source, error) {
 	if m.Entry != Entry || at < 0 {
 		return nil, fmt.Errorf("%w: entry %q", ErrDamaged, m.Entry)
 	}
-	raw, err := os.ReadFile(filepath.Join(dir, Entry))
+	raw, err := file(Entry)
 	if err != nil {
 		return nil, fmt.Errorf("crafter: read package: %w", err)
 	}

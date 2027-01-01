@@ -60,8 +60,8 @@ func readItemCorrection(c *fiber.Ctx, tx *sql.Tx, id int, question string) (*ite
  WHERE e.soal_package_id=p.id AND s.deleted_at IS NULL AND unixepoch(s.waktu_selesai)>unixepoch('now') AND `+sessionBegun+`),`+packageTransfer+` FROM soal_package p WHERE p.id=?`, id).Scan(&raw, &running, &transfer); err != nil {
 		return nil, err
 	}
-	var key ispring.AnswerKey
-	if json.Unmarshal([]byte(raw), &key) != nil {
+	key, err := ispring.ReadKey(raw)
+	if err != nil || key == nil {
 		return nil, sql.ErrNoRows
 	}
 	v := &itemCorrectionView{QuestionID: question, History: []itemCorrectionVersion{}, Choices: []string{}, Correct: []string{}}

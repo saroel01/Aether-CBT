@@ -31,6 +31,8 @@ type ContentQuestion struct {
 	Order      []string        `json:"order,omitempty"`
 
 	body any // answer area without presentation, for comparison
+	// Meaning replaces the signature for a question of another program.
+	Meaning string `json:"-"`
 }
 
 // ReadContent lists the scored questions of an exported index.html. Images are
@@ -116,6 +118,9 @@ func ResultType(kind string) string {
 // iSpring's own IDs, fonts and layout, which change with every export, and names each
 // picture through assetID so that a different picture gives a different signature.
 func (q ContentQuestion) Signature(assetID func(rel string) string) string {
+	if q.Meaning != "" {
+		return q.Meaning
+	}
 	pictures := func(list []string) []string {
 		out := make([]string, len(list))
 		for i, rel := range list {
