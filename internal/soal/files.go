@@ -30,13 +30,11 @@ func (q *Question) Files() []int {
 			media(item.Media)
 		}
 	}
-	for _, paragraph := range q.Text {
-		for _, part := range paragraph {
-			text(part.HTML)
-		}
-	}
+	q.parts(func(part Part) { text(part.HTML) })
 	return out
 }
+
+func (p *Passage) files() []int { return (&Question{HTML: p.HTML, Media: p.Media}).Files() }
 
 // HasImage reports whether the question shows a picture, also inside its options.
 func (q *Question) HasImage() bool {

@@ -7,6 +7,8 @@ import "slices"
 type Paper struct {
 	Version int         `json:"v"`
 	Items   []PaperItem `json:"q"`
+	Pack    int         `json:"p,omitempty"` // the package drawn, counted from 1
+	Code    string      `json:"c,omitempty"` // names the draw, so that it can be made again
 }
 
 // Drawn is the number of questions one student receives, pages to read included.
@@ -27,6 +29,7 @@ type PaperItem struct {
 	Question int     `json:"i"`
 	Options  []int   `json:"o,omitempty"`
 	Lists    [][]int `json:"l,omitempty"`
+	Targets  []int   `json:"t,omitempty"` // of TypePlace
 }
 
 // NewPaper draws a paper. perm returns a random order of n things.
@@ -88,12 +91,13 @@ type Sheet struct {
 	Title     string     `json:"title"`
 	Questions []Question `json:"questions"`
 	Files     []int      `json:"files"` // files used by these questions
+	Passages  []Passage  `json:"passages,omitempty"`
 }
 
 // Sheet lays out a paper. Nothing in it tells which answer is right.
 func (p *Paper) Sheet(doc *Document) (Sheet, bool) {
 	s := Sheet{Title: doc.Title, Questions: make([]Question, 0, len(p.Items)), Files: []int{}}
-	used := map[int]bool{}
+	used, passages := map[int]bool{}, map[int]int{}
 	for _, item := range p.Items {
 		if item.Question < 0 || item.Question >= len(doc.Questions) {
 			return Sheet{}, false
@@ -105,6 +109,28 @@ func (p *Paper) Sheet(doc *Document) (Sheet, bool) {
 				return Sheet{}, false
 			}
 			q.Options = options
+		}
+		if len(item.Targets) > 0 {
+			targets, ok := arrange(q.Targets, item.Targets)
+			if !ok {
+				return Sheet{}, false
+			}
+			q.Targets = targets
+		}
+		if q.Passage != nil {
+			at, sent := passages[*q.Passage]
+			if !sent {
+				if *q.Passage < 0 || *q.Passage >= len(doc.Passages) {
+					return Sheet{}, false
+				}
+				passage := doc.Passages[*q.Passage]
+				at = len(s.Passages)
+				passages[*q.Passage], s.Passages = at, append(s.Passages, passage)
+				for _, file := range passage.files() {
+					used[file] = true
+				}
+			}
+			q.Passage = &at
 		}
 		if len(item.Lists) > 0 {
 			if len(item.Lists) != len(q.Lists) {
@@ -152,6 +178,11 @@ func (p *Paper) Shows(doc *Document, file int) bool {
 		return false
 	}
 	return slices.ContainsFunc(p.Items, func(item PaperItem) bool {
-		return item.Question >= 0 && item.Question < len(doc.Questions) && slices.Contains(doc.Questions[item.Question].Files(), file)
+		if item.Question < 0 || item.Question >= len(doc.Questions) {
+			return false
+		}
+		q := &doc.Questions[item.Question]
+		return slices.Contains(q.Files(), file) ||
+			q.Passage != nil && *q.Passage >= 0 && *q.Passage < len(doc.Passages) && slices.Contains(doc.Passages[*q.Passage].files(), file)
 	})
 }

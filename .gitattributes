@@ -1,0 +1,2 @@
+# The copies are checked by hash, so Windows must not change their line endings.
+internal/crafter/** text eol=lf
