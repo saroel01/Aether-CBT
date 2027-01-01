@@ -1,3 +1,4 @@
+import type { ExamScreen } from '#lib/types/api.js';
 import type { AttemptState, QuizState } from '#lib/utils/quiz.js';
 
 export interface Named {
@@ -25,6 +26,8 @@ export interface TryoutPart {
 	extendable?: boolean;
 	/** The committee can decide when it starts. */
 	startable?: boolean;
+	screen?: ExamScreen;
+	animate?: boolean;
 }
 
 export interface Tryout {
@@ -99,6 +102,8 @@ export interface TryoutPackage extends Named {
 	questions_per_student?: number;
 	/** Time limit typed in iSpring. */
 	minutes?: number;
+	/** Can use the student page of Aether Quiz Crafter. */
+	crafter?: boolean;
 }
 
 export interface TryoutOptions {
@@ -124,6 +129,9 @@ export interface PartRow {
 	minutes: string;
 	elective: boolean;
 	begun: boolean;
+	/** Only for questions of Aether Quiz Crafter. */
+	screen: ExamScreen;
+	animate: boolean;
 	/** Only for a part that has begun and may have been given extra time. */
 	end?: string;
 }
@@ -192,7 +200,7 @@ export function withSections(subjects: Named[]): Named[] {
 export function utbkRows(subjects: Named[], key: () => number): PartRow[] {
 	return UTBK_SECTIONS.map(({ name, minutes }) => ({
 		key: key(), session_id: 0, subject_id: subjects.find((s) => s.name.toLowerCase() === name.toLowerCase())?.id ?? 0, package_id: 0,
-		start: '', minutes: String(minutes), elective: false, begun: false
+		start: '', minutes: String(minutes), elective: false, begun: false, screen: 'cbt' as const, animate: false
 	}));
 }
 

@@ -131,6 +131,12 @@ export interface SoalPackage {
 	created_at: string;
 }
 
+/** What students see: the screen of this application or the student page of Aether Quiz Crafter. */
+export type ExamScreen = 'cbt' | 'crafter';
+
+/** Questions made with Aether Quiz Crafter; only those can use its student page. */
+export const isCrafter = (pkg?: { entry_path?: string } | null): boolean => pkg?.entry_path === 'quiz.json';
+
 export type ExamKind = 'semester' | 'ulangan' | 'tryout';
 
 export const EXAM_KIND_LABEL: Readonly<Record<ExamKind, string>> = {
@@ -154,6 +160,10 @@ export interface Exam {
 	kkm: number;
 	shuffle_questions: boolean;
 	shuffle_answers: boolean;
+	layar?: ExamScreen;
+	layar_animasi?: boolean;
+	/** A student already opened the exam, so the screen stays. */
+	layar_tetap?: boolean;
 	created_at?: string;
 }
 

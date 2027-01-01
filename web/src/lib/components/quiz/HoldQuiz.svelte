@@ -6,6 +6,8 @@
 	import { formatDateTime, formatTime, toLocalDateTimeInput, type SchoolTimezone } from '#lib/utils/format.js';
 	import { describeFacts, packageFacts, suggestMinutes } from '#lib/utils/packageFacts.js';
 	import { MAX_MINUTES, MIN_MINUTES, readKkm, readMinutes, type Quiz, type QuizChoice, type QuizClash } from '#lib/utils/quiz.js';
+	import type { ExamScreen } from '#lib/types/api.js';
+	import ScreenChoice from '#lib/components/exam/ScreenChoice.svelte';
 	import Button from '#lib/components/ui/Button.svelte';
 	import Input from '#lib/components/ui/Input.svelte';
 	import Modal from '#lib/components/ui/Modal.svelte';
@@ -30,6 +32,8 @@
 	let kkm = $state('75');
 	let minutes = $state('40');
 	let start = $state<string>();
+	let screen = $state<ExamScreen>('cbt');
+	let animate = $state(false);
 	let clashes = $state.raw<QuizClash[]>([]);
 	let busy = $state(false);
 	let issue = $state('');
@@ -46,6 +50,10 @@
 		name = own.some((q) => q.name === pkg.name) ? `${pkg.name} (${own.filter((q) => q.package_id === pkg.id).length + 1})` : pkg.name;
 		const last = own[0] ?? held.find((q) => !q.kind);
 		if (last) { kkm = String(last.kkm).replace('.', ','); minutes = String(last.minutes); }
+		// As the teacher chose the last time.
+		const before = pkg.crafter ? held.find((q) => q.crafter && !q.kind) : undefined;
+		screen = before?.screen ?? 'cbt';
+		animate = before?.animate ?? false;
 		minutes = suggestMinutes(packageFacts(pkg.summary), minutes, MIN_MINUTES, MAX_MINUTES);
 	}
 
@@ -83,7 +91,8 @@
 		try {
 			const { data } = await apiRequest<{ id: number }>('/teacher/quizzes', {
 				method: 'POST',
-				body: { package_id: packageId, class_ids: classes, name: name.trim(), kkm: readKkm(kkm), minutes: readMinutes(minutes), start_at: start }
+				body: { package_id: packageId, class_ids: classes, name: name.trim(), kkm: readKkm(kkm), minutes: readMinutes(minutes), start_at: start,
+					...(pkg?.crafter && { screen, animate }) }
 			});
 			oncreated(data.id);
 		} catch (err) { issue = getErrorMessage(err, 'Ulangan belum dibuat. Coba lagi.'); }
@@ -124,6 +133,7 @@
 				</div>
 			</fieldset>
 			<QuizTime {zone} bind:minutes bind:start disabled={busy} />
+			{#if pkg.crafter}<ScreenChoice bind:screen bind:animate path={`/teacher/teaching/packages/${pkg.id}`} name={pkg.name} disabled={busy} />{/if}
 			<div class="kkm">
 				<Input label="KKM" type="text" inputmode="decimal" maxlength={5} bind:value={kkm} required disabled={busy}
 					error={kkm && readKkm(kkm) === null ? 'Isi antara 0 dan 100.' : ''} />

@@ -169,6 +169,9 @@ func testHandoffRoundTrip(t *testing.T, withTransfer bool, nginx, crafterSample 
 	src.sid = 10
 	exec(src, "INSERT INTO soal_package(id,tenant_id,nama,package_uuid,entry_path,answer_key,answer_key_status,checksum) VALUES(10,1,'Test',?,?,?,?,?)", pkg.PackageUUID, pkg.EntryPath, pkg.AnswerKeyJSON, pkg.AnswerKeyStatus, pkg.Checksum)
 	exec(src, "INSERT INTO exam(id,tenant_id,mapel_id,soal_package_id) VALUES(10,1,10,10)")
+	if crafterSample != "" {
+		exec(src, "UPDATE exam SET layar='crafter',layar_animasi=1")
+	}
 	exec(src, `INSERT INTO exam_session(id,tenant_id,exam_id,nama,waktu_mulai,waktu_selesai,token,status) VALUES(10,1,10,'Pagi',datetime('now','+1 hour'),datetime('now','+3 hours'),'ABC123','terjadwal')`)
 	exec(src, "INSERT INTO exam_session_kelas(session_id,kelas_id) VALUES(10,10)")
 	exec(src, "INSERT INTO exam_session_ruang(session_id,ruang_id) VALUES(10,10)")
@@ -228,6 +231,13 @@ func testHandoffRoundTrip(t *testing.T, withTransfer bool, nginx, crafterSample 
 	lan.sid = receive(lan, src, "exam", send(src, lan, "prepare")).SessionID
 	if lan.sid == src.sid || lan.sid <= 0 {
 		t.Fatal("new wave required")
+	}
+	if crafterSample != "" {
+		var screen string
+		must(lan.db.QueryRow("SELECT layar||layar_animasi FROM exam").Scan(&screen))
+		if screen != "crafter1" {
+			t.Fatalf("the other server shows %q", screen)
+		}
 	}
 	receive(src, lan, "acknowledgement", send(lan, src, "receipt"))
 	receive(lan, src, "activation", send(src, lan, "activate"))

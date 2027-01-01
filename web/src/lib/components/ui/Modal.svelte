@@ -68,6 +68,9 @@
 
 	function handleKeydown(e: KeyboardEvent): void {
 		if (!panel || panels.at(-1) !== panel || e.defaultPrevented) return;
+		// A page shown in front of this dialog has its own keys.
+		const front = document.querySelector('dialog:modal');
+		if (front && !front.contains(panel)) return;
 		if (e.key === 'Escape' && closeOnBackdrop) {
 			e.preventDefault();
 			handleClose();

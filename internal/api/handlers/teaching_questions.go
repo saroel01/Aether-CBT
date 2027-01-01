@@ -12,9 +12,11 @@ import (
 	"github.com/gofiber/fiber/v2"
 	"github.com/saroel01/aether-cbt/internal/db"
 	"github.com/saroel01/aether-cbt/internal/ispring"
+	"github.com/saroel01/aether-cbt/internal/models"
 	"github.com/saroel01/aether-cbt/internal/service"
 	"github.com/saroel01/aether-cbt/internal/soal"
 	"github.com/saroel01/aether-cbt/internal/soalpkg"
+	"github.com/saroel01/aether-cbt/internal/submission"
 	"github.com/saroel01/aether-cbt/internal/utils"
 )
 
@@ -97,6 +99,35 @@ func getPackageQuestions(c *fiber.Ctx) error {
 		questions = append(questions, out)
 	}
 	return utils.SuccessResponse(c, fiber.Map{"title": doc.Title, "show_key": showKey, "can_edit": !access.Viewer && !access.Started && !access.Transferring, "questions": questions, "passages": doc.Passages}, "Isi soal")
+}
+
+// getPackageSample returns what a student would receive, without the key, for the screens of an
+// exam that are shown beforehand.
+func getPackageSample(c *fiber.Ctx) error {
+	c.Set("Cache-Control", "private, no-store")
+	dir, _, err := packageDir(c)
+	if errors.Is(err, sql.ErrNoRows) {
+		return utils.ErrorResponse(c, 404, "Soal tidak ditemukan.")
+	}
+	if err != nil {
+		return teachingError(c)
+	}
+	doc, err := soalpkg.LoadDocument(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return utils.ErrorResponse(c, 404, "Berkas soal tidak ada di server. Unggah ulang soal ini.")
+	}
+	var paper *soal.Paper
+	if err == nil {
+		paper, err = submission.SamplePaper(doc)
+	}
+	if err != nil {
+		return utils.ErrorResponse(c, 422, "Isi soal ini tidak bisa ditampilkan.")
+	}
+	sheet, ok := paper.Sheet(doc)
+	if !ok || len(sheet.Questions) == 0 {
+		return utils.ErrorResponse(c, 422, "Isi soal ini tidak bisa ditampilkan.")
+	}
+	return utils.SuccessResponse(c, withScreen(fiber.Map{"sheet": sheet}, doc, paper, models.ExamScreen{Layar: models.ScreenCrafter}), "Contoh tampilan")
 }
 
 // storedKey returns the key of a package, empty when it has none.

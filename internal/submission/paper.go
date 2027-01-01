@@ -55,6 +55,17 @@ func EnsurePaper(ctx context.Context, database *sql.DB, owner PaperOwner, doc *s
 
 var drawing sync.Mutex
 
+// SamplePaper draws a paper that belongs to nobody, to show beforehand what students will see.
+func SamplePaper(doc *soal.Document) (*soal.Paper, error) {
+	switch {
+	case doc.Arrange == nil:
+		return soal.NewPaper(doc, rand.Perm), nil
+	case len(doc.Packs) == 0:
+		return doc.Arrange(0, fmt.Sprintf("%08x", rand.Uint32()))
+	}
+	return doc.Arrange(1, "")
+}
+
 func draw(ctx context.Context, database *sql.DB, owner PaperOwner, doc *soal.Document) (*soal.Paper, error) {
 	var seed [16]byte
 	if _, err := cryptorand.Read(seed[:]); err != nil {

@@ -9,6 +9,7 @@
 	import { ENTRY_SLACK, MAX_MINUTES, MIN_MINUTES, readMinutes } from '#lib/utils/quiz.js';
 	import { describeFacts, suggestMinutes, type PackageFacts } from '#lib/utils/packageFacts.js';
 	import { arrange, chain, needsCopy, nextStart, overlaps, packageOptions, partWord, UTBK_SECTIONS, utbkRows, withSections, type PartRow, type TryoutBook, type TryoutOptions } from '#lib/utils/tryout.js';
+	import ScreenChoice from '#lib/components/exam/ScreenChoice.svelte';
 	import LoadIssue from '#lib/components/admin/LoadIssue.svelte';
 	import Button from '#lib/components/ui/Button.svelte';
 	import EmptyState from '#lib/components/ui/EmptyState.svelte';
@@ -54,7 +55,7 @@
 		const elective = last?.elective ?? false;
 		const tomorrow = toLocalDateTimeInput(new Date(Date.now() + 86_400_000).toISOString(), zone).slice(0, 10);
 		return {
-			key: nextKey++, session_id: 0, subject_id: 0, package_id: 0, elective, begun: false,
+			key: nextKey++, session_id: 0, subject_id: 0, package_id: 0, elective, begun: false, screen: last?.screen ?? 'cbt', animate: last?.animate ?? false,
 			minutes: sequential ? '20' : last?.minutes ?? '90', start: nextStart(rows, elective, ENTRY_SLACK) ?? `${tomorrow}T07:30`
 		};
 	}
@@ -95,7 +96,7 @@
 				classes = tryout.classes.map((c) => c.id);
 				locked = tryout.parts.some((p) => p.begun) ? [...classes] : [];
 				rows = tryout.parts.map((p) => ({
-					key: nextKey++, session_id: p.session_id, subject_id: p.subject_id, package_id: p.package_id, elective: p.elective, begun: p.begun,
+					key: nextKey++, session_id: p.session_id, subject_id: p.subject_id, package_id: p.package_id, elective: p.elective, begun: p.begun, screen: p.screen ?? 'cbt', animate: p.animate ?? false,
 					minutes: String(p.minutes), start: toLocalDateTimeInput(p.start_at, zone), end: p.begun ? toLocalDateTimeInput(p.end_at, zone) : undefined
 				}));
 			} else rows = [blank()];
@@ -107,6 +108,8 @@
 		const pkg = options?.packages.find((p) => p.id === id);
 		return pkg && { questions: pkg.questions ?? 0, perStudent: pkg.questions_per_student ?? 0, minutes: pkg.minutes ?? 0 };
 	}
+
+	const crafterOf = (row: PartRow) => options?.packages.find((p) => p.id === row.package_id && p.crafter);
 
 	function pickPackage(row: PartRow): void {
 		// The time of a section comes from the exam it imitates, not from iSpring.
@@ -137,7 +140,8 @@
 					parts: rows.map((row) => ({
 						session_id: row.session_id, package_id: row.package_id,
 						...(row.subject_id > 0 ? { subject_id: row.subject_id } : { subject_name: subjectName(row.subject_id) }),
-						...(!sequential && { start_at: localInputToRFC3339(row.start, zone) }), minutes: Number(row.minutes), elective: row.elective
+						...(!sequential && { start_at: localInputToRFC3339(row.start, zone) }), minutes: Number(row.minutes), elective: row.elective,
+						...(crafterOf(row) && { screen: row.screen, animate: row.animate })
 					}))
 				}
 			});
@@ -209,6 +213,7 @@
 					{#each rows as row, i (row.key)}
 						{@const other = clash.get(row.key)}
 						{@const facts = row.begun ? '' : describeFacts(factsOf(row.package_id))}
+						{@const crafter = row.begun ? undefined : crafterOf(row)}
 						{@const label = subjectName(row.subject_id) || `${sequential ? 'Bagian' : 'Mapel'} ${i + 1}`}
 						<li class="part">
 							{#if row.begun}
@@ -240,6 +245,7 @@
 									</div>
 								</div>
 								{#if facts}<p class="facts">{facts}</p>{/if}
+								{#if crafter}<div class="screen"><ScreenChoice bind:screen={row.screen} bind:animate={row.animate} path={`/admin/teaching/packages/${crafter.id}`} name={crafter.name} title={`Tampilan soal ${label}`} disabled={saving} /></div>{/if}
 								{#if sequential && needsCopy(options.packages.find((p) => p.id === row.package_id), row.subject_id, classes)}
 									<p class="facts">Aplikasi membuat salinan soal ini untuk {label}. Soal gurunya tidak berubah.</p>
 								{/if}
@@ -282,6 +288,7 @@
 	.clock { display: flex; flex-wrap: wrap; align-items: end; gap: .875rem 1.25rem; padding: 0 1.25rem 1.125rem; }
 	.clock > :global(*) { flex: 0 1 13.5rem; }
 	.facts { margin-top: .625rem; font-size: var(--text-sm); color: var(--text-secondary); }
+	.screen { margin-top: .875rem; }
 	.issue { margin-top: .625rem; font-size: var(--text-sm); font-weight: 500; color: var(--status-danger); }
 	.add { padding: 1rem 1.25rem; border-top: 1px solid var(--border-default); }
 	.note { padding: .875rem 1.125rem; border-radius: .75rem; font-size: var(--text-sm); background: var(--accent-soft); }

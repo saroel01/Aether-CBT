@@ -23,6 +23,7 @@ export interface TeacherPackage extends Scope {
 	/** A colleague may look; only the maker and admin may change. */
 	viewer?: boolean;
 	uploaded_by_role?: string;
+	entry_path?: string;
 	question_count?: number; blueprint_count?: number;
 	started?: boolean; transferring?: boolean; replaced?: boolean;
 }

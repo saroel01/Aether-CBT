@@ -36,9 +36,11 @@
 		blocked: boolean;
 		canFinish: boolean;
 		onfinish: () => void;
+		/** Said instead of where the answers are kept, for a sample. */
+		sample?: string;
 	}
 	const { crafter, onfail, sheet, files, student, answers, unsure, index, onanswer, onunsure, onmove, remaining, online, reconnected, timeDelayed,
-		saved, copied, blocked, canFinish, onfinish }: Props = $props();
+		saved, copied, blocked, canFinish, onfinish, sample }: Props = $props();
 
 	let host = $state<HTMLElement>();
 	let view = $state.raw<ExamView>();
@@ -55,7 +57,7 @@
 		const notice = examNotice({ saved, toast: toastState.items.at(-1), online, remaining, unfinished, timeDelayed, reconnected });
 		if (notice) return { kind: notice.kind, text: notice.text };
 		if (missing) return { kind: 'warn', text: 'Sebagian gambar atau rekaman belum termuat. Sedang dicoba lagi.' };
-		return { kind: 'good', text: online && copied ? 'Jawaban tersimpan' : 'Tersimpan di perangkat ini' };
+		return { kind: 'good', text: sample ?? (online && copied ? 'Jawaban tersimpan' : 'Tersimpan di perangkat ini') };
 	});
 	const shown = $derived<ExamState>({ left: remaining ?? null, note, canFull: canFullscreen, full: fullscreen });
 

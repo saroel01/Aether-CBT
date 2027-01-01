@@ -216,6 +216,57 @@ def smoke(browser, db):
     teacher.get_by_role("button", name="Akhiri ulangan").click()
     print("Teacher uploaded a quiz from Quiz Crafter; its answers were kept and graded.")
 
+    teacher.goto("/teacher?tab=mengajar")
+    row.get_by_role("button", name="Adakan ulangan", exact=True).click()
+    form = teacher.get_by_role("dialog", name="Adakan ulangan")
+    form.get_by_role("radio", name="Quiz Crafter").click()
+    form.get_by_role("button", name="Lihat contoh").click()
+    teacher.locator(".player .cover .go").wait_for()
+    teacher.keyboard.press("Escape")
+    expect(teacher.locator(".player")).to_have_count(0)
+    form.get_by_role("button", name="Mulai ulangan").click()
+    token = teacher.locator(".token-card .code").inner_text()
+    student = login(browser, "/student/login", "LT0001", "siswa123", token)
+    student.set_viewport_size({"width": 1280, "height": 800})
+    student.get_by_role("button", name="Mulai ujian").click()
+    question, onward = student.locator(".player main"), student.locator(".player footer .go")
+    student.locator(".player .cover .go").click()
+    student.locator(".player .card .go").click()
+    question.get_by_text("Oksigen, di kloroplas").click()
+    onward.click()
+    question.get_by_text("Salah", exact=True).wait_for()
+    onward.click()
+    for text in ("Nilai Januari 2024 negatif", "Nilai Juni tetap"):
+        question.get_by_text(text).click()
+    onward.click()
+    question.locator("input").first.wait_for()
+    onward.click()
+    question.locator("input").nth(1).fill("km/jam")
+    question.locator("input").nth(0).fill("4,5")
+    student.reload()
+    expect(question.locator("input").nth(1)).to_have_value("km/jam")
+    for _ in range(40):  # Moving through the page is not leaving it.
+        student.keyboard.press("Tab")
+    for _ in range(20):
+        if "Kumpulkan" in onward.inner_text():
+            break
+        wide = student.evaluate("document.documentElement.scrollWidth - innerWidth")
+        assert wide <= 0, "A question on the screen of Quiz Crafter is too wide"
+        onward.click()
+    left = db.execute("SELECT exit_total FROM cek_login ORDER BY id DESC LIMIT 1").fetchone()[0]
+    assert left == 0, f"{left} leaves recorded"
+    last = db.execute("SELECT max(id) FROM hasil_tes").fetchone()[0]
+    onward.click()
+    student.get_by_role("button", name="Kumpulkan").last.click()
+    student.get_by_role("dialog").get_by_text("Kode tanda terima:").wait_for(state="attached")
+    deadline = time.monotonic() + 10
+    while db.execute("SELECT score_source, skor FROM hasil_tes WHERE id>?", (last,)).fetchone() != CRAFTER_SCORE:
+        assert time.monotonic() < deadline, db.execute("SELECT status, score_source, skor FROM hasil_tes WHERE id>?", (last,)).fetchone()
+        time.sleep(0.1)
+    teacher.get_by_role("button", name="Akhiri", exact=True).click()
+    teacher.get_by_role("button", name="Akhiri ulangan").click()
+    print("The same quiz on the screen of Quiz Crafter gave the same score.")
+
     admin.goto("/admin/tryouts/form")
     admin.get_by_label("Nama tryout").fill("Tryout 1")
     admin.get_by_role("checkbox", name="XII-LT").check()

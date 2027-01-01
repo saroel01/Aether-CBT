@@ -81,17 +81,22 @@ func GetExamQuestions(c *fiber.Ctx) error {
 		log.Printf("[EXAM] saved answers of attempt %s: %v", ctx.AttemptKey, err)
 		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Jawaban yang tersimpan belum bisa dibaca. Muat ulang soal.")
 	}
-	out := fiber.Map{"attempt_key": ctx.AttemptKey, "epoch": ctx.Epoch, "sheet": sheet, "saved": saved}
-	if ctx.Screen.Layar == models.ScreenCrafter && doc.Screen != nil {
-		// The sheet stays: answers are kept by it, and it is shown when that page fails.
-		screen, files, err := doc.Screen(paper)
-		if err != nil {
-			log.Printf("[EXAM] Crafter screen of attempt %s: %v", ctx.AttemptKey, err)
-		} else {
-			out["crafter"] = fiber.Map{"screen": screen, "files": files, "animate": ctx.Screen.Animasi}
-		}
+	return utils.SuccessResponse(c, withScreen(fiber.Map{"attempt_key": ctx.AttemptKey, "epoch": ctx.Epoch, "sheet": sheet, "saved": saved}, doc, paper, ctx.Screen), "Soal ujian")
+}
+
+// withScreen adds what the student page of Aether Quiz Crafter needs, for an exam that uses it.
+// The sheet stays: answers are kept by it, and it is shown when that page fails.
+func withScreen(out fiber.Map, doc *soal.Document, paper *soal.Paper, want models.ExamScreen) fiber.Map {
+	if want.Layar != models.ScreenCrafter || doc.Screen == nil {
+		return out
 	}
-	return utils.SuccessResponse(c, out, "Soal ujian")
+	screen, files, err := doc.Screen(paper)
+	if err != nil {
+		log.Printf("[EXAM] Crafter screen: %v", err)
+		return out
+	}
+	out["crafter"] = fiber.Map{"screen": screen, "files": files, "animate": want.Animasi}
+	return out
 }
 
 // GetExamFile serves a picture, sound or video of the student's own questions by number.
