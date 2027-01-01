@@ -408,4 +408,3 @@ func TestStepsAreCollectedAndGoOn(t *testing.T) {
 		})
 	}
 }
-
