@@ -222,14 +222,19 @@ func (r *Run) penalty(q *quiz.Question, v verdict) int {
 	if v.earned == 0 && !v.unread && rule.Penalty != nil {
 		n = *rule.Penalty
 	}
-	if last, checked := d.checked[q.ID]; checked && rule.RetryPenalty != nil {
-		tries := last.round
-		if !same(last.answer, r.answers[q.ID]) { // a further try that time cut short
-			tries++
-		}
-		n += min(v.earned, tries**rule.RetryPenalty)
+	if rule.RetryPenalty != nil {
+		n += min(v.earned, r.tries(q)**rule.RetryPenalty)
 	}
 	return n
+}
+
+// tries counts the tries after the first that the answer as it stands has taken.
+func (r *Run) tries(q *quiz.Question) int {
+	last, checked := r.delivery.checked[q.ID]
+	if checked && !same(last.answer, r.answers[q.ID]) { // a further try that time cut short
+		return last.round + 1
+	}
+	return last.round
 }
 
 // blankEssay: with a chosen style an empty essay earns 0 at once and never waits for the teacher.

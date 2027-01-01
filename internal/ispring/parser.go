@@ -54,6 +54,7 @@ type Question struct {
 	UserOrder   []string        // item texts in the order the student arranged them (sequence)
 	UserPoints  [][2]float64    // places pressed on a picture, as fractions of it (hotspot)
 	Crafter     json.RawMessage `json:",omitempty"` // the answer as Aether Quiz Crafter judges it
+	Tries       int             `json:",omitempty"` // after the first, when they cost points
 }
 
 type quizReportXML struct {

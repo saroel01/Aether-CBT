@@ -77,7 +77,8 @@ func (s *Source) meaning(src *quiz.Question, digests map[string]string) string {
 	if p := s.Draft.PassageOf(src); p != nil {
 		passage = &p.Body
 	}
-	raw, err := json.Marshal([]any{q, passage, s.Draft.Flow.Effective(src.ID).Penalty, s.Draft.Style()})
+	rule := s.Draft.Flow.Effective(src.ID)
+	raw, err := json.Marshal([]any{q, passage, rule.Penalty, rule.RetryPenalty, rule.Tries, rule.NoLimit, s.Draft.Style()})
 	if err != nil {
 		return src.ID
 	}

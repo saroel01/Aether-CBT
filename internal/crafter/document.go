@@ -102,6 +102,9 @@ func (s *Source) Document() *soal.Document {
 	}
 	w.extras(d)
 	doc.Arrange, doc.Screen = p.arrange, p.screen
+	if d.Flow.Mode != "batch" {
+		doc.Steps = p.steps
+	}
 	return doc
 }
 

@@ -40,6 +40,9 @@ func EnsurePaper(ctx context.Context, database *sql.DB, owner PaperOwner, doc *s
 	if err != nil {
 		return nil, err
 	}
+	if doc.Steps != nil {
+		paper.Steps = &soal.StepMarks{} // nothing of it may be seen yet
+	}
 	raw, err := json.Marshal(paper)
 	if err != nil {
 		return nil, err
@@ -131,6 +134,7 @@ type SubmittedPaper struct {
 	Paper       *soal.Paper
 	TenantSlug  string
 	PackageUUID string
+	AttemptID   string
 }
 
 // PaperByToken finds the paper for a submission. The attempt may have been closed already,
@@ -152,7 +156,7 @@ func PaperByToken(ctx context.Context, database *sql.DB, attemptToken string) (*
 	if err != nil {
 		return nil, err
 	}
-	out := &SubmittedPaper{Paper: paper}
+	out := &SubmittedPaper{Paper: paper, AttemptID: attemptID}
 	if err := database.QueryRowContext(ctx, `SELECT p.package_uuid,t.slug FROM soal_package p JOIN tenants t ON t.id=p.tenant_id WHERE p.id=?`, packageID).
 		Scan(&out.PackageUUID, &out.TenantSlug); err != nil {
 		return nil, fmt.Errorf("find package of paper: %w", err)

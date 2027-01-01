@@ -42,6 +42,11 @@ func (w *writer) extras(d quiz.Draft) {
 			if asset := d.DesignFor(src).Asset(); asset != "" {
 				q.ScreenFiles = append(q.ScreenFiles, w.file(asset))
 			}
+			if d.Style() == quiz.Practice { // explanations come with every question
+				for _, c := range explained(d, src) {
+					eachAsset(*c, func(asset string) { q.AfterFiles = append(q.AfterFiles, w.file(asset)) })
+				}
+			}
 		}
 	}
 }
@@ -73,54 +78,99 @@ func (p *printer) screen(paper *soal.Paper) (any, []int, error) {
 			continue
 		}
 		v := p.view(src, item)
-		for _, g := range d.Flow.Groups {
-			if page := d.Opening(g); page != nil && slices.Contains(g.Members, id) {
-				if rules.Openings == nil {
-					rules.Openings = map[string]*presentation.Passage{}
-				}
-				v.Opening, rules.Openings[page.ID] = page.ID, presentation.PublicPassage(page)
+		if page := p.openingOf(id); page != nil {
+			if rules.Openings == nil {
+				rules.Openings = map[string]*presentation.Passage{}
 			}
+			v.Opening, rules.Openings[page.ID] = page.ID, presentation.PublicPassage(page)
 		}
 		s.View.Items, s.At = append(s.View.Items, v), append(s.At, at)
 	}
-	number := map[string]int{}
-	for i, name := range p.doc.Files {
-		number[name] = i
-	}
-	files := []int{}
-	use := func(asset string) {
-		if _, known := s.Files[asset]; known || asset == "" {
-			return
-		}
-		i := slices.IndexFunc(d.Assets, func(a quiz.Asset) bool { return a.ID == asset })
-		if i < 0 {
-			return
-		}
-		a := d.Assets[i]
-		if n, ok := number[mediaPath(a)]; ok {
-			s.Files[asset] = screenFile{n, a.MediaType, a.Width, a.Height}
-			files = append(files, n)
-		}
-	}
-	use(s.Look.Picture)
-	for _, f := range s.View.Contents() {
-		quiz.Walk(*f.Body, func(n quiz.Node) {
-			if n.Image != nil {
-				use(n.Image.AssetID)
-			}
-			if n.Media != nil {
-				use(n.Media.AssetID)
-			}
-		})
+	use := p.media(s.Files)
+	use.asset(s.Look.Picture)
+	for _, page := range rules.Openings {
+		use.content(page.Body)
 	}
 	for i := range s.View.Items {
-		if v := &s.View.Items[i]; v.Spatial != nil {
-			use(v.Spatial.AssetID)
-		}
-		use(s.View.Items[i].Design.Asset())
+		use.item(&s.View.Items[i])
 	}
-	slices.Sort(files)
-	return s, slices.Compact(files), nil
+	return s, use.numbers(), nil
+}
+
+// openingOf is the page a student reads before the first question of a group.
+func (p *printer) openingOf(id string) *quiz.Passage {
+	for _, g := range p.draft.Flow.Groups {
+		if slices.Contains(g.Members, id) {
+			return p.draft.Opening(g)
+		}
+	}
+	return nil
+}
+
+// media collects the files that something on the screen needs.
+type media struct {
+	files map[string]screenFile
+	find  func(asset string) (screenFile, bool)
+}
+
+func (p *printer) media(into map[string]screenFile) media {
+	return media{into, func(asset string) (screenFile, bool) {
+		i := slices.IndexFunc(p.draft.Assets, func(a quiz.Asset) bool { return a.ID == asset })
+		if i < 0 {
+			return screenFile{}, false
+		}
+		a := p.draft.Assets[i]
+		n := slices.Index(p.doc.Files, mediaPath(a))
+		return screenFile{n, a.MediaType, a.Width, a.Height}, n >= 0
+	}}
+}
+func (m media) asset(id string) {
+	if _, known := m.files[id]; known || id == "" {
+		return
+	}
+	if f, ok := m.find(id); ok {
+		m.files[id] = f
+	}
+}
+func (m media) content(c quiz.Content) { eachAsset(c, m.asset) }
+func (m media) item(v *presentation.Item) {
+	for _, f := range v.Contents() {
+		m.content(*f.Body)
+	}
+	if v.Spatial != nil {
+		m.asset(v.Spatial.AssetID)
+	}
+	m.asset(v.Design.Asset())
+}
+func (m media) numbers() []int {
+	out := []int{}
+	for _, f := range m.files {
+		out = append(out, f.File)
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+func eachAsset(c quiz.Content, use func(asset string)) {
+	quiz.Walk(c, func(n quiz.Node) {
+		if n.Image != nil {
+			use(n.Image.AssetID)
+		}
+		if n.Media != nil {
+			use(n.Media.AssetID)
+		}
+	})
+}
+
+// order is the order in which the student sees the options, empty for the order of the teacher.
+func (p *printer) order(src *quiz.Question, item soal.PaperItem) []int {
+	switch p.doc.Questions[item.Question].Type {
+	case soal.TypePlace:
+		return item.Targets
+	case soal.TypeSelect:
+		return merged(src, item.Lists)
+	}
+	return item.Options
 }
 
 // view is one question with its options in the order of the paper. In Crafter's own file the key
@@ -128,13 +178,7 @@ func (p *printer) screen(paper *soal.Paper) (any, []int, error) {
 // order in which the teacher wrote is put in the order the student sees, or in one of its own.
 func (p *printer) view(src *quiz.Question, item soal.PaperItem) presentation.Item {
 	q := *src
-	order := item.Options
-	switch p.doc.Questions[item.Question].Type {
-	case soal.TypePlace:
-		order = item.Targets
-	case soal.TypeSelect:
-		order = merged(src, item.Lists)
-	}
+	order := p.order(src, item)
 	if len(order) == len(src.Options) && len(order) > 0 {
 		ids := make([]string, len(order))
 		q.Options = make([]quiz.Option, len(order))

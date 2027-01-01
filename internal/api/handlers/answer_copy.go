@@ -34,6 +34,12 @@ func SaveExamAnswers(c *fiber.Ctx) error {
 		in.Answered < 0 || in.Answered > in.Total || len(in.Answers) > maxCopied || len(in.Unsure) > maxCopied || !playsFit(in.Plays) {
 		return utils.ErrorResponse(c, fiber.StatusBadRequest, "Jawaban tidak terbaca.")
 	}
+	if in.Total == 0 { // a quiz given question by question; its answers come as steps
+		if err := SubmissionIntake.SavePlays(c.UserContext(), token, in.Plays, time.Now()); err != nil {
+			return stepError(c, err)
+		}
+		return utils.SuccessResponse(c, fiber.Map{"rev": in.Rev}, "Tersimpan")
+	}
 	rev, err := SubmissionIntake.SaveCopy(c.UserContext(), token, in, time.Now())
 	switch {
 	case errors.Is(err, submission.ErrAttemptNotFound):

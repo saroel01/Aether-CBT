@@ -11,9 +11,13 @@ import (
 // A program that gives the quiz itself, such as Aether CBT, keeps the answers and asks here
 // what one of them is worth. q carries the points that count for it (Draft.EffectiveMax).
 
-// Judge scores one answer as it stands, handed in once. penalty is what a wrong answer takes
-// off the total. Essays wait for the teacher, except an empty one.
-func Judge(style string, q *quiz.Question, a Answer, penalty int) ItemResult {
+// Cost is what a question takes off the total: once for an answer that earns nothing, and for
+// every try after the first, but never more than the question earned.
+type Cost struct{ Wrong, Retry int }
+
+// Judge scores one answer as it stands, after tries further tries. Essays wait for the
+// teacher, except an empty one.
+func Judge(style string, q *quiz.Question, a Answer, cost Cost, tries int) ItemResult {
 	out := ItemResult{ID: q.ID, Max: q.Max}
 	zero := 0
 	switch {
@@ -28,8 +32,12 @@ func Judge(style string, q *quiz.Question, a Answer, penalty int) ItemResult {
 	r := &Run{style: style}
 	v := r.judge(q, a)
 	out.State, out.Earned, out.Right, out.Key = v.state, &v.earned, v.right, solution(q)
-	if v.state != "blank" && v.earned == 0 && !v.unread {
-		out.Penalty = penalty
+	switch {
+	case v.state == "blank":
+	case v.earned == 0 && !v.unread:
+		out.Penalty = cost.Wrong
+	default:
+		out.Penalty = min(v.earned, tries*cost.Retry)
 	}
 	return out
 }

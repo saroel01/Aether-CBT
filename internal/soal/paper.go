@@ -9,6 +9,22 @@ type Paper struct {
 	Items   []PaperItem `json:"q"`
 	Pack    int         `json:"p,omitempty"` // the package drawn, counted from 1
 	Code    string      `json:"c,omitempty"` // names the draw, so that it can be made again
+	Steps   *StepMarks  `json:"s,omitempty"` // of a quiz given question by question
+}
+
+// Counted is the paper without the questions that a branch passed over.
+func (p *Paper) Counted() *Paper {
+	if p.Steps == nil || len(p.Steps.Exempt) == 0 {
+		return p
+	}
+	out := *p
+	out.Items, out.Steps = nil, nil
+	for i, item := range p.Items {
+		if !slices.Contains(p.Steps.Exempt, i) {
+			out.Items = append(out.Items, item)
+		}
+	}
+	return &out
 }
 
 // Drawn is the number of questions one student receives, without pages to read.
@@ -195,7 +211,21 @@ func (p *Paper) Shows(doc *Document, file int) bool {
 	if file < 0 || file >= len(doc.Files) {
 		return false
 	}
-	return slices.Contains(doc.ScreenFiles, file) || slices.ContainsFunc(p.Items, func(item PaperItem) bool {
+	items := p.Items
+	if p.Steps != nil {
+		for _, at := range p.Steps.Over {
+			if at >= 0 && at < len(p.Items) && slices.Contains(doc.Questions[p.Items[at].Question].AfterFiles, file) {
+				return true
+			}
+		}
+		items = make([]PaperItem, 0, len(p.Steps.Open))
+		for _, at := range p.Steps.Open {
+			if at >= 0 && at < len(p.Items) {
+				items = append(items, p.Items[at])
+			}
+		}
+	}
+	return slices.Contains(doc.ScreenFiles, file) || slices.ContainsFunc(items, func(item PaperItem) bool {
 		if item.Question < 0 || item.Question >= len(doc.Questions) {
 			return false
 		}

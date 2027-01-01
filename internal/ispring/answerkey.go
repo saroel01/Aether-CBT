@@ -102,6 +102,7 @@ type KeyQuestion struct {
 	Gradable bool        `json:"gradable"`
 
 	Penalty       float64      `json:"penalty,omitempty"`        // subtracted for a wrong answer; an empty one costs nothing
+	RetryPenalty  int          `json:"retry_penalty,omitempty"`  // subtracted for every try after the first
 	CaseSensitive bool         `json:"case_sensitive,omitempty"` // capitals must match
 	Numbers       []NumberRule `json:"numbers,omitempty"`
 	Blanks        [][]string   `json:"blanks,omitempty"`

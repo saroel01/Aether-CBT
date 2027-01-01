@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -50,6 +51,7 @@ type DetailQuestion struct {
 	Points   [][2]float64 `json:"points,omitempty"`
 	// Crafter is the same answer as Aether Quiz Crafter judges it, for a quiz made there.
 	Crafter json.RawMessage `json:"crafter,omitempty"`
+	Tries   int             `json:"tries,omitempty"` // after the first, in a quiz that allows them
 }
 
 // errBadAnswer means that an answer does not fit the questions the student received.
@@ -66,7 +68,7 @@ func Compose(doc *Document, paper *Paper, answers []Answer) (detail string, refu
 			return "", nil, fmt.Errorf("paper does not fit the question set (question %d)", i+1)
 		}
 		q := &doc.Questions[item.Question]
-		if q.Type == TypeInfo {
+		if q.Type == TypeInfo || paper.Steps != nil && slices.Contains(paper.Steps.Exempt, i) {
 			continue
 		}
 		var a Answer
@@ -80,6 +82,9 @@ func Compose(doc *Document, paper *Paper, answers []Answer) (detail string, refu
 		}
 		if err != nil {
 			return "", nil, fmt.Errorf("question %d: %w", i+1, err)
+		}
+		if paper.Steps != nil {
+			row.Tries = paper.Steps.Tries[i]
 		}
 		d.Questions = append(d.Questions, row)
 	}

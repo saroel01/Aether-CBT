@@ -63,8 +63,12 @@ func keyQuestion(d quiz.Draft, src *quiz.Question, q *soal.Question) ispring.Key
 	if q.Type == soal.TypeEssay {
 		return kq
 	}
-	if n := d.Flow.Effective(src.ID).Penalty; n != nil {
+	rule := d.Flow.Effective(src.ID)
+	if n := rule.Penalty; n != nil {
 		kq.Penalty = float64(*n)
+	}
+	if n := rule.RetryPenalty; n != nil && d.Style() == quiz.Practice {
+		kq.RetryPenalty = *n
 	}
 	c := preview.Keys(d, src)
 	kq.Gradable, kq.Crafter, kq.Style, kq.Partial = true, c, d.Style(), quiz.Parts(c) > 1

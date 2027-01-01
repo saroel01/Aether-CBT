@@ -18,7 +18,7 @@ func (kq *KeyQuestion) judge(q Question) float64 {
 	} else if json.Unmarshal(q.Crafter, &a) != nil {
 		return 0
 	}
-	r := preview.Judge(kq.Style, c, a, int(kq.Penalty))
+	r := preview.Judge(kq.Style, c, a, preview.Cost{Wrong: int(kq.Penalty), Retry: kq.RetryPenalty}, q.Tries)
 	points := 0.0
 	if r.Earned != nil {
 		points = float64(*r.Earned)
@@ -27,7 +27,8 @@ func (kq *KeyQuestion) judge(q Question) float64 {
 	// points. Crafter would give nothing for a part; the student gets the share.
 	if points == 0 && c.Interaction != nil && c.Interaction.Partial {
 		if n := len(c.Interaction.Keys); n > 0 && *c.Max%n != 0 && len(r.Right) > 0 && len(r.Right) == len(a.IDs) {
-			return round2(float64(*c.Max) * float64(len(r.Right)) / float64(n))
+			points = round2(float64(*c.Max) * float64(len(r.Right)) / float64(n))
+			return points - min(points, float64(q.Tries*kq.RetryPenalty))
 		}
 	}
 	return points - float64(r.Penalty)

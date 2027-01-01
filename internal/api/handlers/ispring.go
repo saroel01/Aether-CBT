@@ -296,6 +296,12 @@ func composeAnswers(ctx context.Context, attemptToken string, answers []soal.Ans
 	if err != nil {
 		return "", fmt.Errorf("package %s cannot be read: %w", found.PackageUUID, err)
 	}
+	if doc.Steps != nil {
+		var handed string
+		if answers, handed, err = submission.StepAnswers(ctx, db.DB, found.AttemptID); err != nil || handed != "" {
+			return handed, err
+		}
+	}
 	detail, refused, err := soal.Compose(doc, found.Paper, answers)
 	if len(refused) > 0 {
 		log.Printf("[EXAM] answers that do not fit questions %v of package %s count as empty", refused, found.PackageUUID)

@@ -308,6 +308,10 @@ func (e *Engine) Start(ctx context.Context, opts Options) error {
 	} else if recovered > 0 {
 		e.emitLog("warn", "queue", fmt.Sprintf("Memulihkan %d kiriman ujian tertunda pasca restart server", recovered))
 	}
+	if err := submission.Resume(workerCtx, db.DB, time.Now()); err != nil {
+		workerCancel()
+		return failStart(err)
+	}
 	intakeWorker := submission.NewIntakeWorker(
 		intakeSvc,
 		getEnvInt("QUEUE_BATCH_SIZE", 5),
@@ -346,7 +350,11 @@ func (e *Engine) Start(ctx context.Context, opts Options) error {
 	e.mu.Unlock()
 
 	conn := db.DB
-	e.wg.Add(4)
+	e.wg.Add(5)
+	go func() {
+		defer e.wg.Done()
+		submission.RunBeat(workerCtx, conn)
+	}()
 	go func() {
 		defer e.wg.Done()
 		service.RunSessionCloser(workerCtx, conn)
@@ -797,6 +805,17 @@ func buildFiberApp(
 		},
 	})
 	api.Post("/exam/answers", copyLimiter, handlers.SaveExamAnswers)
+	stepLimiter := limiter.New(limiter.Config{
+		Max:        150,
+		Expiration: 1 * time.Minute,
+		KeyGenerator: func(c *fiber.Ctx) string {
+			if token := c.Get(handlers.AttemptHeader); token != "" {
+				return "steps:" + token
+			}
+			return "steps-ip:" + c.IP()
+		},
+	})
+	api.Post("/exam/steps", stepLimiter, sebGuard, handlers.TakeExamStep)
 	// Results of attempts that were open in the iSpring player during an update.
 	api.Post("/ispring/webhook", webhookLimiter, handlers.ISpringWebhook)
 

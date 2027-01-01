@@ -115,6 +115,7 @@ type Question struct {
 
 	Shuffle     bool  `json:"-"` // options may be shown in another order
 	ScreenFiles []int `json:"-"` // files only the page of Document.Screen shows
+	AfterFiles  []int `json:"-"` // files of the explanation, for who has answered it
 
 	// Foreign writes an answer, in positions of the document, the way the program that made the
 	// quiz judges it. Back reads it again. Both are nil for a question judged here.
@@ -171,7 +172,9 @@ type Document struct {
 	// package when it has packages, otherwise the one that belongs to code. Nil for a
 	// question set that NewPaper draws.
 	Arrange func(pack int, code string) (*Paper, error)
-	Packs   []string // names of the packages
+	// Steps begins an attempt at a quiz that is given question by question. Nil for a sheet.
+	Steps func(paper *Paper) (Steps, error)
+	Packs []string // names of the packages
 
 	// Screen lays out a paper for the student page of the program that made the quiz, and
 	// lists the files it shows. Nil when there is no such page.

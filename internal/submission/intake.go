@@ -1249,6 +1249,9 @@ func gradeAndPersistIntakeTx(ctx context.Context, tx *sql.Tx, rec IntakeRecord, 
 		rec.AttemptID, rec.TenantID, rec.ID, collectedAuto); err != nil {
 		return fmt.Errorf("drop answer copy: %w", err)
 	}
+	if err := dropSteps(ctx, tx, rec.AttemptID); err != nil {
+		return err
+	}
 
 	// 8. Transition submission_intake to finalStatus atomically.
 	if _, err := tx.ExecContext(ctx, `

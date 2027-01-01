@@ -135,7 +135,7 @@ func ApplyItemCorrections(ctx context.Context, tx *sql.Tx, resultID int64) (floa
 				if json.Unmarshal([]byte(d.response), &evidence) != nil || len(evidence.Choices) == 0 {
 					return 0, ErrCorrectionEvidence
 				}
-				points, status, correct = ispring.GradeWithKey(kq, ispring.Question{UserChoices: evidence.Choices})
+				points, status, correct = ispring.GradeWithKey(kq, ispring.Question{UserChoices: evidence.Choices, Tries: evidence.Tries})
 			case ispring.AnswerStateEmpty:
 				correct = strings.Join(c.Correct, "; ")
 			default:

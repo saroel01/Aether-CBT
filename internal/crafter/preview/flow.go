@@ -66,6 +66,7 @@ type delivery struct {
 	ability            *quiz.AbilityPlan
 	parts              map[string]int   // of each group in a staged test
 	bank               []*quiz.Question // every question of a staged test; Run.items holds the ones of this student
+	grace              time.Duration    // see StartSteps
 	route, closed      int              // the set that followed, and the questions of Part 1 that are handed in
 }
 
@@ -349,7 +350,12 @@ func (r *Run) Event(ev Event, now time.Time) Progress {
 		}
 		return r.state()
 	}
-	if !d.timeItem.IsZero() && !now.Before(d.timeItem) {
+	// Only what was still on its way when the time was over; a page that asks learns it at once.
+	sent := now
+	if ev.Action == "next" || ev.Action == "save" || ev.Action == "stop" || ev.Action == "skip" {
+		sent = now.Add(-d.grace)
+	}
+	if !d.timeItem.IsZero() && !sent.Before(d.timeItem) {
 		d.timedItems[q.ID] = true
 		if r.style == quiz.Practice {
 			if p := r.finish(q, r.earned(q), "Waktu soal habis.", now); !p.Outside {
@@ -497,11 +503,11 @@ func (r *Run) Event(ev Event, now time.Time) Progress {
 		checked = []*quiz.Question{q}
 	}
 	sub := Run{style: r.style, surveyItems: r.surveyItems, View: presentation.View{Survey: r.View.Survey}, items: checked, grades: map[string]int{}}
-	sent := ev.Answers
+	work := ev.Answers
 	if r.style == quiz.Exam { // what was kept earlier is part of the work handed in
-		sent = r.answers
+		work = r.answers
 	}
-	if _, i := sub.Submit(sent); i != nil {
+	if _, i := sub.Submit(work); i != nil {
 		p := r.state()
 		p.Issue = i
 		return p

@@ -69,6 +69,9 @@ func GetExamQuestions(c *fiber.Ctx) error {
 	if err != nil {
 		return mapContentError(c, err)
 	}
+	if doc.Steps != nil {
+		return startSteps(c, ctx, doc)
+	}
 	sheet, ok := paper.Sheet(doc)
 	if !ok || len(sheet.Questions) == 0 {
 		return utils.ErrorResponse(c, fiber.StatusUnprocessableEntity, "Soal ini tidak bisa ditampilkan. Hubungi pengawas.")

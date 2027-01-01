@@ -121,6 +121,13 @@ func (s *IntakeService) SaveCopy(ctx context.Context, attemptToken string, c Ans
 	if err != nil {
 		return 0, err
 	}
+	var steps bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM exam_paper WHERE attempt_id=? AND json_extract(paper,'$.s') IS NOT NULL)`, owner.key).Scan(&steps); err != nil {
+		return 0, fmt.Errorf("save answers: %w", err)
+	}
+	if steps { // given question by question: only its steps say what was answered
+		return 0, ErrAttemptNotFound
+	}
 	var held string
 	if err := tx.QueryRowContext(ctx, `SELECT plays FROM exam_answer_copy WHERE attempt_id=?`, owner.key).Scan(&held); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return 0, fmt.Errorf("read plays: %w", err)
@@ -412,6 +419,9 @@ func (s *IntakeService) reopen(ctx context.Context, intakeID, historyID int64) e
 		// Later answers that wait for a decision are in the copy as well.
 		`DELETE FROM submission_intake WHERE id<>?1 AND status='pending_review' AND quarantine_reason='` + LaterAnswersReason + `'
   AND (tenant_id,validasi,attempt_id) IN (SELECT tenant_id,validasi,attempt_id FROM submission_intake WHERE id=?1)`,
+		// The question that was open gets back the time between the collection and now.
+		`INSERT INTO exam_step_pause(attempt_id,peserta_id,from_ms,to_ms) SELECT i.attempt_id,i.peserta_id,1000*unixepoch(i.created_at),1000*unixepoch('now') FROM submission_intake i
+  WHERE i.id=?1 AND EXISTS(SELECT 1 FROM exam_step s WHERE s.attempt_id=i.attempt_id)`,
 		`DELETE FROM submission_intake WHERE id=?1`,
 		`INSERT INTO cek_login(tenant_id,peserta_id,ruang_id,mapel_id,session_id,attempt_id,attempt_token,device_id,lease_epoch,attempt_status,
   tab_switch_count,exit_total,answered_count,total_questions,login_time,last_activity)

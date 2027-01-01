@@ -425,8 +425,11 @@ func reviewPaper(ctx context.Context, tenant, student, packageID int, doc *soal.
 			return nil, err
 		}
 		var p soal.Paper
-		if json.Unmarshal([]byte(raw), &p) == nil && fits(&p) {
-			return &p, nil
+		if json.Unmarshal([]byte(raw), &p) != nil {
+			continue
+		}
+		if got := p.Counted(); fits(got) {
+			return got, nil
 		}
 	}
 	if err := rows.Err(); err != nil {
