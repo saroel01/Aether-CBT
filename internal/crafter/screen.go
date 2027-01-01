@@ -167,7 +167,8 @@ func (p *printer) view(src *quiz.Question, item soal.PaperItem) presentation.Ite
 }
 
 // merged finds one order of all options that gives every list its own order. The paper took
-// the lists from such an order.
+// the lists from such an order. Options no list puts in order follow their IDs, which say nothing
+// about how the teacher wrote them.
 func merged(q *quiz.Question, lists [][]int) []int {
 	before := make([]map[int]bool, len(q.Options))
 	for i := range before {
@@ -179,10 +180,15 @@ func merged(q *quiz.Question, lists [][]int) []int {
 			before[own[list[i]]][own[list[i-1]]] = true
 		}
 	}
+	byID := make([]int, len(q.Options))
+	for i := range byID {
+		byID[i] = i
+	}
+	slices.SortFunc(byID, func(a, b int) int { return strings.Compare(q.Options[a].ID, q.Options[b].ID) })
 	out, done := []int{}, map[int]bool{}
 	for len(out) < len(q.Options) {
 		found := false
-		for at := range q.Options {
+		for _, at := range byID {
 			if done[at] {
 				continue
 			}

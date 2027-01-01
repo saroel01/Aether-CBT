@@ -83,13 +83,16 @@
 		if (covered) return () => void tick().then(() => host?.shadowRoot?.querySelector<HTMLElement>('main')?.focus({ preventScroll: true }));
 	});
 
+	/** A download that hangs on a weak connection must not keep the exam waiting. */
+	const intime = <T,>(job: Promise<T>): Promise<T> => Promise.race([job, new Promise<never>((_, refuse) => setTimeout(() => refuse(new Error('too slow')), 8000))]);
+
 	async function load(): Promise<typeof import('#lib/crafter/player.js')> {
 		for (const wait of [800, 2500]) {
 			try {
-				return await import('#lib/crafter/player.js');
+				return await intime(import('#lib/crafter/player.js'));
 			} catch { await new Promise(done => setTimeout(done, wait)); }
 		}
-		return import('#lib/crafter/player.js');
+		return intime(import('#lib/crafter/player.js'));
 	}
 
 	onMount(() => {

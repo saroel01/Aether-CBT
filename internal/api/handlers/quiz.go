@@ -364,13 +364,26 @@ func renameQuiz(c *fiber.Ctx) error {
 	if in.Screen != "" {
 		screen = in.stored()
 	}
+	tx, err := db.DB.BeginTx(c.UserContext(), nil)
+	if err != nil {
+		return quizError(c, err)
+	}
+	defer tx.Rollback()
 	// The screen can change until a student opens the quiz.
-	if _, err := db.DB.ExecContext(c.UserContext(), `UPDATE exam SET layar=?1,layar_animasi=?2 WHERE id=?3 AND (layar<>?1 OR layar_animasi<>?2)
+	if _, err := tx.ExecContext(c.UserContext(), `UPDATE exam SET layar=?1,layar_animasi=?2 WHERE id=?3 AND (layar<>?1 OR layar_animasi<>?2)
  AND NOT EXISTS(SELECT 1 FROM exam_session s WHERE s.exam_id=exam.id AND `+sessionOpened+`)`, screen.Layar, screen.Animasi, quiz.examID); err != nil {
 		return quizError(c, err)
 	}
+	var refused bool
+	if err := tx.QueryRowContext(c.UserContext(), `SELECT (layar<>?1 OR layar_animasi<>?2) AND EXISTS(SELECT 1 FROM exam_session s WHERE s.exam_id=exam.id AND `+sessionOpened+`) FROM exam WHERE id=?3`,
+		screen.Layar, screen.Animasi, quiz.examID).Scan(&refused); err != nil {
+		return quizError(c, err)
+	}
+	if refused {
+		return quizError(c, &quizRefusal{fiber.StatusConflict, screenLocked})
+	}
 	// A remedial was made for the students below the KKM of that moment.
-	res, err := db.DB.ExecContext(c.UserContext(), `UPDATE exam SET nama=?1,kkm=?2,updated_at=CURRENT_TIMESTAMP
+	res, err := tx.ExecContext(c.UserContext(), `UPDATE exam SET nama=?1,kkm=?2,updated_at=CURRENT_TIMESTAMP
  WHERE id IN (SELECT s.exam_id FROM exam_session s WHERE (s.id=?3 OR s.asal_id=?3) AND s.deleted_at IS NULL)
  AND (?2=?4 OR NOT EXISTS(SELECT 1 FROM exam_session r WHERE r.asal_id=?3 AND r.tindak='remedial' AND r.deleted_at IS NULL))`,
 		name, *in.KKM, quiz.RootID, quiz.KKM)
@@ -379,6 +392,9 @@ func renameQuiz(c *fiber.Ctx) error {
 	}
 	if n, err := res.RowsAffected(); err != nil || n == 0 {
 		return quizError(c, &quizRefusal{fiber.StatusConflict, "Remedialnya sudah dibuat, jadi KKM tidak bisa diubah lagi."})
+	}
+	if err := tx.Commit(); err != nil {
+		return quizError(c, err)
 	}
 	return utils.SuccessResponse(c, nil, "Perubahan disimpan.")
 }

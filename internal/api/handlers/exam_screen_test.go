@@ -69,8 +69,8 @@ func TestQuizScreen(t *testing.T) {
 		t.Fatal(got)
 	}
 	s.open(id, 2)
-	rename(map[string]any{"screen": "cbt"})
-	if q := s.view(id).Quiz; !q.ScreenLocked || s.screen(id) != "crafter true" {
+	s.want(409)(s.call(s.bu, "PUT", fmt.Sprintf("/teacher/quizzes/%d", id), map[string]any{"name": "Nama lain", "kkm": 75, "screen": "cbt"}, nil, "", nil))
+	if q := s.view(id).Quiz; q.Name != "Ulangan Bab 1" || !q.ScreenLocked || s.screen(id) != "crafter true" {
 		t.Fatalf("%+v", q)
 	}
 	// Who was absent gets the same screen.

@@ -261,3 +261,37 @@ func TestScreenAnswers(t *testing.T) {
 		t.Errorf("crafter-answers.json is out of date (%v); run AETHER_WRITE=1 go test ./internal/crafter -run TestScreenAnswers", err)
 	}
 }
+
+// Lists that leave the order of their options open do not show how the teacher wrote them.
+func TestMergedListsKeepNoSourceOrder(t *testing.T) {
+	q := quiz.Question{Options: []quiz.Option{{ID: "c"}, {ID: "a"}, {ID: "d"}, {ID: "b"}},
+		Interaction: &quiz.Interaction{Slots: []quiz.Slot{{Allowed: []string{"a", "b"}}, {Allowed: []string{"c", "d"}}}}}
+	shown := func(q *quiz.Question) (ids string) {
+		var lists [][]int
+		for _, want := range [][]string{{"b", "a"}, {"c", "d"}} {
+			var list []int
+			for i, s := range q.Interaction.Slots {
+				if i != len(lists) {
+					continue
+				}
+				for _, id := range want {
+					for at, own := range allowed(q, s) {
+						if q.Options[own].ID == id {
+							list = append(list, at)
+						}
+					}
+				}
+			}
+			lists = append(lists, list)
+		}
+		for _, at := range merged(q, lists) {
+			ids += q.Options[at].ID
+		}
+		return ids
+	}
+	first := shown(&q)
+	slices.Reverse(q.Options)
+	if second := shown(&q); first != second || first != "bacd" {
+		t.Fatalf("%q and %q", first, second)
+	}
+}
