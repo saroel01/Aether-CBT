@@ -16,7 +16,7 @@
 	import { onMount, tick } from 'svelte';
 	import { apiPicture, apiRequest } from '#lib/api/client.js';
 	import { QuestionFiles } from '#lib/exam/files.svelte.js';
-	import { filesOf, plain, typeName, type Passage } from '#lib/exam/sheet.js';
+	import { countQuestions, filesOf, numbering, plain, typeName, type Passage } from '#lib/exam/sheet.js';
 	import ExamFrame from '#lib/components/exam/ExamFrame.svelte';
 	import Glyph from '#lib/components/exam/Glyph.svelte';
 	import QuestionSheet from '#lib/components/exam/QuestionSheet.svelte';
@@ -50,12 +50,13 @@
 	const reveal = $derived(mayShowKey && showKey);
 	const label = $derived(q && labels.get(q.question_id));
 	const number = new Intl.NumberFormat('id-ID', { maximumFractionDigits: 2 });
+	const names = $derived(numbering(questions));
 	const groups = $derived.by(() => {
 		const word = search.trim().toLowerCase();
 		const out: { name: string; items: { i: number; text: string; needs: boolean }[] }[] = [];
 		questions.forEach((x, i) => {
 			const text = plain(x.html) || typeName(x.type);
-			if (word && !`${i + 1} ${text} ${typeName(x.type)} ${x.group_name}`.toLowerCase().includes(word)) return;
+			if (word && !`${names[i]!.mark} ${text} ${typeName(x.type)} ${x.group_name}`.toLowerCase().includes(word)) return;
 			if (out.at(-1)?.name !== x.group_name) out.push({ name: x.group_name, items: [] });
 			out.at(-1)!.items.push({ i, text, needs: !!x.needs_points });
 		});
@@ -137,7 +138,7 @@
 			{#if group.name}<h3>{group.name.replace(/^Question Group (?=\d+$)/, "Bagian ")}</h3>{/if}
 			{#each group.items as item (item.i)}
 				<button type="button" class="ql" aria-current={item.i === index ? 'true' : undefined} onclick={() => go(item.i)}>
-					<b class="num">{item.i + 1}</b><span>{#if item.needs}<i class="perlu">Isi nilai.{' '}</i>{/if}{item.text}</span>
+					<b class="num">{names[item.i]!.mark}</b><span>{#if item.needs}<i class="perlu">Isi nilai.{' '}</i>{/if}{item.text}</span>
 				</button>
 			{/each}
 		{:else}<p class="kosong">Tidak ada soal yang cocok.</p>{/each}
@@ -146,8 +147,8 @@
 
 {#snippet head()}
 	<button type="button" class="btn ic kembali" aria-label="Tutup" onclick={() => box?.close()}><Glyph name="x" /></button>
-	<div class="pos num"><b>{q ? 'Soal ' + (index + 1) : 'Soal'}</b>{#if questions.length}<small>dari {questions.length} soal</small>{/if}</div>
-	<h1 class="ttl"><b>{name}</b><small>{[classes, questions.length ? questions.length + ' soal' : ''].filter(Boolean).join(', ')}</small></h1>
+	<div class="pos num"><b>{names[index]?.name ?? 'Soal'}</b>{#if questions.length}<small>dari {countQuestions(questions)} soal</small>{/if}</div>
+	<h1 class="ttl"><b>{name}</b><small>{[classes, questions.length ? countQuestions(questions) + ' soal' : ''].filter(Boolean).join(', ')}</small></h1>
 	<span class="gap"></span>
 	{#if mayShowKey}
 		<button type="button" class="tog" role="switch" aria-checked={showKey} onclick={() => showKey = !showKey}>
@@ -208,7 +209,7 @@
 	<ExamFrame {head} {side} {foot} {overlay} bind:desktop {scale} mode={reveal ? 'guru kunci' : 'guru'} label="Isi soal">
 		{#if q}
 			{#key q.question_id}
-				<QuestionSheet question={q} passage={q.passage === undefined ? undefined : passages[q.passage]} number={index + 1} {files} {desktop} solution={reveal ? q.solution : undefined} {info} />
+				<QuestionSheet question={q} passage={q.passage === undefined ? undefined : passages[q.passage]} number={q.type === 'info' ? '' : names[index]!.mark} {files} {desktop} solution={reveal ? q.solution : undefined} {info} />
 			{/key}
 		{:else if busy}<p class="memuat" role="status">Memuat soal…</p>
 		{:else}

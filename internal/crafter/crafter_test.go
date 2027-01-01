@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -366,6 +367,13 @@ func TestWhatCannotBeRead(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
+	huge := unpack(t, "ujian")
+	if err := os.Truncate(filepath.Join(huge, Entry), maxQuiz+1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(huge); !errors.Is(err, ErrDamaged) {
+		t.Errorf("huge quiz: %v", err)
+	}
 	dir := unpack(t, "ujian")
 	s, err := Open(dir)
 	if err != nil {
@@ -393,5 +401,71 @@ func TestTurnedPictures(t *testing.T) {
 	// A quarter turn to the right brings the lower left corner to the upper left.
 	if at := shown(&quiz.Spatial{Crop: []int{0, 0, 10000, 10000}, Rotation: 90}, 0, 10000); at != [2]float64{0, 0} {
 		t.Error(at)
+	}
+}
+
+// The order on the screen of a question whose own order is the answer differs between students,
+// also when the teacher switched mixing off.
+func TestNoOrderGivesTheKeyAway(t *testing.T) {
+	s := open(t, "ujian")
+	doc := s.Document()
+	seen := map[string]map[string]int{}
+	const draws = 60
+	for i := range draws {
+		paper, err := doc.Arrange(0, fmt.Sprintf("%08x", i))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, item := range paper.Items {
+			q := doc.Questions[item.Question]
+			order := item.Options
+			switch q.Type {
+			case soal.TypePlace:
+				order = item.Targets
+			case soal.TypeOrder, soal.TypeMatch, soal.TypeWords:
+			default:
+				continue
+			}
+			if seen[q.Type] == nil {
+				seen[q.Type] = map[string]int{}
+			}
+			seen[q.Type][fmt.Sprint(order)]++
+			if len(order) > 2 && slices.IsSorted(order) {
+				t.Errorf("%s shows its own order", q.Type)
+			}
+		}
+	}
+	if len(seen) != 4 {
+		t.Fatal("the sample lacks a type", seen)
+	}
+	for kind, orders := range seen {
+		for order, n := range orders {
+			if n > draws*2/3 {
+				t.Errorf("%s: order %s in %d of %d papers", kind, order, n, draws)
+			}
+		}
+	}
+}
+
+func TestWelcomePage(t *testing.T) {
+	doc := open(t, "ujian").Document()
+	paper, err := doc.Arrange(0, "00000001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := doc.Questions[paper.Items[0].Question]
+	if page.Type != soal.TypeInfo || page.HTML != "<p><b>Petunjuk</b></p><p>Kerjakan sendiri.</p><p>Baca soal sampai selesai.</p>" {
+		t.Errorf("%+v", page)
+	}
+	if doc := open(t, "suara").Document(); doc.Questions[0].Type == soal.TypeInfo {
+		t.Error("a quiz without instructions has no such page")
+	}
+}
+
+func TestTypedNumbers(t *testing.T) {
+	for in, want := range map[string]string{"1.000,5": "1000,5", "1,000.5": "1000.5", " − 3,5 ": "-3,5", "1.5": "1.5", "-": "-"} {
+		if got := number(in); got != want {
+			t.Errorf("number(%q) = %q", in, got)
+		}
 	}
 }

@@ -67,8 +67,11 @@ func draw(ctx context.Context, database *sql.DB, owner PaperOwner, doc *soal.Doc
 	if len(doc.Packs) == 0 {
 		return doc.Arrange(0, fmt.Sprintf("%08x", random.Uint32()))
 	}
+	// A package this student had before, for example before a makeup exam, comes last.
+	const had = 1 << 30
 	used := make([]int, len(doc.Packs)+1)
-	rows, err := database.QueryContext(ctx, `SELECT pack,count(*) FROM exam_paper WHERE session_id=? AND package_id=? AND pack>0 GROUP BY pack`, owner.SessionID, owner.PackageID)
+	rows, err := database.QueryContext(ctx, `SELECT pack,sum(session_id IS ?1)+?4*max(peserta_id=?3) FROM exam_paper
+ WHERE package_id=?2 AND pack>0 AND (session_id=?1 OR peserta_id=?3) GROUP BY pack`, owner.SessionID, owner.PackageID, owner.PesertaID, had)
 	if err != nil {
 		return nil, fmt.Errorf("count packages: %w", err)
 	}

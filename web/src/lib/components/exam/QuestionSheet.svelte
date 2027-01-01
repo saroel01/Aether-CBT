@@ -15,7 +15,7 @@
 <script lang="ts">
 	import { onDestroy, tick, type Snippet } from 'svelte';
 	import {
-		contents, currentOrder, hasTray, howTo, isChoice, isFull, isLong, isUsed, layout, letter, mark, optionHtml, optionMark, pick, pickedText, pictures, plain, put,
+		contents, currentOrder, hasTray, howTo, isChoice, isFull, isLong, isNumber, isUsed, layout, letter, mark, optionHtml, optionMark, pick, pickedText, pictures, plain, put,
 		readable, cropped, isTaken, slotCount, takeOut, takesSeveral, wordCount, type Answer, type Item, type Media, type Part, type Passage, type Question
 	} from '#lib/exam/sheet.js';
 	import type { QuestionFiles } from '#lib/exam/files.svelte.js';
@@ -28,7 +28,8 @@
 		question: Question;
 		/** The text this question is about. */
 		passage?: Passage;
-		number: number;
+		/** As it stands in the list; empty for a page to read. */
+		number: string;
 		answer?: Answer;
 		/** Left out on the teacher's screen, where nothing can be changed. */
 		onanswer?: (answer: Answer) => void;
@@ -340,7 +341,7 @@
 	{:else}<span class="wait {cls}" role="status" aria-label="Memuat gambar"></span>{/if}
 {/snippet}
 
-{#snippet sound(m: Media, at: string = String(number))}<Recording media={m} {files} place={at} free={teacher} />{/snippet}
+{#snippet sound(m: Media, at: string = q.type === 'info' ? 'bacaan' : number)}<Recording media={m} {files} place={at} free={teacher} />{/snippet}
 
 {#snippet figure(m: Media, alt: string)}
 	<div class="fig">
@@ -502,7 +503,7 @@
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 <div class="sheet {arrangement}" class:tinggi={tall && !tray} bind:this={root} onclick={pressText}>
-	<span class="no num">{number}</span>
+	{#if number}<span class="no num">{number}</span>{/if}
 	<div class="left" {...(desktop && /\bsplit\b(?! wide)/.test(arrangement) ? { tabindex: 0, role: 'region', 'aria-label': 'Bacaan soal' } : {})}>
 		{#if passage}
 			<details class="bacaan teks" open={!passage.folded}>
@@ -510,7 +511,7 @@
 				<div class="isi" dir="auto">
 					{@render rich(passage.html)}
 					{#each pictures(passage.media) as m (m.file)}{@render figure(m, 'Gambar bacaan')}{/each}
-					{#each (passage.media ?? []).filter(m => m.kind !== 'image') as m (m.file)}{@render sound(m, 'bacaan' + q.passage)}{/each}
+					{#each (passage.media ?? []).filter(m => m.kind !== 'image') as m (m.file)}{@render sound(m, 'bacaan')}{/each}
 				</div>
 			</details>
 		{/if}
@@ -541,6 +542,7 @@
 				<input class="field" class:num={q.type === 'number'} aria-label={q.type === 'number' ? 'Jawaban angka' : 'Jawaban'} placeholder={q.type === 'number' ? 'Tulis angka' : 'Tulis jawaban'}
 					inputmode={q.type === 'number' ? 'decimal' : undefined} autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="done" maxlength="2000"
 					value={answer?.text ?? ''} oninput={type} onkeydown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} />
+				{#if q.type === 'number' && answer?.text?.trim() && !isNumber(answer.text)}<p class="how angka">Tulis angka saja, misalnya 12,5.</p>{/if}
 				{#if q.unit}
 					<label class="satuan"><span>Satuan</span>
 						<input class="field" placeholder="Tulis satuan" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="done" maxlength="100"

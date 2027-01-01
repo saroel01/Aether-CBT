@@ -46,7 +46,7 @@ func toCrafter(q *quiz.Question, a soal.Answer) ([]byte, error) {
 	case "shortAnswer":
 		out.Text = a.Text
 	case "numeric":
-		out.Text = strings.ReplaceAll(strings.Join(strings.Fields(a.Text), ""), "−", "-")
+		out.Text = number(a.Text)
 		if q.Interaction.Unit != "" {
 			out.Unit = strings.TrimSpace(a.Unit)
 		}
@@ -97,6 +97,21 @@ func toCrafter(q *quiz.Question, a soal.Answer) ([]byte, error) {
 		return nil, fmt.Errorf("crafter: unknown question type %q", q.Type)
 	}
 	return json.Marshal(out)
+}
+
+// number writes a typed number the way Crafter reads it. Of 1.000,5 and 1,000.5 the last mark
+// is the decimal one; Crafter's own page does not let a student hand those in.
+func number(s string) string {
+	s = strings.ReplaceAll(strings.Join(strings.Fields(s), ""), "−", "-")
+	comma, point := strings.LastIndex(s, ","), strings.LastIndex(s, ".")
+	switch {
+	case comma < 0 || point < 0:
+	case comma > point:
+		s = strings.ReplaceAll(s, ".", "")
+	default:
+		s = strings.ReplaceAll(s, ",", "")
+	}
+	return s
 }
 
 // fromCrafter reads such an answer again. What no longer fits the question is left out.

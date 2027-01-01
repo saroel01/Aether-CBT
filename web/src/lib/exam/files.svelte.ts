@@ -11,23 +11,30 @@ export class QuestionFiles {
 	#abort = new AbortController();
 	#store: string | undefined;
 	#played = new SvelteMap<string, Played>();
+	#onplay: (() => void) | undefined;
 	#fetch: (file: number, signal: AbortSignal) => Promise<string>;
 
 	/** fetch returns an object URL for a file; it is called once per file until it succeeds.
 	 * store names where this device remembers how often a recording was played, so that
-	 * loading the page again does not give it back. */
-	constructor(fetch: (file: number, signal: AbortSignal) => Promise<string>, store?: string) {
+	 * loading the page again does not give it back. The server keeps the same counts: server is
+	 * what it holds, and onplay says that there is a new one. The higher count holds. */
+	constructor(fetch: (file: number, signal: AbortSignal) => Promise<string>, store?: string, server: Record<string, Played> = {}, onplay?: () => void) {
 		this.#fetch = fetch;
+		this.#onplay = onplay;
 		this.#store = store;
 		try {
 			if (store) for (const [k, v] of Object.entries(JSON.parse(localStorage.getItem(store) ?? '{}') as Record<string, Played>)) this.#played.set(k, v);
 		} catch { /* a device without storage counts until the page is loaded again */ }
+		for (const [k, v] of Object.entries(server)) if (v.times > this.played(k).times) this.#played.set(k, v);
 	}
 
 	played = (key: string): Played => this.#played.get(key) ?? { times: 0, at: 0 };
+	get plays(): Record<string, Played> { return Object.fromEntries(this.#played); }
 	setPlayed(key: string, played: Played): void {
+		const more = played.times > this.played(key).times;
 		this.#played.set(key, played);
-		try { if (this.#store) localStorage.setItem(this.#store, JSON.stringify(Object.fromEntries(this.#played))); } catch { /* see above */ }
+		try { if (this.#store) localStorage.setItem(this.#store, JSON.stringify(this.plays)); } catch { /* see above */ }
+		if (more) this.#onplay?.();
 	}
 
 	url = (file: number): string => this.#urls.get(file) ?? '';

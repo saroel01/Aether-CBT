@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"time"
 
 	"github.com/saroel01/aether-cbt/internal/soal"
@@ -43,6 +44,27 @@ type AnswerCopy struct {
 	Answered int           `json:"answered"`
 	Total    int           `json:"total,omitempty"`
 	SavedAt  time.Time     `json:"saved_at"`
+	// Plays counts the recordings that may be played a limited number of times.
+	Plays map[string]Played `json:"plays,omitempty"`
+}
+
+// Played is how often a recording was started, and where it stands in seconds. 0 is not running.
+type Played struct {
+	Times int     `json:"times"`
+	At    float64 `json:"at"`
+}
+
+// mergePlays keeps the higher count of every recording: a play is never given back. With the
+// same count the newer state holds.
+func mergePlays(held, sent map[string]Played) map[string]Played {
+	out := make(map[string]Played, len(held)+len(sent))
+	maps.Copy(out, held)
+	for key, p := range sent {
+		if p.Times >= out[key].Times {
+			out[key] = p
+		}
+	}
+	return out
 }
 
 // copyKey is the attempt behind a copy. Attempts from before attempt IDs go by their token.
@@ -99,12 +121,26 @@ func (s *IntakeService) SaveCopy(ctx context.Context, attemptToken string, c Ans
 	if err != nil {
 		return 0, err
 	}
-	res, err := tx.ExecContext(ctx, `INSERT INTO exam_answer_copy(attempt_id,tenant_id,peserta_id,epoch,rev,answers,unsure,position,answered,saved_at)
- VALUES(?,?,?,?,?,?,?,?,?,?)
+	var held string
+	if err := tx.QueryRowContext(ctx, `SELECT plays FROM exam_answer_copy WHERE attempt_id=?`, owner.key).Scan(&held); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return 0, fmt.Errorf("read plays: %w", err)
+	}
+	before := map[string]Played{}
+	if held != "" {
+		if err := json.Unmarshal([]byte(held), &before); err != nil {
+			return 0, fmt.Errorf("read plays: %w", err)
+		}
+	}
+	plays, err := json.Marshal(mergePlays(before, c.Plays))
+	if err != nil {
+		return 0, err
+	}
+	res, err := tx.ExecContext(ctx, `INSERT INTO exam_answer_copy(attempt_id,tenant_id,peserta_id,epoch,rev,answers,unsure,position,answered,saved_at,plays)
+ VALUES(?,?,?,?,?,?,?,?,?,?,?)
  ON CONFLICT(attempt_id) DO UPDATE SET epoch=excluded.epoch,rev=excluded.rev,answers=excluded.answers,unsure=excluded.unsure,
-  position=excluded.position,answered=excluded.answered,saved_at=excluded.saved_at
+  position=excluded.position,answered=excluded.answered,saved_at=excluded.saved_at,plays=excluded.plays
  WHERE excluded.epoch>epoch OR (excluded.epoch=epoch AND excluded.rev>rev)`,
-		owner.key, owner.tenantID, owner.student, owner.epoch, c.Rev, string(answers), string(unsure), c.Index, c.Answered, now.UTC())
+		owner.key, owner.tenantID, owner.student, owner.epoch, c.Rev, string(answers), string(unsure), c.Index, c.Answered, now.UTC(), string(plays))
 	if err != nil {
 		return 0, fmt.Errorf("save answers: %w", err)
 	}
@@ -123,16 +159,16 @@ func (s *IntakeService) SaveCopy(ctx context.Context, attemptToken string, c Ans
 // ReadCopy returns the answers the server holds of an attempt.
 func ReadCopy(ctx context.Context, database *sql.DB, attemptID string) (*AnswerCopy, error) {
 	var c AnswerCopy
-	var answers, unsure string
-	err := database.QueryRowContext(ctx, `SELECT epoch,rev,answers,unsure,position,answered,saved_at FROM exam_answer_copy WHERE attempt_id=?`, attemptID).
-		Scan(&c.Epoch, &c.Rev, &answers, &unsure, &c.Index, &c.Answered, &c.SavedAt)
+	var answers, unsure, plays string
+	err := database.QueryRowContext(ctx, `SELECT epoch,rev,answers,unsure,position,answered,saved_at,plays FROM exam_answer_copy WHERE attempt_id=?`, attemptID).
+		Scan(&c.Epoch, &c.Rev, &answers, &unsure, &c.Index, &c.Answered, &c.SavedAt, &plays)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNoCopy
 	}
 	if err != nil {
 		return nil, fmt.Errorf("read saved answers: %w", err)
 	}
-	if err := errors.Join(json.Unmarshal([]byte(answers), &c.Answers), json.Unmarshal([]byte(unsure), &c.Unsure)); err != nil {
+	if err := errors.Join(json.Unmarshal([]byte(answers), &c.Answers), json.Unmarshal([]byte(unsure), &c.Unsure), json.Unmarshal([]byte(plays), &c.Plays)); err != nil {
 		return nil, fmt.Errorf("read saved answers: %w", err)
 	}
 	return &c, nil

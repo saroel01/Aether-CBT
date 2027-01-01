@@ -32,6 +32,8 @@ const (
 	major        = "1."
 	// Rules names how answers are scored. Every stored key carries it.
 	Rules = "crafter-1"
+	// maxQuiz is the largest quiz.json or manifest that is read; media has files of its own.
+	maxQuiz = 32 << 20
 )
 
 // known lists the abilities a quiz may ask for that this version has.
@@ -79,8 +81,22 @@ var extensions = map[string]string{"image/png": ".png", "image/jpeg": ".jpg", "a
 func mediaPath(a quiz.Asset) string { return "media/" + a.Digest + extensions[a.MediaType] }
 
 // Open reads the quiz of an extracted package.
-func Open(dir string) (*Source, error) {
-	return Read(func(name string) ([]byte, error) { return os.ReadFile(filepath.Join(dir, name)) })
+func Open(dir string) (*Source, error) { return Read(Folder(dir)) }
+
+// Folder reads the files of an extracted package. A quiz far larger than any real one is
+// refused before it fills the memory.
+func Folder(dir string) func(name string) ([]byte, error) {
+	return func(name string) ([]byte, error) {
+		full := filepath.Join(dir, name)
+		if name == Entry || name == manifestFile {
+			if info, err := os.Stat(full); err != nil {
+				return nil, err
+			} else if info.Size() > maxQuiz {
+				return nil, fmt.Errorf("%w: %s has %d bytes", ErrDamaged, name, info.Size())
+			}
+		}
+		return os.ReadFile(full)
+	}
 }
 
 // Read reads the quiz through file, which returns one file of the package.

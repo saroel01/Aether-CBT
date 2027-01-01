@@ -18,7 +18,7 @@
 	} from '#lib/exam/pendingSubmission.js';
 	import { QuestionFiles } from '#lib/exam/files.svelte.js';
 	import { answersBody, clearAnswers, dropOldAnswers, loadAnswers, loadByToken, saveAnswers } from '#lib/exam/savedAnswers.js';
-	import { copyOutcome, createAnswerCopy, newestAnswers, readServerCopy, type CopyResult } from '#lib/exam/answerCopy.js';
+	import { copyOutcome, createAnswerCopy, newestAnswers, readPlays, readServerCopy, type CopyResult } from '#lib/exam/answerCopy.js';
 	import { mediaOf, progress, type Answer, type Sheet } from '#lib/exam/sheet.js';
 	import { LATER_ANSWERS, readStudentReceipt } from '#lib/exam/studentReceipt.js';
 	import { leaveWarning } from '#lib/exam/leaving.js';
@@ -167,7 +167,7 @@
 			files?.close();
 			files = new QuestionFiles(async file => videos.has(file)
 				? apiUrl('/exam/content/files/' + file)
-				: URL.createObjectURL(await (await examContent('files/' + file, AbortSignal.timeout(60_000))).blob()), 'aether_exam_plays:' + data.attempt_key);
+				: URL.createObjectURL(await (await examContent('files/' + file, AbortSignal.timeout(60_000))).blob()), 'aether_exam_plays:' + data.attempt_key, readPlays(data.saved), changed);
 			sheet = data.sheet;
 			// This device has something the server does not, for example from before a power cut.
 			const ahead = known?.from === 'device' && (!copy || copy.epoch !== known.epoch || copy.rev !== known.rev);
@@ -192,11 +192,11 @@
 		storeAnswers();
 		copier.changed();
 	}
-	const countAnswered = (): number => sheet?.questions.filter((q, i) => progress(q, answers[i]) !== 'empty').length ?? 0;
+	const countAnswered = (): number => sheet?.questions.filter((q, i) => q.type !== 'info' && progress(q, answers[i]) !== 'empty').length ?? 0;
 
 	/** Gives the server a copy, so that another device can go on from here. */
 	async function sendCopy(rev: number, leaving: boolean): Promise<CopyResult> {
-		const body = JSON.stringify({ rev, answers, unsure, index, answered: countAnswered(), total: answers.length });
+		const body = JSON.stringify({ rev, answers, unsure, index, answered: countAnswered(), total: sheet?.questions.filter(q => q.type !== 'info').length ?? 0, plays: files?.plays });
 		const res = await fetch(apiUrl('/exam/answers'), {
 			method: 'POST',
 			redirect: 'error',

@@ -107,6 +107,7 @@ type Question struct {
 
 	Min      int  `json:"min,omitempty"`       // fewest picks that count as an answer
 	Reuse    bool `json:"reuse,omitempty"`     // an option may be used more than once
+	Every    bool `json:"every,omitempty"`     // every option belongs to a target
 	Unit     bool `json:"unit,omitempty"`      // a number needs its unit
 	MinWords int  `json:"min_words,omitempty"` // length asked for; never enforced
 	MaxWords int  `json:"max_words,omitempty"`

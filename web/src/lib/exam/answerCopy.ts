@@ -27,6 +27,14 @@ export function newestAnswers(device: AnswerState | null, server: AnswerState | 
 	return device ? { from: 'device', ...device } : null;
 }
 
+/** How often recordings were played, as the server holds it. */
+export function readPlays(value: unknown): Record<string, { times: number; at: number }> {
+	const plays = (value as { plays?: unknown } | null | undefined)?.plays;
+	if (typeof plays !== 'object' || plays === null) return {};
+	return Object.fromEntries(Object.entries(plays as Record<string, { times?: unknown; at?: unknown }>)
+		.flatMap(([k, v]) => (typeof v?.times === 'number' && typeof v.at === 'number' ? [[k, { times: v.times, at: v.at }]] : [])));
+}
+
 const count = (v: unknown): number => (typeof v === 'number' && Number.isInteger(v) && v > 0 ? v : 0);
 
 /** The copy that came with the questions, or null when it does not fit them. */

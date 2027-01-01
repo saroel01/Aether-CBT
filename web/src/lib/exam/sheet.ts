@@ -48,6 +48,8 @@ export interface Question {
 	min?: number;
 	/** An option may be used more than once. */
 	reuse?: boolean;
+	/** Every option belongs to a target. */
+	every?: boolean;
 	/** A number needs its unit. */
 	unit?: boolean;
 	min_words?: number;
@@ -102,20 +104,39 @@ export function filesOf(q: Question, passage?: Passage): number[] {
 	return [...new Set([...mediaOf(q, passage).map(m => m.file), ...inText])];
 }
 
+/** The same forms of a number as the server reads: 1.000,5 and 1,000.5 included. */
+export const isNumber = (text: string): boolean => {
+	const t = text.replace(/\s/g, '').replace('−', '-');
+	const last = Math.max(t.lastIndexOf(','), t.lastIndexOf('.'));
+	const whole = t.includes(',') && t.includes('.') ? t.slice(0, last).replace(/[.,]/g, '') + t.slice(last) : t;
+	return /^[-+]?\d+([.,]\d+)?$/.test(whole);
+};
+
+/** What stands for every page in lists: questions are counted, pages to read are not. */
+export function numbering(questions: readonly Question[]): { mark: string; name: string }[] {
+	let n = 0;
+	return questions.map(q => (q.type === 'info' ? { mark: 'i', name: 'Bacaan' } : { mark: String(++n), name: 'Soal ' + n }));
+}
+export const countQuestions = (questions: readonly Question[]): number => questions.filter(q => q.type !== 'info').length;
+
 export function progress(q: Question, a: Answer | undefined): Progress {
 	const share = (filled: number, all: number): Progress => (filled === 0 ? 'empty' : filled < all ? 'part' : 'done');
 	switch (q.type) {
 		case 'info': return 'done';
 		case 'single': case 'trueFalse': return a?.picks?.length ? 'done' : 'empty';
 		case 'multiple': return share(a?.picks?.length ?? 0, q.min ?? 1);
-		case 'number': return share([a?.text, q.unit ? a?.unit : undefined].filter(t => t?.trim()).length, q.unit ? 2 : 1);
+		case 'number': {
+			const given = share([a?.text, q.unit ? a?.unit : undefined].filter(t => t?.trim()).length, q.unit ? 2 : 1);
+			return given === 'done' && !isNumber(a!.text!) ? 'part' : given;
+		}
 		case 'text': case 'essay': return a?.text?.trim() ? 'done' : 'empty';
 		case 'order': return a?.order?.length ? 'done' : 'empty';
-		case 'hotspot': return a?.points?.length ? 'done' : 'empty';
+		case 'hotspot': return share(a?.points?.length ?? 0, q.min ?? 1);
 		case 'blanks': return share((a?.texts ?? []).filter(t => t.trim()).length, slotCount(q));
 		case 'place': {
 			// Some options may belong nowhere, so a filled target counts, not a used option.
 			const used = (a?.slots ?? []).filter(s => s >= 0);
+			if (q.every) return share(used.length, q.options?.length ?? 0);
 			return share(new Set(used).size, Math.min(slotCount(q), q.options?.length ?? 0));
 		}
 		default: return share((a?.slots ?? []).filter(s => s >= 0).length, slotCount(q));
@@ -216,7 +237,7 @@ export function howTo(q: Question): string {
 		case 'words': return 'Tekan sebuah kotak, lalu tekan katanya.' + (q.reuse ? ' Kata boleh dipakai lebih dari sekali.' : '');
 		case 'place': return `Tekan sebuah kotak, lalu tekan ${q.options?.some(o => o.media?.length) ? 'gambarnya' : 'pilihannya'}.`
 			+ (q.targets?.some(t => t.limit !== 1) ? ' Satu kotak boleh berisi lebih dari satu.' : '');
-		case 'hotspot': return takesSeveral(q)
+		case 'hotspot': return q.min && q.min > 1 && q.min === q.limit ? `Tandai ${q.min} bagian gambar` : takesSeveral(q)
 			? `Boleh tandai lebih dari satu bagian gambar${q.limit ? `, paling banyak ${q.limit}` : ''}`
 			: 'Tekan bagian gambar yang menjadi jawaban Anda.';
 		case 'info': return '';

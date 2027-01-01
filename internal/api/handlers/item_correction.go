@@ -217,7 +217,7 @@ func applyItemCorrection(c *fiber.Ctx, tx *sql.Tx, id int, question string, in i
 				}
 			}
 		}
-		if len(correct) == 0 || len(correct) != len(in.Correct) {
+		if len(correct) == 0 || len(correct) != len(in.Correct) || len(correct) > 1 && v.Type != "multipleResponseQuestion" {
 			return nil, errCorrectionInvalid
 		}
 	default:

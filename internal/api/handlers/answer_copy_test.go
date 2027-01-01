@@ -611,3 +611,27 @@ func TestLostQuestionsOfTheLastExamDoNotBlockTheNextOne(t *testing.T) {
 		t.Fatal("the answers must stay on the server")
 	}
 }
+
+// A recording that was played stays played, on another device and after a cleared browser.
+func TestPlaysAreNeverGivenBack(t *testing.T) {
+	s := newCopySchool(t)
+	d := s.start("dev-1")
+	send := func(rev int, plays string) int {
+		code, _, _ := s.call("POST", "/api/exam/answers",
+			fmt.Sprintf(`{"rev":%d,"answers":[{"picks":[0]},{}],"unsure":[],"answered":1,"total":2,"plays":%s}`, rev, plays), "X-Aether-Attempt", d.token)
+		return code
+	}
+	for i, plays := range []string{`{"3:7":{"times":2,"at":1.5}}`, `{"3:7":{"times":1,"at":0},"4:8":{"times":1,"at":0}}`, `{}`} {
+		if code := send(i+1, plays); code != 200 {
+			t.Fatal(code)
+		}
+	}
+	_, data, _ := s.call("GET", "/api/exam/content/questions", "", "Cookie", "aether_exam="+d.cookie)
+	plays := fmt.Sprint(data["saved"].(map[string]any)["plays"])
+	if plays != "map[3:7:map[at:1.5 times:2] 4:8:map[at:0 times:1]]" {
+		t.Fatal(plays)
+	}
+	if code := send(9, `{"3:7":{"times":-1,"at":0}}`); code != 400 {
+		t.Fatal("nonsense was accepted", code)
+	}
+}

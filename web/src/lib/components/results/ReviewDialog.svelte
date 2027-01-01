@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
-	import { filesOf, type Passage } from '#lib/exam/sheet.js';
+	import { countQuestions, filesOf, numbering, type Passage } from '#lib/exam/sheet.js';
 	import { apiPicture, apiRequest } from '#lib/api/client.js';
 	import { QuestionFiles } from '#lib/exam/files.svelte.js';
 	import { getErrorMessage } from '#lib/utils/errors.js';
@@ -26,6 +26,7 @@
 	let box = $state<HTMLDialogElement>();
 	const files = new QuestionFiles((file, signal) => apiPicture(path + '/files/' + file, signal));
 	const q = $derived(questions[index]);
+	const names = $derived(numbering(questions));
 	const both = $derived(!!q && showsBoth(q));
 	// Without an answer of their own there is only the key to look at.
 	const choice = $derived(!!q?.key && !both && q.outcome !== 'empty');
@@ -80,8 +81,8 @@
 	<div class="cells">
 		{#each questions as x, i (i)}
 			{@const sign = ICON[tone(x)]}
-			<button type="button" class="cell num {tone(x)}" class:kini={i === index} aria-current={i === index ? 'true' : undefined} aria-label="Soal {i + 1}, {verdict(x)}" onclick={() => go(i)}>
-				{i + 1}{#if sign}<sup><Glyph name={sign} /></sup>{/if}
+			<button type="button" class="cell num {tone(x)}" class:kini={i === index} aria-current={i === index ? 'true' : undefined} aria-label="{names[i]!.name}{x.type === 'info' ? '' : ', ' + verdict(x)}" onclick={() => go(i)}>
+				{names[i]!.mark}{#if sign}<sup><Glyph name={sign} /></sup>{/if}
 			</button>
 		{/each}
 	</div>
@@ -90,7 +91,7 @@
 
 {#snippet head()}
 	<button type="button" class="btn ic kembali" aria-label="Tutup pembahasan" onclick={() => box?.close()}><Glyph name="x" /></button>
-	<div class="pos num"><b>{q ? 'Soal ' + (index + 1) : 'Soal'}</b>{#if questions.length}<small>dari {questions.length} soal</small>{/if}</div>
+	<div class="pos num"><b>{names[index]?.name ?? 'Soal'}</b>{#if questions.length}<small>dari {countQuestions(questions)} soal</small>{/if}</div>
 	<h1 class="ttl"><b>Pembahasan {name}</b><small>{detail}</small></h1>
 	<span class="gap"></span>
 	<button type="button" class="dfs" aria-label="Daftar soal" disabled={!questions.length} onclick={() => (listOpen = true)}><Glyph name="grid" /><span>Daftar</span></button>
@@ -130,7 +131,7 @@
 				</div>
 			{/if}
 			{#key `${index}-${withKey}`}
-				<QuestionSheet question={q} passage={q.passage === undefined ? undefined : passages[q.passage]} number={index + 1} {files} {desktop} {solution} mine={both || q.type === 'essay' ? q.answer : undefined} />
+				<QuestionSheet question={q} passage={q.passage === undefined ? undefined : passages[q.passage]} number={q.type === 'info' ? '' : names[index]!.mark} {files} {desktop} {solution} mine={both || q.type === 'essay' ? q.answer : undefined} />
 			{/key}
 		{:else if busy}<p class="memuat" role="status">Memuat pembahasan…</p>
 		{:else}

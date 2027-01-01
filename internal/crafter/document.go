@@ -2,7 +2,9 @@ package crafter
 
 import (
 	"errors"
+	"hash/fnv"
 	"math"
+	"math/rand/v2"
 	"slices"
 	"strings"
 
@@ -25,6 +27,11 @@ func (s *Source) Document() *soal.Document {
 		items[q.ID] = q
 	}
 	p := &printer{draft: d, doc: doc, items: items, at: map[string]int{}, before: map[string]int{}, opening: map[string]int{}}
+	if page, ok := w.welcome(d); ok {
+		doc.Questions = append(doc.Questions, page)
+		doc.Groups = append(doc.Groups, soal.Group{Questions: []int{0}})
+		p.welcome = true
+	}
 	passages := map[string]int{}
 	groupOf := map[string]string{}
 	add := func(group *soal.Group, q soal.Question) int {
@@ -97,6 +104,39 @@ func (s *Source) Document() *soal.Document {
 	return doc
 }
 
+// welcome is the page a student reads first: the greeting and the instructions of the teacher.
+// The name is known here already, so the page that asks for it is left out.
+func (w *writer) welcome(d quiz.Draft) (soal.Question, bool) {
+	pages := d.Flow.Pages
+	t := &textWriter{}
+	part := func(title, body string) {
+		if strings.TrimSpace(body) == "" {
+			return
+		}
+		t.WriteString(heading(title))
+		for _, line := range strings.Split(body, "\n") {
+			if line = strings.TrimSpace(line); line != "" {
+				t.WriteString("<p>")
+				t.words(quiz.Node{Text: line})
+				t.WriteString("</p>")
+			}
+		}
+	}
+	title := ""
+	if pages.Book != nil {
+		title = pages.Book.Styles["welcome"].Title
+	}
+	part(title, pages.Welcome)
+	part("Petunjuk", pages.Instructions)
+	part("Informasi", pages.Information)
+	if pages.Book != nil {
+		for _, step := range pages.Book.Steps {
+			part(step.Title, step.Body)
+		}
+	}
+	return soal.Question{ID: "pembuka", Type: soal.TypeInfo, HTML: t.String(), Plain: "Petunjuk"}, t.Len() > 0
+}
+
 func heading(title string) string {
 	if title = strings.TrimSpace(title); title == "" {
 		return ""
@@ -121,6 +161,7 @@ type printer struct {
 	at      map[string]int // question -> position in the document
 	before  map[string]int // passage -> its own page
 	opening map[string]int // group -> its first page
+	welcome bool           // the first question is the page everybody starts with
 }
 
 var errDraw = errors.New("crafter: this package cannot be drawn")
@@ -141,6 +182,9 @@ func (p *printer) arrange(pack int, code string) (*soal.Paper, error) {
 	}
 	if err != nil {
 		return nil, errors.Join(errDraw, err)
+	}
+	if p.welcome {
+		out.Items = append(out.Items, soal.PaperItem{Question: 0})
 	}
 	opened, read := map[string]bool{}, map[string]bool{}
 	for _, id := range a.IDs {
@@ -166,7 +210,9 @@ func (p *printer) arrange(pack int, code string) (*soal.Paper, error) {
 		for _, option := range a.Options[id] {
 			order = append(order, optionIndex(src, option))
 		}
-		switch q := &p.doc.Questions[index]; {
+		q := &p.doc.Questions[index]
+		mix(q, order, pack, code)
+		switch {
 		case len(order) == 0:
 		case q.Type == soal.TypePlace:
 			item.Targets = order
@@ -187,6 +233,24 @@ func (p *printer) arrange(pack int, code string) (*soal.Paper, error) {
 		out.Items = append(out.Items, item)
 	}
 	return out, nil
+}
+
+// mix puts the options of a question whose own order is the answer in an order of its own. With
+// mixing off, Crafter only moves the first option out of its place, the same way for every
+// student, and whoever has seen that once knows the key of every such question.
+func mix(q *soal.Question, order []int, pack int, code string) {
+	switch q.Type {
+	case soal.TypeOrder, soal.TypeMatch, soal.TypeWords, soal.TypePlace:
+	default:
+		return
+	}
+	h := fnv.New64a()
+	h.Write([]byte(code + q.ID))
+	random := rand.New(rand.NewPCG(h.Sum64(), uint64(pack)))
+	shuffle := func() { random.Shuffle(len(order), func(i, k int) { order[i], order[k] = order[k], order[i] }) }
+	for shuffle(); len(order) > 2 && slices.IsSorted(order); {
+		shuffle()
+	}
 }
 
 func optionIndex(q *quiz.Question, id string) int {
@@ -276,6 +340,9 @@ func (w *writer) question(src *quiz.Question) soal.Question {
 		q.Limit = 1
 		if s := src.Spatial; s != nil && (s.CoverAll || s.Layered) {
 			q.Limit = s.MarkerCount()
+			if !s.Layered {
+				q.Min = q.Limit
+			}
 		}
 	case soal.TypeTable:
 		t := tableOf(src)
@@ -401,6 +468,7 @@ func share(n int) float64 { return float64(n) / 10000 }
 
 // place: what Crafter calls slots are the things that are dragged; its options are the places.
 func (w *writer) place(q *soal.Question, src *quiz.Question, without *[]string) {
+	q.Every = true
 	i := src.Interaction
 	pictures := map[string]quiz.Node{} // slot -> the picture on the slide that stands for it
 	if s := src.Spatial; s != nil && s.Drag != nil {

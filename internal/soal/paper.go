@@ -11,7 +11,7 @@ type Paper struct {
 	Code    string      `json:"c,omitempty"` // names the draw, so that it can be made again
 }
 
-// Drawn is the number of questions one student receives, pages to read included.
+// Drawn is the number of questions one student receives, without pages to read.
 func (d *Document) Drawn() int {
 	total := 0
 	if d.Arrange != nil {
@@ -19,12 +19,23 @@ func (d *Document) Drawn() int {
 		if err != nil {
 			return 0
 		}
-		return len(paper.Items)
+		for _, item := range paper.Items {
+			if d.Questions[item.Question].Type != TypeInfo {
+				total++
+			}
+		}
+		return total
 	}
 	for _, group := range d.Groups {
 		n := len(group.Questions)
 		if group.Draw > 0 && group.Draw < n {
 			n = group.Draw
+		} else {
+			for _, at := range group.Questions {
+				if d.Questions[at].Type == TypeInfo {
+					n--
+				}
+			}
 		}
 		total += n
 	}

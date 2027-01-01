@@ -31,7 +31,7 @@ func SaveExamAnswers(c *fiber.Ctx) error {
 	}
 	var in submission.AnswerCopy
 	if err := json.Unmarshal(c.Body(), &in); err != nil || in.Rev < 1 || in.Index < 0 || in.Total < 0 || in.Total > maxCopied ||
-		in.Answered < 0 || in.Answered > in.Total || len(in.Answers) > maxCopied || len(in.Unsure) > maxCopied {
+		in.Answered < 0 || in.Answered > in.Total || len(in.Answers) > maxCopied || len(in.Unsure) > maxCopied || !playsFit(in.Plays) {
 		return utils.ErrorResponse(c, fiber.StatusBadRequest, "Jawaban tidak terbaca.")
 	}
 	rev, err := SubmissionIntake.SaveCopy(c.UserContext(), token, in, time.Now())
@@ -45,6 +45,15 @@ func SaveExamAnswers(c *fiber.Ctx) error {
 		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Jawaban belum tersimpan di server.")
 	}
 	return utils.SuccessResponse(c, fiber.Map{"rev": rev}, "Jawaban tersimpan")
+}
+
+func playsFit(plays map[string]submission.Played) bool {
+	for key, p := range plays {
+		if len(key) > 40 || p.Times < 0 || p.Times > 1000 || p.At < 0 {
+			return false
+		}
+	}
+	return len(plays) <= maxCopied
 }
 
 // fileCopy hands in saved answers. With auto they count at once, otherwise a supervisor decides.

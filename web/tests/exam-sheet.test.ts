@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { contents, cropped, filesOf, isTaken, isUsed, layout, mark, optionHtml, optionMark, pick, pickedText, plain, progress, put, readable, takeOut, takesSeveral, withFiles, wordCount, type Question } from '../src/lib/exam/sheet.ts';
+import { contents, cropped, filesOf, isNumber, isTaken, isUsed, layout, mark, optionHtml, optionMark, pick, pickedText, plain, numbering, progress, put, readable, takeOut, takesSeveral, withFiles, wordCount, type Question } from '../src/lib/exam/sheet.ts';
 import { answersBody, clearAnswers, dropOldAnswers, loadAnswers, loadByToken, saveAnswers } from '../src/lib/exam/savedAnswers.ts';
 import { normalizeSubmissionPayload, submissionTarget } from '../src/lib/exam/pendingSubmission.ts';
 
@@ -101,6 +101,20 @@ test('a turned and cropped picture takes the room of what is seen', () => {
 test('formulas and pictures have words in lists, essays say how long they should be', () => {
 	assert.equal(plain('Hitung <math aria-label="x kuadrat"><mi>x</mi></math> dari <img data-file="1" alt="grafik">'), 'Hitung x kuadrat dari grafik');
 	assert.equal(wordCount('satu dua', { type: 'essay', html: '', min_words: 5 }), '2 kata, diminta paling sedikit 5 kata');
+});
+
+test('an answer that the server cannot count is not complete', () => {
+	assert.deepEqual(['12,5', '-3', '1.000,5', '1,000.5', '−2'].map(isNumber), [true, true, true, true, true]);
+	assert.deepEqual(['-', '12,', 'lima', '1e5', '1.2.3'].map(isNumber), [false, false, false, false, false]);
+	assert.equal(progress({ type: 'number', html: '' }, { text: '-' }), 'part');
+	const all: Question = { ...place, every: true };
+	assert.deepEqual([progress(all, { slots: [0, 1, -1] }), progress(all, { slots: [1, 1, 1] })], ['part', 'done']);
+	const three: Question = { type: 'hotspot', html: '', min: 3, limit: 3 };
+	assert.deepEqual([progress(three, { points: [[0, 0]] }), progress(three, { points: [[0, 0], [1, 1], [0, 1]] })], ['part', 'done']);
+});
+
+test('pages to read have no number', () => {
+	assert.deepEqual(numbering([{ type: 'info', html: '' }, match, { type: 'info', html: '' }, place]).map(x => x.mark), ['i', '1', 'i', '2']);
 });
 
 test('marks on a picture stay inside it, can be removed, and respect the limit', () => {

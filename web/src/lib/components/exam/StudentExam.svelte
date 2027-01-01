@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount, tick, untrack } from 'svelte';
 	import type { QuestionFiles } from '#lib/exam/files.svelte.js';
-	import { progress, type Answer, type Sheet } from '#lib/exam/sheet.js';
+	import { countQuestions, numbering, progress, type Answer, type Sheet } from '#lib/exam/sheet.js';
 	import { toastState } from '#lib/stores/toast.svelte.js';
 	import { supportsFullscreen, toggleFullscreen } from '#lib/utils/platform.js';
 	import ExamFrame from './ExamFrame.svelte';
@@ -41,6 +41,8 @@
 	const SIZE_KEY = 'aether_exam_text_size';
 	const questions = $derived(sheet.questions);
 	const q = $derived(questions[index]!);
+	const names = $derived(numbering(questions));
+	const total = $derived(countQuestions(questions));
 	const states = $derived(questions.map((x, i) => progress(x, answers[i])));
 	const empty = $derived(numbers(i => states[i] === 'empty'));
 	const partly = $derived(numbers(i => states[i] === 'part'));
@@ -136,8 +138,8 @@
 	{#each list as i (i)}
 		<button type="button" class="cell num" class:d={states[i] === 'done'} class:s={states[i] === 'part'} class:c={i === index} class:r={unsure[i]}
 			aria-current={i === index ? 'true' : undefined}
-			aria-label="Soal {i + 1}, {states[i] === 'done' ? 'sudah dijawab' : states[i] === 'part' ? 'belum lengkap' : 'belum dijawab'}{unsure[i] ? ', ragu-ragu' : ''}"
-			onclick={() => go(i)}>{i + 1}</button>
+			aria-label="{names[i]!.name}{questions[i]!.type === 'info' ? '' : states[i] === 'done' ? ', sudah dijawab' : states[i] === 'part' ? ', belum lengkap' : ', belum dijawab'}{unsure[i] ? ', ragu-ragu' : ''}"
+			onclick={() => go(i)}>{names[i]!.mark}</button>
 	{/each}
 {/snippet}
 
@@ -150,7 +152,7 @@
 {/snippet}
 
 {#snippet head()}
-	<div class="pos num"><b>Soal {index + 1}</b><small>dari {questions.length} soal</small></div>
+	<div class="pos num"><b>{names[index]!.name}</b><small>{q.type === 'info' ? total + ' soal' : `dari ${total} soal`}</small></div>
 	<h1 class="ttl"><b>{label}</b>{#if student}<small>{student}</small>{/if}</h1>
 	<span class="gap"></span>
 	{#if desktop}<span class="stt">{@render bar()}</span>{/if}
@@ -161,7 +163,7 @@
 		<button type="button" class="btn ic" aria-label={fullscreen ? 'Keluar dari layar penuh' : 'Layar penuh'} onclick={() => void toggleFullscreen()}><Glyph name="full" /></button>
 	{/if}
 	<button type="button" class="dfs" aria-label="Daftar soal" onclick={() => dialog = 'numbers'}><Glyph name="grid" /><span>Daftar<i>{' soal'}</i></span></button>
-	<span class="rel" aria-hidden="true" style:--p="{100 * (1 - unfinished / questions.length)}%"></span>
+	<span class="rel" aria-hidden="true" style:--p="{100 * (1 - unfinished / Math.max(1, total))}%"></span>
 {/snippet}
 
 {#snippet message(icon: GlyphName, text: string, role: 'alert' | 'status', good = false)}
@@ -237,8 +239,8 @@
 	{/if}
 {/snippet}
 
-<ExamFrame {head} {strip} {side} {foot} {overlay} bind:desktop bind:landscape {scale} label="Soal nomor {index + 1}">
+<ExamFrame {head} {strip} {side} {foot} {overlay} bind:desktop bind:landscape {scale} label={names[index]!.name}>
 	{#key index}
-		<QuestionSheet question={q} passage={q.passage === undefined ? undefined : sheet.passages?.[q.passage]} number={index + 1} answer={answers[index]} onanswer={a => onanswer(index, a)} {files} {desktop} {landscape} />
+		<QuestionSheet question={q} passage={q.passage === undefined ? undefined : sheet.passages?.[q.passage]} number={q.type === 'info' ? '' : names[index]!.mark} answer={answers[index]} onanswer={a => onanswer(index, a)} {files} {desktop} {landscape} />
 	{/key}
 </ExamFrame>

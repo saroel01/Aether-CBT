@@ -25,7 +25,7 @@ func TestPackagesAreSharedEvenly(t *testing.T) {
 			}
 			return &soal.Paper{Version: 1, Pack: pack, Items: []soal.PaperItem{{}}}, nil
 		}}
-	for n := 1; n <= 32; n++ {
+	for n := 1; n <= 64; n++ {
 		testutil.SeedPeserta(t, d, n, 1, 1, 1, fmt.Sprintf("S-%d", n), "Siswa")
 	}
 	for session := 1; session <= 2; session++ {
@@ -35,7 +35,7 @@ func TestPackagesAreSharedEvenly(t *testing.T) {
 		}
 		got := make(chan drawn)
 		owner := func(n int) submission.PaperOwner {
-			return submission.PaperOwner{AttemptID: fmt.Sprintf("att-%d-%d", session, n), TenantID: 1, PesertaID: n, PackageID: 1, SessionID: session}
+			return submission.PaperOwner{AttemptID: fmt.Sprintf("att-%d-%d", session, n), TenantID: 1, PesertaID: n + 32*(session-1), PackageID: 1, SessionID: session}
 		}
 		for n := 1; n <= 32; n++ {
 			go func() {
@@ -65,6 +65,17 @@ func TestPackagesAreSharedEvenly(t *testing.T) {
 		again, err := submission.EnsurePaper(t.Context(), d, owner(1), doc)
 		if err != nil || again.Pack != first.Pack {
 			t.Fatal("reloading changed the package", err)
+		}
+	}
+	// A makeup exam has a session of its own. Nobody gets the package they had before.
+	for n := 1; n <= 32; n++ {
+		var before int
+		if err := d.QueryRow(`SELECT pack FROM exam_paper WHERE peserta_id=? AND session_id=1`, n).Scan(&before); err != nil {
+			t.Fatal(err)
+		}
+		paper, err := submission.EnsurePaper(t.Context(), d, submission.PaperOwner{AttemptID: fmt.Sprintf("makeup-%d", n), TenantID: 1, PesertaID: n, PackageID: 1, SessionID: 3}, doc)
+		if err != nil || paper.Pack == before {
+			t.Fatalf("student %d had package %d and gets %v (%v)", n, before, paper, err)
 		}
 	}
 }

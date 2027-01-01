@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 
 	"github.com/saroel01/aether-cbt/internal/crafter"
 	"github.com/saroel01/aether-cbt/internal/ispring"
@@ -24,9 +23,7 @@ type source struct {
 // File returns one file of a package by its name.
 type File func(name string) ([]byte, error)
 
-func inFolder(dir string) File {
-	return func(name string) ([]byte, error) { return os.ReadFile(filepath.Join(dir, name)) }
-}
+func inFolder(dir string) File { return crafter.Folder(dir) }
 
 func open(file File) (*source, error) {
 	html, err := file(entryIspring)
@@ -57,9 +54,14 @@ func (s *source) entry() string {
 
 func (s *source) document() (*soal.Document, error) {
 	if s.quiz != nil {
-		return s.quiz.Document(), nil
+		doc := s.quiz.Document()
+		doc.MixFiles()
+		return doc, nil
 	}
 	doc, _, err := ispring.ReadDocument(s.html)
+	if err == nil {
+		doc.MixFiles()
+	}
 	return doc, err
 }
 
