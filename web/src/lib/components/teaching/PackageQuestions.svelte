@@ -16,7 +16,7 @@
 	import { onMount, tick } from 'svelte';
 	import { apiPicture, apiRequest } from '#lib/api/client.js';
 	import { QuestionFiles } from '#lib/exam/files.svelte.js';
-	import { plain, typeName } from '#lib/exam/sheet.js';
+	import { filesOf, plain, typeName, type Passage } from '#lib/exam/sheet.js';
 	import ExamFrame from '#lib/components/exam/ExamFrame.svelte';
 	import Glyph from '#lib/components/exam/Glyph.svelte';
 	import QuestionSheet from '#lib/components/exam/QuestionSheet.svelte';
@@ -30,6 +30,7 @@
 	let busy = $state(true);
 	let issue = $state('');
 	let questions = $state.raw<PackageQuestion[]>([]);
+	let passages = $state.raw<Passage[]>([]);
 	let labels = $state.raw(new Map<string, BankQuestion>());
 	let mayShowKey = $state(false);
 	let canEdit = $state(false);
@@ -66,10 +67,11 @@
 		issue = '';
 		try {
 			const [{ data }, plan] = await Promise.all([
-				apiRequest<{ show_key: boolean; can_edit: boolean; questions: PackageQuestion[] }>(path + '/questions'),
+				apiRequest<{ show_key: boolean; can_edit: boolean; questions: PackageQuestion[]; passages?: Passage[] }>(path + '/questions'),
 				// The question view works without a blueprint.
 				apiRequest<{ questions: BankQuestion[] }>(path + '/blueprint').catch(() => null)
 			]);
+			passages = data.passages ?? [];
 			questions = data.questions ?? [];
 			mayShowKey = data.show_key;
 			canEdit = data.can_edit;
@@ -110,9 +112,7 @@
 	$effect(() => {
 		for (const x of [q, questions[index + 1], questions[index - 1]]) {
 			if (!x) continue;
-			const inText = [...JSON.stringify([x.html, x.text, x.options, x.targets]).matchAll(/data-file=\\"(\d+)\\"/g)].map(m => Number(m[1]));
-			for (const m of [x.media, ...(x.options ?? []).map(o => o.media), ...(x.targets ?? []).map(t => t.media)].flatMap(l => l ?? [])) void files.load(m.file);
-			for (const file of inText) void files.load(file);
+			for (const file of filesOf(x, x.passage === undefined ? undefined : passages[x.passage])) void files.load(file);
 		}
 	});
 
@@ -171,7 +171,7 @@
 			{#if q.type !== 'info'}
 				<dt>Nilai</dt>
 				<dd>
-					{#if q.points}<p>{number.format(q.points)} poin</p>{/if}
+					{#if q.points}<p>{number.format(q.points)} poin</p>{:else if !q.needs_points}<p>Tidak dinilai</p>{/if}
 					{#if q.type === 'essay' && canEdit && (q.needs_points || q.own_points)}
 						{#if q.needs_points}<p>Belum ada nilai maksimal. Isi dulu supaya jawaban siswa bisa dikoreksi.</p>{/if}
 						<form class="nilai" onsubmit={savePoints}>
@@ -208,7 +208,7 @@
 	<ExamFrame {head} {side} {foot} {overlay} bind:desktop {scale} mode={reveal ? 'guru kunci' : 'guru'} label="Isi soal">
 		{#if q}
 			{#key q.question_id}
-				<QuestionSheet question={q} number={index + 1} {files} {desktop} solution={reveal ? q.solution : undefined} {info} />
+				<QuestionSheet question={q} passage={q.passage === undefined ? undefined : passages[q.passage]} number={index + 1} {files} {desktop} solution={reveal ? q.solution : undefined} {info} />
 			{/key}
 		{:else if busy}<p class="memuat" role="status">Memuat soal…</p>
 		{:else}

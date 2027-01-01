@@ -19,7 +19,7 @@
 	import { QuestionFiles } from '#lib/exam/files.svelte.js';
 	import { answersBody, clearAnswers, dropOldAnswers, loadAnswers, loadByToken, saveAnswers } from '#lib/exam/savedAnswers.js';
 	import { copyOutcome, createAnswerCopy, newestAnswers, readServerCopy, type CopyResult } from '#lib/exam/answerCopy.js';
-	import { progress, type Answer, type Sheet } from '#lib/exam/sheet.js';
+	import { mediaOf, progress, type Answer, type Sheet } from '#lib/exam/sheet.js';
 	import { LATER_ANSWERS, readStudentReceipt } from '#lib/exam/studentReceipt.js';
 	import { leaveWarning } from '#lib/exam/leaving.js';
 	import { hasAnswers } from '#lib/exam/unsentAnswers.js';
@@ -160,14 +160,14 @@
 			// Videos are read while they play; everything else is on the device before it is needed.
 			const videos = new Set<number>();
 			for (const q of data.sheet.questions) {
-				for (const m of [q.media, ...(q.options ?? []).map(o => o.media), ...(q.targets ?? []).map(t => t.media)].flatMap(l => l ?? [])) {
+				for (const m of mediaOf(q, q.passage === undefined ? undefined : data.sheet.passages?.[q.passage])) {
 					if (m.kind === 'video') videos.add(m.file);
 				}
 			}
 			files?.close();
 			files = new QuestionFiles(async file => videos.has(file)
 				? apiUrl('/exam/content/files/' + file)
-				: URL.createObjectURL(await (await examContent('files/' + file, AbortSignal.timeout(60_000))).blob()));
+				: URL.createObjectURL(await (await examContent('files/' + file, AbortSignal.timeout(60_000))).blob()), 'aether_exam_plays:' + data.attempt_key);
 			sheet = data.sheet;
 			// This device has something the server does not, for example from before a power cut.
 			const ahead = known?.from === 'device' && (!copy || copy.epoch !== known.epoch || copy.rev !== known.rev);

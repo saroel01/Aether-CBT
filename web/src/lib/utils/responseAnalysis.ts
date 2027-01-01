@@ -61,7 +61,8 @@ const types = new Map([
 	['sequenceQuestion', 'Mengurutkan'], ['wordBankQuestion', 'Seret kata'],
 	['essayQuestion', 'Esai'], ['numericQuestion', 'Angka'], ['typeInQuestion', 'Isian singkat'],
 	['fillInTheBlankQuestion', 'Melengkapi kalimat'], ['fillInTheBlankQuestionEx', 'Melengkapi kalimat'],
-	['multipleChoiceTextQuestion', 'Pilih kata'], ['dndQuestion', 'Seret ke kotak'], ['hotspotQuestion', 'Klik gambar']
+	['multipleChoiceTextQuestion', 'Pilih kata'], ['dndQuestion', 'Seret ke kotak'], ['hotspotQuestion', 'Klik gambar'],
+	['statementTableQuestion', 'Tabel pernyataan']
 ]);
 
 export function typeLabel(type: string): string {

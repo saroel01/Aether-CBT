@@ -1,16 +1,33 @@
 import { SvelteMap } from 'svelte/reactivity';
 
+/** How often a recording was started, and where it stands in seconds. 0 is not running. */
+export interface Played { times: number; at: number }
+
 /** Pictures, sounds and videos of the questions, as addresses the browser can show. */
 export class QuestionFiles {
 	#urls = new SvelteMap<number, string>();
 	#failed = new SvelteMap<number, true>();
 	#loading = new Map<number, Promise<void>>();
 	#abort = new AbortController();
+	#store: string | undefined;
+	#played = new SvelteMap<string, Played>();
 	#fetch: (file: number, signal: AbortSignal) => Promise<string>;
 
-	/** fetch returns an object URL for a file; it is called once per file until it succeeds. */
-	constructor(fetch: (file: number, signal: AbortSignal) => Promise<string>) {
+	/** fetch returns an object URL for a file; it is called once per file until it succeeds.
+	 * store names where this device remembers how often a recording was played, so that
+	 * loading the page again does not give it back. */
+	constructor(fetch: (file: number, signal: AbortSignal) => Promise<string>, store?: string) {
 		this.#fetch = fetch;
+		this.#store = store;
+		try {
+			if (store) for (const [k, v] of Object.entries(JSON.parse(localStorage.getItem(store) ?? '{}') as Record<string, Played>)) this.#played.set(k, v);
+		} catch { /* a device without storage counts until the page is loaded again */ }
+	}
+
+	played = (key: string): Played => this.#played.get(key) ?? { times: 0, at: 0 };
+	setPlayed(key: string, played: Played): void {
+		this.#played.set(key, played);
+		try { if (this.#store) localStorage.setItem(this.#store, JSON.stringify(Object.fromEntries(this.#played))); } catch { /* see above */ }
 	}
 
 	url = (file: number): string => this.#urls.get(file) ?? '';

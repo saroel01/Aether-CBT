@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
+	import { filesOf, type Passage } from '#lib/exam/sheet.js';
 	import { apiPicture, apiRequest } from '#lib/api/client.js';
 	import { QuestionFiles } from '#lib/exam/files.svelte.js';
 	import { getErrorMessage } from '#lib/utils/errors.js';
@@ -16,6 +17,7 @@
 	let busy = $state(true);
 	let issue = $state('');
 	let questions = $state.raw<ReviewQuestion[]>([]);
+	let passages = $state.raw<Passage[]>([]);
 	let index = $state(0);
 	let keyView = $state(false);
 	let desktop = $state(false);
@@ -36,7 +38,11 @@
 	async function load(): Promise<void> {
 		busy = true;
 		issue = '';
-		try { questions = (await apiRequest<{ questions: ReviewQuestion[] }>(path)).data.questions ?? []; }
+		try {
+			const { data } = await apiRequest<{ questions: ReviewQuestion[]; passages?: Passage[] }>(path);
+			passages = data.passages ?? [];
+			questions = data.questions ?? [];
+		}
 		catch (e) { issue = getErrorMessage(e, 'Pembahasan belum dapat dimuat.'); }
 		finally { busy = false; }
 	}
@@ -53,9 +59,7 @@
 	$effect(() => {
 		for (const x of [q, questions[index + 1], questions[index - 1]]) {
 			if (!x) continue;
-			const inText = [...JSON.stringify([x.html, x.text, x.options, x.targets]).matchAll(/data-file=\\"(\d+)\\"/g)].map((m) => Number(m[1]));
-			for (const m of [x.media, ...(x.options ?? []).map((o) => o.media), ...(x.targets ?? []).map((t) => t.media)].flatMap((l) => l ?? [])) void files.load(m.file);
-			for (const file of inText) void files.load(file);
+			for (const file of filesOf(x, x.passage === undefined ? undefined : passages[x.passage])) void files.load(file);
 		}
 	});
 
@@ -113,7 +117,7 @@
 			{#if q.type !== 'info'}
 				<div class="vonis {tone(q)}">
 					<b>{#if sign}<Glyph name={sign} />{/if}{verdict(q)}</b>
-					{#if !q.pending}<span class="num">{number.format(q.awarded)} dari {number.format(q.max)} poin</span>{/if}
+					{#if !q.pending && q.outcome !== 'unscored'}<span class="num">{number.format(q.awarded)} dari {number.format(q.max)} poin</span>{/if}
 					{#if q.right_share !== undefined && !q.bonus}<span class="num">{q.right_share}% peserta menjawab benar</span>{/if}
 					{#if withKey && !both && !choice}<span>Di bawah ini kuncinya.</span>{/if}
 					{#if choice}
@@ -126,7 +130,7 @@
 				</div>
 			{/if}
 			{#key `${index}-${withKey}`}
-				<QuestionSheet question={q} number={index + 1} {files} {desktop} {solution} mine={both || q.type === 'essay' ? q.answer : undefined} />
+				<QuestionSheet question={q} passage={q.passage === undefined ? undefined : passages[q.passage]} number={index + 1} {files} {desktop} {solution} mine={both || q.type === 'essay' ? q.answer : undefined} />
 			{/key}
 		{:else if busy}<p class="memuat" role="status">Memuat pembahasan…</p>
 		{:else}

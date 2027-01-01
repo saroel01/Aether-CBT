@@ -11,6 +11,10 @@ from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
 
+# A quiz made in Aether Quiz Crafter with every type of question.
+CRAFTER_ZIP = Path(__file__).resolve().parents[2] / "internal/crafter/testdata/ujian.zip"
+CRAFTER_SCORE = ("mixed", 16)  # graded by the server; the essay waits for the teacher
+
 
 def login(browser, path, username, password, token=None):
     ctx = browser.new_context(base_url=base, ignore_https_errors=True,
@@ -165,13 +169,60 @@ def smoke(browser, db):
     teacher.get_by_text(copied, exact=False).first.wait_for()
     print("Teacher copied the questions.")
 
+    teacher.goto("/teacher?tab=mengajar")
+    teacher.get_by_role("button", name="Unggah soal", exact=True).first.click()
+    form = teacher.get_by_role("dialog", name="Unggah soal")
+    form.get_by_role("checkbox", name="XII-LT").check()
+    form.get_by_label("Nama soal (opsional)").fill("Soal Crafter")
+    form.locator("input[type=file]").set_input_files(CRAFTER_ZIP)
+    form.get_by_role("button", name="Unggah soal", exact=True).click()
+    teacher.get_by_role("heading", name="Soal siap dipakai").wait_for()
+    teacher.get_by_role("dialog").get_by_role("button", name="Tutup", exact=True).last.click()
+    row = teacher.get_by_role("listitem").filter(has_text="Soal Crafter")
+    row.get_by_role("button", name="Adakan ulangan", exact=True).click()
+    form = teacher.get_by_role("dialog", name="Adakan ulangan")
+    form.get_by_role("checkbox", name="XII-LT").check()
+    form.get_by_role("button", name="Mulai ulangan").click()
+    token = teacher.locator(".token-card .code").inner_text()
+    student = login(browser, "/student/login", "LT0001", "siswa123", token)
+    student.set_viewport_size({"width": 1280, "height": 800})
+    student.get_by_role("button", name="Mulai ujian").click()
+    student.locator(".sheet").wait_for()
+    cells = student.locator(".side .cell")
+    for i in range(cells.count()):
+        cells.nth(i).click()
+        wide = student.evaluate("document.documentElement.scrollWidth - innerWidth")
+        assert wide <= 0, f"Question {i + 1} is wider than the screen"
+    cells.nth(0).click()
+    student.get_by_text("Oksigen, di kloroplas").click()
+    cells.nth(2).click()
+    for text in ("Nilai Januari 2024 negatif", "Nilai Juni tetap"):
+        student.get_by_text(text).click()
+    cells.nth(4).click()
+    student.get_by_label("Jawaban angka").fill("4,5")
+    student.get_by_placeholder("Tulis satuan").fill("km/jam")
+    student.reload()
+    cells.nth(4).click()
+    expect(student.get_by_placeholder("Tulis satuan")).to_have_value("km/jam")
+    student.get_by_role("button", name="Kumpulkan", exact=True).click()
+    student.get_by_role("dialog").get_by_role("button", name="Kumpulkan").click()
+    student.get_by_role("dialog").get_by_text("Kode tanda terima:").wait_for(state="attached")
+    # Two right answers of 6 points and two of the three right picks of a third one.
+    deadline = time.monotonic() + 10
+    while db.execute("SELECT score_source, skor FROM hasil_tes ORDER BY id DESC LIMIT 1").fetchone() != CRAFTER_SCORE:
+        assert time.monotonic() < deadline, db.execute("SELECT status, score_source, skor FROM hasil_tes ORDER BY id DESC LIMIT 1").fetchone()
+        time.sleep(0.1)
+    teacher.get_by_role("button", name="Akhiri", exact=True).click()
+    teacher.get_by_role("button", name="Akhiri ulangan").click()
+    print("Teacher uploaded a quiz from Quiz Crafter; its answers were kept and graded.")
+
     admin.goto("/admin/tryouts/form")
     admin.get_by_label("Nama tryout").fill("Tryout 1")
     admin.get_by_role("checkbox", name="XII-LT").check()
     admin.get_by_label("Mapel", exact=True).click()
     admin.get_by_role("option").first.click()
     admin.get_by_label("Soal", exact=True).click()
-    admin.get_by_role("option", disabled=False).first.click()
+    admin.get_by_role("option", disabled=False).filter(has_not_text="Crafter").first.click()
     start = datetime.now(timezone(timedelta(hours=7))) - timedelta(minutes=1)  # the seeded school is in WIB
     admin.get_by_label("Mulai (WIB)").fill(start.strftime("%Y-%m-%dT%H:%M"))
     admin.get_by_role("button", name="Buat tryout", exact=True).click()

@@ -17,6 +17,7 @@ var blueprintTypes = map[string]string{
 	"wordBankQuestion": "Seret kata", "typeInQuestion": "Isian singkat",
 	"fillInTheBlankQuestion": "Melengkapi kalimat", "fillInTheBlankQuestionEx": "Melengkapi kalimat",
 	"multipleChoiceTextQuestion": "Pilih kata", "dndQuestion": "Seret ke kotak", "hotspotQuestion": "Klik gambar",
+	"statementTableQuestion": "Tabel pernyataan",
 }
 
 // Names used by templates that teachers may still have.

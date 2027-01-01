@@ -287,7 +287,7 @@
 		{#if !formPackageId}
 			<p class="t-sm text-[var(--status-warning)]">Tanpa soal, ujian disimpan sebagai draf dan belum bisa dijadwalkan.</p>
 		{:else}
-			<p class="t-sm text-[var(--text-muted)]">{facts ? describeFacts(facts) + ' ' : ''}Urutan soal dan pilihan jawaban mengikuti pengaturan di iSpring.</p>
+			<p class="t-sm text-[var(--text-muted)]">{facts ? describeFacts(facts) + ' ' : ''}Urutan soal dan pilihan jawaban mengikuti pengaturan saat soal dibuat.</p>
 		{/if}
 
 		<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">

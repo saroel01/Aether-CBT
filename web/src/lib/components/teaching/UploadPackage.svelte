@@ -54,7 +54,7 @@
 	const defaultName = $derived([group.scope.subject_name, chosen[0]?.grade].filter(Boolean).join(' '));
 	const ids = $derived(chosen.map(c => c.id));
 	const covering = $derived(coveringPackages(packages, group.scope, chosen));
-	const invalid = $derived(zip && (!/\.zip$/i.test(zip.name) || !zip.size) ? 'Pilih berkas ZIP iSpring yang tidak kosong.'
+	const invalid = $derived(zip && (!/\.zip$/i.test(zip.name) || !zip.size) ? 'Pilih berkas ZIP yang tidak kosong.'
 		: mixesGrades(chosen) ? 'Soal bersama guru lain hanya untuk kelas di tingkat yang sama.' : '');
 
 	async function upload(e: SubmitEvent) {
@@ -143,9 +143,9 @@
 			</div>
 		{/if}
 		<Input label="Nama soal (opsional)" bind:value={name} placeholder={defaultName ? 'Kosongkan untuk memakai: ' + defaultName : 'Contoh: Ujian akhir semester'} disabled={busy} />
-		<label class="file">Soal iSpring (.zip)
+		<label class="file">Berkas soal (.zip) dari Quiz Crafter atau iSpring
 			<span class="pick"><span>Pilih ZIP</span><span class:truncate={admin}>{zip?.name || 'Belum dipilih'}</span></span>
-			<input class="sr-only" aria-label="Soal iSpring (.zip)" type="file" accept=".zip" required disabled={busy} onchange={e => { zip = e.currentTarget.files?.[0]; issue = ''; }} />
+			<input class="sr-only" aria-label="Berkas soal (.zip) dari Quiz Crafter atau iSpring" type="file" accept=".zip" required disabled={busy} onchange={e => { zip = e.currentTarget.files?.[0]; issue = ''; }} />
 		</label>
 		{#if invalid || issue}
 			<p class="t-sm text-[var(--status-danger)]" role="alert">{invalid || issue}</p>

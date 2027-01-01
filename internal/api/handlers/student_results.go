@@ -191,7 +191,7 @@ func (s *studentPart) read(ctx context.Context, tenant, student int) error {
 		return err
 	}
 	s.Taken, s.Score, s.Provisional = true, finalScore(points, max, awaiting), provisionalScore(points, max, essays)
-	rows, err := db.DB.QueryContext(ctx, `SELECT d.question_type='essayQuestion',COALESCE(d.answer_state,''),COALESCE(d.status,''),COALESCE(q.received,0),COALESCE(q.correct,0)
+	rows, err := db.DB.QueryContext(ctx, `SELECT d.question_type='essayQuestion',COALESCE(d.max_points,0),COALESCE(d.answer_state,''),COALESCE(d.status,''),COALESCE(q.received,0),COALESCE(q.correct,0)
  FROM hasil_tes_detail d LEFT JOIN tryout_question q ON q.session_id=? AND q.question_id=d.question_id WHERE d.hasil_tes_id=?`, s.SessionID, s.resultID)
 	if err != nil {
 		return err
@@ -200,13 +200,17 @@ func (s *studentPart) read(ctx context.Context, tenant, student int) error {
 	bands := [3]difficultyCount{}
 	for rows.Next() {
 		var essay bool
+		var max float64
 		var state, status string
 		var received, correct int
-		if err := rows.Scan(&essay, &state, &status, &received, &correct); err != nil {
+		if err := rows.Scan(&essay, &max, &state, &status, &received, &correct); err != nil {
 			return err
 		}
+		outcome := questionOutcome(essay, max, state, status)
+		if outcome == "unscored" {
+			continue
+		}
 		s.Questions++
-		outcome := questionOutcome(essay, state, status)
 		switch outcome {
 		case "essay":
 			s.Essays++
@@ -245,10 +249,12 @@ func difficulty(received, correct int) int {
 	return 2
 }
 
-func questionOutcome(essay bool, state, status string) string {
+func questionOutcome(essay bool, max float64, state, status string) string {
 	switch {
 	case essay:
 		return "essay"
+	case max <= 0 && (status == "answered" || status == "notAnswered"): // a statement to agree with or not
+		return "unscored"
 	case status == "correct": // also an empty answer to a question everybody gets points for
 		return "right"
 	case state == ispring.AnswerStateEmpty:
@@ -469,7 +475,7 @@ func studentReview(c *fiber.Ctx) error {
 		if err := rows.Scan(&id, &q.Kind, &state, &status, &q.Awarded, &q.Max, &q.Pending, &received, &correct); err != nil {
 			return studentResultError(c, err)
 		}
-		q.Outcome = questionOutcome(q.Kind == ispring.QuestionType(soal.TypeEssay), state, status)
+		q.Outcome = questionOutcome(q.Kind == ispring.QuestionType(soal.TypeEssay), q.Max, state, status)
 		if received >= minForDifficulty {
 			share := (200*correct + received) / (2 * received)
 			q.RightShare = &share
@@ -506,7 +512,7 @@ func studentReview(c *fiber.Ctx) error {
 		}
 		out = append(out, q)
 	}
-	return utils.SuccessResponse(c, fiber.Map{"subject": part.Subject, "questions": out}, "Pembahasan")
+	return utils.SuccessResponse(c, fiber.Map{"subject": part.Subject, "questions": out, "passages": sheet.Passages}, "Pembahasan")
 }
 
 func studentReviewFile(c *fiber.Ctx) error {

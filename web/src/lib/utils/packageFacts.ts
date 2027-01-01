@@ -20,7 +20,7 @@ export function describeFacts(facts?: PackageFacts): string {
 	const count = perStudent > 0 && perStudent < questions
 		? `Setiap siswa mendapat ${perStudent} dari ${questions} soal, dipilih acak.`
 		: `Berisi ${questions} soal.`;
-	return minutes ? `${count} Waktu di iSpring ${minutes} menit.` : count;
+	return minutes ? `${count} Waktu dari pembuat soal ${minutes} menit.` : count;
 }
 
 /** The time limit from iSpring when the form accepts it, else what the form already has. */

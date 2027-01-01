@@ -239,6 +239,6 @@
 
 <ExamFrame {head} {strip} {side} {foot} {overlay} bind:desktop bind:landscape {scale} label="Soal nomor {index + 1}">
 	{#key index}
-		<QuestionSheet question={q} number={index + 1} answer={answers[index]} onanswer={a => onanswer(index, a)} {files} {desktop} {landscape} />
+		<QuestionSheet question={q} passage={q.passage === undefined ? undefined : sheet.passages?.[q.passage]} number={index + 1} answer={answers[index]} onanswer={a => onanswer(index, a)} {files} {desktop} {landscape} />
 	{/key}
 </ExamFrame>
