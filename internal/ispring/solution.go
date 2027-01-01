@@ -21,6 +21,9 @@ type Solution struct {
 // Solve translates a key into the positions of the document's question.
 func Solve(q *soal.Question, key KeyQuestion) Solution {
 	s := Solution{Partial: key.Partial, Penalty: key.Penalty, Case: key.CaseSensitive}
+	if key.Crafter != nil {
+		return solveCrafter(q, key, s)
+	}
 	at := func(list []soal.Item, label string) int {
 		return slices.IndexFunc(list, func(i soal.Item) bool { return NormalizeText(i.Label) == NormalizeText(label) })
 	}

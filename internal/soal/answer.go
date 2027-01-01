@@ -92,6 +92,10 @@ func (q *Question) record(a Answer, item PaperItem) (DetailQuestion, error) {
 	if err != nil || q.Foreign == nil || !d.Answered {
 		return d, err
 	}
+	a.Text, a.Unit = limit(a.Text), limit(a.Unit)
+	for i, text := range a.Texts {
+		a.Texts[i] = limit(text)
+	}
 	d.Crafter, err = q.Foreign(item.own(q, a))
 	return d, err
 }

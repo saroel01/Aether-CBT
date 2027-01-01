@@ -2,8 +2,6 @@
 // to show a question set. It never holds which answer is right: that stays in the answer key.
 package soal
 
-import "encoding/json"
-
 // Question types.
 const (
 	TypeSingle    = "single"    // one option
@@ -87,6 +85,8 @@ type Passage struct {
 	Title string  `json:"title,omitempty"`
 	HTML  string  `json:"html"`
 	Media []Media `json:"media,omitempty"`
+	// Folded: it had a page of its own before, so its questions show it closed.
+	Folded bool `json:"folded,omitempty"`
 }
 
 // Question is one page of the exam.
@@ -116,8 +116,8 @@ type Question struct {
 
 	// Foreign writes an answer, in positions of the document, the way the program that made the
 	// quiz judges it. Back reads it again. Both are nil for a question judged here.
-	Foreign func(Answer) (json.RawMessage, error) `json:"-"`
-	Back    func(json.RawMessage) (Answer, bool)  `json:"-"`
+	Foreign func(Answer) ([]byte, error) `json:"-"`
+	Back    func([]byte) (Answer, bool)  `json:"-"`
 }
 
 // Gaps is the number of gaps in the question's text.

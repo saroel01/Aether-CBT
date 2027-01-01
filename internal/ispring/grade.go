@@ -216,6 +216,9 @@ func gradeQuestion(kq *KeyQuestion, q Question) float64 {
 	if q.AnswerState == AnswerStateEmpty {
 		return 0
 	}
+	if kq.Crafter != nil {
+		return kq.judge(q)
+	}
 	switch kq.Type {
 	case KeyTypeMultipleChoice, KeyTypeTrueFalse:
 		if len(kq.Scores) > 0 {
@@ -432,8 +435,11 @@ func gradeStatus(awarded, max float64) string {
 
 // keyCorrectAnswer formats the key like the parser's CorrectAnswer display strings.
 func keyCorrectAnswer(kq *KeyQuestion) string {
+	if kq.Shown != "" {
+		return kq.Shown
+	}
 	switch kq.Type {
-	case KeyTypeMatching, KeyTypeDND:
+	case KeyTypeMatching, KeyTypeDND, KeyTypeStatements:
 		out := make([]string, 0, len(kq.Pairs))
 		for _, p := range kq.Pairs {
 			out = append(out, p[0]+" - "+p[1])

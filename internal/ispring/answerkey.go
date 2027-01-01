@@ -12,6 +12,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/saroel01/aether-cbt/internal/crafter/quiz"
 )
 
 // Answer-key status values stored in soal_package.answer_key_status (audit C1, D1).
@@ -23,6 +25,13 @@ const (
 
 // AnswerKeyVersion is the schema version of the serialized AnswerKey JSON.
 const AnswerKeyVersion = 1
+
+// CrafterKeyVersion marks the key of a quiz made in Aether Quiz Crafter: its questions are
+// judged by Crafter's own rules, which Rules names.
+const (
+	CrafterKeyVersion = 2
+	CrafterRules      = "crafter-1"
+)
 
 // Key question types the server can recognize (audit C1). Names match the `tp` field of the
 // iSpring player data.
@@ -40,6 +49,7 @@ const (
 	KeyTypeWordBank         = "WordBank"
 	KeyTypeHotspot          = "Hotspot"
 	KeyTypeDND              = "DND"
+	KeyTypeStatements       = "StatementTable" // only in quizzes made in Aether Quiz Crafter
 )
 
 // ErrNoAnswerKeyData is returned when index.html has no `var data = "<base64>"` blob.
@@ -54,6 +64,8 @@ type AnswerKey struct {
 	MaxScoreKnown bool          `json:"max_score_known"` // false when some question's points are unknown
 	Groups        []KeyGroup    `json:"groups"`
 	Questions     []KeyQuestion `json:"questions"`
+
+	Rules string `json:"rules,omitempty"` // how answers are scored; empty for iSpring's way
 
 	// Minutes is the time limit typed in iSpring, 0 without one. It only suggests how long an
 	// exam lasts, so it stays out of the stored key, which results refer to by its hash.
@@ -101,6 +113,42 @@ type KeyQuestion struct {
 	NativeOnly bool `json:"native_only,omitempty"`
 	// TeacherPoints marks an essay whose maximum was entered in the application.
 	TeacherPoints bool `json:"teacher_points,omitempty"`
+	// Shown is the right answer in words where the other fields cannot tell it.
+	Shown string `json:"shown,omitempty"`
+	// Crafter is the question as Aether Quiz Crafter judges it, and Style the way the quiz is
+	// taken. Choices then lists the options in the order of the question.
+	Crafter *quiz.Question `json:"crafter,omitempty"`
+	Style   string         `json:"style,omitempty"`
+}
+
+// ErrKeyUnusable means that a stored key cannot be read by this version. The answers stay
+// unscored until it can; the points a student's computer reported are no substitute.
+var ErrKeyUnusable = errors.New("answer key cannot be read by this version")
+
+// ReadKey reads a stored key. An empty one is nil.
+func ReadKey(raw string) (*AnswerKey, error) {
+	if strings.TrimSpace(raw) == "" {
+		return nil, nil
+	}
+	key := &AnswerKey{}
+	if err := json.Unmarshal([]byte(raw), key); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrKeyUnusable, err)
+	}
+	if !key.Usable() {
+		return nil, fmt.Errorf("%w: version %d, rules %q", ErrKeyUnusable, key.Version, key.Rules)
+	}
+	return key, nil
+}
+
+// Usable reports whether this version knows how to score with the key.
+func (k *AnswerKey) Usable() bool {
+	switch k.Version {
+	case AnswerKeyVersion:
+		return k.Rules == ""
+	case CrafterKeyVersion:
+		return k.Rules == CrafterRules && !slices.ContainsFunc(k.Questions, func(q KeyQuestion) bool { return q.Crafter == nil && !isEssay(q.Type) })
+	}
+	return false
 }
 
 // NumberRule accepts a typed number. Op is an iSpring comparison; B is only used by between.

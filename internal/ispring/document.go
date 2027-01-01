@@ -26,6 +26,7 @@ var documentTypes = map[string]string{
 	KeyTypeMatching: soal.TypeMatch, KeyTypeSequence: soal.TypeOrder, KeyTypeEssay: soal.TypeEssay,
 	KeyTypeTypeIn: soal.TypeText, KeyTypeNumeric: soal.TypeNumber, KeyTypeBlanks: soal.TypeBlanks,
 	KeyTypeSelect: soal.TypeSelect, KeyTypeWordBank: soal.TypeWords, KeyTypeHotspot: soal.TypeHotspot, KeyTypeDND: soal.TypePlace,
+	KeyTypeStatements: soal.TypeTable,
 }
 
 // ReadDocument reads the questions of an exported index.html into the application's own

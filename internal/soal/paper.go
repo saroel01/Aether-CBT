@@ -14,6 +14,13 @@ type Paper struct {
 // Drawn is the number of questions one student receives, pages to read included.
 func (d *Document) Drawn() int {
 	total := 0
+	if d.Arrange != nil {
+		paper, err := d.Arrange(1, "00000000")
+		if err != nil {
+			return 0
+		}
+		return len(paper.Items)
+	}
 	for _, group := range d.Groups {
 		n := len(group.Questions)
 		if group.Draw > 0 && group.Draw < n {
