@@ -1,0 +1,133 @@
+<script module lang="ts">
+	import type { CrafterScreen } from '#lib/crafter/player.js';
+
+	/** What the server adds for an exam that uses the student page of Aether Quiz Crafter. */
+	export interface CrafterSheet { screen: CrafterScreen; files: number[]; animate: boolean }
+</script>
+
+<script lang="ts">
+	import { onMount, tick } from 'svelte';
+	import type { ExamState, ExamView } from '#lib/crafter/player.js';
+	import type { QuestionFiles } from '#lib/exam/files.svelte.js';
+	import { examNotice } from '#lib/exam/notice.js';
+	import { progress, type Answer, type Sheet } from '#lib/exam/sheet.js';
+	import { toastState } from '#lib/stores/toast.svelte.js';
+	import { supportsFullscreen, toggleFullscreen } from '#lib/utils/platform.js';
+
+	interface Props {
+		crafter: CrafterSheet;
+		/** That page cannot be shown here. */
+		onfail: () => void;
+		sheet: Sheet;
+		files: QuestionFiles;
+		student: string;
+		answers: Answer[];
+		unsure: boolean[];
+		index: number;
+		onanswer: (index: number, answer: Answer) => void;
+		onunsure: (index: number) => void;
+		onmove: (index: number) => void;
+		remaining?: number;
+		online: boolean;
+		reconnected: boolean;
+		timeDelayed: boolean;
+		saved: boolean;
+		copied: boolean;
+		blocked: boolean;
+		canFinish: boolean;
+		onfinish: () => void;
+	}
+	const { crafter, onfail, sheet, files, student, answers, unsure, index, onanswer, onunsure, onmove, remaining, online, reconnected, timeDelayed,
+		saved, copied, blocked, canFinish, onfinish }: Props = $props();
+
+	let host = $state<HTMLElement>();
+	let view = $state.raw<ExamView>();
+	let fullscreen = $state(false);
+	let canFullscreen = $state(false);
+
+	// The exam page renews all it passes every second; effects follow only what really changed.
+	const covered = $derived(blocked);
+	const list = $derived(crafter.files);
+	const used = $derived(crafter.screen.files);
+	const unfinished = $derived(sheet.questions.filter((q, i) => q.type !== 'info' && progress(q, answers[i]) !== 'done').length);
+	const missing = $derived(list.some(file => files.failed(file)));
+	const note = $derived.by<ExamState['note']>(() => {
+		const notice = examNotice({ saved, toast: toastState.items.at(-1), online, remaining, unfinished, timeDelayed, reconnected });
+		if (notice) return { kind: notice.kind, text: notice.text };
+		if (missing) return { kind: 'warn', text: 'Sebagian gambar atau rekaman belum termuat. Sedang dicoba lagi.' };
+		return { kind: 'good', text: online && copied ? 'Jawaban tersimpan' : 'Tersimpan di perangkat ini' };
+	});
+	const shown = $derived<ExamState>({ left: remaining ?? null, note, canFull: canFullscreen, full: fullscreen });
+
+	$effect(() => view?.update(shown));
+	$effect(() => {
+		for (const [id, { file }] of Object.entries(used)) {
+			const url = files.url(file);
+			if (url) view?.file(id, url);
+		}
+	});
+	$effect(() => {
+		if (!missing) return;
+		const timer = setInterval(() => void files.loadAll(list), 5000);
+		return () => clearInterval(timer);
+	});
+	// Messages belong to the bar of that page. Under a dialog they stay in front.
+	$effect(() => {
+		toastState.inline = !covered && !!view;
+		return () => { toastState.inline = false; };
+	});
+	// After a message the keyboard goes on inside the question.
+	$effect(() => {
+		if (covered) return () => void tick().then(() => host?.shadowRoot?.querySelector<HTMLElement>('main')?.focus({ preventScroll: true }));
+	});
+
+	async function load(): Promise<typeof import('#lib/crafter/player.js')> {
+		for (const wait of [800, 2500]) {
+			try {
+				return await import('#lib/crafter/player.js');
+			} catch { await new Promise(done => setTimeout(done, wait)); }
+		}
+		return import('#lib/crafter/player.js');
+	}
+
+	onMount(() => {
+		let gone = false;
+		const watch = () => { fullscreen = Boolean(document.fullscreenElement); };
+		canFullscreen = supportsFullscreen();
+		document.addEventListener('fullscreenchange', watch);
+		const fail = (error: unknown) => {
+			if (gone) return;
+			console.error('[exam] Quiz Crafter page', error);
+			onfail();
+		};
+		void (async () => {
+			try {
+				const { mountExam } = await load();
+				// The wrong font first would move the lines while someone reads.
+				await Promise.race([document.fonts.load('600 16px Onest'), new Promise(done => setTimeout(done, 1500))]).catch(() => {});
+				if (gone || !host) return;
+				view = mountExam(host, {
+					screen: crafter.screen, student, animate: crafter.animate, start: { index, answers, unsure }, state: shown,
+					sounds: { played: files.played, setPlayed: (key, played) => files.setPlayed(key, played) },
+					on: { answer: onanswer, unsure: onunsure, move: onmove, finish: () => { if (canFinish) onfinish(); }, full: () => void toggleFullscreen(), failed: fail }
+				});
+			} catch (error) { fail(error); }
+		})();
+		return () => {
+			gone = true;
+			document.removeEventListener('fullscreenchange', watch);
+			view?.close();
+		};
+	});
+</script>
+
+{#if !view}<p class="absolute inset-0 grid place-items-center text-[var(--text-secondary)]" role="status">Memuat soal…</p>{/if}
+<div bind:this={host} class="h-full" inert={covered}></div>
+
+<style>
+	/* Fonts named inside a shadow root do not load, so they are named here. */
+	@font-face { font-family: 'Onest'; src: url('/fonts/crafter/onest.woff2') format('woff2'); font-weight: 100 900; font-display: swap; }
+	@font-face { font-family: 'Onest'; src: url('/fonts/crafter/onest-ext.woff2') format('woff2'); font-weight: 100 900; unicode-range: U+100-24F, U+1E00-1EFF, U+20A6-20BF; }
+	@font-face { font-family: 'Onest'; src: url('/fonts/crafter/onest-math.woff2') format('woff2'); font-weight: 100 900; unicode-range: U+B1, U+D7, U+F7, U+2190-2199, U+21A9, U+2248, U+2260, U+2264-2265; }
+	@font-face { font-family: 'JetBrains Mono'; src: url('/fonts/crafter/mono.woff2') format('woff2'); font-weight: 100 800; }
+</style>

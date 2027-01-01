@@ -140,6 +140,8 @@ func UpdateExam(c *fiber.Ctx) error {
 			return utils.ErrorResponse(c, fiber.StatusNotFound, "Exam not found")
 		case errors.Is(err, repository.ErrInvalidReference):
 			return utils.ErrorResponse(c, fiber.StatusBadRequest, "Referenced mapel or soal package not found in tenant")
+		case errors.Is(err, repository.ErrScreenLocked):
+			return utils.ErrorResponse(c, fiber.StatusConflict, screenLocked)
 		case errors.Is(err, repository.ErrConflict):
 			return utils.ErrorResponse(c, fiber.StatusConflict, "Cannot unlink soal package while exam has a scheduled or active session")
 		}
@@ -168,6 +170,8 @@ func DeleteExam(c *fiber.Ctx) error {
 	return utils.SuccessResponse(c, nil, "Exam deleted")
 }
 
+const screenLocked = "Tampilan soal tidak bisa diubah lagi karena sudah ada siswa yang membuka ujian ini."
+
 // readExamInput parses and validates the exam request body. The second return is false
 // when parsing fails.
 func readExamInput(c *fiber.Ctx) (repository.ExamInput, bool) {
@@ -181,6 +185,8 @@ func readExamInput(c *fiber.Ctx) (repository.ExamInput, bool) {
 		ShuffleAnswers   bool    `json:"shuffle_answers"`
 		Nama             *string `json:"nama"`
 		Jenis            string  `json:"jenis"`
+		Layar            *string `json:"layar"`
+		Animasi          bool    `json:"layar_animasi"`
 	}
 	if err := c.BodyParser(&req); err != nil {
 		return repository.ExamInput{}, false
@@ -189,6 +195,13 @@ func readExamInput(c *fiber.Ctx) (repository.ExamInput, bool) {
 	case "", models.ExamKindSemester, models.ExamKindQuiz, models.ExamKindTryout:
 	default:
 		return repository.ExamInput{}, false
+	}
+	var screen *models.ExamScreen
+	if req.Layar != nil {
+		if *req.Layar != models.ScreenCBT && *req.Layar != models.ScreenCrafter {
+			return repository.ExamInput{}, false
+		}
+		screen = &models.ExamScreen{Layar: *req.Layar, Animasi: req.Animasi}
 	}
 	return repository.ExamInput{
 		MapelID:          req.MapelID,
@@ -200,5 +213,6 @@ func readExamInput(c *fiber.Ctx) (repository.ExamInput, bool) {
 		ShuffleAnswers:   req.ShuffleAnswers,
 		Nama:             req.Nama,
 		Jenis:            req.Jenis,
+		Screen:           screen,
 	}, true
 }

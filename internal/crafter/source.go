@@ -147,7 +147,28 @@ func Read(file func(name string) ([]byte, error)) (*Source, error) {
 	if s.Draft.QuizID != m.QuizID || s.Draft.Play == nil || s.Draft.Flow == nil {
 		return nil, fmt.Errorf("%w: quiz and manifest disagree", ErrDamaged)
 	}
+	s.dropPrinted()
 	return s, nil
+}
+
+// dropPrinted forgets what the teacher wrote for the printed exam only, in place of a recording.
+// It may say what students have to hear, so nothing below this may pass it on.
+func (s *Source) dropPrinted() {
+	clear := func(c quiz.Content) {
+		quiz.Walk(c, func(n quiz.Node) {
+			if n.Media != nil {
+				n.Media.PaperText = ""
+			}
+		})
+	}
+	for _, q := range s.Draft.Items {
+		for _, f := range quiz.VisitContents(q) {
+			clear(*f.Body)
+		}
+	}
+	for i := range s.Draft.Passages {
+		clear(s.Draft.Passages[i].Body)
+	}
 }
 
 // Verify compares every file with the manifest. Once a package is stored its files never

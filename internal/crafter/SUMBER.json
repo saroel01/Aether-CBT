@@ -1,5 +1,5 @@
 {
- "commit": "5c7c6ea472dab2456ae77efa152fd381f791e6a9",
+ "commit": "38f3c231e9472656e9a1c5477ee553bd490bb756",
  "files": {
   "presentation/public.go": "b5f360030c5ae16e04137de7f0a820b44bf110f9cc37d4b8d85fb0f319229d1a",
   "preview/ability.go": "a4564f3b6f2a4783942be560ec85306aa35482002ea8e78ed97393b26f72e5b7",
@@ -56,5 +56,14 @@
   "quiz/text_link.go": "8d9382be59a29c9a747a0a0010d61b1b8d2b7193fae39ba6a7913fc03b87f140",
   "quiz/theme_preset.go": "66a730a17a16f4ecc609c7b6e0dae432324aac42756d72028b60da7c7ab33f5a",
   "quiz/validate.go": "9b1071f59b823ed19befb29ee3699c91d54e89773a679831ad0fd09eb62dc410"
+ },
+ "page": {
+  "web/src/lib/crafter/answers.mjs": "a35fc500f4f38fad1488fa6585b1e550845f13ea5872923f52572fc62381d489",
+  "web/src/lib/crafter/player.js": "01d5e9e4085819bc81f22303d7b3da499f3a1d5b3fcf33954544113822791b9d",
+  "web/static/fonts/crafter/NOTICES.txt": "7b4900c90b7de52c5cad79bbf493ef7f0dc545559ef0f5c740de6f659e9bf5da",
+  "web/static/fonts/crafter/mono.woff2": "71994b58182d2fc513ba3b7b540a23e4c9b27f75012c14c330229ee7ad0f228a",
+  "web/static/fonts/crafter/onest-ext.woff2": "042fb66e8fae859e4b1c9b9fe571fc7bde3f8e9a7ca48bd9c6e023b4198822c3",
+  "web/static/fonts/crafter/onest-math.woff2": "2e77b6e93f73a9ea5782bffd558d7906f49ef15ebfdcc82be1d613c611921f88",
+  "web/static/fonts/crafter/onest.woff2": "7b6ae8ea24334292f867627017474fb788d7033b329919555256f960ce44a30a"
  }
 }

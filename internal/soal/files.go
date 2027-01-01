@@ -69,6 +69,9 @@ func (d *Document) MixFiles() {
 		files[at], now[old] = d.Files[old], at
 	}
 	d.Files = files
+	for i, old := range d.ScreenFiles {
+		d.ScreenFiles[i] = now[old]
+	}
 
 	media := func(list []Media) []Media {
 		list = slices.Clone(list)
@@ -105,6 +108,9 @@ func (d *Document) MixFiles() {
 	for i := range d.Questions {
 		q := &d.Questions[i]
 		q.HTML, q.Media = text(q.HTML), media(q.Media)
+		for n, old := range q.ScreenFiles {
+			q.ScreenFiles[n] = now[old]
+		}
 		items(q.Options)
 		items(q.Targets)
 		for _, paragraph := range q.Text {

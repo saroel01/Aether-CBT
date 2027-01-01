@@ -121,15 +121,32 @@ type quizItem struct {
 	Submitted   int       `json:"submitted"`
 	Expected    int       `json:"expected"`
 
+	quizScreen
+	// Crafter tells that the questions can use the student page of Aether Quiz Crafter, and
+	// ScreenLocked that a student already opened the quiz or a follow-up of it.
+	Crafter      bool `json:"crafter,omitempty"`
+	ScreenLocked bool `json:"screen_locked,omitempty"`
+
 	examID int
+}
+
+// quizScreen is what students see: "crafter" or the screen of this application.
+type quizScreen struct {
+	Screen  string `json:"screen,omitempty"`
+	Animate bool   `json:"animate,omitempty"`
+}
+
+func (s quizScreen) stored() models.ExamScreen {
+	return models.ExamScreen{Layar: s.Screen, Animasi: s.Animate}.Clean()
 }
 
 // quizRoster is who may take the quiz s: its classes, or the students named for a follow-up.
 const quizRoster = `(EXISTS(SELECT 1 FROM exam_session_kelas sk WHERE sk.session_id=s.id AND sk.kelas_id=p.kelas_id)
  OR EXISTS(SELECT 1 FROM exam_session_peserta sp WHERE sp.session_id=s.id AND sp.peserta_id=p.id))`
 
-const quizQuery = `SELECT s.id,COALESCE(s.asal_id,s.id),COALESCE(s.tindak,''),COALESCE(NULLIF(trim(e.nama),''),m.nama_mapel),COALESCE(s.nama,''),
- m.nama_mapel,m.id,e.id,e.soal_package_id,p.nama,e.kkm,
+var quizQuery = `SELECT s.id,COALESCE(s.asal_id,s.id),COALESCE(s.tindak,''),COALESCE(NULLIF(trim(e.nama),''),m.nama_mapel),COALESCE(s.nama,''),
+ m.nama_mapel,m.id,e.id,e.soal_package_id,p.nama,e.kkm,e.layar,e.layar_animasi,p.entry_path='quiz.json',
+ EXISTS(SELECT 1 FROM exam_session o WHERE o.exam_id=e.id AND ` + strings.ReplaceAll(sessionOpened, "=s.id", "=o.id") + `),
  COALESCE((SELECT json_group_array(x.n) FROM (SELECT DISTINCT k.nama_kelas n FROM kelas k WHERE k.id IN (
    SELECT sk.kelas_id FROM exam_session_kelas sk WHERE sk.session_id=s.id
    UNION SELECT ps.kelas_id FROM exam_session_peserta sp JOIN peserta ps ON ps.id=sp.peserta_id WHERE sp.session_id=s.id) ORDER BY 1) x),'[]'),
@@ -152,7 +169,7 @@ func readQuizzes(ctx context.Context, where string, args ...any) ([]quizItem, er
 	for rows.Next() {
 		var q quizItem
 		var classes string
-		if err := rows.Scan(&q.ID, &q.RootID, &q.Kind, &q.Name, &q.Label, &q.Subject, &q.SubjectID, &q.examID, &q.PackageID, &q.PackageName, &q.KKM,
+		if err := rows.Scan(&q.ID, &q.RootID, &q.Kind, &q.Name, &q.Label, &q.Subject, &q.SubjectID, &q.examID, &q.PackageID, &q.PackageName, &q.KKM, &q.Screen, &q.Animate, &q.Crafter, &q.ScreenLocked,
 			&classes, &q.StartAt, &q.EndAt, &q.Minutes, &q.Token, &q.State, &q.Submitted, &q.Expected); err != nil {
 			return nil, err
 		}
@@ -267,6 +284,7 @@ func createQuiz(c *fiber.Ctx) error {
 		ClassIDs  []int   `json:"class_ids"`
 		Name      string  `json:"name"`
 		KKM       float64 `json:"kkm"`
+		quizScreen
 	}
 	if c.BodyParser(&in) != nil {
 		return utils.ErrorResponse(c, fiber.StatusBadRequest, "Periksa kembali isian ulangan.")
@@ -294,7 +312,7 @@ func createQuiz(c *fiber.Ctx) error {
 		}
 	}
 	id, err := saveQuiz(ctx, tenant, func(tx *sql.Tx, token string) (int, error) {
-		exam, err := insertQuizExam(ctx, tx, tenant, pkg, name, in.Minutes, in.KKM)
+		exam, err := insertQuizExam(ctx, tx, tenant, pkg, name, in.Minutes, in.KKM, in.stored())
 		if err != nil {
 			return 0, err
 		}
@@ -333,12 +351,22 @@ func renameQuiz(c *fiber.Ctx) error {
 	var in struct {
 		Name string   `json:"name"`
 		KKM  *float64 `json:"kkm"`
+		quizScreen
 	}
 	if c.BodyParser(&in) != nil || in.KKM == nil {
 		return utils.ErrorResponse(c, fiber.StatusBadRequest, "Periksa kembali nama dan KKM.")
 	}
 	name, err := quizName(in.Name, *in.KKM)
 	if err != nil {
+		return quizError(c, err)
+	}
+	screen := quiz.stored()
+	if in.Screen != "" {
+		screen = in.stored()
+	}
+	// The screen can change until a student opens the quiz.
+	if _, err := db.DB.ExecContext(c.UserContext(), `UPDATE exam SET layar=?1,layar_animasi=?2 WHERE id=?3 AND (layar<>?1 OR layar_animasi<>?2)
+ AND NOT EXISTS(SELECT 1 FROM exam_session s WHERE s.exam_id=exam.id AND `+sessionOpened+`)`, screen.Layar, screen.Animasi, quiz.examID); err != nil {
 		return quizError(c, err)
 	}
 	// A remedial was made for the students below the KKM of that moment.
@@ -386,10 +414,10 @@ func saveQuiz(ctx context.Context, tenant int, save func(*sql.Tx, string) (int, 
 	return 0, errors.New("no free exam token")
 }
 
-func insertQuizExam(ctx context.Context, tx *sql.Tx, tenant int, pkg quizPackage, name string, minutes int, kkm float64) (int, error) {
+func insertQuizExam(ctx context.Context, tx *sql.Tx, tenant int, pkg quizPackage, name string, minutes int, kkm float64, screen models.ExamScreen) (int, error) {
 	var id int
-	err := tx.QueryRowContext(ctx, `INSERT INTO exam(tenant_id,mapel_id,soal_package_id,durasi_menit,kkm,nama,jenis)
- VALUES(?,?,?,?,?,?,?) RETURNING id`, tenant, pkg.subject, pkg.id, minutes, kkm, name, models.ExamKindQuiz).Scan(&id)
+	err := tx.QueryRowContext(ctx, `INSERT INTO exam(tenant_id,mapel_id,soal_package_id,durasi_menit,kkm,nama,jenis,layar,layar_animasi)
+ VALUES(?,?,?,?,?,?,?,?,?) RETURNING id`, tenant, pkg.subject, pkg.id, minutes, kkm, name, models.ExamKindQuiz, screen.Layar, screen.Animasi).Scan(&id)
 	return id, err
 }
 
@@ -615,7 +643,7 @@ func createQuizFollowUp(c *fiber.Ctx) error {
 		}
 		if exam == 0 {
 			var err error
-			if exam, err = insertQuizExam(ctx, tx, tenant, pkg, book.root.Name, in.Minutes, book.root.KKM); err != nil {
+			if exam, err = insertQuizExam(ctx, tx, tenant, pkg, book.root.Name, in.Minutes, book.root.KKM, book.root.stored()); err != nil {
 				return 0, err
 			}
 		}

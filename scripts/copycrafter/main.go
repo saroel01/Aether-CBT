@@ -1,5 +1,6 @@
 // Copycrafter copies the packages of Aether Quiz Crafter that Aether CBT shares with it:
-// what a quiz is, what a student may see, and what an answer is worth. The copies are never
+// what a quiz is, what a student may see, and what an answer is worth, and the student page with
+// its fonts. The copies are never
 // edited here. Change them in Crafter, commit, and run
 //
 //	go run ./scripts/copycrafter ../Aether-Quiz-Crafter
@@ -23,6 +24,18 @@ const (
 	ours   = "github.com/saroel01/aether-cbt/internal/crafter/"
 )
 
+// page lists the student page of Crafter and where the web part keeps it. The script is made there
+// from frontend/src/player by npm run build:player.
+var page = map[string]string{
+	"frontend/exam/player.js":                        "web/src/lib/crafter/player.js",
+	"frontend/src/player/answers.mjs":                "web/src/lib/crafter/answers.mjs",
+	"internal/publication/assets/player/NOTICES.txt": "web/static/fonts/crafter/NOTICES.txt",
+	"frontend/src/ui/fonts/onest.woff2":              "web/static/fonts/crafter/onest.woff2",
+	"frontend/src/ui/fonts/onest-ext.woff2":          "web/static/fonts/crafter/onest-ext.woff2",
+	"frontend/src/ui/fonts/onest-math.woff2":         "web/static/fonts/crafter/onest-math.woff2",
+	"frontend/src/ui/fonts/mono.woff2":               "web/static/fonts/crafter/mono.woff2",
+}
+
 func main() {
 	log.SetFlags(0)
 	if len(os.Args) != 2 {
@@ -36,13 +49,14 @@ func main() {
 		}
 		return strings.TrimSpace(string(out))
 	}
-	if git("status", "--porcelain", "--", "internal") != "" {
+	if git("status", "--porcelain", "--", "internal", "frontend") != "" {
 		log.Fatal("Crafter has changes that are not committed; the copy could not name its source.")
 	}
 	source := struct {
 		Commit string            `json:"commit"`
 		Files  map[string]string `json:"files"`
-	}{git("rev-parse", "HEAD"), map[string]string{}}
+		Page   map[string]string `json:"page"` // below the root of the repository
+	}{git("rev-parse", "HEAD"), map[string]string{}, map[string]string{}}
 	for _, name := range []string{"quiz", "presentation", "preview"} {
 		dir := filepath.Join(to, name)
 		if err := os.RemoveAll(dir); err != nil {
@@ -73,9 +87,26 @@ func main() {
 			source.Files[name+"/"+filepath.Base(file)] = hex.EncodeToString(sum[:])
 		}
 	}
+	for name, target := range page {
+		raw, err := os.ReadFile(filepath.Join(from, filepath.FromSlash(name)))
+		if err != nil {
+			log.Fatal(err)
+		}
+		if strings.HasSuffix(name, "js") || strings.HasSuffix(name, ".txt") {
+			raw = bytes.ReplaceAll(raw, []byte("\r\n"), []byte("\n"))
+		}
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			log.Fatal(err)
+		}
+		if err := os.WriteFile(target, raw, 0o644); err != nil {
+			log.Fatal(err)
+		}
+		sum := sha256.Sum256(raw)
+		source.Page[target] = hex.EncodeToString(sum[:])
+	}
 	raw, _ := json.MarshalIndent(source, "", " ")
 	if err := os.WriteFile(filepath.Join(to, "SUMBER.json"), append(raw, '\n'), 0o644); err != nil {
 		log.Fatal(err)
 	}
-	fmt.Printf("%d files from %s\n", len(source.Files), source.Commit)
+	fmt.Printf("%d files from %s\n", len(source.Files)+len(source.Page), source.Commit)
 }

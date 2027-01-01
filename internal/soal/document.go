@@ -113,7 +113,8 @@ type Question struct {
 	MaxWords int  `json:"max_words,omitempty"`
 	Passage  *int `json:"passage,omitempty"` // position in the passages sent along
 
-	Shuffle bool `json:"-"` // options may be shown in another order
+	Shuffle     bool  `json:"-"` // options may be shown in another order
+	ScreenFiles []int `json:"-"` // files only the page of Document.Screen shows
 
 	// Foreign writes an answer, in positions of the document, the way the program that made the
 	// quiz judges it. Back reads it again. Both are nil for a question judged here.
@@ -171,4 +172,9 @@ type Document struct {
 	// question set that NewPaper draws.
 	Arrange func(pack int, code string) (*Paper, error)
 	Packs   []string // names of the packages
+
+	// Screen lays out a paper for the student page of the program that made the quiz, and
+	// lists the files it shows. Nil when there is no such page.
+	Screen      func(*Paper) (any, []int, error)
+	ScreenFiles []int // files every student needs, only for that page
 }

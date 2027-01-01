@@ -100,7 +100,8 @@ func (s *Source) Document() *soal.Document {
 			doc.Packs = append(doc.Packs, name)
 		}
 	}
-	doc.Arrange = p.arrange
+	w.extras(d)
+	doc.Arrange, doc.Screen = p.arrange, p.screen
 	return doc
 }
 

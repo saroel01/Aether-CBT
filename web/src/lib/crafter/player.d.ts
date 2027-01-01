@@ -1,0 +1,39 @@
+// The student page of Aether Quiz Crafter; player.js is copied from there (scripts/copycrafter).
+import type { Played } from '#lib/exam/files.svelte.js';
+import type { Answer } from '#lib/exam/sheet.js';
+
+export interface CrafterScreen {
+	files: Record<string, { file: number; type: string; width?: number; height?: number }>;
+	/** Position in the sheet of every question. */
+	at: number[];
+	[part: string]: unknown;
+}
+export interface Note { kind: 'bad' | 'off' | 'warn' | 'good'; text: string }
+export interface ExamState {
+	/** Seconds left, or null while that is not known. */
+	left: number | null;
+	note: Note | null;
+	canFull: boolean;
+	full: boolean;
+}
+export interface ExamView {
+	update(state: Partial<ExamState>): void;
+	file(id: string, url: string): void;
+	close(): void;
+}
+export function mountExam(target: HTMLElement, options: {
+	screen: CrafterScreen;
+	student: string;
+	animate: boolean;
+	start: { index: number; answers: Answer[]; unsure: boolean[] };
+	state: ExamState;
+	sounds: { played(key: string): Played; setPlayed(key: string, played: Played): void };
+	on: {
+		answer(position: number, answer: Answer): void;
+		unsure(position: number): void;
+		move(position: number): void;
+		finish(): void;
+		full(): void;
+		failed(error: unknown): void;
+	};
+}): ExamView;

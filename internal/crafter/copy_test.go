@@ -19,6 +19,7 @@ func TestCopiesAreUntouched(t *testing.T) {
 	var source struct {
 		Commit string            `json:"commit"`
 		Files  map[string]string `json:"files"`
+		Page   map[string]string `json:"page"`
 	}
 	if err := json.Unmarshal(raw, &source); err != nil || len(source.Commit) != 40 {
 		t.Fatalf("SUMBER.json: %v", err)
@@ -36,6 +37,18 @@ func TestCopiesAreUntouched(t *testing.T) {
 			if source.Files[filepath.ToSlash(file)] != hex.EncodeToString(sum[:]) {
 				t.Errorf("%s was edited here; change it in Crafter and run go run ./scripts/copycrafter", file)
 			}
+		}
+	}
+	if len(source.Page) == 0 {
+		t.Error("the student page is missing")
+	}
+	for file, want := range source.Page {
+		raw, err := os.ReadFile(filepath.Join("..", "..", filepath.FromSlash(file)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sum := sha256.Sum256(raw); want != hex.EncodeToString(sum[:]) {
+			t.Errorf("%s was edited here; change it in Crafter and run go run ./scripts/copycrafter", file)
 		}
 	}
 	if found != len(source.Files) {

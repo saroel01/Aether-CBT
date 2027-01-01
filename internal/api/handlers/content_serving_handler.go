@@ -15,6 +15,7 @@ import (
 	"github.com/gofiber/fiber/v2"
 
 	"github.com/saroel01/aether-cbt/internal/db"
+	"github.com/saroel01/aether-cbt/internal/models"
 	"github.com/saroel01/aether-cbt/internal/service"
 	"github.com/saroel01/aether-cbt/internal/soal"
 	"github.com/saroel01/aether-cbt/internal/soalpkg"
@@ -80,7 +81,17 @@ func GetExamQuestions(c *fiber.Ctx) error {
 		log.Printf("[EXAM] saved answers of attempt %s: %v", ctx.AttemptKey, err)
 		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Jawaban yang tersimpan belum bisa dibaca. Muat ulang soal.")
 	}
-	return utils.SuccessResponse(c, fiber.Map{"attempt_key": ctx.AttemptKey, "epoch": ctx.Epoch, "sheet": sheet, "saved": saved}, "Soal ujian")
+	out := fiber.Map{"attempt_key": ctx.AttemptKey, "epoch": ctx.Epoch, "sheet": sheet, "saved": saved}
+	if ctx.Screen.Layar == models.ScreenCrafter && doc.Screen != nil {
+		// The sheet stays: answers are kept by it, and it is shown when that page fails.
+		screen, files, err := doc.Screen(paper)
+		if err != nil {
+			log.Printf("[EXAM] Crafter screen of attempt %s: %v", ctx.AttemptKey, err)
+		} else {
+			out["crafter"] = fiber.Map{"screen": screen, "files": files, "animate": ctx.Screen.Animasi}
+		}
+	}
+	return utils.SuccessResponse(c, out, "Soal ujian")
 }
 
 // GetExamFile serves a picture, sound or video of the student's own questions by number.

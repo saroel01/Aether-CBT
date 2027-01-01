@@ -31,6 +31,7 @@
 	import Button from '#lib/components/ui/Button.svelte';
 	import Icon from '#lib/components/ui/Icon.svelte';
 	import Modal from '#lib/components/ui/Modal.svelte';
+	import CrafterExam, { type CrafterSheet } from '#lib/components/exam/CrafterExam.svelte';
 	import StudentExam from '#lib/components/exam/StudentExam.svelte';
 
 	const OFFLINE_INFRACTIONS_PREFIX = 'aether_offline_infractions_v3';
@@ -92,6 +93,9 @@
 	// The questions, and the answers given so far
 	let sheet = $state.raw<Sheet>();
 	let files = $state.raw<QuestionFiles>();
+	/** Set when this exam shows the student page of Aether Quiz Crafter. */
+	let crafter = $state.raw<CrafterSheet>();
+	let fileList: number[] = [];
 	let attemptKey = '';
 	let answers = $state.raw<Answer[]>([]);
 	let unsure = $state.raw<boolean[]>([]);
@@ -114,6 +118,23 @@
 	const sheetClosed = $derived(submitted || quarantinedReview);
 	const allowFinish = $derived(!!sheet && !locked && !resultVisible && !forceSubmitSent);
 	const scope = $derived({ tenantId, pesertaId, sessionId, attemptToken });
+
+	/** What both screens need. Getters, so that the clock renews nothing but the clock. */
+	const exam = {
+		get student() { return authState.user?.nama_peserta?.trim() ?? ''; },
+		get answers() { return answers; },
+		get unsure() { return unsure; },
+		get index() { return index; },
+		get remaining() { return timerReady ? remainingSeconds : undefined; },
+		get online() { return isOnline; },
+		get reconnected() { return showReconnectedBanner; },
+		get timeDelayed() { return syncDelayed; },
+		get saved() { return answersSaved; },
+		get copied() { return !copyFailing; },
+		get blocked() { return locked || showCheatModal || resultVisible; },
+		get canFinish() { return allowFinish; },
+		onanswer: setAnswer, onunsure: toggleUnsure, onmove: moveTo, onfinish: () => triggerForceSubmit()
+	};
 
 	// Timer handles cleaned up strictly onDestroy
 	let tickTimer: ReturnType<typeof setInterval> | null = null;
@@ -145,7 +166,7 @@
 		loadError = '';
 		try {
 			const res = await examContent('questions', AbortSignal.timeout(LOAD_TIMEOUT_MS));
-			const { data } = (await res.json()) as { data: { attempt_key: string; epoch?: number; sheet: Sheet; saved?: unknown } };
+			const { data } = (await res.json()) as { data: { attempt_key: string; epoch?: number; sheet: Sheet; saved?: unknown; crafter?: CrafterSheet } };
 			if (destroyed) return;
 			const total = data.sheet.questions.length;
 			const kept = loadAnswers(submissionStorage(), scope, data.attempt_key, total);
@@ -164,17 +185,20 @@
 					if (m.kind === 'video') videos.add(m.file);
 				}
 			}
+			for (const f of Object.values(data.crafter?.screen.files ?? {})) if (f.type.startsWith('video/')) videos.add(f.file);
 			files?.close();
 			files = new QuestionFiles(async file => videos.has(file)
 				? apiUrl('/exam/content/files/' + file)
 				: URL.createObjectURL(await (await examContent('files/' + file, AbortSignal.timeout(60_000))).blob()), 'aether_exam_plays:' + data.attempt_key, readPlays(data.saved), changed);
+			crafter = data.crafter;
+			fileList = data.crafter?.files ?? data.sheet.files;
 			sheet = data.sheet;
 			// This device has something the server does not, for example from before a power cut.
 			const ahead = known?.from === 'device' && (!copy || copy.epoch !== known.epoch || copy.rev !== known.rev);
 			if (ahead && countAnswered()) rev = Math.max(rev, 1);
 			storeAnswers();
 			if (ahead) copier.changed();
-			void files.loadAll(data.sheet.files);
+			void files.loadAll(fileList);
 			// Time can run out before the questions have loaded.
 			if (timerReady && remainingSeconds <= 0) triggerForceSubmit(true);
 		} catch {
@@ -184,6 +208,12 @@
 		}
 	}
 
+	/** The page of Quiz Crafter does not work on this device: go on with the same answers here. */
+	function leaveCrafter(): void {
+		crafter = undefined;
+		fileList = sheet?.files ?? [];
+		void files?.loadAll(fileList);
+	}
 	function storeAnswers(): void {
 		answersSaved = saveAnswers(submissionStorage(), scope, { attemptKey, answers, unsure, index, epoch, rev });
 	}
@@ -692,7 +722,7 @@
 		const mod = isMacOS() ? e.metaKey : e.ctrlKey;
 		const key = e.key.toLowerCase();
 		// Students may move their own words around while writing an answer.
-		if (mod && !e.shiftKey && ['c', 'v', 'x'].includes(key) && isTextField(e.target)) return;
+		if (mod && !e.shiftKey && ['c', 'v', 'x'].includes(key) && isTextField(e)) return;
 		if (
 			e.key === 'F12' ||
 			e.key === 'F5' ||
@@ -705,10 +735,11 @@
 		}
 	}
 
-	const isTextField = (target: EventTarget | null): boolean => target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement;
+	// The page of Quiz Crafter lives in a shadow root, where only the path names the field.
+	const isTextField = (e: Event): boolean => [e.composedPath()[0]].some(el => el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement);
 
 	function blockClipboardEvent(e: Event): void {
-		if (isTextField(e.target)) return;
+		if (isTextField(e)) return;
 		e.preventDefault();
 	}
 
@@ -804,7 +835,7 @@
 					}, 4000);
 					void flushOfflineInfractions();
 					copier.connected();
-					if (sheet) void files?.loadAll(sheet.files);
+					if (sheet) void files?.loadAll(fileList);
 					else if (loadError) void loadSheet();
 					if (submissionPending && pendingPayload && shouldAutoRetry(submissionState)) {
 						void retrySubmission();
@@ -944,10 +975,7 @@
 	class="h-dvh overflow-hidden bg-[var(--bg-exam-stage)] text-[var(--text-primary)] select-none"
 >
 	{#if sheet && files && !sheetClosed}
-		<StudentExam {sheet} {files} label={examLabel} student={authState.user?.full_name?.trim() ?? ''} {answers} {unsure} {index}
-			onanswer={setAnswer} onunsure={toggleUnsure} onmove={moveTo} remaining={timerReady ? remainingSeconds : undefined}
-			online={isOnline} reconnected={showReconnectedBanner} timeDelayed={syncDelayed} saved={answersSaved} copied={!copyFailing}
-			blocked={locked || showCheatModal || resultVisible} canFinish={allowFinish} onfinish={() => triggerForceSubmit()} />
+		{#if crafter}<CrafterExam {...exam} {sheet} {files} {crafter} onfail={leaveCrafter} />{:else}<StudentExam {...exam} {sheet} {files} label={examLabel} />{/if}
 	{:else if !sheetClosed && loadError}
 		<div role="alert" class="grid h-full place-content-center overflow-y-auto px-4 py-6 text-center">
 			<h1 class="t-section text-[var(--text-primary)]">Soal belum bisa ditampilkan</h1>

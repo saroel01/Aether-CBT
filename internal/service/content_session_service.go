@@ -38,6 +38,7 @@ type ContentContext struct {
 	Epoch        int    // which device holds the attempt; goes up with every transfer
 	Title        string // subject and level of the exam
 	SID          string // peserta.no_id
+	Screen       models.ExamScreen
 }
 
 // ContentSessionService authorizes content serving from the content-session cookie token. It
@@ -170,6 +171,7 @@ func (s *ContentSessionService) Authorize(contentToken string) (*ContentContext,
 		Epoch:        cek.LeaseEpoch,
 		Title:        title,
 		SID:          noID,
+		Screen:       exam.ExamScreen,
 	}, nil
 }
 

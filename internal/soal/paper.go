@@ -195,12 +195,12 @@ func (p *Paper) Shows(doc *Document, file int) bool {
 	if file < 0 || file >= len(doc.Files) {
 		return false
 	}
-	return slices.ContainsFunc(p.Items, func(item PaperItem) bool {
+	return slices.Contains(doc.ScreenFiles, file) || slices.ContainsFunc(p.Items, func(item PaperItem) bool {
 		if item.Question < 0 || item.Question >= len(doc.Questions) {
 			return false
 		}
 		q := &doc.Questions[item.Question]
-		return slices.Contains(q.Files(), file) ||
+		return slices.Contains(q.Files(), file) || slices.Contains(q.ScreenFiles, file) ||
 			q.Passage != nil && *q.Passage >= 0 && *q.Passage < len(doc.Passages) && slices.Contains(doc.Passages[*q.Passage].files(), file)
 	})
 }

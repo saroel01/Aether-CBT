@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount, tick, untrack } from 'svelte';
 	import type { QuestionFiles } from '#lib/exam/files.svelte.js';
+	import { examNotice, isLow, type NoticeKind } from '#lib/exam/notice.js';
 	import { countQuestions, numbering, progress, type Answer, type Sheet } from '#lib/exam/sheet.js';
 	import { toastState } from '#lib/stores/toast.svelte.js';
 	import { supportsFullscreen, toggleFullscreen } from '#lib/utils/platform.js';
@@ -38,6 +39,7 @@
 	const { sheet, files, label, student, answers, unsure, index, onanswer, onunsure, onmove, remaining, online, reconnected, timeDelayed, saved, copied,
 		blocked, canFinish, onfinish }: Props = $props();
 
+	const NOTICE_GLYPH: Readonly<Record<NoticeKind, GlyphName>> = { bad: 'alert', off: 'off', warn: 'clock', good: 'check' };
 	const SIZE_KEY = 'aether_exam_text_size';
 	const questions = $derived(sheet.questions);
 	const q = $derived(questions[index]!);
@@ -48,7 +50,8 @@
 	const partly = $derived(numbers(i => states[i] === 'part'));
 	const doubtful = $derived(numbers(i => !!unsure[i]));
 	const unfinished = $derived(empty.length + partly.length);
-	const low = $derived(remaining !== undefined && remaining <= 300);
+	const low = $derived(isLow(remaining));
+	const notice = $derived(examNotice({ saved, toast: toastState.items.at(-1), online, remaining, unfinished, timeDelayed, reconnected }));
 	let desktop = $state(false);
 	let landscape = $state(false);
 	let scale = $state(1);
@@ -172,13 +175,7 @@
 
 <!-- One place that is always there, so a message never moves the options under a finger. -->
 {#snippet bar()}
-	{@const notice = toastState.items.at(-1)}
-	{#if !saved}{@render message('alert', 'Jawaban tidak tersimpan. Jangan tutup halaman ini, panggil pengawas.', 'alert')}
-	{:else if notice}{@render message(notice.tone === 'success' ? 'check' : notice.tone === 'info' ? 'clock' : 'alert', notice.message, 'status', notice.tone === 'success')}
-	{:else if !online}{@render message('off', 'Sambungan terputus. Tetap kerjakan, jawaban Anda aman dan dikirim nanti.', 'alert')}
-	{:else if low}{@render message('clock', ((remaining ?? 0) <= 60 ? 'Kurang dari 1 menit, lalu jawaban Anda dikumpulkan.' : 'Waktu hampir habis.') + (unfinished ? ` ${unfinished} soal belum selesai.` : ' Semua soal sudah dijawab.'), 'status')}
-	{:else if timeDelayed}{@render message('clock', 'Waktu belum diperbarui. Kalau terus begini, panggil pengawas.', 'status')}
-	{:else if reconnected}{@render message('check', 'Sudah tersambung lagi.', 'status', true)}
+	{#if notice}{@render message(NOTICE_GLYPH[notice.kind], notice.text, notice.urgent ? 'alert' : 'status', notice.kind === 'good')}
 	{:else}<span class="aman">{@render saving()}<span class="maju num">{unfinished ? `${unfinished} belum selesai` : 'Semua sudah dijawab'}</span></span>{/if}
 {/snippet}
 
