@@ -1,21 +1,36 @@
 <script module lang="ts">
-	import type { CrafterScreen } from '#lib/crafter/player.js';
+	import type { CrafterScreen, StepStart } from '#lib/crafter/player.js';
+	import type { StepEvent, StepReply } from '#lib/exam/steps.js';
 
 	/** What the server adds for an exam that uses the student page of Aether Quiz Crafter. */
 	export interface CrafterSheet { screen: CrafterScreen; files: number[]; animate: boolean }
+
+	/** A quiz that is given question by question; the server decides every step. */
+	export interface StepSheet {
+		start: StepStart;
+		animate: boolean;
+		step: (event: StepEvent) => Promise<StepReply>;
+		hold: (event: StepEvent | null) => void;
+		/** The last question is done. */
+		done: () => void;
+		/** The student leaves the result. */
+		close: () => void;
+	}
 </script>
 
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
-	import type { ExamState, ExamView } from '#lib/crafter/player.js';
-	import type { QuestionFiles } from '#lib/exam/files.svelte.js';
+	import type { ExamState, ExamView, StepView } from '#lib/crafter/player.js';
+	import type { Played, QuestionFiles } from '#lib/exam/files.svelte.js';
 	import { examNotice } from '#lib/exam/notice.js';
 	import { progress, type Answer, type Sheet } from '#lib/exam/sheet.js';
 	import { toastState } from '#lib/stores/toast.svelte.js';
 	import { supportsFullscreen, toggleFullscreen } from '#lib/utils/platform.js';
 
 	interface Props {
-		crafter: CrafterSheet;
+		/** One of these two. */
+		crafter?: CrafterSheet;
+		steps?: StepSheet;
 		/** That page cannot be shown here. */
 		onfail: () => void;
 		sheet: Sheet;
@@ -39,7 +54,7 @@
 		/** Said instead of where the answers are kept, for a sample. */
 		sample?: string;
 	}
-	const { crafter, onfail, sheet, files, student, answers, unsure, index, onanswer, onunsure, onmove, remaining, online, reconnected, timeDelayed,
+	const { crafter, steps, onfail, sheet, files, student, answers, unsure, index, onanswer, onunsure, onmove, remaining, online, reconnected, timeDelayed,
 		saved, copied, blocked, canFinish, onfinish, sample }: Props = $props();
 
 	let host = $state<HTMLElement>();
@@ -49,12 +64,13 @@
 
 	// The exam page renews all it passes every second; effects follow only what really changed.
 	const covered = $derived(blocked);
-	const list = $derived(crafter.files);
-	const used = $derived(crafter.screen.files);
+	let given = $state.raw<CrafterScreen['files']>({});
+	const used = $derived(crafter?.screen.files ?? given);
+	const list = $derived(crafter?.files ?? [...new Set(Object.values(given).map(f => f.file))]);
 	const unfinished = $derived(sheet.questions.filter((q, i) => q.type !== 'info' && progress(q, answers[i]) !== 'done').length);
 	const missing = $derived(list.some(file => files.failed(file)));
 	const note = $derived.by<ExamState['note']>(() => {
-		const notice = examNotice({ saved, toast: toastState.items.at(-1), online, remaining, unfinished, timeDelayed, reconnected });
+		const notice = examNotice({ saved, toast: toastState.items.at(-1), online, remaining, unfinished, timeDelayed, reconnected, stepwise: !!steps });
 		if (notice) return { kind: notice.kind, text: notice.text };
 		if (missing) return { kind: 'warn', text: 'Sebagian gambar atau rekaman belum termuat. Sedang dicoba lagi.' };
 		return { kind: 'good', text: sample ?? (online && copied ? 'Jawaban tersimpan' : 'Tersimpan di perangkat ini') };
@@ -95,6 +111,9 @@
 		return intime(import('#lib/crafter/player.js'));
 	}
 
+	/** Sends what is on the screen, before the quiz is handed in. */
+	export const flush = (): Promise<unknown> => (view as StepView | undefined)?.flush?.() ?? Promise.resolve();
+
 	onMount(() => {
 		let gone = false;
 		const watch = () => { fullscreen = Boolean(document.fullscreenElement); };
@@ -107,13 +126,24 @@
 		};
 		void (async () => {
 			try {
-				const { mountExam } = await load();
+				const { mountExam, mountSteps } = await load();
 				// The wrong font first would move the lines while someone reads.
 				await Promise.race([document.fonts.load('600 16px Onest'), new Promise(done => setTimeout(done, 1500))]).catch(() => {});
 				if (gone || !host) return;
-				view = mountExam(host, {
-					screen: crafter.screen, student, animate: crafter.animate, start: { index, answers, unsure }, state: shown,
-					sounds: { played: files.played, setPlayed: (key, played) => files.setPlayed(key, played) },
+				const sounds = { played: files.played, setPlayed: (key: string, played: Played) => files.setPlayed(key, played) };
+				if (steps) {
+					view = mountSteps(host, {
+						start: steps.start, student, animate: steps.animate, state: shown, sounds,
+						on: {
+							step: steps.step, hold: steps.hold, finish: steps.done, close: steps.close, full: () => void toggleFullscreen(), failed: fail,
+							load: more => {
+								given = { ...given, ...more };
+								void files.loadAll(list);
+							}
+						}
+					});
+				} else if (crafter) view = mountExam(host, {
+					screen: crafter.screen, student, animate: crafter.animate, start: { index, answers, unsure }, state: shown, sounds,
 					on: { answer: onanswer, unsure: onunsure, move: onmove, finish: () => { if (canFinish) onfinish(); }, full: () => void toggleFullscreen(), failed: fail }
 				});
 			} catch (error) { fail(error); }

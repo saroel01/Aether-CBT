@@ -21,6 +21,7 @@
 	import { copyOutcome, createAnswerCopy, newestAnswers, readPlays, readServerCopy, type CopyResult } from '#lib/exam/answerCopy.js';
 	import { mediaOf, progress, type Answer, type Sheet } from '#lib/exam/sheet.js';
 	import { LATER_ANSWERS, readStudentReceipt } from '#lib/exam/studentReceipt.js';
+	import { createStepLine, heldStep, holdStep, type StepEvent, type StepLine, type StepReply } from '#lib/exam/steps.js';
 	import { leaveWarning } from '#lib/exam/leaving.js';
 	import { hasAnswers } from '#lib/exam/unsentAnswers.js';
 	import { authState } from '#lib/stores/auth.svelte.js';
@@ -31,7 +32,7 @@
 	import Button from '#lib/components/ui/Button.svelte';
 	import Icon from '#lib/components/ui/Icon.svelte';
 	import Modal from '#lib/components/ui/Modal.svelte';
-	import CrafterExam, { type CrafterSheet } from '#lib/components/exam/CrafterExam.svelte';
+	import CrafterExam, { type CrafterSheet, type StepSheet } from '#lib/components/exam/CrafterExam.svelte';
 	import StudentExam from '#lib/components/exam/StudentExam.svelte';
 
 	const OFFLINE_INFRACTIONS_PREFIX = 'aether_offline_infractions_v3';
@@ -95,6 +96,13 @@
 	let files = $state.raw<QuestionFiles>();
 	/** Set when this exam shows the student page of Aether Quiz Crafter. */
 	let crafter = $state.raw<CrafterSheet>();
+	/** Set when the questions come one by one. The server keeps the answers and decides what follows. */
+	let steps = $state.raw<StepSheet>();
+	let line: StepLine | undefined;
+	let stepPage = $state<CrafterExam>();
+	let lineFailing = $state(false);
+	/** All questions are done and the student reads the result; handing in goes on behind it. */
+	let reading = $state(false);
 	let fileList: number[] = [];
 	let attemptKey = '';
 	let answers = $state.raw<Answer[]>([]);
@@ -115,7 +123,7 @@
 	const resultVisible = $derived(submitted || submissionPending || lateRejected || quarantinedReview || receiptDisposition !== null || sessionSuperseded);
 	/** The time ran out, so the student did not press Kumpulkan. */
 	let timeUp = $state(false);
-	const sheetClosed = $derived(submitted || quarantinedReview);
+	const sheetClosed = $derived((submitted || quarantinedReview) && !reading);
 	const allowFinish = $derived(!!sheet && !locked && !resultVisible && !forceSubmitSent);
 	const scope = $derived({ tenantId, pesertaId, sessionId, attemptToken });
 
@@ -130,8 +138,8 @@
 		get reconnected() { return showReconnectedBanner; },
 		get timeDelayed() { return syncDelayed; },
 		get saved() { return answersSaved; },
-		get copied() { return !copyFailing; },
-		get blocked() { return locked || showCheatModal || resultVisible; },
+		get copied() { return !copyFailing && !lineFailing; },
+		get blocked() { return locked || showCheatModal || (resultVisible && !reading); },
 		get canFinish() { return allowFinish; },
 		onanswer: setAnswer, onunsure: toggleUnsure, onmove: moveTo, onfinish: () => triggerForceSubmit()
 	};
@@ -166,8 +174,9 @@
 		loadError = '';
 		try {
 			const res = await examContent('questions', AbortSignal.timeout(LOAD_TIMEOUT_MS));
-			const { data } = (await res.json()) as { data: { attempt_key: string; epoch?: number; sheet: Sheet; saved?: unknown; crafter?: CrafterSheet } };
+			const { data } = (await res.json()) as { data: { attempt_key: string; epoch?: number; sheet: Sheet; saved?: unknown; crafter?: CrafterSheet; steps?: { start: StepReply; animate: boolean } } };
 			if (destroyed) return;
+			if (data.steps && !(await openSteps(data.attempt_key, data.steps))) return;
 			const total = data.sheet.questions.length;
 			const kept = loadAnswers(submissionStorage(), scope, data.attempt_key, total);
 			const copy = readServerCopy(data.saved, total);
@@ -177,15 +186,16 @@
 			rev = known?.rev ?? 0;
 			answers = known?.answers ?? Array.from({ length: total }, () => ({}));
 			unsure = known?.unsure ?? [];
-			index = Math.min(Math.max(known?.index ?? 0, 0), total - 1);
+			index = Math.max(Math.min(known?.index ?? 0, total - 1), 0);
 			// Videos are read while they play; everything else is on the device before it is needed.
-			const videos = new Set<number>();
+			videos.clear();
 			for (const q of data.sheet.questions) {
 				for (const m of mediaOf(q, q.passage === undefined ? undefined : data.sheet.passages?.[q.passage])) {
 					if (m.kind === 'video') videos.add(m.file);
 				}
 			}
-			for (const f of Object.values(data.crafter?.screen.files ?? {})) if (f.type.startsWith('video/')) videos.add(f.file);
+			noteVideos(data.crafter?.screen.files);
+			if (data.steps) noteVideos((data.steps.start.reply as StepFiles).files);
 			files?.close();
 			files = new QuestionFiles(async file => videos.has(file)
 				? apiUrl('/exam/content/files/' + file)
@@ -208,8 +218,77 @@
 		}
 	}
 
+	const videos = new Set<number>();
+	interface StepFiles { files?: Record<string, { file: number; type: string }> }
+	function noteVideos(list: StepFiles['files']): void {
+		for (const f of Object.values(list ?? {})) if (f.type.startsWith('video/')) videos.add(f.file);
+	}
+	/** Makes the line for the steps. False when the questions have to be asked for once more. */
+	async function openSteps(key: string, data: { start: StepReply; animate: boolean }): Promise<boolean> {
+		line?.stop();
+		const mine = line = createStepLine({
+			next: data.start.next,
+			post: async (n, event) => {
+				const res = await fetch(apiUrl('/exam/steps'), {
+					method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10_000),
+					headers: { 'Content-Type': 'application/json', 'X-Aether-Attempt': attemptToken }, body: JSON.stringify({ n, event })
+				});
+				return { status: res.status, data: res.ok ? ((await res.json()) as { data: StepReply }).data : undefined };
+			},
+			failing: v => { lineFailing = v; },
+			refused: () => { if (!destroyed && !forceSubmitSent) void syncRemainingTime(); },
+			behind: () => void restartSteps()
+		});
+		// Written on this device, but the server never got it.
+		const held = heldStep(submissionStorage(), key);
+		if (held) {
+			try {
+				await mine.step(held);
+			} catch { /* the server cannot read it: nothing to keep */ }
+			mine.stop();
+			holdStep(submissionStorage(), key, null);
+			if (!destroyed) setTimeout(() => void loadSheet());
+			return false;
+		}
+		steps = {
+			start: data.start, animate: data.animate,
+			step: async event => {
+				const out = await mine.step(event);
+				noteVideos((out.reply as StepFiles).files);
+				return out;
+			},
+			hold: (event: StepEvent | null) => { answersSaved = holdStep(submissionStorage(), key, event) || !event; },
+			done: () => {
+				reading = true;
+				triggerForceSubmit();
+			},
+			close: () => {
+				reading = false;
+				if (submitted) void handleFinishAndExit();
+			}
+		};
+		return true;
+	}
+
+	/** Begins again from what the server holds, as after a lock or in an old tab. */
+	async function restartSteps(): Promise<void> {
+		if (!line || destroyed || reading || forceSubmitSent) return;
+		line.stop();
+		loadingSheet = false;
+		steps = undefined;
+		sheet = undefined;
+		await loadSheet();
+	}
+
 	/** The page of Quiz Crafter does not work on this device: go on with the same answers here. */
 	function leaveCrafter(): void {
+		if (steps) { // here only that page can show the questions
+			line?.stop();
+			steps = undefined;
+			sheet = undefined;
+			loadError = 'Halaman soal tidak bisa ditampilkan di perangkat ini. Muat ulang soal. Kalau masih kosong, panggil pengawas.';
+			return;
+		}
 		crafter = undefined;
 		fileList = sheet?.files ?? [];
 		void files?.loadAll(fileList);
@@ -379,6 +458,8 @@
 		const storage = submissionStorage();
 		clearPendingSubmission(storage, currentScope());
 		clearAnswers(storage, scope);
+		line?.stop();
+		holdStep(storage, attemptKey, null);
 		pendingPayload = null;
 		submissionPending = false;
 		isSubmitting = false;
@@ -643,7 +724,7 @@
 	}
 
 	function recordInfraction(): void {
-		if (submitted || locked || lateRejected) return;
+		if (submitted || locked || lateRejected || reading) return;
 		const now = Date.now();
 		if (now - lastInfractionAt < INFRACTION_DEBOUNCE_MS) return;
 		lastInfractionAt = now;
@@ -752,9 +833,14 @@
 		forceSubmitSent = true;
 		timeUp = outOfTime;
 		retryCount = 0;
-		savePendingPayload(answersBody(scope, pesertaNoId, final));
 		submissionPending = true;
-		void retrySubmission();
+		void (async () => {
+			// The last words go the way of the steps, because the server holds these answers.
+			if (line && !reading) await Promise.race([stepPage?.flush(), new Promise(done => setTimeout(done, 3000))]);
+			line?.stop();
+			savePendingPayload(answersBody(scope, pesertaNoId, final));
+			await retrySubmission();
+		})();
 	}
 
 	async function syncRemainingTime(): Promise<void> {
@@ -784,6 +870,7 @@
 				locked = false;
 				stopLockPolling();
 				toastState.success('Pengawas sudah membuka kunci. Silakan lanjutkan.');
+				void restartSteps(); // the time of the question stood still meanwhile
 				if (pendingPayload && shouldAutoRetry(submissionState)) {
 					submissionPending = true;
 					void retrySubmission();
@@ -938,6 +1025,9 @@
 		};
 	});
 
+	// What needs the student or a supervisor comes before the result.
+	$effect(() => { if (lateRejected || quarantinedReview || receiptDisposition || sessionSuperseded || locked) reading = false; });
+
 	// An answer that is in, but not graded or not decided yet, is looked up again by itself.
 	$effect(() => {
 		if (!(showResultModal && submissionState === 'accepted') && !(quarantinedReview && !submitted)) return;
@@ -975,7 +1065,7 @@
 	class="h-dvh overflow-hidden bg-[var(--bg-exam-stage)] text-[var(--text-primary)] select-none"
 >
 	{#if sheet && files && !sheetClosed}
-		{#if crafter}<CrafterExam {...exam} {sheet} {files} {crafter} onfail={leaveCrafter} />{:else}<StudentExam {...exam} {sheet} {files} label={examLabel} />{/if}
+		{#if steps}<CrafterExam bind:this={stepPage} {...exam} {sheet} {files} {steps} onfail={leaveCrafter} />{:else if crafter}<CrafterExam {...exam} {sheet} {files} {crafter} onfail={leaveCrafter} />{:else}<StudentExam {...exam} {sheet} {files} label={examLabel} />{/if}
 	{:else if !sheetClosed && loadError}
 		<div role="alert" class="grid h-full place-content-center overflow-y-auto px-4 py-6 text-center">
 			<h1 class="t-section text-[var(--text-primary)]">Soal belum bisa ditampilkan</h1>
@@ -1035,7 +1125,7 @@
 	</p>
 </Modal>
 
-<Modal open={submissionPending && !submitted && !lateRejected && !quarantinedReview && !locked && !sessionSuperseded} title="Sedang mengirim, jangan tutup halaman ini" icon="send" tone={localSaveFailed ? 'danger' : 'accent'} size="sm" closeOnBackdrop={false}>
+<Modal open={submissionPending && !reading && !submitted && !lateRejected && !quarantinedReview && !locked && !sessionSuperseded} title="Sedang mengirim, jangan tutup halaman ini" icon="send" tone={localSaveFailed ? 'danger' : 'accent'} size="sm" closeOnBackdrop={false}>
 	<div class="flex flex-col gap-3">
 		{#if localSaveFailed}
 			<p class="t-body rounded-lg bg-[var(--status-danger-soft)] px-4 py-3 font-medium text-[var(--status-danger)]" role="alert">
@@ -1157,7 +1247,7 @@
 	{/snippet}
 </Modal>
 
-<Modal open={showResultModal} title={nextPart ? 'Bagian ini selesai' : 'Jawaban sudah terkirim'} icon="check" tone="success" bare size="sm" closeOnBackdrop={false}>
+<Modal open={showResultModal && !reading} title={nextPart ? 'Bagian ini selesai' : 'Jawaban sudah terkirim'} icon="check" tone="success" bare size="sm" closeOnBackdrop={false}>
 	<p class="t-body text-[var(--text-secondary)]">
 		{#if timeUp}Waktu ujian habis, jadi jawaban dikumpulkan otomatis.{:else}Jawaban Anda sudah diterima.{/if}
 		{#if nextPart}Bagian berikutnya: <strong class="font-semibold text-[var(--text-primary)]">{nextPart}</strong>.{:else}Anda boleh keluar.{/if}
