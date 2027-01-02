@@ -77,5 +77,3 @@ openssl rand -hex 32
 - [ ] Seluruh peserta menggunakan kata sandi minimal 6 karakter (bukan sandi contoh).
 - [ ] Setiap gelombang aktif memiliki **Token ujian** baru yang hanya dibagikan pengawas saat hari-H.
 - [ ] Seluruh pemeriksaan di `./aether-cbt doctor` (atau **Data dan akun** di Panel Desktop) berstatus **Baik** / `OK`.
-
-Versi ringkas siap cetak tersedia di [PANDUAN_ROTASI_KREDENSIAL_PRODUKSI.txt](./PANDUAN_ROTASI_KREDENSIAL_PRODUKSI.txt).

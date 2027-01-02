@@ -79,11 +79,11 @@ Dengan lokasi DB bawaan, hasil tersimpan di `data/backups/cbt_aether_<timestamp>
 
 - **H-1 (setelah master data & paket soal selesai)**: buat satu cadangan instans utuh sebelum akses peserta dibuka.
 - **Setiap selesai gelombang atau hari ujian**: cadangkan ke penyimpanan terpisah setelah semua penulis berhenti.
-- **Server VPS / Cloud**: Pakai cadangan SQLite berkala sebagai lapisan tambahan. Cadangan utuh dilakukan di luar ujian dengan semua penulis berhenti dan dikirim ke penyimpanan terpisah, lihat [panduan VPS](../DEPLOYMENT_LINUX_VPS.md#cadangan-instans-utuh).
+- **Server VPS / Cloud**: Pakai cadangan SQLite berkala sebagai lapisan tambahan. Cadangan utuh dilakukan di luar ujian dengan semua penulis berhenti dan dikirim ke penyimpanan terpisah, lihat [panduan VPS](DEPLOYMENT_LINUX_VPS.md#cadangan-instans-utuh).
 - **Prinsip 3-2-1**: Simpan salinan di komputer server, flashdisk panitia, dan satu salinan arsip di komputer terpisah.
 
 ## CLI: cadangan instans utuh
 
-`backup-instance --offline --data-dir PATH --output FILE.tar.gz` memverifikasi SQLite dan mencatat checksum setiap berkas di folder DB, paket soal, dan antrean. Flag hanya menandakan operator telah menghentikan **seluruh penulis**, bukan mendeteksi server aktif. Simpan di luar volume data. Folder sumber harus memakai tata letak `cbt_aether.db`, `queue/`, dan `soal/`. Untuk lokasi yang disebar atau versi lama yang belum mendukung subperintah ini, ikuti [prosedur salinan dingin pra-migrasi](../DEPLOYMENT_LINUX_VPS.md#pembaruan-pertama-dari-instalasi-lama); buat folder kosong pada salinan kerja hanya jika memang tidak ada paket yang perlu dipertahankan.
+`backup-instance --offline --data-dir PATH --output FILE.tar.gz` memverifikasi SQLite dan mencatat checksum setiap berkas di folder DB, paket soal, dan antrean. Flag hanya menandakan operator telah menghentikan **seluruh penulis**, bukan mendeteksi server aktif. Simpan di luar volume data. Folder sumber harus memakai tata letak `cbt_aether.db`, `queue/`, dan `soal/`. Untuk lokasi yang disebar atau versi lama yang belum mendukung subperintah ini, ikuti [prosedur salinan dingin pra-migrasi](DEPLOYMENT_LINUX_VPS.md#pembaruan-pertama-dari-instalasi-lama); buat folder kosong pada salinan kerja hanya jika memang tidak ada paket yang perlu dipertahankan.
 
 `restore-instance --from FILE.tar.gz --data-dir NEW_PATH` menerima arsip format instans tersebut, bukan arsip Desktop lama. Tool menolak folder yang sudah ada. Uji hasil di lingkungan terisolasi dengan versi aplikasi asal sebelum melakukan migrasi atau menjadikannya data produksi. Periksa paket, jawaban, dan antrean. Cadangkan rahasia secara terpisah.

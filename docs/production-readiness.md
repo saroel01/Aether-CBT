@@ -6,7 +6,7 @@ Dokumen ini menjadi gerbang evaluasi teknis dan operasional sebelum Aether CBT d
 
 ## 1. Jaminan Arsitektur & Pengujian Terverifikasi
 
-- **Integritas pengiriman**: jalankan [simulasi terisolasi](../tests/load/README.md) dari revisi yang akan dipakai dan cocokkan jumlah peserta, bukti penerimaan, dan hasil tersimpan. Angka 500 peserta pada [laporan lama](../tests/load/E2E_RESULTS.md) berasal dari skenario yang telah dihentikan, bukan batas kapasitas yang dijamin.
+- **Integritas pengiriman**: jalankan [simulasi terisolasi](../tests/load/README.md) dari revisi yang akan dipakai dan cocokkan jumlah peserta, bukti penerimaan, dan hasil tersimpan.
 - **Keamanan Hardened**:
   - `JWT_SECRET` wajib (≥ 32 karakter acak di produksi, menolak nilai lemah).
   - Revokasi token instan berbasis `token_version` di `users`, `teacher_account`, dan `peserta`.

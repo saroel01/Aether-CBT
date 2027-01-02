@@ -13,7 +13,7 @@ Aether CBT adalah platform ujian berbasis komputer mandiri yang dirancang untuk 
 - **Peserta** memasukkan kata sandi sendiri, termasuk ketika kode QR sudah mengisi nomor peserta atau token. Layar ujian membedakan status tersimpan, pengiriman yang belum dikonfirmasi, dan koneksi terputus.
 - **Proktor desktop** memantau kesiapan pelaksanaan, perangkat, cadangan, dan log tanpa perlu berpindah ke portal admin untuk mengelola server.
 
-Lihat [panduan verifikasi Atlas](docs/atlas-review.md) untuk cara menjalankan tes dan menyiapkan uji coba sebelum ujian sekolah.
+Sebelum ujian sekolah, ikuti [panduan uji coba lab](docs/LAB_TEST_GUIDE.md).
 
 ## Empat Peran Utama
 
@@ -81,6 +81,7 @@ aether-cbt/
 ├── internal/
 │   ├── api/                   # Handlers HTTP (77 rute) & middleware (auth, tenant, rate limit, SEB, headers)
 │   ├── config/                # Loader & validator environment variables
+│   ├── crafter/               # Salinan mesin Quiz Crafter (soal, nilai, pratinjau), disalin `scripts/copycrafter`
 │   ├── db/                    # Koneksi SQLite WAL, pragma verifier, dan migrasi embedded
 │   ├── ispring/               # Parser XML quizReport & ekstraktor kunci jawaban iSpring
 │   ├── migratepasswords/      # Logika idempoten rehash bcrypt
@@ -94,9 +95,9 @@ aether-cbt/
 │   ├── utils/                 # JWT, bcrypt, exam token generator, QR, response helper
 │   └── webui/                 # Embed static build web (`-tags embedweb`)
 ├── web/                       # Aplikasi SvelteKit 3 + Svelte 5 (Portal Peserta, Guru, Admin)
-├── scripts/                   # Builder rilis (`release.go`, `build-desktop.go`), capture XML iSpring, reset uji beban
+├── scripts/                   # Builder rilis (`release.go`, `build-desktop.go`), penyalin mesin Crafter, reset antrean
 ├── tests/                     # Pengujian beban
-└── docs/                      # Dokumentasi teknis, operasional, runbook, dan arsip (`docs/archive/`)
+└── docs/                      # Dokumentasi teknis, operasional, dan runbook
 ```
 
 ---
@@ -128,11 +129,11 @@ aether-cbt/
      ```bash
      ./aether-cbt serve --port 3000
      ```
-   - `create-admin` tanpa opsi peran membuat admin sekolah. Gunakan `--role superadmin` hanya untuk pengelolaan beberapa sekolah/tenant. Untuk data lama, lakukan [cadangan dan uji pemulihan pra-migrasi](DEPLOYMENT_LINUX_VPS.md#pembaruan-pertama-dari-instalasi-lama) sebelum menjalankan biner baru.
+   - `create-admin` tanpa opsi peran membuat admin sekolah. Gunakan `--role superadmin` hanya untuk pengelolaan beberapa sekolah/tenant. Untuk data lama, lakukan [cadangan dan uji pemulihan pra-migrasi](docs/DEPLOYMENT_LINUX_VPS.md#pembaruan-pertama-dari-instalasi-lama) sebelum menjalankan biner baru.
 
 ### B. Untuk Pengembang (Developer Mode)
 
-Lihat langkah lengkap di **[QUICKSTART.md](QUICKSTART.md)**. Ringkasnya:
+Lihat langkah lengkap di **[QUICKSTART.md](docs/QUICKSTART.md)**. Ringkasnya:
 
 ```bash
 cp .env.example .env           # Isi JWT_SECRET & SETUP_ADMIN_PASSWORD
@@ -151,25 +152,24 @@ npm run dev                    # Backend :3000 + Frontend :5173
 ## Dokumentasi Lengkap
 
 ### Panduan Pengguna & Operasional
-- **[QUICKSTART.md](QUICKSTART.md)** — Langkah cepat menjalankan proyek di lingkungan pengembangan.
-- **[USAGE_GUIDE.md](USAGE_GUIDE.md)** — Panduan lengkap 4 peran (Proktor Desktop, Admin, Guru, Peserta), impor CSV, integrasi iSpring, dan hasil/ekspor.
-- **[PANDUAN_SETUP_SERVER_DAN_JARINGAN.md](PANDUAN_SETUP_SERVER_DAN_JARINGAN.md)** — Topologi LAN sekolah, Panel Proktor Desktop Windows/Linux, firewall, IP statis, dan SOP hari-H.
+- **[QUICKSTART.md](docs/QUICKSTART.md)** — Langkah cepat menjalankan proyek di lingkungan pengembangan.
+- **[USAGE_GUIDE.md](docs/USAGE_GUIDE.md)** — Panduan lengkap 4 peran (Proktor Desktop, Admin, Guru, Peserta), impor CSV, integrasi iSpring, dan hasil/ekspor.
+- **[PANDUAN_SETUP_SERVER_DAN_JARINGAN.md](docs/PANDUAN_SETUP_SERVER_DAN_JARINGAN.md)** — Topologi LAN sekolah, Panel Proktor Desktop Windows/Linux, firewall, IP statis, dan SOP hari-H.
 - **[docs/backup-restore.md](docs/backup-restore.md)** — Prosedur backup & restore (Panel Proktor Desktop & CLI `aether-cbt`).
-- **[docs/credential-rotation.md](docs/credential-rotation.md)** & **[docs/PANDUAN_ROTASI_KREDENSIAL_PRODUKSI.txt](docs/PANDUAN_ROTASI_KREDENSIAL_PRODUKSI.txt)** — Panduan pengelolaan & rotasi kata sandi serta token gelombang.
+- **[docs/credential-rotation.md](docs/credential-rotation.md)** — Panduan pengelolaan & rotasi kata sandi serta token gelombang.
 
 ### Deployment & Pengujian
-- **[DEPLOYMENT_LINUX_VPS.md](DEPLOYMENT_LINUX_VPS.md)** — Deployment satu VPS Linux dengan Docker Compose/Nginx atau systemd, cadangan offline, dan pemulihan.
-- **[DEPLOYMENT_COOLIFY.md](DEPLOYMENT_COOLIFY.md)** — Deployment kontainer Docker / Coolify.
+- **[DEPLOYMENT_LINUX_VPS.md](docs/DEPLOYMENT_LINUX_VPS.md)** — Deployment satu VPS Linux dengan Docker Compose/Nginx atau systemd, cadangan offline, dan pemulihan.
+- **[DEPLOYMENT_COOLIFY.md](docs/DEPLOYMENT_COOLIFY.md)** — Deployment kontainer Docker / Coolify.
 - **[docs/production-readiness.md](docs/production-readiness.md)** — Checklist kesiapan produksi & keamanan.
 - **[docs/LAB_TEST_GUIDE.md](docs/LAB_TEST_GUIDE.md)** & **[docs/LAB_TEST_CHECKLIST.md](docs/LAB_TEST_CHECKLIST.md)** — Panduan dan daftar periksa uji coba lab sekolah.
 - **[docs/runbooks/queue-and-litestream.md](docs/runbooks/queue-and-litestream.md)** — Runbook antrean filesystem `data/queue/` & replikasi Litestream.
 
 ### Arsitektur & Referensi Teknis
 - **[AGENTS.md](AGENTS.md)** — Pedoman rekayasa, invariant kode, dan gerbang verifikasi.
-- **[PROJECT.md](PROJECT.md)** — Ringkasan arsitektur sistem dan sistem desain.
 - **[docs/Technical_Architecture.md](docs/Technical_Architecture.md)** — Arsitektur backend, 77 rute API, keamanan, dan Wails v2.
 - **[docs/Database_Schema.md](docs/Database_Schema.md)** — Skema lengkap SQLite 3 dan seluruh migrasi `001`–`055`.
-- **[docs/UI_Component_Library.md](docs/UI_Component_Library.md)** — Inventaris token desain dan komponen Svelte 5 (Web & Desktop).
+- **[DESIGN.md](DESIGN.md)** — Warna, huruf, bentuk, dan istilah antarmuka.
 - **[docs/ISPRING_RESULT_INTEGRATION.md](docs/ISPRING_RESULT_INTEGRATION.md)** — Jalur lama untuk laporan XML iSpring.
 - **[docs/penilaian-soal.md](docs/penilaian-soal.md)** — Aturan nilai tiap jenis soal.
 - **[docs/PRD.md](docs/PRD.md)** — Product Requirements Document.
