@@ -176,6 +176,10 @@ func (s *IntakeService) SaveCopy(ctx context.Context, attemptToken string, c Ans
 
 // ReadCopy returns the answers the server holds of an attempt.
 func ReadCopy(ctx context.Context, database *sql.DB, attemptID string) (*AnswerCopy, error) {
+	return readCopy(ctx, database, attemptID)
+}
+
+func readCopy(ctx context.Context, database rowQuerier, attemptID string) (*AnswerCopy, error) {
 	var c AnswerCopy
 	var answers, unsure, plays string
 	err := database.QueryRowContext(ctx, `SELECT epoch,rev,answers,unsure,position,answered,saved_at,plays FROM exam_answer_copy WHERE attempt_id=?`, attemptID).

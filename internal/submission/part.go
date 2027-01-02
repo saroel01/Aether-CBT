@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"time"
 
 	"github.com/saroel01/aether-cbt/internal/ispring"
@@ -61,6 +62,12 @@ func (s *IntakeService) ClosePart(ctx context.Context, attemptToken string, doc 
 	}
 	if key == nil || key.Ability == nil || len(key.Ability.Sets) == 0 {
 		return errors.New("close part: the key does not say what follows")
+	}
+	// A page that is behind must not decide with older answers than the server already has.
+	if saved, err := readCopy(ctx, tx, owner.key); err != nil && !errors.Is(err, ErrNoCopy) {
+		return err
+	} else if err == nil && saved.Epoch == owner.epoch && saved.Rev >= c.Rev && !reflect.DeepEqual(saved.Answers, paper.Settled(c.Answers)) {
+		return ErrPart
 	}
 	right, err := rightAnswers(ctx, tx, doc, paper, c.Answers, key, snapshot.packageID)
 	if err != nil {

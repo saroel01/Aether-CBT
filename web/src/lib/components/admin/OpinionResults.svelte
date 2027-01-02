@@ -47,6 +47,7 @@
 				</ul>
 				{#if q.more}<p class="meta">Masih ada {number.format(q.more)} jawaban lain. Pilih satu kelas untuk melihat lebih banyak.</p>{/if}
 			{/if}
+			{#if q.answered > 0 && q.answered < 5}<p class="meta">Yang menjawab hanya {number.format(q.answered)} siswa, jadi jawabannya mungkin bisa dikenali.</p>{/if}
 		</article>
 	{/each}
 </div>

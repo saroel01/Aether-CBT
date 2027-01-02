@@ -75,9 +75,9 @@ func viewAbility(plan *quiz.AbilityPlan, r *quiz.AbilityResult, how *soal.Detail
 		v.Title = "Tingkat belum bisa ditentukan"
 		switch {
 		case how.Expired && how.Staged && how.Route == 0:
-			say("Waktu habis di Bagian 1, jadi Bagian 2 belum dikerjakan.")
+			say("Tes berakhir di Bagian 1, jadi Bagian 2 belum dikerjakan.")
 		case how.Expired:
-			say("Waktu habis sebelum cukup banyak soal dikerjakan.")
+			say("Tes berakhir sebelum cukup banyak soal dikerjakan.")
 		default:
 			say("Soal yang bisa dinilai masih terlalu sedikit.")
 		}
@@ -91,7 +91,7 @@ func viewAbility(plan *quiz.AbilityPlan, r *quiz.AbilityResult, how *soal.Detail
 		case r.Next >= 0 && r.Edge == "some":
 			say("Di tingkat %s sudah sebagian yang benar, tetapi belum mantap.", name(r.Next))
 		case r.Next >= 0 && r.Edge == "late":
-			say("Tingkat %s belum bisa dipastikan, karena waktunya habis.", name(r.Next))
+			say("Tingkat %s belum bisa dipastikan, karena tes berakhir lebih dulu.", name(r.Next))
 		case r.Next >= 0 && r.Edge == "none":
 			say("Soal tingkat %s masih sulit bagi siswa ini.", name(r.Next))
 		case r.Next >= 0:

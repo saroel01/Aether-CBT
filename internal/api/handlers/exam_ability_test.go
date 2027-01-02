@@ -332,6 +332,11 @@ func TestAbilityWhenTheTimeIsOver(t *testing.T) {
 			if code, _ := s.handInPart(d, part, answers, true); code != 200 {
 				s.t.Fatalf("hand in: %d", code)
 			}
+			s.grade()
+			// What a supervisor ended stays ended, although there was time left.
+			if n, err := s.intake.ReopenExtended(context.Background(), time.Now()); err != nil || n != 0 {
+				s.t.Fatalf("opened %d again, %v", n, err)
+			}
 		},
 		"server": func(s *abilitySchool, d copyDevice, part int, answers []soal.Answer) {
 			s.saveIn(d, part, answers)
@@ -425,5 +430,43 @@ func TestPageOfPartOneAfterTheEnd(t *testing.T) {
 	}
 	if n := s.count(`SELECT count(*) FROM submission_intake`); n != 1 {
 		t.Fatalf("%d hand-ins", n)
+	}
+}
+
+// An old page that was left open in Part 1 changes nothing of what another one did.
+func TestOldPageOfPartOne(t *testing.T) {
+	s := newAbilitySchool(t)
+	a := s.start("dev-A")
+	s.questions(a)
+	old := s.body(1, s.answers(0))
+	best := s.answers(9)
+	if code := s.saveIn(a, 1, best); code != 200 {
+		t.Fatalf("save: %d", code)
+	}
+	if code, _, _ := s.call("POST", "/api/exam/part", old, "X-Aether-Attempt", a.token); code != 412 || s.paper().Part() != 1 {
+		t.Fatalf("older answers decide: %d", code)
+	}
+	if code := s.closePart(a, best); code != 200 || s.paper().Stage.Route != 3 {
+		t.Fatalf("close: %d, %+v", code, s.paper().Stage)
+	}
+	two := s.paper().Settled(s.answers(4))
+	if code := s.saveIn(a, 2, two); code != 200 {
+		t.Fatalf("save: %d", code)
+	}
+	s.left(6)
+	if n := s.collect(); n != 1 {
+		t.Fatalf("collected %d", n)
+	}
+	s.grade()
+	if code, _ := s.handInPart(a, 1, s.answers(0)[:9], true); code != 200 && code != 202 {
+		t.Fatalf("the old page: %d", code)
+	}
+	s.exec(`UPDATE exam_session SET durasi_menit=90`)
+	if n, err := s.intake.ReopenExtended(context.Background(), time.Now()); err != nil || n != 1 {
+		t.Fatalf("opened %d again, %v", n, err)
+	}
+	b := s.start("dev-A")
+	if sheet, _ := s.questions(b); sheet.Saved == nil || !reflect.DeepEqual(sheet.Saved.Answers, two) {
+		t.Fatal("the answers of Part 2 are gone")
 	}
 }

@@ -338,10 +338,18 @@
 		storeAnswers();
 		const body = copyBody(rev);
 		closing = closePart({
-			send: async () => (await fetch(apiUrl('/exam/part'), {
-				method: 'POST', redirect: 'error', signal: AbortSignal.timeout(12_000),
-				headers: { 'Content-Type': 'application/json', 'X-Aether-Attempt': attemptToken }, body
-			})).status,
+			send: async () => {
+				const { status } = await fetch(apiUrl('/exam/part'), {
+					method: 'POST', redirect: 'error', signal: AbortSignal.timeout(12_000),
+					headers: { 'Content-Type': 'application/json', 'X-Aether-Attempt': attemptToken }, body
+				});
+				// Another page is further: what the server has counts from here on.
+				if (status === 412 && !destroyed) {
+					rev = 0;
+					storeAnswers();
+				}
+				return status;
+			},
 			settled: outcome => {
 				closing = undefined;
 				if (destroyed || forceSubmitSent) return;

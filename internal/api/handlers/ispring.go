@@ -283,9 +283,9 @@ func SubmitExamAnswers(c *fiber.Ctx) error {
 	late, practice, err := takeHeldAnswer(c.Context(), in.AttemptToken, in.Held)
 	var detail string
 	var paper *soal.Paper
-	var timeOver bool
+	var byClock bool
 	if err == nil {
-		detail, paper, timeOver, err = composeHandIn(c.Context(), in.AttemptToken, in.Answers, late, in.Part, in.TimeOver)
+		detail, paper, byClock, err = composeHandIn(c.Context(), in.AttemptToken, in.Answers, late, in.Part, in.TimeOver)
 	}
 	if errors.Is(err, submission.ErrPart) {
 		return c.Status(statusOtherPart).SendString("another part of the test is open")
@@ -298,19 +298,22 @@ func SubmitExamAnswers(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusInternalServerError).SendString("Failed to store submission")
 	}
 	later := paper.Settled(in.Answers)
-	if practice { // it goes on from its steps
+	// Practice goes on from its steps. And a page that is behind knows nothing of Part 2: it
+	// must not empty what another page saved there.
+	if practice || paper.Part() != 0 && in.Part != paper.Part() {
 		later = nil
 	}
 	return recordSubmission(c, submission.WebhookIntakeRequest{
 		AttemptToken: in.AttemptToken, NoID: in.NoID, SanitizedNoID: SanitizeFormulaField(in.NoID),
 		ScoreRaw: "0", MaxScoreRaw: "0", DetailXML: detail, Answers: later, SubmittedAt: time.Now().UTC(),
-		Part: paper.Part(), TimeOver: timeOver,
+		Part: paper.Part(), TimeOver: byClock,
 	})
 }
 
-// composeHandIn writes out what a device hands in. part is the one its page shows, and byClock
-// what it says about who handed in; timeOver is whether that is true.
-func composeHandIn(ctx context.Context, token string, answers []soal.Answer, late json.RawMessage, part int, byClock bool) (detail string, paper *soal.Paper, timeOver bool, err error) {
+// composeHandIn writes out what a device hands in. part is the one its page shows, and timeOver
+// what it says about who handed in; byClock is whether the time was really over. When a
+// supervisor ended the exam it was not the student either, but more time changes nothing then.
+func composeHandIn(ctx context.Context, token string, answers []soal.Answer, late json.RawMessage, part int, timeOver bool) (detail string, paper *soal.Paper, byClock bool, err error) {
 	now := time.Now()
 	var tenant int
 	var forced, running bool
@@ -319,18 +322,19 @@ func composeHandIn(ctx context.Context, token string, answers []soal.Answer, lat
 		return "", nil, false, err
 	}
 	over := !running || submission.CheckOver(ctx, db.DB, tenant, token, now) != nil
-	timeOver = over || byClock && (forced || submission.AlmostOver(ctx, db.DB, tenant, token, now))
-	detail, paper, err = composeAnswers(ctx, token, answers, late, timeOver)
+	byClock = over || timeOver && submission.AlmostOver(ctx, db.DB, tenant, token, now)
+	ended := byClock || timeOver && forced
+	detail, paper, err = composeAnswers(ctx, token, answers, late, ended)
 	if err != nil || soal.ReadAbility(detail) == nil {
-		return detail, paper, timeOver, err
+		return detail, paper, byClock, err
 	}
 	// While the exam goes on, a page that is behind asks for its questions again, and Part 1
 	// is not the end. Afterwards nothing may get lost, so what it has is taken as it is.
-	if paper.Part() > 0 && running && submission.CheckGrace(ctx, db.DB, tenant, token, now) == nil && (part != paper.Part() || part == 1 && !timeOver) {
+	if paper.Part() > 0 && running && submission.CheckGrace(ctx, db.DB, tenant, token, now) == nil && (part != paper.Part() || part == 1 && !ended) {
 		return "", nil, false, submission.ErrPart
 	}
 	// The same answers can arrive again a moment later, when the clock says something else.
-	other, _, err := composeAnswers(ctx, token, answers, late, !timeOver)
+	other, _, err := composeAnswers(ctx, token, answers, late, !ended)
 	if err != nil {
 		return "", nil, false, err
 	}
@@ -341,7 +345,7 @@ func composeHandIn(ctx context.Context, token string, answers []soal.Answer, lat
 	if !known(detail) && known(other) {
 		detail = other
 	}
-	return detail, paper, timeOver, err
+	return detail, paper, byClock, err
 }
 
 // composeAnswers writes the answers of an attempt out in words, against the paper it received.
