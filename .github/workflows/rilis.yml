@@ -1,0 +1,45 @@
+name: Rilis versi coba
+# Dijalankan dengan tangan: Actions > Rilis versi coba > Run workflow. Membuat instaler dari main,
+# mengujinya di Windows dan Ubuntu, lalu mengunggahnya sebagai prerelease. Catatan rilisnya dibaca
+# dari docs/rilis/v<versi>.md. Rilis yang sudah ada tidak pernah ditimpa.
+on:
+  workflow_dispatch:
+    inputs:
+      versi:
+        description: Versi, tanpa huruf v
+        required: true
+        default: 2.1.0-rc.1
+permissions:
+  contents: read
+concurrency:
+  group: rilis
+jobs:
+  periksa:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          VERSI: ${{ inputs.versi }}
+        run: |
+          [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::Rilis hanya dibuat dari main."; exit 1; }
+          [ -f "docs/rilis/v$VERSI.md" ] || { echo "::error::Tulis dulu docs/rilis/v$VERSI.md."; exit 1; }
+          if gh release view "v$VERSI" >/dev/null 2>&1; then echo "::error::Rilis v$VERSI sudah ada."; exit 1; fi
+  instaler:
+    needs: periksa
+    uses: ./.github/workflows/instaler.yml
+    with:
+      versi: ${{ inputs.versi }}
+  unggah:
+    needs: instaler
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {name: instaler, path: instaler}
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          VERSI: ${{ inputs.versi }}
+        run: gh release create "v$VERSI" instaler/* --prerelease --target "$GITHUB_SHA" --title "Aether CBT v$VERSI (versi coba)" --notes-file "docs/rilis/v$VERSI.md"
