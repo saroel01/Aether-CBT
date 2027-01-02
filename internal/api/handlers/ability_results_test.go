@@ -187,7 +187,9 @@ func TestAbilityCorrectionAndAnalysis(t *testing.T) {
 			t.Fatalf("%+v", q)
 		}
 	}
-	if first != 9 || sets != len(e.key.Questions)-9 {
+	// The draw can leave a question of a set to nobody; then there is nothing to tell about it.
+	given := int(e.count(`SELECT count(DISTINCT d.question_id) FROM hasil_tes_detail d JOIN hasil_tes h ON h.id=d.hasil_tes_id WHERE h.exam_session_id=70 AND d.max_points>0`))
+	if first != 9 || sets != given-9 {
 		t.Fatalf("%d and %d questions", first, sets)
 	}
 

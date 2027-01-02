@@ -455,12 +455,17 @@ func runLanReadinessScenario(cfg readinessOptions) error {
 
 	if cfg.crafter != "" {
 		return runCrafterExam(&loadSchool{dbPath: dbPath, soalDir: soalDir, baseURL: baseURL, adminToken: adminToken, client: httpClient, metrics: metrics, students: students,
-			crash: func() error {
+			crash: func(meanwhile func() error) error {
 				if err := srvCmd.Process.Kill(); err != nil {
 					return err
 				}
 				_ = srvCmd.Wait()
 				srvCmd = nil
+				if meanwhile != nil {
+					if err := meanwhile(); err != nil {
+						return err
+					}
+				}
 				srvCmd, err = startServer()
 				return err
 			}}, cfg.crafter)

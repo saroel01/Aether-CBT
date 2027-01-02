@@ -29,7 +29,7 @@ Perintah kedua membangun server, membuat basis data dan paket soal sementara, la
 go run ./tests/load -crafter=kemampuan -concurrency=200
 ```
 
-Admin mengunggah ZIP, lalu siswa menjawab dan menyimpan sedikit demi sedikit. Server dimatikan paksa saat siswa menyimpan, saat Bagian 1 dikumpulkan, dan saat ujian dikumpulkan. Simulasi gagal bila satu jawaban yang sudah dikonfirmasi server hilang, nilai atau soal Bagian 2 salah, atau 5% penyimpanan lebih lama dari 250 ms. Perangkat seperempat siswa dianggap mati, jadi jawabannya dikumpulkan server setelah waktu habis. Mematikan proses tidak sama dengan listrik padam: kerusakan pada disk tidak diuji.
+Admin mengunggah ZIP, lalu siswa menjawab dan menyimpan sedikit demi sedikit. Di tengah ujian seluruh data dihapus dan dipulihkan dari cadangan. Server dimatikan paksa saat siswa menyimpan, saat Bagian 1 dikumpulkan, dan saat ujian dikumpulkan. Simulasi gagal bila satu jawaban yang sudah dikonfirmasi server hilang, nilai atau soal Bagian 2 salah, atau 5% penyimpanan lebih lama dari 250 ms. Perangkat seperempat siswa dianggap mati, jadi jawabannya dikumpulkan server setelah waktu habis. Mematikan proses tidak sama dengan listrik padam: kerusakan pada disk tidak diuji.
 
 ## Riwayat
 

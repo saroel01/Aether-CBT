@@ -21,6 +21,7 @@ import (
 
 	"github.com/saroel01/aether-cbt/internal/db"
 	"github.com/saroel01/aether-cbt/internal/ispring"
+	"github.com/saroel01/aether-cbt/internal/ops"
 	"github.com/saroel01/aether-cbt/internal/soal"
 	"github.com/saroel01/aether-cbt/internal/soalpkg"
 	"github.com/saroel01/aether-cbt/internal/submission"
@@ -35,7 +36,7 @@ type loadSchool struct {
 	client                               *http.Client
 	metrics                              *lanMetrics
 	students                             []lanAttemptExpectation
-	crash                                func() error // kills the server without warning and starts it again
+	crash                                func(meanwhile func() error) error // kills the server without warning and starts it again
 }
 
 // crafterStudent is a student with what the server has confirmed to them.
@@ -59,7 +60,7 @@ func runCrafterExam(s *loadSchool, sample string) error {
 	if err != nil {
 		return err
 	}
-	defer store.Close()
+	defer func() { store.Close() }()
 	zip, err := os.ReadFile(filepath.Join("internal", "crafter", "testdata", sample+".zip"))
 	if err != nil {
 		return err
@@ -130,13 +131,29 @@ func runCrafterExam(s *loadSchool, sample string) error {
 		}
 	}
 
+	// What was confirmed is in the database, before any device sends it again.
+	kept := func() error {
+		for _, st := range students {
+			held, err := submission.CopyByToken(ctx, store, st.AttemptToken)
+			if err != nil {
+				return fmt.Errorf("%s: %w", st.NoID, err)
+			}
+			if held.Rev < st.ackRev || held.Rev == st.ackRev && !reflect.DeepEqual(held.Answers, st.paper.Settled(st.acked)) {
+				return fmt.Errorf("%s: confirmed answers are lost: %d held, %d confirmed", st.NoID, held.Rev, st.ackRev)
+			}
+		}
+		return nil
+	}
 	// Everybody answers one question after the other and saves each time.
 	crashes := 0
 	work := func() error {
 		stop := make(chan error, 1)
 		go func() {
 			time.Sleep(1500 * time.Millisecond)
-			stop <- s.crash()
+			// The students stop for a moment, so that what they know and what is stored can be compared.
+			pause.Lock()
+			defer pause.Unlock()
+			stop <- errors.Join(s.crash(nil), kept())
 		}()
 		crashes++
 		err := each(func(i int, st *crafterStudent) error {
@@ -159,28 +176,32 @@ func runCrafterExam(s *loadSchool, sample string) error {
 		})
 		return errors.Join(err, <-stop)
 	}
-	// What was confirmed is in the database, before any device sends it again.
-	kept := func() error {
-		for _, st := range students {
-			held, err := submission.CopyByToken(ctx, store, st.AttemptToken)
-			if err != nil {
-				return fmt.Errorf("%s: %w", st.NoID, err)
-			}
-			if held.Rev < st.ackRev || held.Rev == st.ackRev && !reflect.DeepEqual(held.Answers, st.paper.Settled(st.acked)) {
-				return fmt.Errorf("%s: confirmed answers are lost: %d held, %d confirmed", st.NoID, held.Rev, st.ackRev)
-			}
-		}
-		return nil
-	}
-	crash := s.crash
-	s.crash = func() error {
-		// The students stop for a moment, so that what they know and what is stored can be compared.
-		pause.Lock()
-		defer pause.Unlock()
-		return errors.Join(crash(), kept())
-	}
 	fmt.Println("  [Crafter] everybody answers and saves, the server is killed meanwhile...")
 	if err := work(); err != nil {
+		return err
+	}
+	// The computer is lost, and the exam goes on from the newest backup.
+	fmt.Println("  [Crafter] the data are lost and come back from a backup...")
+	archive := filepath.Join(filepath.Dir(s.dbPath), "backups", "exam.tar.gz")
+	if _, err := ops.BackupArchive(s.dbPath, s.soalDir, archive, "test"); err != nil {
+		return fmt.Errorf("backup: %w", err)
+	}
+	store.Close()
+	if err := s.crash(func() error {
+		for _, path := range []string{s.dbPath, s.dbPath + "-wal", s.dbPath + "-shm", s.soalDir} {
+			if err := os.RemoveAll(path); err != nil {
+				return err
+			}
+		}
+		_, err := ops.RestoreArchive(archive, s.dbPath, s.soalDir)
+		return err
+	}); err != nil {
+		return fmt.Errorf("restore: %w", err)
+	}
+	if store, err = sql.Open("sqlite", db.DSN(s.dbPath)); err != nil {
+		return err
+	}
+	if err := kept(); err != nil {
 		return err
 	}
 	if key.Ability != nil {
@@ -188,7 +209,7 @@ func runCrafterExam(s *loadSchool, sample string) error {
 		stop := make(chan error, 1)
 		go func() {
 			time.Sleep(15 * time.Millisecond)
-			stop <- crash()
+			stop <- s.crash(nil)
 		}()
 		crashes++
 		err := each(func(_ int, st *crafterStudent) error {
@@ -221,7 +242,7 @@ func runCrafterExam(s *loadSchool, sample string) error {
 	stop := make(chan error, 1)
 	go func() {
 		time.Sleep(15 * time.Millisecond)
-		stop <- crash()
+		stop <- s.crash(nil)
 	}()
 	crashes++
 	err = each(func(_ int, st *crafterStudent) error {
