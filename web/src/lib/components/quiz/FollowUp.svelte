@@ -37,7 +37,7 @@
 			]);
 			const covers = new Map((packages.data ?? []).map((p) => [p.id, new Set((p.classes ?? []).map((c) => c.class_id))]));
 			others = quizChoices(buildGroups(jobs.data ?? [], packages.data ?? []))
-				.filter((c) => c.id !== root.package_id && c.subject_id === root.subject_id && Boolean(c.ability) === Boolean(root.ability) && students.every((s) => covers.get(c.id)?.has(s.class_id)))
+				.filter((c) => c.id !== root.package_id && c.subject_id === root.subject_id && Boolean(c.ability) === Boolean(root.ability) && Boolean(c.practice) === Boolean(root.practice) && students.every((s) => covers.get(c.id)?.has(s.class_id)))
 				.map((c) => ({ value: c.id, label: c.name }));
 		} catch { /* The same questions remain available. */ }
 	}

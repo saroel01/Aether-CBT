@@ -185,3 +185,17 @@ func TestPracticeSample(t *testing.T) {
 		t.Error("stored:", stored, err)
 	}
 }
+
+// The scores of a quiz and the results of practice never mix through a makeup.
+func TestPracticeIsNoMakeupOfAQuiz(t *testing.T) {
+	s, practice, quiz := newPracticeSchool(t)
+	scored, status, raw := s.create(s.bu, nil)
+	s.want(200)(status, raw)
+	for id, pkg := range map[int]int{quiz: s.pkg, scored: practice} {
+		s.finish(id)
+		status, raw := s.call(s.bu, "POST", fmt.Sprintf("/teacher/quizzes/%d/follow-ups", id), map[string]any{"kind": quizMakeup, "minutes": 40, "package_id": pkg}, nil, "", nil)
+		if status != 422 || !strings.Contains(raw, "soal latihan") {
+			t.Fatalf("%d %s", status, raw)
+		}
+	}
+}

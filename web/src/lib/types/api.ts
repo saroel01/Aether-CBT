@@ -221,6 +221,8 @@ export interface ExamSession {
 	has_package?: boolean;
 	/** Questions one student gets, counted as the exam counts them. */
 	question_count?: number;
+	/** Practice that comes question by question, so it needs the server. */
+	practice?: boolean;
 	submitted?: boolean;
 	kelas_ids?: number[];
 	ruang_ids?: number[];

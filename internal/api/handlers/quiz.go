@@ -276,7 +276,8 @@ func (t quizTime) window() (start, end time.Time, err error) {
 type quizPackage struct {
 	id, subject int
 	name        string
-	ability     bool         // a test of ability, without a passing grade
+	ability     bool // a test of ability, without a passing grade
+	practice    bool
 	classes     map[int]bool // the classes this teacher teaches with it
 	covered     map[int]bool // every class the questions are meant for
 }
@@ -286,10 +287,10 @@ func readQuizPackage(ctx context.Context, tenant, teacher, id int) (quizPackage,
 	pkg := quizPackage{id: id, classes: map[int]bool{}, covered: map[int]bool{}}
 	var keyStatus string
 	var replaced, transferring bool
-	err := db.DB.QueryRowContext(ctx, `SELECT p.nama,tp.subject_id,p.answer_key_status,`+abilityPackage("p")+`,`+packageReplaced+`,`+packageTransfer+`
+	err := db.DB.QueryRowContext(ctx, `SELECT p.nama,tp.subject_id,p.answer_key_status,`+abilityPackage("p")+`,`+practicePackage("p")+`,`+packageReplaced+`,`+packageTransfer+`
  FROM teaching_package tp JOIN soal_package p ON p.id=tp.package_id AND p.tenant_id=tp.tenant_id AND p.deleted_at IS NULL
  WHERE tp.tenant_id=? AND tp.package_id=? AND `+packageReadGrant, tenant, id, teacher, teacher).
-		Scan(&pkg.name, &pkg.subject, &keyStatus, &pkg.ability, &replaced, &transferring)
+		Scan(&pkg.name, &pkg.subject, &keyStatus, &pkg.ability, &pkg.practice, &replaced, &transferring)
 	if errors.Is(err, sql.ErrNoRows) {
 		return pkg, quizRefuse("Soal ini tidak tersedia untuk Anda.")
 	}
@@ -701,6 +702,9 @@ func createQuizFollowUp(c *fiber.Ctx) error {
 		}
 		if pkg.ability != book.root.Ability {
 			return quizError(c, quizRefuse("Tes kemampuan hanya bisa disusul dengan tes kemampuan, dan ulangan bernilai dengan soal bernilai."))
+		}
+		if pkg.practice != book.root.Practice {
+			return quizError(c, quizRefuse("Latihan hanya bisa diikuti dengan soal latihan, dan ulangan dengan soal ulangan."))
 		}
 		for _, s := range due {
 			if !pkg.covered[s.ClassID] {

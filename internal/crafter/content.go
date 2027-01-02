@@ -160,8 +160,8 @@ func (t *textWriter) node(n quiz.Node) {
 				class = "blok"
 			}
 		}
-		fmt.Fprintf(t, `<img data-file="%d" alt="%s" class="%s" width="%d" height="%d" style="width:%d%%">`,
-			m.File, html.EscapeString(m.Alt), class, m.Width, m.Height, n.Image.Width)
+		fmt.Fprintf(t, `<img data-file="%d" alt="%s" class="%s" width="%d" height="%d" style="width:%d%%;--r:%.4g">`,
+			m.File, html.EscapeString(m.Alt), class, m.Width, m.Height, n.Image.Width, float64(max(1, m.Width))/float64(max(1, m.Height)))
 	}
 }
 

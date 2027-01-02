@@ -78,6 +78,13 @@
 		dialog = '';
 		if (i < from || i >= questions.length || i === index) return;
 		onmove(i);
+		toTop();
+	}
+	function begin(): void {
+		onpart?.();
+		toTop();
+	}
+	function toTop(): void {
 		void tick().then(() => {
 			const main = document.querySelector<HTMLElement>('.soal main');
 			main?.scrollTo({ top: 0 });
@@ -164,7 +171,7 @@
 {/snippet}
 
 {#snippet head()}
-	<div class="pos num"><b>{names[index]!.name}</b><small>{q.type === 'info' ? total + ' soal' : `dari ${total} soal`}</small></div>
+	<div class="pos num"><b>{names[index]!.name}</b><small>{part ? `Bagian ${part.part} · ${total} soal` : q.type === 'info' ? total + ' soal' : `dari ${total} soal`}</small></div>
 	<h1 class="ttl"><b>{label}</b>{#if part}<small>Bagian {part.part} dari 2{student ? ` · ${student}` : ''}</small>{:else if student}<small>{student}</small>{/if}</h1>
 	<span class="gap"></span>
 	{#if desktop}<span class="stt">{@render bar()}</span>{/if}
@@ -225,9 +232,9 @@
 
 {#snippet overlay()}
 	{#if partBegins && !blocked}
-		<SheetDialog title="Bagian 1 selesai" onclose={() => onpart?.()}>
+		<SheetDialog title="Bagian 1 selesai" onclose={begin}>
 			<p class="ingat">Masih ada {open} soal di Bagian 2. Soalnya bisa berbeda dengan soal teman Anda. Waktu tetap berjalan.</p>
-			<div class="acts"><button type="button" class="btn pri" onclick={() => onpart?.()}>Mulai Bagian 2</button></div>
+			<div class="acts"><button type="button" class="btn pri" onclick={begin}>Mulai Bagian 2</button></div>
 		</SheetDialog>
 	{:else if dialog === 'numbers'}
 		<SheetDialog title="Daftar soal" onclose={() => dialog = ''}>

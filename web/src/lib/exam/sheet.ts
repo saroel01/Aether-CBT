@@ -248,8 +248,8 @@ export function howTo(q: Question): string {
 
 const TYPE_NAMES: Record<QuestionType, string> = {
 	single: 'Pilihan ganda', trueFalse: 'Benar atau salah', multiple: 'Pilihan ganda kompleks', text: 'Isian singkat',
-	number: 'Isian angka', order: 'Mengurutkan', match: 'Mencocokkan', blanks: 'Mengisi kalimat',
-	select: 'Memilih kata', words: 'Menyusun kata', place: 'Menempatkan pilihan', hotspot: 'Menandai gambar',
+	number: 'Angka', order: 'Mengurutkan', match: 'Menjodohkan', blanks: 'Melengkapi kalimat',
+	select: 'Pilih kata', words: 'Seret kata', place: 'Seret ke kotak', hotspot: 'Klik gambar',
 	essay: 'Esai', info: 'Halaman bacaan', table: 'Tabel pernyataan'
 };
 export const typeName = (q: Pick<Question, 'type' | 'opinion'>): string => q.opinion && q.type === 'table' ? 'Skala sikap' : TYPE_NAMES[q.type];

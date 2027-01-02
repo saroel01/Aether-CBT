@@ -185,8 +185,13 @@ func CollectUnsentCopies(ctx context.Context, now time.Time) (int, error) {
 func RunCopyCollector(ctx context.Context) {
 	tick := time.NewTicker(20 * time.Second)
 	defer tick.Stop()
-	for {
+	for round := 0; ; round++ {
 		if intake := SubmissionIntake; intake != nil {
+			if round%180 == 0 { // once an hour
+				if err := intake.DropOldCopies(ctx, time.Now()); err != nil && ctx.Err() == nil {
+					log.Printf("[EXAM] %v", err)
+				}
+			}
 			if _, err := intake.ReopenExtended(ctx, time.Now()); err != nil && ctx.Err() == nil {
 				log.Printf("[EXAM] reopen exams with more time: %v", err)
 			}

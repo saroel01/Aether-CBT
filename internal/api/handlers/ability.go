@@ -438,7 +438,7 @@ func abilitySheets(records []recapRow, school, printed string) ([]byte, error) {
 		if r.mapel != "—" && r.mapel != r.exam {
 			exam += " (" + r.mapel + ")"
 		}
-		for _, line := range [][2]string{{"Nama", r.nama}, {"Nomor peserta", r.noID}, {"Kelas", r.kelas}, {"Tes", exam}, {"Dikumpulkan", r.createdAt}} {
+		for _, line := range [][2]string{{"Nama", r.nama}, {"Nomor peserta", r.noID}, {"Kelas", r.kelas}, {"Tes", exam}, {"Dikumpulkan", longClock(r.createdAt)}} {
 			pdf.SetTextColor(110, 110, 110)
 			pdf.SetFont("Arial", "", 10.5)
 			pdf.CellFormat(35, 6, text(line[0]), "", 0, "L", false, 0, "")

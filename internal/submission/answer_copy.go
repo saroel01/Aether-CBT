@@ -377,7 +377,7 @@ func keepLaterAnswers(ctx context.Context, tx *sql.Tx, attemptID string, answers
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE exam_answer_copy SET answers=?,rev=rev+1,saved_at=? WHERE attempt_id=?`, string(raw), now.UTC(), attemptID)
+	_, err = tx.ExecContext(ctx, `UPDATE exam_answer_copy SET answers=?,rev=rev+1,saved_at=?,answered=max(answered,1) WHERE attempt_id=?`, string(raw), now.UTC(), attemptID)
 	return err
 }
 
@@ -393,12 +393,32 @@ func keepLastAnswers(ctx context.Context, tx *sql.Tx, req IntakeRequest, now tim
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO exam_answer_copy(attempt_id,tenant_id,peserta_id,epoch,rev,answers,unsure,position,answered,saved_at)
  SELECT ?1,?2,?3,COALESCE((SELECT lease_epoch FROM cek_login WHERE attempt_token=?4),1),1,?5,'[]',0,1,?6 WHERE true
- ON CONFLICT(attempt_id) DO UPDATE SET answers=excluded.answers,rev=rev+1,saved_at=excluded.saved_at`,
+ ON CONFLICT(attempt_id) DO UPDATE SET answers=excluded.answers,rev=rev+1,saved_at=excluded.saved_at,answered=max(answered,1)`,
 		req.AttemptID, req.TenantID, req.PesertaID, req.AttemptToken, string(raw), now.UTC())
 	if err != nil {
 		return fmt.Errorf("keep last answers: %w", err)
 	}
 	return nil
+}
+
+// DropOldCopies deletes what was kept for students who might get more time, once their exam is
+// two days over.
+func (s *IntakeService) DropOldCopies(ctx context.Context, now time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, table := range []string{"exam_answer_copy", "exam_step_pause", "exam_step"} {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE attempt_id IN (SELECT i.attempt_id FROM submission_intake i JOIN exam_session s ON s.id=i.session_id AND s.tenant_id=i.tenant_id
+ WHERE i.collected<>'' AND i.status='graded' AND i.attempt_id<>'' AND unixepoch(s.waktu_selesai)<?)
+ AND NOT EXISTS(SELECT 1 FROM cek_login cl WHERE `+copyKey+`=`+table+`.attempt_id)`, now.Add(-48*time.Hour).Unix()); err != nil {
+			return fmt.Errorf("drop old answers from %s: %w", table, err)
+		}
+	}
+	return tx.Commit()
 }
 
 func acceptSameAnswers(ctx context.Context, tx *sql.Tx, req IntakeRequest) (*IntakeResult, error) {

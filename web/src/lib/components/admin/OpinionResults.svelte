@@ -65,7 +65,7 @@
 	th:first-child { min-width: 12rem; text-align: left; font-weight: 500; }
 	tbody tr + tr > * { border-top: 1px solid var(--border-default); }
 	td { background: color-mix(in srgb, var(--accent) var(--share), transparent); }
-	td span { display: block; color: var(--text-secondary); white-space: nowrap; }
+	td span { display: block; color: var(--text-primary); white-space: nowrap; }
 	ul { display: grid; gap: var(--spacing-compact); margin-top: var(--spacing-compact); }
 	li { display: grid; grid-template-columns: 1fr auto; gap: .25rem var(--spacing-field); }
 	.count { color: var(--text-secondary); white-space: nowrap; }

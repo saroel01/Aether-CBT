@@ -642,6 +642,20 @@ func (s *IntakeService) RecoverStartup(ctx context.Context) (int64, error) {
 		return 0, fmt.Errorf("intake recover startup: %w", err)
 	}
 	n, _ := res.RowsAffected()
+	// Answers that failed only because this version could not read the key get another chance,
+	// for the application may have been updated.
+	unread := "%" + ispringparser.ErrKeyUnusable.Error() + "%"
+	if res, err = s.db.ExecContext(ctx, `UPDATE OR IGNORE submission_intake SET status='accepted',retry_count=0,next_retry_at=NULL,updated_at=CURRENT_TIMESTAMP
+ WHERE status='failed' AND last_error LIKE ?`, unread); err != nil {
+		return n, fmt.Errorf("intake recover startup: %w", err)
+	}
+	if again, _ := res.RowsAffected(); again > 0 {
+		n += again
+		if _, err := s.db.ExecContext(ctx, `DELETE FROM submission_failure WHERE error_message LIKE ?
+ AND attempt_token IN (SELECT attempt_token FROM submission_intake WHERE status='accepted')`, unread); err != nil {
+			return n, fmt.Errorf("intake recover startup: %w", err)
+		}
+	}
 	return n, nil
 }
 

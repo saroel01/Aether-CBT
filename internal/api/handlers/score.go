@@ -186,6 +186,19 @@ func schoolClock(stored, timezone string) string {
 	return stored
 }
 
+// longClock writes what schoolClock gave with the month in words, as on the other prints.
+func longClock(at string) string {
+	const short = "2006-01-02 15:04"
+	if len(at) < len(short) {
+		return at
+	}
+	t, err := time.Parse(short, at[:len(short)])
+	if err != nil {
+		return at
+	}
+	return schoolDate(t) + t.Format(", 15.04") + at[len(short):]
+}
+
 func (r *recapRow) score() *float64 {
 	if r.ability != nil {
 		return nil

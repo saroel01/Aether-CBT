@@ -298,7 +298,12 @@ func TestUnreadableKeyKeepsTheAnswersWaiting(t *testing.T) {
 	}
 	// After the update the same answers are scored.
 	e.exec(`UPDATE soal_package SET answer_key=? WHERE id=?`, key, e.pkg)
-	e.exec(`UPDATE submission_intake SET next_retry_at=NULL`)
+	// Also those the server had given up on, as soon as it starts again.
+	e.exec(`UPDATE submission_intake SET status='failed',retry_count=5`)
+	e.exec(`INSERT INTO submission_failure(tenant_id,no_id,validasi,attempt_token,error_message,submitted_at) SELECT tenant_id,'C-300',validasi,attempt_token,last_error,submitted_at FROM submission_intake`)
+	if n, err := e.intake.RecoverStartup(t.Context()); err != nil || n != 1 || e.count(`SELECT count(*) FROM submission_failure`) != 0 {
+		t.Fatalf("%d go on, %v", n, err)
+	}
 	e.gradeCrafter()
 	if _, score, max := e.result(300); score <= 0 || score > max {
 		t.Fatalf("%v of %v", score, max)

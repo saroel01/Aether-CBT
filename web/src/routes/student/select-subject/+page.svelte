@@ -325,7 +325,7 @@
 						{#if ready || (wait && wait < 3600)}
 							<ul class="rules t-body mt-5">
 								<li><Icon name="lock" size={18} /><span><strong>Tetap di layar ujian.</strong> Membuka aplikasi lain, pindah tab, atau mematikan layar dicatat sebagai keluar. {leaveRule(examInfo?.infraction_limit ?? 0)}</span></li>
-								<li><Icon name="wifi-off" size={18} /><span><strong>Kalau sambungan putus, tetap kerjakan.</strong> Jawaban Anda disimpan di perangkat ini.</span></li>
+								<li><Icon name="wifi-off" size={18} /><span>{#if current.practice}<strong>Soal diberikan satu per satu.</strong> Kalau sambungan putus, tunggu sampai tersambung lagi. Jawaban yang sudah ditulis tidak hilang.{:else}<strong>Kalau sambungan putus, tetap kerjakan.</strong> Jawaban Anda disimpan di perangkat ini.{/if}</span></li>
 								<li><Icon name="clock" size={18} /><span><strong>Saat waktu habis,</strong> jawaban dikumpulkan otomatis.</span></li>
 							</ul>
 						{/if}

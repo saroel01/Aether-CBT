@@ -19,6 +19,8 @@ type Screen struct {
 	Files map[string]screenFile `json:"files"` // by the name the questions use
 	At    []int                 `json:"at"`    // position in the sheet of every question
 	Pages map[string]int        `json:"pages"` // position in the sheet of pages to read
+	// Opinions are the questions that count for nothing, which the page tells.
+	Opinions []string `json:"opinions,omitempty"`
 }
 
 type screenFile struct {
@@ -125,6 +127,9 @@ func (p *printer) screen(paper *soal.Paper) (any, []int, error) {
 		if src == nil { // a page to read
 			s.Pages[id] = at
 			continue
+		}
+		if p.doc.Questions[item.Question].Opinion {
+			s.Opinions = append(s.Opinions, id)
 		}
 		v := p.view(src, item)
 		if page := p.openingOf(id); page != nil {

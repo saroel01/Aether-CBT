@@ -332,6 +332,9 @@ func (s *steps) start() (*StepStart, error) {
 			v.Opening = page.ID
 		}
 		view.Items, out.Screen.At = append(view.Items, v), append(out.Screen.At, s.at[id])
+		if s.p.doc.Questions[s.paper.Items[s.at[id]].Question].Opinion {
+			out.Screen.Opinions = append(out.Screen.Opinions, id)
+		}
 		rule := d.Flow.Effective(id)
 		if rule.Skip != nil && *rule.Skip {
 			rules.Skip[id] = true

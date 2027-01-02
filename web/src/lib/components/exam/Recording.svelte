@@ -107,5 +107,5 @@
 	{:else if files.failed(m.file)}<button type="button" class="lost" onclick={() => files.load(m.file)}>{m.kind === 'audio' ? 'Suara' : 'Video'} belum termuat. Muat lagi</button>
 	{:else}<span class="wait play" class:film={m.kind === 'video'} role="status" aria-label="Memuat {word}"></span>{/if}
 	{#if m.cues?.length}<p class="takarir" aria-live="off">{cue ?? '\u00a0'}</p>{/if}
-	{#if m.transcript}<details class="bacaan"><summary><Glyph name="down" />Naskah {word}</summary><p class="naskah">{m.transcript}</p></details>{/if}
+	{#if m.transcript}<details class="bacaan"><summary><Glyph name="down" />Transkrip {word}</summary><p class="naskah">{m.transcript}</p></details>{/if}
 </div>
