@@ -27,10 +27,12 @@ type Exam struct {
 	Jenis            string  `json:"jenis"`
 	ExamScreen
 	// ScreenLocked tells that a student already opened the exam, so everyone keeps that screen.
-	ScreenLocked bool       `json:"layar_tetap,omitempty"`
-	CreatedAt    time.Time  `json:"created_at"`
-	UpdatedAt    time.Time  `json:"updated_at"`
-	DeletedAt    *time.Time `json:"deleted_at,omitempty"`
+	ScreenLocked bool `json:"layar_tetap,omitempty"`
+	// Counted puts the results of practice among the scores. Other exams always are.
+	Counted   bool       `json:"masuk_nilai"`
+	CreatedAt time.Time  `json:"created_at"`
+	UpdatedAt time.Time  `json:"updated_at"`
+	DeletedAt *time.Time `json:"deleted_at,omitempty"`
 }
 
 // The screens an exam can use.

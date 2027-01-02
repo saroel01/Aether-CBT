@@ -7,7 +7,7 @@
 	import { apiDownloadBlob, apiRequest } from '#lib/api/client.js';
 	import { authState } from '#lib/stores/auth.svelte.js';
 	import { toastState } from '#lib/stores/toast.svelte.js';
-	import { EXAM_KIND_LABEL, type ClassRoom, type ExamKind, type ExamResultRow, type ExamRoom, type ExamSession, type ResultPagination } from '#lib/types/api.js';
+	import { RESULT_KIND_LABEL, type ClassRoom, type ResultKind, type ExamResultRow, type ExamRoom, type ExamSession, type ResultPagination } from '#lib/types/api.js';
 	import { getErrorMessage } from '#lib/utils/errors.js';
 	import { formatDateTime, formatScore } from '#lib/utils/format.js';
 	import SubmissionFailuresBanner from '#lib/components/domain/SubmissionFailuresBanner.svelte';
@@ -35,12 +35,12 @@
 	let loading = $state(true);
 	let loadError = $state('');
 	let results = $state<ExamResultRow[]>([]);
-	let sessionChoices = $state<(SelectOption<number> & { kind?: ExamKind })[]>([]);
+	let sessionChoices = $state<(SelectOption<number> & { kind?: ResultKind })[]>([]);
 	let classChoices = $state<SelectOption<number>[]>([]);
 	let rooms = $state<ExamRoom[]>([]);
 
 	let filterSessionId = $state<number>(0);
-	let filterKind = $state<ExamKind | ''>('');
+	let filterKind = $state<ResultKind | ''>('');
 	let filterKelasId = $state<number>(0);
 	let filterRuangId = $state<number>(0);
 	let searchQuery = $state('');
@@ -65,16 +65,17 @@
 	];
 
 	const sessionOptions = $derived<ReadonlyArray<SelectOption<number>>>([
-		{ value: 0, label: filterKind ? `Semua ${EXAM_KIND_LABEL[filterKind].toLowerCase()}` : 'Semua ujian' },
+		{ value: 0, label: filterKind ? `Semua ${RESULT_KIND_LABEL[filterKind].toLowerCase()}` : 'Semua ujian' },
 		...sessionChoices.filter((s) => !filterKind || s.kind === filterKind)
 	]);
 
-	const kindOptions: ReadonlyArray<SelectOption<ExamKind | ''>> = [
+	const kindOptions: ReadonlyArray<SelectOption<ResultKind | ''>> = [
 		{ value: '', label: 'Semua jenis' },
-		...(Object.keys(EXAM_KIND_LABEL) as ExamKind[]).map((value) => ({ value, label: EXAM_KIND_LABEL[value] }))
+		...(Object.keys(RESULT_KIND_LABEL) as ResultKind[]).map((value) => ({ value, label: RESULT_KIND_LABEL[value] }))
 	];
 	// Schools that only hold semester exams need no such choice.
-	const showKinds = $derived(filterKind !== '' || new Set(sessionChoices.map((s) => s.kind)).size > 1);
+	// Practice shows only when it is asked for, so then there is always a choice.
+	const showKinds = $derived(filterKind !== '' || sessionChoices.some((s) => s.kind === 'latihan') || new Set(sessionChoices.map((s) => s.kind)).size > 1);
 
 	const classOptions = $derived<ReadonlyArray<SelectOption<number>>>([
 		{ value: 0, label: 'Semua kelas' },
@@ -106,7 +107,7 @@
 		loadError = '';
 		try {
 			if (teacher) {
-				type Choice = { id: number; name: string; kind?: ExamKind };
+				type Choice = { id: number; name: string; kind?: ResultKind };
 				const { data } = await apiRequest<{ sessions?: Choice[]; classes?: Choice[] }>('/teacher/teaching/analysis-filters?for=scores');
 				sessionChoices = (data.sessions ?? []).map(({ id, name, kind }) => ({ value: id, label: name, kind }));
 				classChoices = (data.classes ?? []).map(({ id, name }) => ({ value: id, label: name }));
@@ -120,7 +121,7 @@
 			]);
 			sessionChoices = (Array.isArray(sessRes.data) ? sessRes.data : []).map((s) => ({
 				value: s.id,
-				kind: s.jenis,
+				kind: s.latihan ? 'latihan' : s.jenis,
 				label: s.exam_nama && s.nama && s.exam_nama !== s.nama ? `${s.exam_nama}, ${s.nama}` : s.exam_nama || s.nama
 			}));
 			classChoices = (Array.isArray(clsRes.data) ? clsRes.data : []).map((c) => ({ value: c.id, label: c.nama_kelas }));

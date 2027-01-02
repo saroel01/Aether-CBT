@@ -500,8 +500,10 @@ func resultsFilterClauses(c *fiber.Ctx) (string, []any) {
 		b.WriteString(" AND ht.exam_session_id = ?")
 		args = append(args, sessionID)
 	}
-	if jenis := strings.TrimSpace(c.Query("jenis")); jenis != "" {
-		b.WriteString(" AND EXISTS(SELECT 1 FROM exam_session js JOIN exam je ON je.id=js.exam_id WHERE js.id=ht.exam_session_id AND je.jenis = ?)")
+	if jenis := strings.TrimSpace(c.Query("jenis")); jenis == kindPractice {
+		b.WriteString(" AND " + practiceResult)
+	} else if jenis != "" {
+		b.WriteString(" AND EXISTS(SELECT 1 FROM exam_session js JOIN exam je ON je.id=js.exam_id WHERE js.id=ht.exam_session_id AND je.jenis = ? AND NOT " + practiceOnly("je") + ")")
 		args = append(args, jenis)
 	}
 	if kelasID := c.QueryInt("kelas_id", 0); kelasID > 0 {
@@ -544,6 +546,10 @@ func resultSelection(c *fiber.Ctx, tenantID, limit int) (string, []any, error) {
 	filter, filterArgs := resultsFilterClauses(c)
 	args := append([]any{tenantID}, scopeArgs...)
 	args = append(args, filterArgs...)
+	// Practice shows when it is asked for, never among the scores.
+	if c.Query("jenis") != kindPractice && c.QueryInt("session_id", 0) <= 0 && c.Query("hasil_tes_id") == "" {
+		filter += " AND NOT " + practiceResult
+	}
 	return scope + filter, append(args, limit+1), nil
 }
 
@@ -584,7 +590,7 @@ func ListExamResults(c *fiber.Ctx) error {
 		       COALESCE(ht.analysis_class_id, 0), COALESCE(k.nama_kelas, '—'),
 		       COALESCE(ht.analysis_room_id, 0), COALESCE(r.nama_ruang, '—'),
 		       ht.exam_session_id,
-		       COALESCE(es.nama, ''), COALESCE(e.nama, ''), COALESCE(e.jenis, ''), COALESCE(m.nama_mapel, '—'),
+		       COALESCE(es.nama, ''), COALESCE(e.nama, ''), `+examKind+`, COALESCE(m.nama_mapel, '—'),
 		       ht.skor, ht.skor_maks,
 		       COALESCE(ht.status, ''), COALESCE(ht.score_source, 'client'),
 		       EXISTS (

@@ -104,6 +104,8 @@ export interface TryoutPackage extends Named {
 	minutes?: number;
 	/** Can use the student page of Aether Quiz Crafter. */
 	crafter?: boolean;
+	/** Practice cannot be part of a tryout. */
+	practice?: boolean;
 }
 
 export interface TryoutOptions {
@@ -243,7 +245,7 @@ export function packageOptions(options: TryoutOptions, subject: number, classes:
 		.filter((p) => (sequential || !p.subject_id || p.subject_id === subject) && (!p.copy_of || p.id === current))
 		.map((p) => {
 			const missing = p.subject_id && !sequential ? classes.filter((id) => !p.class_ids?.includes(id)).map((id) => names.get(id) ?? '') : [];
-			const reason = !p.scored ? 'nilai esai belum diisi' : missing.length ? `belum untuk ${missing.join(', ')}` : '';
+			const reason = p.practice ? 'kuis latihan' : !p.scored ? 'nilai esai belum diisi' : missing.length ? `belum untuk ${missing.join(', ')}` : '';
 			return { value: p.id, label: [p.name, p.teacher, reason].filter(Boolean).join(', '), disabled: Boolean(reason), own: p.subject_id === subject };
 		})
 		.sort((a, b) => Number(a.disabled) - Number(b.disabled) || Number(b.own) - Number(a.own))

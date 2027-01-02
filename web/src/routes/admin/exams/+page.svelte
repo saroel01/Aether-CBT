@@ -39,6 +39,7 @@
 	let formKkm = $state('75');
 	let formLayar = $state<ExamScreen>('cbt');
 	let formAnimasi = $state(false);
+	let formMasukNilai = $state(false);
 	let saving = $state(false);
 	let justSavedExamId = $state(0);
 	let justSavedReadyExam = $state('');
@@ -47,6 +48,7 @@
 	let deleting = $state(false);
 
 	const mapelMap = $derived(new Map(subjects.map((m) => [m.id, m.nama_mapel])));
+	const practice = $derived(new Set(packages.filter((p) => p.grading_summary?.steps).map((p) => p.id)));
 	const pkgMap = $derived(new Map(packages.map((p) => [p.id, p.nama])));
 
 	const formPackage = $derived(packages.find((p) => p.id === formPackageId));
@@ -107,6 +109,7 @@
 		formKkm = '75';
 		formLayar = 'cbt';
 		formAnimasi = false;
+		formMasukNilai = false;
 		showModal = true;
 	}
 
@@ -121,6 +124,7 @@
 		formKkm = ex.kkm > 0 ? String(ex.kkm) : '';
 		formLayar = ex.layar ?? 'cbt';
 		formAnimasi = ex.layar_animasi ?? false;
+		formMasukNilai = ex.masuk_nilai ?? false;
 		showModal = true;
 	}
 
@@ -143,7 +147,8 @@
 				tingkat: formTingkat || null,
 				durasi_menit: Math.max(1, Number(formDurasi) || 90),
 				kkm: parsedKkm,
-				...(isCrafter(formPackage) && { layar: formLayar, layar_animasi: formAnimasi }),
+				...(isCrafter(formPackage) && { layar: formPackage?.grading_summary?.steps ? 'crafter' : formLayar, layar_animasi: formAnimasi }),
+				...(formPackage?.grading_summary?.steps && { masuk_nilai: formMasukNilai }),
 				...(existing && { shuffle_questions: existing.shuffle_questions, shuffle_answers: existing.shuffle_answers })
 			};
 			if (editingId) {
@@ -251,7 +256,7 @@
 												<SubjectMark name={subject ?? ex.nama} />
 												<div class="min-w-0">
 													<p class="t-body font-medium">{ex.nama}</p>
-													<p class="t-sm font-normal text-[var(--text-muted)]">{ex.jenis && ex.jenis !== 'semester' ? `${EXAM_KIND_LABEL[ex.jenis]}, ` : ''}{subject ?? 'Mapel belum dipilih'}{ex.tingkat ? `, tingkat ${ex.tingkat}` : ''}</p>
+													<p class="t-sm font-normal text-[var(--text-muted)]">{ex.jenis && ex.jenis !== 'semester' ? `${EXAM_KIND_LABEL[ex.jenis]}, ` : ''}{subject ?? 'Mapel belum dipilih'}{ex.tingkat ? `, tingkat ${ex.tingkat}` : ''}{practice.has(ex.soal_package_id ?? 0) ? `, latihan ${ex.masuk_nilai ? 'masuk nilai' : 'tidak masuk nilai'}` : ''}</p>
 												</div>
 											</div>
 										</td>
@@ -300,7 +305,7 @@
 			<p class="t-sm text-[var(--text-muted)]">{facts ? describeFacts(facts) + ' ' : ''}Urutan soal dan pilihan jawaban mengikuti pengaturan saat soal dibuat.</p>
 		{/if}
 		{#if formPackage && isCrafter(formPackage)}
-			<ScreenChoice bind:screen={formLayar} bind:animate={formAnimasi} path={`/admin/teaching/packages/${formPackage.id}`} name={formPackage.nama} locked={editing?.layar_tetap} disabled={saving} />
+			<ScreenChoice bind:screen={formLayar} bind:animate={formAnimasi} bind:counted={formMasukNilai} practice={formPackage.grading_summary?.steps} path={`/admin/teaching/packages/${formPackage.id}`} name={formPackage.nama} locked={editing?.layar_tetap} disabled={saving} />
 		{/if}
 
 		<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">

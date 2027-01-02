@@ -30,6 +30,9 @@ export interface Quiz {
 	/** The questions can use the student page of Aether Quiz Crafter. */
 	crafter?: boolean;
 	screen_locked?: boolean;
+	/** Practice, given question by question. Its results are scores only when counted. */
+	practice?: boolean;
+	counted?: boolean;
 }
 
 export type AttemptState = 'absent' | 'scheduled' | 'working' | 'grading' | 'essay' | 'scored';
@@ -84,6 +87,7 @@ export interface QuizChoice {
 	summary?: PackageGradingSummary | null;
 	/** See Quiz. */
 	crafter?: boolean;
+	practice?: boolean;
 }
 
 /** The server admits students this many minutes longer than the working time. */
@@ -107,7 +111,8 @@ export function quizChoice(group: Group, pkg: GroupPackage): QuizChoice | null {
 		classes: [...own].map(([id, name]) => ({ id, name })),
 		shared: (pkg.classes ?? []).filter((c) => !own.has(c.class_id)).map((c) => c.class_name),
 		summary: pkg.grading_summary,
-		...(pkg.entry_path === 'quiz.json' && { crafter: true })
+		...(pkg.entry_path === 'quiz.json' && { crafter: true }),
+		...(pkg.grading_summary?.steps && { practice: true })
 	};
 }
 

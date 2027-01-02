@@ -187,6 +187,7 @@ func readExamInput(c *fiber.Ctx) (repository.ExamInput, bool) {
 		Jenis            string  `json:"jenis"`
 		Layar            *string `json:"layar"`
 		Animasi          bool    `json:"layar_animasi"`
+		Counted          *bool   `json:"masuk_nilai"`
 	}
 	if err := c.BodyParser(&req); err != nil {
 		return repository.ExamInput{}, false
@@ -214,5 +215,6 @@ func readExamInput(c *fiber.Ctx) (repository.ExamInput, bool) {
 		Nama:             req.Nama,
 		Jenis:            req.Jenis,
 		Screen:           screen,
+		Counted:          req.Counted,
 	}, true
 }

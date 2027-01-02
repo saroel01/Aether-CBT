@@ -26,6 +26,8 @@ type ExamInput struct {
 	Jenis string
 	// Screen is nil for no change, or on a new exam for the screen of this application.
 	Screen *models.ExamScreen
+	// Counted is nil for no change; see models.Exam.
+	Counted *bool
 }
 
 // SessionOpened tells whether any student ever opened the session s.
@@ -48,7 +50,7 @@ func NewExamRepository(db *sql.DB) *ExamRepository {
 	return &ExamRepository{db: db}
 }
 
-const examColumns = `id, tenant_id, mapel_id, tingkat, soal_package_id, durasi_menit, kkm, shuffle_questions, shuffle_answers, nama, jenis, layar, layar_animasi,
+const examColumns = `id, tenant_id, mapel_id, tingkat, soal_package_id, durasi_menit, kkm, shuffle_questions, shuffle_answers, nama, jenis, layar, layar_animasi, masuk_nilai,
  EXISTS(SELECT 1 FROM exam_session s WHERE s.exam_id=exam.id AND ` + SessionOpened + `), created_at, updated_at, deleted_at`
 
 func scanExam(s scanner) (*models.Exam, error) {
@@ -58,7 +60,7 @@ func scanExam(s scanner) (*models.Exam, error) {
 	var deletedAt sql.NullTime
 	if err := s.Scan(
 		&e.ID, &e.TenantID, &e.MapelID, &tingkat, &soalPackageID, &e.DurasiMenit, &e.KKM,
-		&e.ShuffleQuestions, &e.ShuffleAnswers, &nama, &e.Jenis, &e.Layar, &e.Animasi, &e.ScreenLocked, &e.CreatedAt, &e.UpdatedAt, &deletedAt,
+		&e.ShuffleQuestions, &e.ShuffleAnswers, &nama, &e.Jenis, &e.Layar, &e.Animasi, &e.Counted, &e.ScreenLocked, &e.CreatedAt, &e.UpdatedAt, &deletedAt,
 	); err != nil {
 		return nil, err
 	}
@@ -123,9 +125,9 @@ func (r *ExamRepository) Create(tenantID int, in ExamInput) (*models.Exam, error
 		screen = in.Screen.Clean()
 	}
 	res, err := r.db.Exec(`
-		INSERT INTO exam (tenant_id, mapel_id, tingkat, soal_package_id, durasi_menit, kkm, shuffle_questions, shuffle_answers, nama, jenis, layar, layar_animasi)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(NULLIF(?, ''), 'semester'), ?, ?)
-	`, tenantID, in.MapelID, in.Tingkat, in.SoalPackageID, durasi, in.KKM, in.ShuffleQuestions, in.ShuffleAnswers, in.Nama, in.Jenis, screen.Layar, screen.Animasi)
+		INSERT INTO exam (tenant_id, mapel_id, tingkat, soal_package_id, durasi_menit, kkm, shuffle_questions, shuffle_answers, nama, jenis, layar, layar_animasi, masuk_nilai)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(NULLIF(?, ''), 'semester'), ?, ?, COALESCE(?, 0))
+	`, tenantID, in.MapelID, in.Tingkat, in.SoalPackageID, durasi, in.KKM, in.ShuffleQuestions, in.ShuffleAnswers, in.Nama, in.Jenis, screen.Layar, screen.Animasi, in.Counted)
 	if err != nil {
 		return nil, err
 	}
@@ -211,10 +213,10 @@ func (r *ExamRepository) Update(tenantID, id int, in ExamInput) (*models.Exam, e
 	res, err := r.db.Exec(`
 		UPDATE exam SET
 			mapel_id = ?, tingkat = ?, soal_package_id = ?, durasi_menit = ?, kkm = ?,
-			shuffle_questions = ?, shuffle_answers = ?, nama = ?, jenis = COALESCE(NULLIF(?, ''), jenis), layar = ?, layar_animasi = ?, updated_at = CURRENT_TIMESTAMP
+			shuffle_questions = ?, shuffle_answers = ?, nama = ?, jenis = COALESCE(NULLIF(?, ''), jenis), layar = ?, layar_animasi = ?, masuk_nilai = COALESCE(?, masuk_nilai), updated_at = CURRENT_TIMESTAMP
 		WHERE id = ? AND tenant_id = ? AND deleted_at IS NULL
 		AND ((layar = ? AND layar_animasi = ?) OR NOT EXISTS(SELECT 1 FROM exam_session s WHERE s.exam_id = exam.id AND `+SessionOpened+`))
-	`, in.MapelID, in.Tingkat, in.SoalPackageID, durasi, in.KKM, in.ShuffleQuestions, in.ShuffleAnswers, in.Nama, in.Jenis, screen.Layar, screen.Animasi, id, tenantID, screen.Layar, screen.Animasi)
+	`, in.MapelID, in.Tingkat, in.SoalPackageID, durasi, in.KKM, in.ShuffleQuestions, in.ShuffleAnswers, in.Nama, in.Jenis, screen.Layar, screen.Animasi, in.Counted, id, tenantID, screen.Layar, screen.Animasi)
 	if err != nil {
 		return nil, err
 	}

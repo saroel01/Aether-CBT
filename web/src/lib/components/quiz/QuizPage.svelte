@@ -155,6 +155,7 @@
 		<StatusBadge tone={QUIZ_STATE[quiz.state].tone}>{QUIZ_STATE[quiz.state].label}</StatusBadge>
 		<p class="t-body tabular flex min-w-0 flex-wrap gap-x-3">
 			{#if left}<strong class="font-semibold">{left}</strong>{/if}<span class="text-[var(--text-secondary)]">{formatDateTime(quiz.start_at, zone)} – {formatTime(quiz.end_at, zone).slice(0, 5)} {schoolZoneLabel(zone)}, {quiz.minutes} menit mengerjakan</span>
+			{#if quiz.practice}<span class="text-[var(--text-secondary)]">Latihan, {quiz.counted ? 'masuk nilai' : 'tidak masuk nilai'}</span>{/if}
 		</p>
 		<div class="acts">
 			{#if quiz.state !== 'over'}<Button size="sm" variant="secondary" disabled={!!error} onclick={() => (adding = true)}><Icon name="clock-plus" size={16} />Tambah waktu</Button>{/if}

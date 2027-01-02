@@ -47,6 +47,7 @@ func RegisterTeachingRoutes(r fiber.Router, adminOnly fiber.Handler) {
 		r.Delete(path+"/:id/replace/:replacement", scope.role, teachingBlueprintAccess, cancelPackageReplacement)
 		// So do samples: whoever plans an exam may see what its students will see.
 		r.Get(path+"/:id/sample", scope.role, getPackageSample)
+		r.Post(path+"/:id/sample/steps", scope.role, playPackageSample)
 		r.Get(path+"/:id/sample/files/:file", scope.role, getPackageFile)
 		// Corrections also cover general packages, which only an admin can reach.
 		r.Get(path+"/:id/corrections/:question", scope.role, getItemCorrection)

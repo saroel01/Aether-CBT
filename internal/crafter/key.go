@@ -20,7 +20,7 @@ var keyTypes = map[string]string{
 // Key is the answer key of the quiz, for the server only. Names of options are those of doc.
 func (s *Source) Key(doc *soal.Document) *ispring.AnswerKey {
 	d := s.Draft
-	key := &ispring.AnswerKey{Version: ispring.CrafterKeyVersion, Rules: Rules, Status: ispring.AnswerKeyFull, MaxScoreKnown: true, Minutes: (d.Flow.Seconds + 59) / 60}
+	key := &ispring.AnswerKey{Version: ispring.CrafterKeyVersion, Rules: Rules, Status: ispring.AnswerKeyFull, MaxScoreKnown: true, Steps: d.Flow.Mode != "batch", Minutes: (d.Flow.Seconds + 59) / 60}
 	items := map[string]*quiz.Question{}
 	for _, q := range d.Items {
 		items[q.ID] = q

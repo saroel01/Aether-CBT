@@ -34,6 +34,7 @@
 	let start = $state<string>();
 	let screen = $state<ExamScreen>('cbt');
 	let animate = $state(false);
+	let counted = $state(false);
 	let clashes = $state.raw<QuizClash[]>([]);
 	let busy = $state(false);
 	let issue = $state('');
@@ -51,9 +52,10 @@
 		const last = own[0] ?? held.find((q) => !q.kind);
 		if (last) { kkm = String(last.kkm).replace('.', ','); minutes = String(last.minutes); }
 		// As the teacher chose the last time.
-		const before = pkg.crafter ? held.find((q) => q.crafter && !q.kind) : undefined;
+		const before = pkg.crafter ? held.find((q) => q.crafter && !q.kind && Boolean(q.practice) === Boolean(pkg.practice)) : undefined;
 		screen = before?.screen ?? 'cbt';
 		animate = before?.animate ?? false;
+		counted = false;
 		minutes = suggestMinutes(packageFacts(pkg.summary), minutes, MIN_MINUTES, MAX_MINUTES);
 	}
 
@@ -92,7 +94,7 @@
 			const { data } = await apiRequest<{ id: number }>('/teacher/quizzes', {
 				method: 'POST',
 				body: { package_id: packageId, class_ids: classes, name: name.trim(), kkm: readKkm(kkm), minutes: readMinutes(minutes), start_at: start,
-					...(pkg?.crafter && { screen, animate }) }
+					...(pkg?.crafter && { screen: pkg.practice ? 'crafter' : screen, animate }), ...(pkg?.practice && { counted }) }
 			});
 			oncreated(data.id);
 		} catch (err) { issue = getErrorMessage(err, 'Ulangan belum dibuat. Coba lagi.'); }
@@ -133,7 +135,7 @@
 				</div>
 			</fieldset>
 			<QuizTime {zone} bind:minutes bind:start disabled={busy} />
-			{#if pkg.crafter}<ScreenChoice bind:screen bind:animate path={`/teacher/teaching/packages/${pkg.id}`} name={pkg.name} disabled={busy} />{/if}
+			{#if pkg.crafter}<ScreenChoice bind:screen bind:animate bind:counted practice={pkg.practice} path={`/teacher/teaching/packages/${pkg.id}`} name={pkg.name} disabled={busy} />{/if}
 			<div class="kkm">
 				<Input label="KKM" type="text" inputmode="decimal" maxlength={5} bind:value={kkm} required disabled={busy}
 					error={kkm && readKkm(kkm) === null ? 'Isi antara 0 dan 100.' : ''} />

@@ -3,11 +3,15 @@ package handlers
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"math"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/saroel01/aether-cbt/internal/db"
@@ -105,21 +109,15 @@ func getPackageQuestions(c *fiber.Ctx) error {
 // exam that are shown beforehand.
 func getPackageSample(c *fiber.Ctx) error {
 	c.Set("Cache-Control", "private, no-store")
-	dir, _, err := packageDir(c)
-	if errors.Is(err, sql.ErrNoRows) {
-		return utils.ErrorResponse(c, 404, "Soal tidak ditemukan.")
+	doc, done, err := sampleDocument(c)
+	if done {
+		return err
 	}
-	if err != nil {
-		return teachingError(c)
+	if doc.Steps != nil {
+		return utils.SuccessResponse(c, fiber.Map{"sheet": soal.Sheet{Title: doc.Title, Questions: []soal.Question{}, Files: []int{}},
+			"steps": fmt.Sprintf("%08x", rand.Uint32())}, "Contoh tampilan")
 	}
-	doc, err := soalpkg.LoadDocument(dir)
-	if errors.Is(err, os.ErrNotExist) {
-		return utils.ErrorResponse(c, 404, "Berkas soal tidak ada di server. Unggah ulang soal ini.")
-	}
-	var paper *soal.Paper
-	if err == nil {
-		paper, err = submission.SamplePaper(doc)
-	}
+	paper, err := submission.SamplePaper(doc)
 	if err != nil {
 		return utils.ErrorResponse(c, 422, "Isi soal ini tidak bisa ditampilkan.")
 	}
@@ -128,6 +126,81 @@ func getPackageSample(c *fiber.Ctx) error {
 		return utils.ErrorResponse(c, 422, "Isi soal ini tidak bisa ditampilkan.")
 	}
 	return utils.SuccessResponse(c, withScreen(fiber.Map{"sheet": sheet}, doc, paper, models.ExamScreen{Layar: models.ScreenCrafter}), "Contoh tampilan")
+}
+
+// sampleDocument reads the questions of a package for its sample. With done the answer was sent.
+func sampleDocument(c *fiber.Ctx) (doc *soal.Document, done bool, err error) {
+	dir, _, err := packageDir(c)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, true, utils.ErrorResponse(c, 404, "Soal tidak ditemukan.")
+	}
+	if err != nil {
+		return nil, true, teachingError(c)
+	}
+	doc, err = soalpkg.LoadDocument(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, true, utils.ErrorResponse(c, 404, "Berkas soal tidak ada di server. Unggah ulang soal ini.")
+	}
+	if err != nil {
+		return nil, true, utils.ErrorResponse(c, 422, "Isi soal ini tidak bisa ditampilkan.")
+	}
+	return doc, false, nil
+}
+
+// maxSampleSteps is more than anyone does while looking at a sample.
+const maxSampleSteps = 2000
+
+// playPackageSample plays practice for its sample. Nothing is stored: the page sends all that
+// was done so far, with the milliseconds since it began, and learns what follows from the last.
+func playPackageSample(c *fiber.Ctx) error {
+	c.Set("Cache-Control", "private, no-store")
+	var in struct {
+		Code   string `json:"code"`
+		Events []struct {
+			At    int64           `json:"at"`
+			Event json.RawMessage `json:"event"`
+		} `json:"events"`
+	}
+	if c.BodyParser(&in) != nil || len(in.Code) != 8 || len(in.Events) > maxSampleSteps {
+		return utils.ErrorResponse(c, 400, "Langkah tidak terbaca.")
+	}
+	doc, done, err := sampleDocument(c)
+	if done {
+		return err
+	}
+	if doc.Steps == nil {
+		return utils.ErrorResponse(c, 400, "Langkah tidak terbaca.")
+	}
+	pack, code := 0, in.Code
+	if len(doc.Packs) > 0 {
+		pack, code = 1, ""
+	}
+	paper, err := doc.Arrange(pack, code)
+	if err != nil {
+		return utils.ErrorResponse(c, 422, "Isi soal ini tidak bisa ditampilkan.")
+	}
+	run, err := doc.Steps(paper)
+	if err != nil {
+		return utils.ErrorResponse(c, 422, "Isi soal ini tidak bisa ditampilkan.")
+	}
+	began := time.Unix(1_700_000_000, 0)
+	now, kept := began, soal.KeptNot
+	for _, e := range in.Events {
+		if e.At < 0 || e.At > int64(24*time.Hour/time.Millisecond) {
+			return utils.ErrorResponse(c, 400, "Langkah tidak terbaca.")
+		}
+		if at := began.Add(time.Duration(e.At) * time.Millisecond); at.After(now) {
+			now = at
+		}
+		if kept, err = run.Do(e.Event, now); err != nil {
+			return utils.ErrorResponse(c, 400, "Langkah tidak terbaca.")
+		}
+	}
+	reply, err := run.Reply(now, len(in.Events) == 0)
+	if err != nil {
+		return utils.ErrorResponse(c, 422, "Isi soal ini tidak bisa ditampilkan.")
+	}
+	return utils.SuccessResponse(c, fiber.Map{"kept": kept, "reply": reply}, "Contoh tampilan")
 }
 
 // storedKey returns the key of a package, empty when it has none.

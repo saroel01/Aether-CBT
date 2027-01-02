@@ -175,8 +175,8 @@ func (s HandoffLifecycle) StageWavePackage(ctx context.Context, h Handoff, root 
 			}
 		}
 		screen := models.ExamScreen{Layar: w.Screen, Animasi: w.Animate}.Clean()
-		exam, err := handoffInsert(ctx, tx, `INSERT INTO exam(tenant_id,mapel_id,tingkat,soal_package_id,durasi_menit,kkm,shuffle_questions,shuffle_answers,nama,layar,layar_animasi)
-			VALUES(?,?,nullif(?,''),?,?,?,?,?,nullif(?,''),?,?)`, h.TenantID, subject, w.Level, pkg.ID, w.Minutes, w.Minimum, w.ShuffleQuestions, w.ShuffleAnswers, w.Exam, screen.Layar, screen.Animasi)
+		exam, err := handoffInsert(ctx, tx, `INSERT INTO exam(tenant_id,mapel_id,tingkat,soal_package_id,durasi_menit,kkm,shuffle_questions,shuffle_answers,nama,layar,layar_animasi,masuk_nilai)
+			VALUES(?,?,nullif(?,''),?,?,?,?,?,nullif(?,''),?,?,?)`, h.TenantID, subject, w.Level, pkg.ID, w.Minutes, w.Minimum, w.ShuffleQuestions, w.ShuffleAnswers, w.Exam, screen.Layar, screen.Animasi, w.Counted)
 		if err != nil {
 			return 0, err
 		}

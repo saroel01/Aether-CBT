@@ -66,6 +66,7 @@ type AnswerKey struct {
 	Questions     []KeyQuestion `json:"questions"`
 
 	Rules string `json:"rules,omitempty"` // how answers are scored; empty for iSpring's way
+	Steps bool   `json:"steps,omitempty"` // practice, given question by question
 
 	// Minutes is the time limit typed in iSpring, 0 without one. It only suggests how long an
 	// exam lasts, so it stays out of the stored key, which results refer to by its hash.
@@ -632,8 +633,9 @@ type KeySummary struct {
 	EssayCount          int      `json:"essay_count"`
 	NonGradableTypes    []string `json:"non_gradable_types,omitempty"`
 	// QuestionsPerStudent is below TotalQuestions when groups draw only some of theirs.
-	QuestionsPerStudent int `json:"questions_per_student,omitempty"`
-	Minutes             int `json:"minutes,omitempty"` // see AnswerKey.Minutes
+	QuestionsPerStudent int  `json:"questions_per_student,omitempty"`
+	Minutes             int  `json:"minutes,omitempty"` // see AnswerKey.Minutes
+	Steps               bool `json:"steps,omitempty"`
 }
 
 // SummarizeKey produces a transparent breakdown of server-gradable vs client-fallback/essay
@@ -642,7 +644,7 @@ func SummarizeKey(key *AnswerKey) KeySummary {
 	if key == nil {
 		return KeySummary{}
 	}
-	summary := KeySummary{TotalQuestions: len(key.Questions), Minutes: key.Minutes}
+	summary := KeySummary{TotalQuestions: len(key.Questions), Minutes: key.Minutes, Steps: key.Steps}
 	for _, g := range key.Groups {
 		summary.QuestionsPerStudent += g.draws()
 	}

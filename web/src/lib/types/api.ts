@@ -112,6 +112,8 @@ export interface PackageGradingSummary {
 	questions_per_student?: number;
 	/** Time limit typed in iSpring. */
 	minutes?: number;
+	/** Practice that is given question by question. */
+	steps?: boolean;
 }
 
 export interface SoalPackage {
@@ -145,6 +147,10 @@ export const EXAM_KIND_LABEL: Readonly<Record<ExamKind, string>> = {
 	tryout: 'Tryout'
 };
 
+/** Results also come from practice, which is not among the scores unless someone chose so. */
+export type ResultKind = ExamKind | 'latihan';
+export const RESULT_KIND_LABEL: Readonly<Record<ResultKind, string>> = { ...EXAM_KIND_LABEL, latihan: 'Latihan' };
+
 export interface Exam {
 	id: number;
 	tenant_id: number;
@@ -164,6 +170,8 @@ export interface Exam {
 	layar_animasi?: boolean;
 	/** A student already opened the exam, so the screen stays. */
 	layar_tetap?: boolean;
+	/** The results of practice are among the scores. */
+	masuk_nilai?: boolean;
 	created_at?: string;
 }
 
@@ -197,6 +205,8 @@ export interface ExamSession {
 	enterable?: boolean;
 	exam_nama?: string;
 	jenis?: ExamKind;
+	/** Practice whose results are not scores. */
+	latihan?: boolean;
 	mapel_nama?: string;
 	durasi_menit?: number;
 	has_package?: boolean;
