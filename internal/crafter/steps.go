@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"time"
@@ -130,6 +131,15 @@ func (s *steps) Do(raw []byte, at time.Time) (kept soal.Kept, err error) {
 	now := s.run.Place()
 	s.place = now
 	s.fresh = nil
+	if before.Round == 0 && now.Round == 1 && now.Index == before.Index { // another try was given
+		id := s.ids[now.Index]
+		v := preview.Judge(s.p.draft.Style(), preview.Keys(s.p.draft, s.p.items[id]), now.Answers[id], preview.Cost{}, 0)
+		if v.Earned != nil && v.Max != nil && *v.Max > 0 {
+			first := map[int]float64{s.at[id]: float64(*v.Earned) / float64(*v.Max)}
+			maps.Copy(first, s.marks.First)
+			s.marks.First = first
+		}
+	}
 	moved := before.Started != now.Started || before.Waiting != now.Waiting || before.Done != now.Done ||
 		before.Index != now.Index || before.Round != now.Round || len(before.Read) != len(now.Read)
 	if !moved {

@@ -16,6 +16,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/saroel01/aether-cbt/internal/blueprint"
 	"github.com/saroel01/aether-cbt/internal/crafter"
 	"github.com/saroel01/aether-cbt/internal/ispring"
 )
@@ -40,6 +41,7 @@ type StoreResult struct {
 	AnswerKeyStatus    string
 	ClientKeyExposure  string // server_only: students receive questions without the key
 	GradingSummaryJSON string
+	Labels             map[string]blueprint.Labels // of a quiz made in Crafter
 }
 
 // Extraction errors. Handlers map them to the HTTP statuses described in the design's
@@ -143,7 +145,7 @@ func Store(r io.Reader, baseDir string, opts StoreOptions) (*StoreResult, error)
 			_ = os.RemoveAll(destDir)
 			return nil, err
 		}
-		res.EntryPath = crafter.Entry
+		res.EntryPath, res.Labels = crafter.Entry, quiz.Labels()
 	}
 	res.AnswerKeyJSON, res.AnswerKeyStatus, res.GradingSummaryJSON = extractAnswerKey(destDir)
 	return res, nil

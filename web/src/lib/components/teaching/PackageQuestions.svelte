@@ -9,6 +9,8 @@
 		needs_points?: boolean;
 		own_points?: boolean;
 		solution?: Solution;
+		explanation?: Passage;
+		rubric?: string;
 	}
 </script>
 
@@ -190,6 +192,7 @@
 					{#if q.solution.penalty}<p>Jawaban salah mengurangi {number.format(q.solution.penalty)} poin.</p>{/if}
 				</dd>
 			{/if}
+			{#if reveal && q.rubric}<dt>Pedoman penilaian</dt><dd class="whitespace-pre-wrap">{q.rubric}</dd>{/if}
 			{#if label?.indicator}<dt>Indikator soal</dt><dd>{label.indicator}</dd>{/if}
 			{#if label?.level}<dt>Level kognitif</dt><dd>{tagLabel('level', label.level)}</dd>{/if}
 		</dl>
@@ -209,7 +212,7 @@
 	<ExamFrame {head} {side} {foot} {overlay} bind:desktop {scale} mode={reveal ? 'guru kunci' : 'guru'} label="Isi soal">
 		{#if q}
 			{#key q.question_id}
-				<QuestionSheet question={q} passage={q.passage === undefined ? undefined : passages[q.passage]} number={q.type === 'info' ? '' : names[index]!.mark} {files} {desktop} solution={reveal ? q.solution : undefined} {info} />
+				<QuestionSheet question={q} passage={q.passage === undefined ? undefined : passages[q.passage]} number={q.type === 'info' ? '' : names[index]!.mark} explanation={reveal ? q.explanation : undefined} {files} {desktop} solution={reveal ? q.solution : undefined} {info} />
 			{/key}
 		{:else if busy}<p class="memuat" role="status">Memuat soal…</p>
 		{:else}

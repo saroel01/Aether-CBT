@@ -2,6 +2,7 @@ package crafter
 
 import (
 	"cmp"
+	"html"
 	"slices"
 	"strings"
 
@@ -47,6 +48,48 @@ func (w *writer) extras(d quiz.Draft) {
 					eachAsset(*c, func(asset string) { w.file(asset) })
 				}
 			}
+		}
+	}
+}
+
+// explanations collects what the teacher wrote about the right answers. Its files come last.
+func (w *writer) explanations(d quiz.Draft) {
+	w.doc.Explanations = map[string]soal.Passage{}
+	names := map[string]*soal.Question{}
+	for i := range w.doc.Questions {
+		names[w.doc.Questions[i].ID] = &w.doc.Questions[i]
+	}
+	for _, src := range d.Items {
+		q := names[src.ID]
+		if q == nil || d.SurveyItem(src.ID) {
+			continue
+		}
+		var p soal.Passage
+		if src.Solution != nil {
+			p.HTML, p.Media = w.text(src.Solution.Blocks)
+		}
+		add := func(label string, c *quiz.Content) {
+			if c == nil || !c.Visible() {
+				return
+			}
+			text, media := w.text(c.Blocks)
+			p.HTML += "<p><b>" + html.EscapeString(label) + "</b></p>" + text
+			p.Media = append(p.Media, media...)
+		}
+		for i, o := range src.Options {
+			if i < len(q.Options) {
+				add(q.Options[i].Label, o.Why)
+			}
+		}
+		if src.Statements != nil {
+			for i, r := range src.Statements.Rows {
+				if i < len(q.Targets) {
+					add(q.Targets[i].Label, r.Why)
+				}
+			}
+		}
+		if p.HTML != "" || len(p.Media) > 0 {
+			w.doc.Explanations[src.ID] = p
 		}
 	}
 }

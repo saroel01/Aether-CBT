@@ -264,13 +264,14 @@ func (p *examSheet) result(s resultSheet, clean func(string) string, zone string
 	}
 	p.y += 4
 
-	hard := false
+	hard, guessable := false, 0
 	for _, part := range t.Parts {
 		hard = hard || part.Hard != nil
+		guessable += part.Guessable
 	}
 	if hard {
 		p.heading("Jawaban benar menurut tingkat kesulitan")
-		heads = []string{partHead, "Soal mudah", "Soal sedang", "Soal sulit"}
+		heads = []string{partHead, "Soal mudah", "Soal sedang", "Soal sukar"}
 		widths = []float64{65, 39, 39, 39}
 		edges = []float64{sheetLeft}
 		for _, w := range widths {
@@ -302,7 +303,10 @@ func (p *examSheet) result(s resultSheet, clean func(string) string, zone string
 			"Skor ini untuk mengenal cara penilaian IRT, bukan perkiraan nilai TKA atau UTBK.")
 	}
 	if hard {
-		notes = append(notes, "Soal mudah dijawab benar oleh paling sedikit 70% peserta, soal sulit oleh kurang dari 40% peserta.")
+		notes = append(notes, "Rata-rata nilai peserta di atas 70% pada soal mudah, dan paling tinggi 30% pada soal sukar.")
+		if guessable > 0 {
+			notes = append(notes, fmt.Sprintf("%d soal tidak dikelompokkan karena mudah ditebak, misalnya benar atau salah.", guessable))
+		}
 	}
 	p.muted()
 	p.SetFont("Go", "", 8.6)

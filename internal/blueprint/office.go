@@ -66,7 +66,7 @@ func richText(dec *xml.Decoder, root xml.StartElement) (string, error) {
 					return "", errFormat
 				}
 				s.WriteString(value)
-				if s.Len() > 4096 {
+				if s.Len() > 4*MaxText {
 					return "", errSize
 				}
 			case "rPh":

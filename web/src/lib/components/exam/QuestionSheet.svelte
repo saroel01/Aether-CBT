@@ -28,6 +28,8 @@
 		question: Question;
 		/** The text this question is about. */
 		passage?: Passage;
+		/** What the teacher wrote about the right answer. */
+		explanation?: Passage;
 		/** As it stands in the list; empty for a page to read. */
 		number: string;
 		answer?: Answer;
@@ -42,7 +44,7 @@
 		mine?: Answer;
 		info?: Snippet;
 	}
-	const { question: q, passage, number, answer: given, onanswer, files, desktop, landscape = false, solution, mine, info }: Props = $props();
+	const { question: q, passage, explanation, number, answer: given, onanswer, files, desktop, landscape = false, solution, mine, info }: Props = $props();
 
 	const uid = $props.id();
 	const teacher = $derived(!onanswer);
@@ -242,6 +244,7 @@
 	let zoom = $state.raw<{ pictures: ZoomPicture[]; at: number }>();
 	const gallery = $derived.by<ZoomPicture[]>(() => [
 		...pictures(passage?.media).map(m => ({ file: m.file, title: m.alt || 'Gambar bacaan' })),
+		...pictures(explanation?.media).map(m => ({ file: m.file, title: m.alt || 'Gambar pembahasan' })),
 		...images.map((m, i) => ({ file: m.file, media: m, title: m.alt || (images.length > 1 ? 'Gambar soal ' + (i + 1) : 'Gambar soal') })),
 		...(q.options ?? []).flatMap((o, i) => pictures(o.media).map(m => ({
 			file: m.file, title: plain(o.html) || (isChoice(q) ? 'Pilihan ' + letter(i) : 'Gambar ' + (i + 1)), ...(isChoice(q) ? { option: i } : {})
@@ -505,16 +508,7 @@
 <div class="sheet {arrangement}" class:tinggi={tall && !tray} bind:this={root} onclick={pressText}>
 	{#if number}<span class="no num">{number}</span>{/if}
 	<div class="left" {...(desktop && /\bsplit\b(?! wide)/.test(arrangement) ? { tabindex: 0, role: 'region', 'aria-label': 'Bacaan soal' } : {})}>
-		{#if passage}
-			<details class="bacaan teks" open={!passage.folded}>
-				<summary><Glyph name="down" />{passage.title || 'Bacaan'}</summary>
-				<div class="isi" dir="auto">
-					{@render rich(passage.html)}
-					{#each pictures(passage.media) as m (m.file)}{@render figure(m, 'Gambar bacaan')}{/each}
-					{#each (passage.media ?? []).filter(m => m.kind !== 'image') as m (m.file)}{@render sound(m, 'bacaan')}{/each}
-				</div>
-			</details>
-		{/if}
+		{#if passage}{@render reading(passage, passage.title || 'Bacaan', 'bacaan', !passage.folded)}{/if}
 		<div class="ask">
 			<div class="q" class:long={isLong(q)} dir="auto">{@render rich(q.html)}</div>
 			{#each other as m (m.file)}{@render sound(m)}{/each}
@@ -638,6 +632,7 @@
 			{@render paragraphs()}
 		{/if}
 		{#if teacher || !landscape}{@render options()}{/if}
+		{#if explanation}{@render reading(explanation, 'Pembahasan', 'pembahasan', true)}{/if}
 		{@render info?.()}
 	</div>
 </div>
@@ -646,6 +641,17 @@
 		<button type="button" onclick={jump}><Glyph name={atAnswers ? 'up' : 'down'} />{atAnswers ? 'Kembali ke soal' : 'Lihat jawaban'}</button>
 	</div>
 {/if}
+
+{#snippet reading(text: Passage, title: string, what: string, open: boolean)}
+	<details class="bacaan teks" {open}>
+		<summary><Glyph name="down" />{title}</summary>
+		<div class="isi" dir="auto">
+			{@render rich(text.html)}
+			{#each pictures(text.media) as m (m.file)}{@render figure(m, 'Gambar ' + what)}{/each}
+			{#each (text.media ?? []).filter(m => m.kind !== 'image') as m (m.file)}{@render sound(m, what)}{/each}
+		</div>
+	</details>
+{/snippet}
 
 {#snippet bins()}
 	<div class="bins n{q.targets?.length}">

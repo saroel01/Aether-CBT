@@ -198,6 +198,7 @@ func receiveSoalPackage(c *fiber.Ctx, file *multipart.FileHeader, defaultName st
 		AnswerKeyStatus:    res.AnswerKeyStatus,
 		ClientKeyExposure:  res.ClientKeyExposure,
 		GradingSummaryJSON: res.GradingSummaryJSON,
+		Labels:             res.Labels,
 		CheckErrors:        &check.ErrorCount,
 		CheckWarnings:      &check.WarningCount,
 	}, slug, nil

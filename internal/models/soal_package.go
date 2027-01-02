@@ -19,7 +19,8 @@ type PackageGradingSummary struct {
 	QuestionsPerStudent int `json:"questions_per_student,omitempty"`
 	Minutes             int `json:"minutes,omitempty"` // time limit typed in iSpring
 	// Steps marks practice that is given question by question.
-	Steps bool `json:"steps,omitempty"`
+	Steps bool   `json:"steps,omitempty"`
+	Quiz  string `json:"quiz,omitempty"` // see ispring.AnswerKey
 }
 
 // SoalPackage is the metadata record for an uploaded iSpring HTML5 quiz package. The

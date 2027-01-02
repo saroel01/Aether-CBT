@@ -1,6 +1,8 @@
 package crafter
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"slices"
 	"strings"
 
@@ -20,7 +22,8 @@ var keyTypes = map[string]string{
 // Key is the answer key of the quiz, for the server only. Names of options are those of doc.
 func (s *Source) Key(doc *soal.Document) *ispring.AnswerKey {
 	d := s.Draft
-	key := &ispring.AnswerKey{Version: ispring.CrafterKeyVersion, Rules: Rules, Status: ispring.AnswerKeyFull, MaxScoreKnown: true, Steps: d.Flow.Mode != "batch", Minutes: (d.Flow.Seconds + 59) / 60}
+	key := &ispring.AnswerKey{Version: ispring.CrafterKeyVersion, Rules: Rules, Status: ispring.AnswerKeyFull, MaxScoreKnown: true, Steps: d.Flow.Mode != "batch", Minutes: (d.Flow.Seconds + 59) / 60, Quiz: d.QuizID}
+	routed, digests := routed(d), s.digests()
 	items := map[string]*quiz.Question{}
 	for _, q := range d.Items {
 		items[q.ID] = q
@@ -40,6 +43,9 @@ func (s *Source) Key(doc *soal.Document) *ispring.AnswerKey {
 			if !kq.Gradable {
 				key.Status = ispring.AnswerKeyPartial
 			}
+			kq.Routed = routed[q.ID]
+			sum := sha256.Sum256([]byte(s.meaning(items[q.ID], digests)))
+			kq.Print = hex.EncodeToString(sum[:12])
 			points[at] = kq.Points
 			group.QuestionIDs = append(group.QuestionIDs, q.ID)
 			key.Questions = append(key.Questions, kq)
@@ -58,9 +64,46 @@ func (s *Source) Key(doc *soal.Document) *ispring.AnswerKey {
 	return key
 }
 
+// routed lists the questions a branch can pass over.
+func routed(d quiz.Draft) map[string]bool {
+	out := map[string]bool{}
+	place := func(target string) int {
+		if at := slices.IndexFunc(d.Items, func(q *quiz.Question) bool { return q.ID == target }); at >= 0 {
+			return at
+		}
+		first := len(d.Items) // the end of the quiz
+		for _, g := range d.Flow.Groups {
+			if "group:"+g.ID != target {
+				continue
+			}
+			for at, q := range d.Items {
+				if slices.Contains(g.Members, q.ID) {
+					first = min(first, at)
+				}
+			}
+		}
+		return first
+	}
+	for at, q := range d.Items {
+		b, ok := d.Flow.Branches[q.ID]
+		if !ok {
+			continue
+		}
+		for _, target := range b.Targets() {
+			for _, passed := range d.Items[at+1 : max(at+1, place(target))] {
+				out[passed.ID] = true
+			}
+		}
+	}
+	return out
+}
+
 func keyQuestion(d quiz.Draft, src *quiz.Question, q *soal.Question) ispring.KeyQuestion {
 	kq := ispring.KeyQuestion{ID: q.ID, Type: keyTypes[src.Type], Text: q.Plain, Points: q.Points}
 	if q.Type == soal.TypeEssay {
+		if src.Essay != nil {
+			kq.Rubric = strings.TrimSpace(src.Essay.Rubric)
+		}
 		return kq
 	}
 	rule := d.Flow.Effective(src.ID)
@@ -104,6 +147,7 @@ func keyQuestion(d quiz.Draft, src *quiz.Question, q *soal.Question) ispring.Key
 	case soal.TypeNumber:
 		kq.Shown = numberInWords(i)
 	case soal.TypeMatch:
+		kq.Short = len(q.Options) <= 3
 		for n, slot := range i.Slots {
 			kq.Pairs = append(kq.Pairs, [2]string{q.Targets[n].Label, name(slot.Key)})
 		}
@@ -126,7 +170,9 @@ func keyQuestion(d quiz.Draft, src *quiz.Question, q *soal.Question) ispring.Key
 			kq.Blanks = append(kq.Blanks, append([]string{slot.Accept}, slot.Alternatives...))
 		}
 	case soal.TypeSelect:
+		kq.Short = true
 		for n, slot := range i.Slots {
+			kq.Short = kq.Short && len(q.Lists[n]) <= 3
 			word := ""
 			if at := slices.Index(allowed(src, slot), optionIndex(src, slot.Key)); at >= 0 {
 				word = q.Lists[n][at]

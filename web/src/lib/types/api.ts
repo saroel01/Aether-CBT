@@ -434,6 +434,8 @@ export interface EssayAnswer {
 	grade_version?: number;
 	can_grade?: boolean;
 	automatic_points?: number;
+	/** How the maker of the question wants it graded. */
+	rubric?: string;
 	last_grade?: EssayGradeEvent;
 	peserta_id: number;
 	no_id: string;
@@ -452,19 +454,6 @@ export interface GradeEssayResponse {
 	grade_version?: number;
 	grading_state?: EssayGradingState;
 	status: 'correct' | 'partial' | 'incorrect';
-}
-
-export interface ItemDifficultyAnalysis {
-	soal_package_id: number;
-	package_nama: string;
-	mapel_id: number;
-	question_id: string;
-	question_text: string;
-	question_type: string;
-	correct_count: number;
-	total_attempts: number;
-	success_rate: number;
-	difficulty_classification: string;
 }
 
 export interface CSVImportRowError {

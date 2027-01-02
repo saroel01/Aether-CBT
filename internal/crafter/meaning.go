@@ -18,10 +18,9 @@ func (s *Source) Content() []ispring.ContentQuestion {
 	for _, q := range s.Draft.Items {
 		items[q.ID] = q
 	}
-	digests := map[string]string{}
-	paths := map[string]string{}
+	digests, paths := s.digests(), map[string]string{}
 	for _, a := range s.Draft.Assets {
-		digests[a.ID], paths[a.ID] = a.Digest, mediaPath(a)
+		paths[a.ID] = mediaPath(a)
 	}
 	var out []ispring.ContentQuestion
 	for i := range doc.Questions {
@@ -51,6 +50,14 @@ func (s *Source) Content() []ispring.ContentQuestion {
 			c.Order = kq.Correct
 		}
 		out = append(out, c)
+	}
+	return out
+}
+
+func (s *Source) digests() map[string]string {
+	out := map[string]string{}
+	for _, a := range s.Draft.Assets {
+		out[a.ID] = a.Digest
 	}
 	return out
 }

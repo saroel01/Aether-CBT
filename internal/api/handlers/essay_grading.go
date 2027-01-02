@@ -15,6 +15,7 @@ import (
 	"github.com/gofiber/fiber/v2"
 
 	"github.com/saroel01/aether-cbt/internal/db"
+	"github.com/saroel01/aether-cbt/internal/ispring"
 	"github.com/saroel01/aether-cbt/internal/service"
 	"github.com/saroel01/aether-cbt/internal/utils"
 )
@@ -40,6 +41,8 @@ type EssayAnswerResponse struct {
 	AutomaticPoints float64                  `json:"automatic_points"`
 	CanGrade        bool                     `json:"can_grade"`
 	LastGrade       *service.EssayGradeEvent `json:"last_grade,omitempty"`
+	// Rubric is what the maker of the question wrote for grading it. Only reviewers get it.
+	Rubric string `json:"rubric,omitempty"`
 }
 
 // essaySelection is shared by the grading inbox and every essay export.
@@ -109,14 +112,14 @@ func GetEssayAnswers(c *fiber.Ctx) error {
 		       p.id AS peserta_id, p.no_id, p.nama_peserta, COALESCE(k.nama_kelas, '—') AS nama_kelas, COALESCE(m.nama_mapel, '—') AS nama_mapel,
           COALESCE(e.nama,''),COALESCE(es.nama,''),v.grading_state,v.grade_version,v.automatic_points, (` + canGrade + `),
           COALESCE(v.points,0),COALESCE(v.reason,''),COALESCE(v.actor_role,''),COALESCE(v.actor_ref,''),
-          COALESCE(v.actor_name,''),COALESCE(v.actor_instance,''),COALESCE(v.at,'')` + from + " ORDER BY p.nama_peserta ASC, htd.id ASC LIMIT ? OFFSET ?"
+          COALESCE(v.actor_name,''),COALESCE(v.actor_instance,''),COALESCE(v.at,''),COALESCE(ht.analysis_package_id,e.soal_package_id,0)` + from + " ORDER BY p.nama_peserta ASC, htd.id ASC LIMIT ? OFFSET ?"
 	rows, err := tx.QueryContext(ctx, query, append(args, limit, offset)...)
 	if err != nil {
 		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to retrieve essay answers")
 	}
 	defer rows.Close()
 
-	list := []EssayAnswerResponse{}
+	list, packages := []EssayAnswerResponse{}, []int{}
 	truncated := false
 	for rows.Next() {
 		if page == nil && len(list) >= maxEssayListRows {
@@ -125,11 +128,12 @@ func GetEssayAnswers(c *fiber.Ctx) error {
 		}
 		var r EssayAnswerResponse
 		var e service.EssayGradeEvent
+		var pkg int
 		if err := rows.Scan(
 			&r.DetailID, &r.HasilTesID, &r.QuestionID, &r.QuestionText, &r.AwardedPoints, &r.MaxPoints, &r.UserAnswer, &r.CorrectAnswer,
 			&r.PesertaID, &r.NoID, &r.NamaPeserta, &r.NamaKelas, &r.NamaMapel,
 			&r.ExamName, &r.SessionName, &r.GradingState, &r.GradeVersion, &r.AutomaticPoints, &r.CanGrade,
-			&e.Points, &e.Reason, &e.ActorRole, &e.ActorRef, &e.ActorName, &e.ActorInstance, &e.At,
+			&e.Points, &e.Reason, &e.ActorRole, &e.ActorRef, &e.ActorName, &e.ActorInstance, &e.At, &pkg,
 		); err != nil {
 			return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to read essay answer")
 		}
@@ -137,10 +141,26 @@ func GetEssayAnswers(c *fiber.Ctx) error {
 			e.QuestionID, e.Version = r.QuestionID, r.GradeVersion
 			r.LastGrade = &e
 		}
-		list = append(list, r)
+		list, packages = append(list, r), append(packages, pkg)
 	}
 	if err := rows.Err(); err != nil {
 		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to iterate essay answers")
+	}
+	rows.Close()
+	if reviewer && page != nil {
+		keys := map[int]*ispring.AnswerKey{}
+		for i, pkg := range packages {
+			if _, seen := keys[pkg]; !seen {
+				// Without a readable key the answers can still be graded.
+				keys[pkg], _ = storedKey(ctx, tx, pkg)
+			}
+			if keys[pkg] == nil {
+				continue
+			}
+			if k, known := keys[pkg].Question(list[i].QuestionID); known {
+				list[i].Rubric = k.Rubric
+			}
+		}
 	}
 
 	if truncated {

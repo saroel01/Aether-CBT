@@ -304,6 +304,10 @@ func markCorrectable(c *fiber.Ctx, tx *sql.Tx, items []*responseItem, banks map[
 		allowed[id] = err == nil && !a.Viewer
 	}
 	for _, item := range items {
+		item.CanLabel = allowed[item.PackageID] && item.BankPosition > 0
+		if !item.CanLabel {
+			item.Suggestion = ""
+		}
 		item.CanCorrect = allowed[item.PackageID] && item.BankPosition > 0 && item.QuestionType != "essayQuestion" && item.Total > 0
 	}
 	return nil

@@ -55,6 +55,8 @@ type Question struct {
 	UserPoints  [][2]float64    // places pressed on a picture, as fractions of it (hotspot)
 	Crafter     json.RawMessage `json:",omitempty"` // the answer as Aether Quiz Crafter judges it
 	Tries       int             `json:",omitempty"` // after the first, when they cost points
+	First       *float64        `json:",omitempty"` // see soal.DetailQuestion
+	Unreached   bool            `json:",omitempty"`
 }
 
 type quizReportXML struct {

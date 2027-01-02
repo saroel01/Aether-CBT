@@ -358,6 +358,13 @@
 								<p class="t-body prose-measure mt-1 text-[var(--text-primary)]">{item.question_text}</p>
 							</div>
 
+							{#if item.rubric}
+								<details class="t-sm rounded-lg border border-[var(--border-default)] p-3.5" open={item.grading_state === 'pending'}>
+									<summary class="cursor-pointer font-medium text-[var(--text-secondary)]">Pedoman penilaian</summary>
+									<p class="t-body prose-measure mt-1 whitespace-pre-wrap text-[var(--text-primary)]">{item.rubric}</p>
+								</details>
+							{/if}
+
 							<div>
 								<p class="t-sm font-medium text-[var(--text-muted)]">Jawaban siswa</p>
 								<p class="t-body prose-measure mt-1 whitespace-pre-wrap text-[var(--text-primary)]">

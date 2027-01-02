@@ -29,19 +29,21 @@ describe('Kisi-kisi', () => {
 	it('only changes requested fields on bulk edits; single edit can explicitly clear fields', () => {
 		const input = { material: ' Zat ', tp: '', indicator: ' ' };
 		assert.deepEqual(editsFor([original, empty], input), [
-			{ question_id: 'q1', material: 'Zat', tp: original.tp, level: '', indicator: original.indicator },
-			{ question_id: 'q2', material: 'Zat', tp: '', level: '', indicator: '' }
+			{ question_id: 'q1', material: 'Zat', tp: original.tp, level: '', indicator: original.indicator, difficulty: '', solo: '' },
+			{ question_id: 'q2', material: 'Zat', tp: '', level: '', indicator: '', difficulty: '', solo: '' }
 		]);
 		assert.deepEqual(editsFor([original], { ...input, material: '' }), [
-			{ question_id: 'q1', material: '', tp: '', level: '', indicator: '' }
+			{ question_id: 'q1', material: '', tp: '', level: '', indicator: '', difficulty: '', solo: '' }
 		]);
+		assert.deepEqual(editsFor([{ ...original, difficulty: 'easy', solo: 'R' }], { ...input, difficulty: 'hard' })[0],
+			{ question_id: 'q1', material: 'Zat', tp: '', level: '', indicator: '', difficulty: 'hard', solo: 'R' }, 'SOLO stays while it is not shown');
 		assert.deepEqual(editsFor([original], original), []);
 		assert.deepEqual(editsFor([empty, original], { ...input, material: '' }), []);
 	});
 	it('offers labels of an edited question without replacing what was filled since', () => {
 		const suggestion = { material: 'Lama', tp: 'Tujuan lama', level: 'L2', indicator: '' };
 		assert.deepEqual(suggestedChanges([{ ...empty, material: 'Baru', suggestion }, original]), [
-			{ question_id: 'q2', material: 'Baru', tp: 'Tujuan lama', level: 'L2', indicator: '' }
+			{ question_id: 'q2', material: 'Baru', tp: 'Tujuan lama', level: 'L2', indicator: '', difficulty: '', solo: '' }
 		]);
 		assert.deepEqual(suggestedChanges([{ ...empty, ...suggestion, suggestion }]), []);
 		assert.equal(tagLabel('level', 'L2'), 'L2 Menerapkan');

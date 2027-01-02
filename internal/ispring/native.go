@@ -38,7 +38,7 @@ func parseNative(detail string) (*Report, error) {
 			return nil, fmt.Errorf("unknown question type %q in answer record", row.Type)
 		}
 		q := Question{ID: row.ID, Type: kind, Text: row.Text, MaxPoints: row.Max, EvaluationEnabled: true, MaxAttempts: 1, UsedAttempts: 1,
-			UserChoices: row.Choices, UserPairs: row.Pairs, UserOrder: row.Order, UserBlanks: row.Blanks, UserPoints: row.Points, Crafter: row.Crafter, Tries: row.Tries,
+			UserChoices: row.Choices, UserPairs: row.Pairs, UserOrder: row.Order, UserBlanks: row.Blanks, UserPoints: row.Points, Crafter: row.Crafter, Tries: row.Tries, First: row.First, Unreached: row.Unreached,
 			UserAnswer: row.Words(), AnswerState: AnswerStateEmpty, Status: "notAnswered"}
 		if row.Answered {
 			q.AnswerState, q.Status = AnswerStateAnswered, "answered"

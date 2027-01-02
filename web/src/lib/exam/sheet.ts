@@ -99,9 +99,9 @@ export function mediaOf(q: Question, passage?: Passage): Media[] {
 }
 
 /** Every file a question needs, pictures inside its texts included. */
-export function filesOf(q: Question, passage?: Passage): number[] {
-	const inText = [...JSON.stringify([q.html, q.text, q.options, q.targets, passage?.html]).matchAll(/data-file=\\"(\d+)\\"/g)].map(m => Number(m[1]));
-	return [...new Set([...mediaOf(q, passage).map(m => m.file), ...inText])];
+export function filesOf(q: Question & { explanation?: Passage }, passage?: Passage): number[] {
+	const inText = [...JSON.stringify([q.html, q.text, q.options, q.targets, passage?.html, q.explanation?.html]).matchAll(/data-file=\\"(\d+)\\"/g)].map(m => Number(m[1]));
+	return [...new Set([...mediaOf(q, passage).map(m => m.file), ...(q.explanation?.media ?? []).map(m => m.file), ...inText])];
 }
 
 /** The same forms of a number as the server reads: 1.000,5 and 1,000.5 included. */

@@ -1,4 +1,4 @@
-import type { Answer, Question } from '#lib/exam/sheet.js';
+import type { Answer, Passage, Question } from '#lib/exam/sheet.js';
 import type { IrtState } from '#lib/utils/tryout.js';
 
 export interface Share { right: number; of: number }
@@ -24,6 +24,8 @@ export interface StudentPart {
 	easy?: Share;
 	medium?: Share;
 	hard?: Share;
+	/** Questions left out of these three, because guessing gets too many of them right. */
+	guessable?: number;
 	review: 'open' | 'off' | 'busy' | 'missing';
 }
 
@@ -53,6 +55,8 @@ export interface ReviewQuestion extends Question {
 	max: number;
 	answer: Answer;
 	key?: ShownAnswer;
+	/** What the teacher wrote about the right answer. */
+	explanation?: Passage;
 	/** Everybody got full points, because the question was wrong. */
 	bonus?: boolean;
 	/** An essay that waits for the teacher. */

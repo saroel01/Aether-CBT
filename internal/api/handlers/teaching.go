@@ -53,6 +53,7 @@ func RegisterTeachingRoutes(r fiber.Router, adminOnly fiber.Handler) {
 		r.Get(path+"/:id/corrections/:question", scope.role, getItemCorrection)
 		r.Post(path+"/:id/corrections/:question/preview", scope.role, previewItemCorrection)
 		r.Post(path+"/:id/corrections/:question", scope.role, saveItemCorrection)
+		r.Post(path+"/:id/label-decision", scope.role, decideLabel)
 		path += "/:id/blueprint"
 		r.Get(path, scope.role, teachingBlueprintAccess, loadBlueprint, getBlueprint)
 		r.Put(path, scope.role, teachingBlueprintAccess, saveBlueprint)

@@ -2,10 +2,13 @@ package handlers
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 
+	"github.com/saroel01/aether-cbt/internal/blueprint"
 	"github.com/saroel01/aether-cbt/internal/ispring"
+	"github.com/saroel01/aether-cbt/internal/itemstats"
 	"github.com/saroel01/aether-cbt/internal/submission"
 )
 
@@ -37,17 +40,31 @@ type responseItem struct {
 	SuccessRate  *float64      `json:"success_rate"`
 	Choices      []choiceCount `json:"choices,omitempty"`
 	BankPosition int           `json:"bank_position,omitempty"`
-	Material     string        `json:"material,omitempty"`
-	TP           string        `json:"tp,omitempty"`
-	Indicator    string        `json:"indicator,omitempty"`
-	Level        string        `json:"level,omitempty"`
-	Correction   string        `json:"correction,omitempty"` // key or all, when scores were corrected after the exam
-	CanCorrect   bool          `json:"can_correct,omitempty"`
-	choiceMap    map[string]int
+	blueprint.Labels
+	Correction string `json:"correction,omitempty"` // key or all, when scores were corrected after the exam
+	CanCorrect bool   `json:"can_correct,omitempty"`
+	// Reading reads the results in this report, Overall those of every class that had the
+	// same question. Power and Suggestion come from the latter.
+	Reading    *itemstats.Reading  `json:"reading,omitempty"`
+	Overall    *itemstats.Reading  `json:"overall,omitempty"`
+	Power      *itemstats.Power    `json:"power,omitempty"`
+	Rival      string              `json:"rival,omitempty"`      // the wrong option strong students chose
+	Suggestion string              `json:"suggestion,omitempty"` // easy, medium or hard
+	Decision   *blueprint.Decision `json:"decision,omitempty"`
+	CanLabel   bool                `json:"can_label,omitempty"`
+	// NoClass tells why a question only has numbers: guess, routed or given.
+	NoClass   string `json:"no_class,omitempty"`
+	tally     itemstats.Tally
+	choiceMap map[string]int
+	identity  string // equal for the same question with the same key in another edition
 }
 
-func (r *responseItem) add(state, status, payload string) {
+func (r *responseItem) add(a answerRow) {
+	state, status, payload := a.state, a.status, a.payload
 	r.Total++
+	if cell, ok := r.firstTry(a); ok {
+		r.tally.Add(cell.Share)
+	}
 	switch state {
 	case ispring.AnswerStateAnswered:
 		switch status {
@@ -90,6 +107,7 @@ func (r *responseItem) recordChoices(payload string) bool {
 }
 
 func (r *responseItem) finalize() {
+	r.Reading = r.read(r.tally)
 	if r.Total > r.Unknown {
 		rate := 100 * float64(r.Correct) / float64(r.Total)
 		r.SuccessRate = &rate
@@ -99,6 +117,7 @@ func (r *responseItem) finalize() {
 }
 
 type responseBank struct {
+	quiz     string
 	items    map[string]*responseItem
 	expected []int
 	attempts int
@@ -119,13 +138,22 @@ func (d drawEvidence) finish() {
 
 // The key expresses types in PascalCase; result XML uses lowerCamelCase+Question.
 func newResponseBank(id int, name string, source ispring.AnswerKey) *responseBank {
-	b := &responseBank{items: make(map[string]*responseItem, len(source.Questions)), complete: len(source.Groups) > 0}
+	b := &responseBank{quiz: source.Quiz, items: make(map[string]*responseItem, len(source.Questions)), complete: len(source.Groups) > 0}
 	for i, q := range source.Questions {
 		if strings.TrimSpace(q.ID) == "" || q.Type == "" || b.items[q.ID] != nil {
 			return nil
 		}
 		kind := ispring.ResultType(q.Type)
 		item := &responseItem{PackageID: id, PackageName: name, QuestionID: q.ID, QuestionType: kind, Text: q.Text, BankPosition: i + 1}
+		switch {
+		case q.Routed:
+			item.NoClass = "routed"
+		case q.Guessable():
+			item.NoClass = "guess"
+		}
+		if item.identity = fmt.Sprintf("%d:%s", id, q.ID); source.Quiz != "" && q.Print != "" {
+			item.identity = q.ID + ":" + q.Print
+		}
 		switch q.Type {
 		case ispring.KeyTypeMultipleChoice, ispring.KeyTypeMultipleResponse, ispring.KeyTypeTrueFalse:
 			item.choiceMap = map[string]int{}

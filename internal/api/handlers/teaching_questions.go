@@ -60,6 +60,8 @@ type packageQuestion struct {
 	NeedsPoints bool              `json:"needs_points,omitempty"`
 	OwnPoints   bool              `json:"own_points,omitempty"` // the maximum was entered in the application
 	Solution    *ispring.Solution `json:"solution,omitempty"`
+	Explanation *soal.Passage     `json:"explanation,omitempty"`
+	Rubric      string            `json:"rubric,omitempty"` // for grading an essay
 }
 
 // getPackageQuestions shows the questions the way students see them, with the key.
@@ -96,7 +98,10 @@ func getPackageQuestions(c *fiber.Ctx) error {
 			out.Points, out.OwnPoints = k.Points, k.TeacherPoints
 			if showKey {
 				solution := ispring.Solve(&q, k)
-				out.Solution = &solution
+				out.Solution, out.Rubric = &solution, k.Rubric
+				if about, known := doc.Explanations[q.ID]; known {
+					out.Explanation = &about
+				}
 			}
 		}
 		out.NeedsPoints = q.Type == soal.TypeEssay && out.Points <= 0

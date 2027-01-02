@@ -34,7 +34,7 @@ func templateBlueprint(c *fiber.Ctx) error {
 	d := c.Locals("question_blueprint").(*blueprintDocument)
 	items := make([]blueprint.Item, len(d.Questions))
 	for i, q := range d.Questions {
-		items[i] = blueprint.Item{ID: q.ID, Position: q.Position, Text: q.Text, Type: blueprintType(q.Type), Group: q.Group, Material: q.Material, TP: q.TP, Indicator: q.Indicator, Level: q.Level}
+		items[i] = blueprint.Item{ID: q.ID, Position: q.Position, Text: q.Text, Type: blueprintType(q.Type), Group: q.Group, Material: q.Material, TP: q.TP, Indicator: q.Indicator, Level: q.Level, Difficulty: q.Difficulty}
 	}
 	data, err := blueprint.Template(d.name, d.Revision, items)
 	if err != nil {
@@ -109,7 +109,7 @@ func (d *blueprintDocument) suggest(source []blueprint.Row) []blueprintSuggestio
 	uses := map[string]int{}
 	for _, row := range source {
 		s := blueprintSuggestion{Row: row.Number, Position: row.Position, Text: row.Text, Status: "unmatched",
-			blueprintLabels: blueprintLabels{row.Material, row.TP, row.Indicator, row.Level}}
+			blueprintLabels: blueprintLabels{Material: row.Material, TP: row.TP, Indicator: row.Indicator, Level: row.Level, Difficulty: row.Difficulty}}
 		i, known := d.byID[row.ID]
 		known = known && sameQuestion(d.Questions[i], row)
 		current := known && row.Fingerprint == d.Revision
@@ -125,8 +125,8 @@ func (d *blueprintDocument) suggest(source []blueprint.Row) []blueprintSuggestio
 		switch {
 		case row.Problem != "":
 			s.Reason = row.Problem
-		case !s.blueprintLabels.clean():
-			s.Reason = s.blueprintLabels.problem()
+		case !s.blueprintLabels.Clean():
+			s.Reason = blueprintProblem(s.blueprintLabels)
 		case !known:
 			s.Reason = "Soal ini tidak ada, atau isinya sudah berbeda dari soal yang sekarang."
 		default:
@@ -143,11 +143,15 @@ func (d *blueprintDocument) suggest(source []blueprint.Row) []blueprintSuggestio
 	return out
 }
 
-func (l blueprintLabels) problem() string {
+// blueprintProblem says why labels cannot be stored.
+func blueprintProblem(l blueprintLabels) string {
 	if _, ok := blueprint.Level(l.Level); !ok {
-		return "Level kognitif harus L1 Memahami, L2 Menerapkan, atau L3 Menalar."
+		return "Level kognitif harus dipilih dari daftar, yaitu L1 sampai L3 atau C1 sampai C6."
 	}
-	return "Isian terlalu panjang. Materi paling banyak 200 huruf, tujuan dan indikator 500 huruf."
+	if _, ok := blueprint.Difficulty(l.Difficulty); !ok {
+		return "Kesulitan harus Mudah, Sedang, atau Sukar."
+	}
+	return "Isian terlalu panjang. Materi paling banyak 200 huruf, tujuan dan indikator 2.000 huruf."
 }
 
 func sameQuestion(q blueprintQuestion, row blueprint.Row) bool {
@@ -158,11 +162,12 @@ func sameQuestion(q blueprintQuestion, row blueprint.Row) bool {
 // fill keeps what is already saved where the file is blank.
 func (s *blueprintSuggestion) fill(q blueprintQuestion, current bool) {
 	s.ID, s.Position = q.ID, q.Position
+	s.Solo = q.Solo // not in the workbook
 	replaces := false
 	for _, v := range []struct {
 		in    *string
 		saved string
-	}{{&s.Material, q.Material}, {&s.TP, q.TP}, {&s.Indicator, q.Indicator}, {&s.Level, q.Level}} {
+	}{{&s.Material, q.Material}, {&s.TP, q.TP}, {&s.Indicator, q.Indicator}, {&s.Level, q.Level}, {&s.Difficulty, q.Difficulty}} {
 		if *v.in == "" {
 			*v.in = v.saved
 		} else if v.saved != "" && *v.in != v.saved {

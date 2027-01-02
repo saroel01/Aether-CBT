@@ -67,6 +67,7 @@ type AnswerKey struct {
 
 	Rules string `json:"rules,omitempty"` // how answers are scored; empty for iSpring's way
 	Steps bool   `json:"steps,omitempty"` // practice, given question by question
+	Quiz  string `json:"quiz,omitempty"`  // the quiz in Aether Quiz Crafter; it stays the same when it is exported again
 
 	// Minutes is the time limit typed in iSpring, 0 without one. It only suggests how long an
 	// exam lasts, so it stays out of the stored key, which results refer to by its hash.
@@ -121,6 +122,30 @@ type KeyQuestion struct {
 	// taken. Choices then lists the options in the order of the question.
 	Crafter *quiz.Question `json:"crafter,omitempty"`
 	Style   string         `json:"style,omitempty"`
+	// Rubric is what the teacher looks at when grading an essay.
+	Rubric string `json:"rubric,omitempty"`
+	// Short marks lists, pairs and places that leave at most three to choose from.
+	Short bool `json:"short,omitempty"`
+	// Print tells whether two packages hold the same question with the same key, and Routed
+	// that a branch can pass the question over, so that only some kinds of students get it.
+	Print  string `json:"print,omitempty"`
+	Routed bool   `json:"routed,omitempty"`
+}
+
+// Guessable reports whether somebody who knows nothing gets a third of the points or more.
+// Results then say little about how difficult the question is.
+func (q KeyQuestion) Guessable() bool {
+	switch q.Type {
+	case KeyTypeTrueFalse, KeyTypeStatements:
+		return true
+	case KeyTypeMultipleChoice:
+		return len(q.Choices) <= 3
+	case KeyTypeMatching:
+		if q.Crafter == nil {
+			return len(q.Pairs)+len(q.Extra) <= 3
+		}
+	}
+	return q.Short
 }
 
 // ErrKeyUnusable means that a stored key cannot be read by this version. The answers stay
@@ -460,12 +485,14 @@ func buildKeyQuestion(sm map[string]any) (q KeyQuestion, scored bool, known bool
 	case KeyTypeBlanks, KeyTypeSelect, KeyTypeWordBank:
 		q.CaseSensitive = jBool(settings, "cs")
 		q.Gradable = true
+		q.Short = q.Type == KeyTypeSelect
 		for _, gap := range gapData(content) {
 			var accepted []string
 			switch v := gap["v"].(type) {
 			case string:
 				accepted = []string{clean(v)}
 			case []any:
+				q.Short = q.Short && len(v) <= 3
 				for i, option := range v {
 					text, _ := option.(string)
 					if at, ok := gap["i"].(float64); q.Type != KeyTypeSelect || (ok && int(at) == i) {
@@ -633,9 +660,10 @@ type KeySummary struct {
 	EssayCount          int      `json:"essay_count"`
 	NonGradableTypes    []string `json:"non_gradable_types,omitempty"`
 	// QuestionsPerStudent is below TotalQuestions when groups draw only some of theirs.
-	QuestionsPerStudent int  `json:"questions_per_student,omitempty"`
-	Minutes             int  `json:"minutes,omitempty"` // see AnswerKey.Minutes
-	Steps               bool `json:"steps,omitempty"`
+	QuestionsPerStudent int    `json:"questions_per_student,omitempty"`
+	Minutes             int    `json:"minutes,omitempty"` // see AnswerKey.Minutes
+	Steps               bool   `json:"steps,omitempty"`
+	Quiz                string `json:"quiz,omitempty"`
 }
 
 // SummarizeKey produces a transparent breakdown of server-gradable vs client-fallback/essay
@@ -644,7 +672,7 @@ func SummarizeKey(key *AnswerKey) KeySummary {
 	if key == nil {
 		return KeySummary{}
 	}
-	summary := KeySummary{TotalQuestions: len(key.Questions), Minutes: key.Minutes, Steps: key.Steps}
+	summary := KeySummary{TotalQuestions: len(key.Questions), Minutes: key.Minutes, Steps: key.Steps, Quiz: key.Quiz}
 	for _, g := range key.Groups {
 		summary.QuestionsPerStudent += g.draws()
 	}

@@ -43,4 +43,6 @@ type StepMarks struct {
 	Files  []int `json:"f,omitempty"` // pictures and sounds of the explanations they may see
 	// Tries counts the tries after the first, by position. They may cost points.
 	Tries map[int]int `json:"t,omitempty"`
+	// First is the share of the points that the first try earned, where there were more.
+	First map[int]float64 `json:"s,omitempty"`
 }

@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+
+	"github.com/saroel01/aether-cbt/internal/blueprint"
 )
 
 // One bounded query for the already verified banks in this snapshot. A legacy
@@ -31,13 +33,13 @@ func attachBlueprints(ctx context.Context, tx *sql.Tx, tenantID int, banks map[i
 		if total > maxAnalysisKeyBytes {
 			return errAnalysisLimit
 		}
-		var labels map[string]blueprintLabels
+		var labels map[string]blueprint.Record
 		if json.Unmarshal([]byte(data), &labels) != nil {
 			continue
 		}
 		for id, l := range labels {
 			if item := banks[pkg].items[id]; item != nil {
-				item.Material, item.TP, item.Indicator, item.Level = l.Material, l.TP, l.Indicator, l.Level
+				item.Labels, item.Decision = l.Labels, l.Decision
 			}
 		}
 	}

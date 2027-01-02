@@ -52,6 +52,11 @@ type DetailQuestion struct {
 	// Crafter is the same answer as Aether Quiz Crafter judges it, for a quiz made there.
 	Crafter json.RawMessage `json:"crafter,omitempty"`
 	Tries   int             `json:"tries,omitempty"` // after the first, in a quiz that allows them
+	// First is the share of the points that the first of several tries earned. Unreached means
+	// that the student never saw the question. Both say how difficult a question is; neither
+	// changes a score.
+	First     *float64 `json:"first,omitempty"`
+	Unreached bool     `json:"unreached,omitempty"`
 }
 
 // errBadAnswer means that an answer does not fit the questions the student received.
@@ -85,6 +90,10 @@ func Compose(doc *Document, paper *Paper, answers []Answer) (detail string, refu
 		}
 		if paper.Steps != nil {
 			row.Tries = paper.Steps.Tries[i]
+			if share, ok := paper.Steps.First[i]; ok && row.Tries > 0 {
+				row.First = &share
+			}
+			row.Unreached = !slices.Contains(paper.Steps.Open, i)
 		}
 		d.Questions = append(d.Questions, row)
 	}

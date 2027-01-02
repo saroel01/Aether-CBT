@@ -37,6 +37,18 @@ func (q *Question) Files() []int {
 	return out
 }
 
+func (d *Document) explains(id string, file int) bool {
+	p, ok := d.Explanations[id]
+	return ok && slices.Contains(p.files(), file)
+}
+
+// ReviewShows is Shows for somebody who may also see the key of this paper.
+func (p *Paper) ReviewShows(d *Document, file int) bool {
+	return p.Shows(d, file) || file >= 0 && file < len(d.Files) && slices.ContainsFunc(p.Items, func(item PaperItem) bool {
+		return item.Question >= 0 && item.Question < len(d.Questions) && d.explains(d.Questions[item.Question].ID, file)
+	})
+}
+
 func (p *Passage) files() []int { return (&Question{HTML: p.HTML, Media: p.Media}).Files() }
 
 // HasImage reports whether the question shows a picture, also inside its options.
@@ -120,5 +132,9 @@ func (d *Document) MixFiles() {
 	for i := range d.Passages {
 		p := &d.Passages[i]
 		p.HTML, p.Media = text(p.HTML), media(p.Media)
+	}
+	for id, p := range d.Explanations {
+		p.HTML, p.Media = text(p.HTML), media(p.Media)
+		d.Explanations[id] = p
 	}
 }

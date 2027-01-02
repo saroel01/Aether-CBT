@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"slices"
 	"strings"
 	"time"
@@ -64,6 +65,7 @@ func tryoutError(c *fiber.Ctx, err error) error {
 	case errors.Is(err, sql.ErrNoRows):
 		return utils.ErrorResponse(c, fiber.StatusNotFound, "Tryout tidak ditemukan.")
 	}
+	log.Printf("[TRYOUT] %v", err)
 	return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Tryout belum dapat diproses. Coba lagi.")
 }
 

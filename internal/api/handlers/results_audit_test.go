@@ -169,19 +169,29 @@ func TestLegacyAnalyticsUsesHistoricalPackageWithoutGuessing(t *testing.T) {
 		UPDATE exam SET soal_package_id=20 WHERE id=1;
 	`)
 	app := scopeApp("admin", 1)
-	for _, path := range []string{"/analysis", "/item-analysis"} {
-		var got struct{ Data []ItemDifficultyAnalysis }
-		if err := json.Unmarshal(getOK(t, app, path), &got); err != nil {
-			t.Fatal(err)
+	var got struct {
+		Data []struct {
+			Package int `json:"soal_package_id"`
+			Subject int `json:"mapel_id"`
 		}
-		if len(got.Data) != 2 || got.Data[0].SoalPackageID != 0 || got.Data[0].MapelID != 1 || got.Data[1].SoalPackageID != 10 {
-			t.Errorf("%s replaced recorded or unknown history with current package", path)
-		}
-		if err := json.Unmarshal(getOK(t, app, path+"?package_id=20"), &got); err != nil {
-			t.Fatal(err)
-		}
-		if len(got.Data) != 0 {
-			t.Errorf("%s showed attempts in a package they did not take", path)
-		}
+	}
+	if err := json.Unmarshal(getOK(t, app, "/analysis"), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Data) != 2 || got.Data[0].Package != 0 || got.Data[0].Subject != 1 || got.Data[1].Package != 10 {
+		t.Error("replaced recorded or unknown history with current package")
+	}
+	if err := json.Unmarshal(getOK(t, app, "/analysis?package_id=20"), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Data) != 0 {
+		t.Error("showed attempts in a package they did not take")
+	}
+	var report struct{ Data responseAnalysis }
+	if err := json.Unmarshal(getOK(t, app, "/item-analysis?package_id=20"), &report); err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Data.Items) != 0 {
+		t.Error("the report showed attempts in a package they did not take")
 	}
 }

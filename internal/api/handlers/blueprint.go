@@ -5,11 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
-	"strings"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/saroel01/aether-cbt/internal/blueprint"
@@ -30,30 +26,7 @@ func RegisterBlueprintRoutes(r fiber.Router, adminOnly fiber.Handler) {
 	r.Post(path+"/preview", adminOnly, loadBlueprint, previewBlueprint)
 }
 
-type blueprintLabels struct {
-	Material  string `json:"material"`
-	TP        string `json:"tp"`
-	Indicator string `json:"indicator"`
-	Level     string `json:"level,omitempty"` // L1, L2 or L3
-}
-
-func (l *blueprintLabels) clean() bool {
-	level, ok := blueprint.Level(l.Level)
-	if !ok {
-		return false
-	}
-	l.Level = level
-	for _, v := range []struct {
-		text *string
-		max  int
-	}{{&l.Material, 200}, {&l.TP, 500}, {&l.Indicator, 500}} {
-		*v.text = strings.TrimSpace(*v.text)
-		if utf8.RuneCountInString(*v.text) > v.max || strings.IndexFunc(*v.text, func(r rune) bool { return unicode.IsControl(r) && r != '\n' && r != '\r' && r != '\t' }) != -1 {
-			return false
-		}
-	}
-	return true
-}
+type blueprintLabels = blueprint.Labels
 
 type blueprintQuestion struct {
 	ID       string `json:"question_id"`
@@ -62,6 +35,8 @@ type blueprintQuestion struct {
 	Group    string `json:"group_name"`
 	Type     string `json:"question_type"`
 	blueprintLabels
+	// What a teacher answered to the last suggestion from results.
+	Decision *blueprint.Decision `json:"decision,omitempty"`
 	// Labels of this question before it was edited in a replacement, until reviewed.
 	Suggestion *blueprintLabels `json:"suggestion,omitempty"`
 }
@@ -78,7 +53,7 @@ type blueprintDocument struct {
 }
 
 func blueprintRevision(tenantID, id int, uuid, checksum, hash string) string {
-	return submission.PayloadHash(fmt.Sprintf("v1:%d:%d:%q:%q:%s", tenantID, id, uuid, checksum, hash))
+	return blueprint.Revision(int64(tenantID), int64(id), uuid, checksum, hash)
 }
 
 var errBlueprintUnavailable = errors.New("bank unavailable")
@@ -115,7 +90,7 @@ func readBlueprint(c *fiber.Ctx, tx *sql.Tx) (*blueprintDocument, error) {
 	}
 	d.Revision = blueprintRevision(tenantID, id, uuid, checksum, submission.PayloadHash(key))
 	var raw string
-	var labels map[string]blueprintLabels
+	var labels map[string]blueprint.Record
 	err = tx.QueryRowContext(ctx, `SELECT version,labels FROM question_blueprint WHERE tenant_id=? AND package_id=? AND revision=?`, tenantID, id, d.Revision).Scan(&d.Version, &raw)
 	if err == nil {
 		if err := json.Unmarshal([]byte(raw), &labels); err != nil {
@@ -131,8 +106,8 @@ func readBlueprint(c *fiber.Ctx, tx *sql.Tx) (*blueprintDocument, error) {
 	for i, q := range source.Questions {
 		item := bank.items[q.ID]
 		d.byID[q.ID] = i
-		d.Questions = append(d.Questions, blueprintQuestion{ID: q.ID, Position: i + 1, Text: item.Text, Type: item.QuestionType, Group: item.GroupName, blueprintLabels: labels[q.ID]})
-		if old, ok := suggestions[q.ID]; ok && labels[q.ID] == (blueprintLabels{}) {
+		d.Questions = append(d.Questions, blueprintQuestion{ID: q.ID, Position: i + 1, Text: item.Text, Type: item.QuestionType, Group: item.GroupName, blueprintLabels: labels[q.ID].Labels, Decision: labels[q.ID].Decision})
+		if old, ok := suggestions[q.ID]; ok && labels[q.ID].Labels == (blueprintLabels{}) {
 			d.Questions[i].Suggestion = &old
 		}
 	}
@@ -151,6 +126,8 @@ func blueprintFailure(c *fiber.Ctx, err error) error {
 		return utils.ErrorResponse(c, 404, "Paket tidak ditemukan.")
 	case errors.Is(err, errBlueprintUnavailable):
 		return utils.ErrorResponse(c, 422, "Daftar soal paket ini tidak dapat dipastikan.")
+	case errors.Is(err, errBlueprintSize):
+		return utils.ErrorResponse(c, 413, "Kisi-kisi terlalu besar untuk satu paket.")
 	default:
 		return utils.ErrorResponse(c, 500, "Kisi-kisi tidak dapat diproses.")
 	}
@@ -186,7 +163,10 @@ type blueprintEdit struct {
 		Material  *string `json:"material"`
 		TP        *string `json:"tp"`
 		Indicator *string `json:"indicator"`
-		Level     *string `json:"level"` // absent in requests from an older page: keep the level
+		// What is absent stays as it is.
+		Level      *string `json:"level"`
+		Difficulty *string `json:"difficulty"`
+		Solo       *string `json:"solo"`
 	} `json:"changes"`
 }
 
@@ -227,50 +207,68 @@ func saveBlueprint(c *fiber.Ctx) error {
 			return utils.ErrorResponse(c, 400, "Ada soal yang tidak dikenal, berulang, atau belum lengkap.")
 		}
 		seen[change.ID] = true
-		labels := blueprintLabels{*change.Material, *change.TP, *change.Indicator, d.Questions[i].Level}
-		if change.Level != nil {
-			labels.Level = *change.Level
+		labels := d.Questions[i].blueprintLabels
+		labels.Material, labels.TP, labels.Indicator = *change.Material, *change.TP, *change.Indicator
+		for _, v := range []struct{ to, from *string }{{&labels.Level, change.Level}, {&labels.Difficulty, change.Difficulty}, {&labels.Solo, change.Solo}} {
+			if v.from != nil {
+				*v.to = *v.from
+			}
 		}
-		if !labels.clean() {
-			return utils.ErrorResponse(c, 400, "Periksa isi kolom. Maksimal 200 karakter untuk materi dan 500 untuk tujuan atau indikator.")
+		if !labels.Clean() {
+			return utils.ErrorResponse(c, 400, blueprintProblem(labels))
 		}
 		if d.Questions[i].blueprintLabels != labels {
+			if labels.Difficulty != d.Questions[i].Difficulty {
+				d.Questions[i].Decision = nil // the answer was about another label
+			}
 			d.Questions[i].blueprintLabels = labels
 			dirty = true
 		}
 	}
 	if dirty {
-		labels := map[string]blueprintLabels{}
-		for _, q := range d.Questions {
-			if q.blueprintLabels != (blueprintLabels{}) {
-				labels[q.ID] = q.blueprintLabels
-			}
-		}
-		raw, err := json.Marshal(labels)
-		if err != nil {
-			return blueprintFailure(c, err)
-		}
-		if len(raw) > maxAnalysisKeyBytes {
-			return utils.ErrorResponse(c, 413, "Kisi-kisi terlalu besar untuk satu paket.")
-		}
-		res, err := tx.ExecContext(ctx, `INSERT INTO question_blueprint(package_id,tenant_id,revision,version,labels) VALUES(?,?,?,?,?)
-  ON CONFLICT(package_id,tenant_id,revision) DO UPDATE SET labels=excluded.labels, version=excluded.version
-  WHERE question_blueprint.version=?`, d.packageID, d.tenantID, d.Revision, d.Version+1, string(raw), d.Version)
-		if err != nil {
-			return blueprintFailure(c, err)
-		}
-		if n, err := res.RowsAffected(); err != nil || n != 1 {
+		if err := d.store(c, tx, owner); errors.Is(err, errBlueprintChanged) {
 			return conflict()
-		}
-		d.Version++
-		if owner != 0 {
-			if err := teachingEvent(ctx, tx, c, owner, "blueprint", nil, d.packageID, d.Version); err != nil {
-				return blueprintFailure(c, err)
-			}
+		} else if err != nil {
+			return blueprintFailure(c, err)
 		}
 	}
 	if err := tx.Commit(); err != nil {
 		return blueprintFailure(c, err)
 	}
 	return utils.SuccessResponse(c, d, "Kisi-kisi tersimpan.")
+}
+
+var errBlueprintChanged = errors.New("blueprint changed")
+var errBlueprintSize = errors.New("blueprint too large")
+
+// store writes every label as the next version and tells the owner when an admin did it.
+func (d *blueprintDocument) store(c *fiber.Ctx, tx *sql.Tx, owner int) error {
+	ctx := c.UserContext()
+	labels := map[string]blueprint.Record{}
+	for _, q := range d.Questions {
+		if q.blueprintLabels != (blueprintLabels{}) || q.Decision != nil {
+			labels[q.ID] = blueprint.Record{Labels: q.blueprintLabels, Decision: q.Decision}
+		}
+	}
+	raw, err := json.Marshal(labels)
+	if err != nil {
+		return err
+	}
+	if len(raw) > maxAnalysisKeyBytes {
+		return errBlueprintSize
+	}
+	res, err := tx.ExecContext(ctx, `INSERT INTO question_blueprint(package_id,tenant_id,revision,version,labels) VALUES(?,?,?,?,?)
+  ON CONFLICT(package_id,tenant_id,revision) DO UPDATE SET labels=excluded.labels, version=excluded.version
+  WHERE question_blueprint.version=?`, d.packageID, d.tenantID, d.Revision, d.Version+1, string(raw), d.Version)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		return errors.Join(errBlueprintChanged, err)
+	}
+	d.Version++
+	if owner != 0 {
+		return teachingEvent(ctx, tx, c, owner, "blueprint", nil, d.packageID, d.Version)
+	}
+	return nil
 }

@@ -1,9 +1,12 @@
 package repository
 
 import (
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/saroel01/aether-cbt/internal/blueprint"
 
 	"github.com/saroel01/aether-cbt/internal/models"
 )
@@ -26,8 +29,10 @@ type SoalPackageInput struct {
 	AnswerKeyStatus    string // full|partial|none; defaults to "none" when empty
 	ClientKeyExposure  string // embedded_in_package|server_only|unknown; defaults to embedded_in_package
 	GradingSummaryJSON string
-	CheckErrors        *int // nil when the package has not been checked
-	CheckWarnings      *int
+	// Labels fill the kisi-kisi of the new package, by question.
+	Labels        map[string]blueprint.Labels
+	CheckErrors   *int // nil when the package has not been checked
+	CheckWarnings *int
 }
 
 // SoalPackageRepository manages metadata for uploaded iSpring packages. The package
@@ -72,7 +77,16 @@ func scanSoalPackage(s scanner) (*models.SoalPackage, error) {
 
 // Create inserts a new package metadata row and returns the created record (Requirement 3.6).
 func (r *SoalPackageRepository) Create(tenantID int, in SoalPackageInput) (*models.SoalPackage, error) {
-	return createSoalPackage(r.db, tenantID, in)
+	tx, err := r.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	pkg, err := createSoalPackage(tx, tenantID, in)
+	if err != nil {
+		return nil, err
+	}
+	return pkg, tx.Commit()
 }
 
 // CreateSoalPackageTx allows callers to persist package metadata and its ownership atomically.
@@ -80,10 +94,7 @@ func CreateSoalPackageTx(tx *sql.Tx, tenantID int, in SoalPackageInput) (*models
 	return createSoalPackage(tx, tenantID, in)
 }
 
-func createSoalPackage(db interface {
-	Exec(string, ...any) (sql.Result, error)
-	QueryRow(string, ...any) *sql.Row
-}, tenantID int, in SoalPackageInput) (*models.SoalPackage, error) {
+func createSoalPackage(db *sql.Tx, tenantID int, in SoalPackageInput) (*models.SoalPackage, error) {
 	entryPath := in.EntryPath
 	if entryPath == "" {
 		entryPath = "index.html"
@@ -114,6 +125,20 @@ func createSoalPackage(db interface {
 	id, err := res.LastInsertId()
 	if err != nil {
 		return nil, err
+	}
+	if len(in.Labels) > 0 {
+		labels, err := json.Marshal(in.Labels)
+		if err != nil {
+			return nil, err
+		}
+		checksum, hash := "", sha256.Sum256([]byte(in.AnswerKeyJSON))
+		if in.Checksum != nil {
+			checksum = *in.Checksum
+		}
+		if _, err := db.Exec(`INSERT INTO question_blueprint(package_id,tenant_id,revision,version,labels) VALUES(?,?,?,1,?)`,
+			id, tenantID, blueprint.Revision(int64(tenantID), id, in.PackageUUID, checksum, hex.EncodeToString(hash[:])), string(labels)); err != nil {
+			return nil, err
+		}
 	}
 	return scanSoalPackage(db.QueryRow(`SELECT `+soalPackageColumns+` FROM soal_package WHERE id=? AND tenant_id=? AND deleted_at IS NULL`, id, tenantID))
 }

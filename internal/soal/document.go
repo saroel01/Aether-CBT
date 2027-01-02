@@ -166,6 +166,8 @@ type Document struct {
 	Questions []Question
 	Files     []string // package-relative paths
 	Passages  []Passage
+	// Explanations say why an answer is right, by question. They give the key away.
+	Explanations map[string]Passage
 
 	// Arrange draws a paper by the rules of the program that made the quiz: the one of a
 	// package when it has packages, otherwise the one that belongs to code. Nil for a

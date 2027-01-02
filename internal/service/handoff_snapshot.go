@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/saroel01/aether-cbt/internal/blueprint"
 	"strings"
 
 	"github.com/saroel01/aether-cbt/internal/ispring"
@@ -230,8 +231,7 @@ func someNames(names []string) string {
 }
 
 func handoffBlueprintRevision(tenantID, packageID int64, packageUUID, checksum, keyHash string) string {
-	sum := sha256.Sum256([]byte(fmt.Sprintf("v1:%d:%d:%q:%q:%s", tenantID, packageID, packageUUID, checksum, keyHash)))
-	return hex.EncodeToString(sum[:])
+	return blueprint.Revision(tenantID, packageID, packageUUID, checksum, keyHash)
 }
 
 func normalizeHandoffBlueprint(raw []byte, key *ispring.AnswerKey) (json.RawMessage, error) {
@@ -241,13 +241,7 @@ func normalizeHandoffBlueprint(raw []byte, key *ispring.AnswerKey) (json.RawMess
 	if len(raw) > 8<<20 {
 		return nil, ErrHandoffConflict
 	}
-	type label struct {
-		Material  string `json:"material"`
-		TP        string `json:"tp"`
-		Indicator string `json:"indicator"`
-		Level     string `json:"level,omitempty"`
-	}
-	var labels map[string]label
+	var labels map[string]blueprint.Record
 	d := json.NewDecoder(strings.NewReader(string(raw)))
 	d.DisallowUnknownFields()
 	if err := d.Decode(&labels); err != nil || labels == nil {

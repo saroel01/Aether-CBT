@@ -1,4 +1,4 @@
-export interface Tags { material: string; tp: string; level?: string; indicator: string }
+export interface Tags { material: string; tp: string; level?: string; indicator: string; difficulty?: string; solo?: string }
 export interface Change extends Tags { question_id: string }
 export interface BankQuestion extends Change {
 	bank_position: number;
@@ -19,21 +19,48 @@ export interface PreviewRow extends Change {
 }
 export interface Preview extends Version { rows: PreviewRow[] }
 
+/** What can be said about a question. The optional ones are not missed when a teacher leaves them out. */
 export const fields = [
-	{ key: 'material', label: 'Materi', limit: 200, hint: '' },
-	{ key: 'tp', label: 'Tujuan pembelajaran', limit: 500, hint: '' },
-	{ key: 'level', label: 'Level kognitif', limit: 20, hint: 'Tingkat berpikir yang dibutuhkan untuk menjawab soal.' },
-	{ key: 'indicator', label: 'Indikator soal', limit: 500, hint: 'Kemampuan yang diuji oleh soal ini.' }
+	{ key: 'material', label: 'Materi', limit: 200, hint: '', optional: false },
+	{ key: 'tp', label: 'Tujuan pembelajaran', limit: 2000, hint: '', optional: false },
+	{ key: 'level', label: 'Level kognitif', limit: 20, hint: 'Tingkat berpikir yang dibutuhkan untuk menjawab soal.', optional: false },
+	{ key: 'indicator', label: 'Indikator soal', limit: 2000, hint: 'Kemampuan yang diuji oleh soal ini.', optional: false },
+	{ key: 'difficulty', label: 'Kesulitan', limit: 20, hint: 'Perkiraan Anda. Hasil ujian nanti bisa menyarankan label lain.', optional: true },
+	{ key: 'solo', label: 'Taksonomi SOLO', limit: 20, hint: '', optional: true }
 ] as const;
 
-export const levels = [
+type Option = { value: string; label: string };
+export const levels: Option[] = [
 	{ value: 'L1', label: 'L1 Memahami' },
 	{ value: 'L2', label: 'L2 Menerapkan' },
-	{ value: 'L3', label: 'L3 Menalar' }
+	{ value: 'L3', label: 'L3 Menalar' },
+	{ value: 'C1', label: 'C1 Mengingat' },
+	{ value: 'C2', label: 'C2 Memahami' },
+	{ value: 'C3', label: 'C3 Menerapkan' },
+	{ value: 'C4', label: 'C4 Menganalisis' },
+	{ value: 'C5', label: 'C5 Mengevaluasi' },
+	{ value: 'C6', label: 'C6 Mencipta' }
+];
+export const difficulties: Option[] = [
+	{ value: 'easy', label: 'Mudah' },
+	{ value: 'medium', label: 'Sedang' },
+	{ value: 'hard', label: 'Sukar' }
+];
+const solos: Option[] = [
+	{ value: 'U', label: 'Unistruktural' },
+	{ value: 'M', label: 'Multistruktural' },
+	{ value: 'R', label: 'Relasional' },
+	{ value: 'E', label: 'Abstrak diperluas' }
 ];
 
+/** The list a label is chosen from, if it has one. */
+export const choicesFor: Partial<Record<keyof Tags, Option[]>> = { level: levels, difficulty: difficulties, solo: solos };
+
+/** SOLO is for the few who use it: it only appears where somebody filled it in. */
+export const fieldsFor = (questions: Partial<Tags>[]) => fields.filter(f => f.key !== 'solo' || questions.some(q => q.solo));
+
 export function tagLabel(key: keyof Tags, value: string | undefined): string {
-	return (key === 'level' && levels.find(l => l.value === value)?.label) || value || '';
+	return choicesFor[key]?.find(l => l.value === value)?.label || value || '';
 }
 
 const wordsOf = (text: string) => text.normalize('NFKC').toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
@@ -54,7 +81,7 @@ export function copiesQuestion(question: string, label: string): boolean {
 export function documentIssues(questions: BankQuestion[]): { incomplete: number[]; copied: number[] } {
 	const numbers = (list: BankQuestion[]) => list.map(q => q.bank_position);
 	return {
-		incomplete: numbers(questions.filter(q => fields.some(({ key }) => !q[key]?.trim()))),
+		incomplete: numbers(questions.filter(q => fields.some(({ key, optional }) => !optional && !q[key]?.trim()))),
 		copied: numbers(questions.filter(q => (['material', 'tp', 'indicator'] as const).some(key => copiesQuestion(q.question_text ?? '', q[key] ?? ''))))
 	};
 }
@@ -78,9 +105,10 @@ export function hasTags(item: Partial<Tags>): boolean {
 }
 
 function changeFor(original: BankQuestion, input: Tags, keepBlank: boolean): Change {
-	const change: Change = { question_id: original.question_id, material: '', tp: '', level: '', indicator: '' };
+	const change: Change = { question_id: original.question_id, material: '', tp: '', level: '', indicator: '', difficulty: '', solo: '' };
 	for (const { key } of fields) {
-		change[key] = input[key]?.trim() || (keepBlank ? original[key] || '' : '');
+		// What a file or a screen does not know about stays as it is.
+		change[key] = input[key]?.trim() || (keepBlank || input[key] === undefined ? original[key] || '' : '');
 	}
 	return change;
 }

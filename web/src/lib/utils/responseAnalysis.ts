@@ -1,5 +1,3 @@
-import type { ItemDifficultyAnalysis } from '#lib/types/api.js';
-
 export type Topic = 'material' | 'tp';
 export type View = 'item' | 'type' | 'group' | Topic;
 export interface Breakdown {
@@ -12,11 +10,52 @@ export interface Breakdown {
 	success_rate: number | null;
 }
 
-export interface ResponseItem extends Omit<ItemDifficultyAnalysis, 'difficulty_classification' | 'success_rate'>, Breakdown {
+export type Difficulty = 'easy' | 'medium' | 'hard';
+
+/** How difficult a question turned out. The server works it out, the same for every screen. */
+export interface Reading {
+	students: number;
+	sum: number;
+	/** Mean of the points in percent, on the first try. */
+	share: number;
+	/** Percent of the students with all points. */
+	full: number;
+	band?: Difficulty;
+	rough?: boolean;
+	extreme?: 'right' | 'wrong';
+}
+
+export interface Power {
+	value: number;
+	label: 'good' | 'fair' | 'weak' | 'unclear';
+	check?: boolean;
+	students: number;
+}
+
+export interface Decision { kept?: boolean; from?: Difficulty; to: Difficulty; students: number; share: number; by: string; at: string }
+
+export interface ResponseItem extends Breakdown {
+	soal_package_id: number;
+	package_nama: string;
+	mapel_id: number;
+	question_id: string;
+	question_text: string;
+	question_type: string;
 	material?: string;
 	tp?: string;
 	level?: string;
 	indicator?: string;
+	difficulty?: Difficulty | '';
+	solo?: string;
+	reading?: Reading;
+	/** All classes together, without naming them. */
+	overall?: Reading;
+	power?: Power;
+	rival?: string;
+	suggestion?: Difficulty;
+	decision?: Decision;
+	can_label?: boolean;
+	no_class?: 'guess' | 'routed' | 'given';
 	/** How scores for this question were corrected after the exam. */
 	correction?: 'key' | 'all';
 	can_correct?: boolean;
@@ -85,13 +124,36 @@ export function rateLabel(stats: Breakdown): string {
 	return stats.unknown_count ? 'benar terkonfirmasi' : 'benar';
 }
 
-export function classify(rate: number | null): string {
-	if (rate === null) return '';
-	if (rate > 85) return 'Sangat mudah';
-	if (rate >= 70) return 'Mudah';
-	if (rate >= 50) return 'Sedang';
-	if (rate >= 30) return 'Sukar';
-	return 'Sangat sukar';
+export const powerLabel: Readonly<Record<Power['label'], string>> = { good: 'baik', fair: 'cukup', weak: 'kurang', unclear: 'belum jelas' };
+
+/** Why a question has numbers but no class. */
+export function noClassReason(q: ResponseItem): string {
+	switch (q.no_class) {
+		case 'guess': return 'Tidak digolongkan karena mudah ditebak.';
+		case 'routed': return 'Tidak digolongkan karena hanya siswa tertentu yang diarahkan ke soal ini.';
+		case 'given': return 'Tidak digolongkan karena semua siswa diberi nilai penuh.';
+	}
+	return q.reading && !q.reading.band ? 'Digolongkan mulai 20 siswa.' : '';
+}
+
+/** What deserves a look at the question itself. */
+export function warningsFor(q: ResponseItem): string[] {
+	const out: string[] = [];
+	const extreme = (q.overall ?? q.reading)?.extreme;
+	if (q.power?.check) {
+		out.push('Periksa kunci. ' + (q.rival ? `Siswa yang nilainya tinggi lebih banyak memilih “${q.rival}”.` : 'Siswa yang nilainya tinggi justru sering salah di soal ini.'));
+	} else if (extreme === 'wrong') out.push('Hampir semua salah. Periksa soal dan kuncinya.');
+	if (extreme === 'right') out.push('Hampir semua benar. Periksa apakah soalnya terlalu mudah atau jawabannya terlihat.');
+	return out;
+}
+
+/** The mean over several questions, weighted by the students who got each. */
+export function meanShare(items: ResponseItem[]): number | null {
+	let sum = 0, students = 0;
+	for (const { reading } of items) {
+		if (reading) { sum += reading.sum; students += reading.students; }
+	}
+	return students ? 100 * sum / students : null;
 }
 
 // Count presentations, not students. Never average per-item percentages: draws differ.
@@ -160,21 +222,6 @@ export function rowsFor(items: ResponseItem[], view: View, sessions?: ReadonlyMa
 	});
 }
 
-// Older servers return just a list, without the split between partial/blank/wrong.
-export function legacyAnalysis(list: ItemDifficultyAnalysis[]): Analysis {
-	const packages = new Map<number, string>();
-	const items = list.map(q => {
-		if (q.soal_package_id > 0) packages.set(q.soal_package_id, q.package_nama || 'Tanpa nama');
-		return {
-			...q, partial_count: 0, incorrect_count: 0, empty_count: 0,
-			unknown_count: q.total_attempts - q.correct_count,
-			not_drawn_count: null, group_name: '', group_index: 0,
-			success_rate: q.correct_count > 0 ? q.success_rate : null
-		};
-	});
-	return { packages: Array.from(packages, ([id, name]) => ({ id, name })), sessions: [], classes: [], items };
-}
-
 export function coverageFor(items: ResponseItem[], field: Topic) {
 	const mapped = items.filter(q => q[field]?.trim());
 	return { linked: mapped.length, shown: mapped.filter(q => q.total_attempts > 0).length };
@@ -182,7 +229,7 @@ export function coverageFor(items: ResponseItem[], field: Topic) {
 
 // These are prompts for review, not estimates of mastery. Partial answers,
 // blanks and unresolved records are not treated as explicit mistakes.
-export function evidenceFor(items: ResponseItem[], view: 'item' | Topic) {
+export function evidenceFor(items: ResponseItem[], view: Topic) {
 	const shown = items.filter(q => q.total_attempts > 0);
 	const eligible = shown.filter(q => q.total_attempts >= 10 && !q.unknown_count);
 	const flagged = eligible.filter(q => q.incorrect_count * 2 > q.total_attempts);
@@ -195,17 +242,15 @@ export function evidenceFor(items: ResponseItem[], view: 'item' | Topic) {
 		};
 	}
 	if (!flagged.length) return null;
-	if (view !== 'item' && new Set(flagged.map(q => q.question_id)).size >= 2 &&
+	if (new Set(flagged.map(q => q.question_id)).size >= 2 &&
 		flagged.length === shown.length && shown.every(q => q[view]?.trim() && q.soal_package_id === shown[0]!.soal_package_id)) {
 		return {
 			label: view === 'material' ? 'Bahas ulang materi' : 'Bahas ulang tujuan pembelajaran',
 			reason: `Lebih dari separuh jawaban salah pada ${flagged.length} dari ${shown.length} soal yang tampil, masing-masing minimal 10 kali.`
 		};
 	}
-	const q = flagged[0]!;
 	return {
 		label: 'Periksa soal',
-		reason: view === 'item' ? `${q.incorrect_count} salah dari ${q.total_attempts} kali tampil.`
-			: `${flagged.length} dari ${shown.length} soal yang tampil mencatat lebih dari 50% salah dan tampil minimal 10 kali.`
+		reason: `${flagged.length} dari ${shown.length} soal yang tampil mencatat lebih dari 50% salah dan tampil minimal 10 kali.`
 	};
 }

@@ -215,7 +215,7 @@ func stagePackageReplacement(c *fiber.Ctx) error {
 	if out.ID, err = res.LastInsertId(); err != nil {
 		return teachingError(c)
 	}
-	_, _, out.Summary, err = carryBlueprint(ctx, tx, id, questions)
+	_, _, out.Summary, err = carryBlueprint(ctx, tx, id, questions, in.Labels)
 	if err == nil {
 		err = tx.QueryRowContext(ctx, `SELECT count(*) FROM exam WHERE tenant_id=? AND soal_package_id=? AND deleted_at IS NULL`, tenant, id).Scan(&out.Summary.Exams)
 	}
@@ -269,9 +269,9 @@ func teachingActorName(ctx context.Context, tx *sql.Tx, tenant, actor int, role 
 
 // carryBlueprint moves the labels of unchanged questions. Labels of edited questions are
 // only suggested, because the edit may have changed what the question measures.
-func carryBlueprint(ctx context.Context, tx *sql.Tx, oldID int, questions []soalpkg.QuestionMatch) (labels, suggestions map[string]blueprintLabels, sum replacementSummary, err error) {
-	labels, suggestions = map[string]blueprintLabels{}, map[string]blueprintLabels{}
-	old := map[string]blueprintLabels{}
+func carryBlueprint(ctx context.Context, tx *sql.Tx, oldID int, questions []soalpkg.QuestionMatch, fresh map[string]blueprintLabels) (labels map[string]blueprint.Record, suggestions map[string]blueprintLabels, sum replacementSummary, err error) {
+	labels, suggestions = map[string]blueprint.Record{}, map[string]blueprintLabels{}
+	old := map[string]blueprint.Record{}
 	var raw string
 	err = tx.QueryRowContext(ctx, `SELECT labels FROM question_blueprint WHERE package_id=? ORDER BY rowid DESC LIMIT 1`, oldID).Scan(&raw)
 	if err == nil {
@@ -287,29 +287,36 @@ func carryBlueprint(ctx context.Context, tx *sql.Tx, oldID int, questions []soal
 	for _, q := range questions {
 		label, known := old[q.OldID]
 		if !known {
-			label = waiting[q.OldID] // still not reviewed after an earlier replacement
+			label.Labels = waiting[q.OldID] // still not reviewed after an earlier replacement
 		}
-		filled := label != (blueprintLabels{})
+		filled, own := label.Labels != (blueprintLabels{}), fresh[q.ID]
 		switch q.Status {
 		case soalpkg.QuestionSame:
 			sum.Same++
 			if filled && known {
+				// What a teacher wrote here wins; the new file only fills what is blank.
+				label.Fill(own)
 				labels[q.ID] = label
-			} else if filled {
-				suggestions[q.ID] = label
+				sum.Carried++
+				own = blueprintLabels{}
+			} else if filled && own == (blueprintLabels{}) {
+				suggestions[q.ID] = label.Labels
 			}
 		case soalpkg.QuestionChanged:
 			sum.Changed++
-			if filled {
-				suggestions[q.ID] = label
+			if filled && own == (blueprintLabels{}) {
+				suggestions[q.ID] = label.Labels
 			}
 		case soalpkg.QuestionNew:
 			sum.New++
 		case soalpkg.QuestionRemoved:
 			sum.Removed++
 		}
+		if own != (blueprintLabels{}) {
+			labels[q.ID] = blueprint.Record{Labels: own}
+		}
 	}
-	sum.Carried, sum.Suggested = len(labels), len(suggestions)
+	sum.Suggested = len(suggestions)
 	return
 }
 
@@ -354,10 +361,11 @@ func confirmPackageReplacement(c *fiber.Ctx) error {
 	if err := checkPracticeSwap(ctx, tx, id, in.GradingSummaryJSON); err != nil {
 		return packageChangeError(c, err)
 	}
-	labels, suggestions, summary, err := carryBlueprint(ctx, tx, id, questions)
+	labels, suggestions, summary, err := carryBlueprint(ctx, tx, id, questions, in.Labels)
 	if err != nil {
 		return teachingError(c)
 	}
+	in.Labels = nil // merged above
 	pkg, err := repository.CreateSoalPackageTx(tx, tenant, in.SoalPackageInput)
 	if err != nil {
 		return teachingError(c)

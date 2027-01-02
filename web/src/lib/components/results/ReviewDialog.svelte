@@ -131,7 +131,7 @@
 				</div>
 			{/if}
 			{#key `${index}-${withKey}`}
-				<QuestionSheet question={q} passage={q.passage === undefined ? undefined : passages[q.passage]} number={q.type === 'info' ? '' : names[index]!.mark} {files} {desktop} {solution} mine={both || q.type === 'essay' ? q.answer : undefined} />
+				<QuestionSheet question={q} passage={q.passage === undefined ? undefined : passages[q.passage]} number={q.type === 'info' ? '' : names[index]!.mark} explanation={withKey || !choice ? q.explanation : undefined} {files} {desktop} {solution} mine={both || q.type === 'essay' ? q.answer : undefined} />
 			{/key}
 		{:else if busy}<p class="memuat" role="status">Memuat pembahasan…</p>
 		{:else}

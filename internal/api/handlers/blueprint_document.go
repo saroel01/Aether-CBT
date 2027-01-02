@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"net/url"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -55,6 +56,7 @@ type blueprintRowPrint struct {
 	kind                string
 	material, tp, level string
 	indicator           string
+	difficulty          string
 }
 
 // documentBlueprint makes the kisi-kisi for the archive, for printing and for students.
@@ -81,7 +83,7 @@ func documentBlueprint(c *fiber.Ctx) error {
 	}
 	rows := make([]blueprintRowPrint, len(d.Questions))
 	for i, q := range d.Questions {
-		rows[i] = blueprintRowPrint{q.Position, blueprintType(q.Type), q.Material, q.TP, blueprint.LevelLabel(q.Level), q.Indicator}
+		rows[i] = blueprintRowPrint{q.Position, blueprintType(q.Type), q.Material, q.TP, blueprint.LevelLabel(q.Level), q.Indicator, blueprint.DifficultyLabel(q.Difficulty)}
 	}
 	data, err := renderBlueprint(d.name, h, rows)
 	if err != nil {
@@ -119,6 +121,14 @@ func renderBlueprint(name string, h blueprintHeading, rows []blueprintRowPrint) 
 		title string
 		width float64
 	}{{"No.", 11}, {"Materi", 45}, {"Tujuan pembelajaran", 71}, {"Indikator soal", 88}, {"Level kognitif", 29}, {"Bentuk soal", 31}}
+	rated := slices.ContainsFunc(rows, func(r blueprintRowPrint) bool { return r.difficulty != "" })
+	if rated {
+		columns[2].width, columns[3].width = 62, 77
+		columns = append(columns, struct {
+			title string
+			width float64
+		}{"Kesulitan", 20})
+	}
 
 	pdf := gofpdf.New("L", "mm", "A4", "")
 	pdf.AddUTF8FontFromBytes("Go", "", goregular.TTF)
@@ -178,6 +188,9 @@ func renderBlueprint(name string, h blueprintHeading, rows []blueprintRowPrint) 
 	pdf.SetLineWidth(0.18)
 	for _, row := range rows {
 		cells := []string{fmt.Sprint(row.number), row.material, row.tp, row.indicator, row.level, row.kind}
+		if rated {
+			cells = append(cells, row.difficulty)
+		}
 		texts := make([][]string, len(cells))
 		height := 8.0
 		for i, text := range cells {

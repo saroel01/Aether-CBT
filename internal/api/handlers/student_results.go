@@ -15,6 +15,7 @@ import (
 	"github.com/saroel01/aether-cbt/internal/api/middleware"
 	"github.com/saroel01/aether-cbt/internal/db"
 	"github.com/saroel01/aether-cbt/internal/ispring"
+	"github.com/saroel01/aether-cbt/internal/itemstats"
 	"github.com/saroel01/aether-cbt/internal/soal"
 	"github.com/saroel01/aether-cbt/internal/soalpkg"
 	"github.com/saroel01/aether-cbt/internal/submission"
@@ -77,11 +78,13 @@ type studentPart struct {
 	Essays    int `json:"essays"`
 	// Varied means that not every participant received the same questions.
 	Varied bool `json:"varied"`
-	// Fully right answers by how many participants managed the question. Empty when too few
+	// Fully right answers by how the participants did on the question. Empty when too few
 	// participants took part to say what is difficult.
 	Easy   *difficultyCount `json:"easy,omitempty"`
 	Medium *difficultyCount `json:"medium,omitempty"`
 	Hard   *difficultyCount `json:"hard,omitempty"`
+	// Guessable questions are left out of these counts.
+	Guessable int `json:"guessable,omitempty"`
 	// Review tells whether questions and keys may be read: open, off, busy or missing.
 	Review string `json:"review"`
 
@@ -105,8 +108,8 @@ const (
 	reviewBusy    = "busy"    // another exam still uses these questions
 	reviewMissing = "missing" // the student handed nothing in
 
-	// Fewer participants than this say little about how difficult a question is.
-	minForDifficulty = 10
+	// With fewer participants a percentage would tell who was right.
+	minForShare = 10
 )
 
 // sameQuestions matches package o with package k when both came from the same iSpring file.
@@ -191,19 +194,18 @@ func (s *studentPart) read(ctx context.Context, tenant, student int) error {
 		return err
 	}
 	s.Taken, s.Score, s.Provisional = true, finalScore(points, max, awaiting), provisionalScore(points, max, essays)
-	rows, err := db.DB.QueryContext(ctx, `SELECT d.question_type='essayQuestion',COALESCE(d.max_points,0),COALESCE(d.answer_state,''),COALESCE(d.status,''),COALESCE(q.received,0),COALESCE(q.correct,0)
+	rows, err := db.DB.QueryContext(ctx, `SELECT d.question_type='essayQuestion',COALESCE(d.max_points,0),COALESCE(d.answer_state,''),COALESCE(d.status,''),COALESCE(q.band,'')
  FROM hasil_tes_detail d LEFT JOIN tryout_question q ON q.session_id=? AND q.question_id=d.question_id WHERE d.hasil_tes_id=?`, s.SessionID, s.resultID)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
-	bands := [3]difficultyCount{}
+	bands, sorted := map[string]*difficultyCount{itemstats.Easy: {}, itemstats.Medium: {}, itemstats.Hard: {}}, false
 	for rows.Next() {
 		var essay bool
 		var max float64
-		var state, status string
-		var received, correct int
-		if err := rows.Scan(&essay, &max, &state, &status, &received, &correct); err != nil {
+		var state, status, band string
+		if err := rows.Scan(&essay, &max, &state, &status, &band); err != nil {
 			return err
 		}
 		outcome := questionOutcome(essay, max, state, status)
@@ -224,29 +226,20 @@ func (s *studentPart) read(ctx context.Context, tenant, student int) error {
 		default:
 			s.Wrong++
 		}
-		if received >= minForDifficulty {
-			band := &bands[difficulty(received, correct)]
-			band.Of++
+		if band == "guess" {
+			s.Guessable++
+		} else if count := bands[band]; count != nil {
+			sorted = true
+			count.Of++
 			if outcome == "right" {
-				band.Right++
+				count.Right++
 			}
 		}
 	}
-	if bands[0].Of+bands[1].Of+bands[2].Of > 0 {
-		s.Easy, s.Medium, s.Hard = &bands[0], &bands[1], &bands[2]
+	if sorted {
+		s.Easy, s.Medium, s.Hard = bands[itemstats.Easy], bands[itemstats.Medium], bands[itemstats.Hard]
 	}
 	return rows.Err()
-}
-
-// difficulty is 0 for a question most participants managed, 2 for one that most did not.
-func difficulty(received, correct int) int {
-	switch {
-	case correct*10 >= received*7:
-		return 0
-	case correct*10 >= received*4:
-		return 1
-	}
-	return 2
 }
 
 func questionOutcome(essay bool, max float64, state, status string) string {
@@ -346,8 +339,10 @@ type reviewQuestion struct {
 	Max     float64           `json:"max"`
 	Answer  soal.Answer       `json:"answer"`
 	Key     *ispring.Solution `json:"key,omitempty"`
-	Bonus   bool              `json:"bonus,omitempty"`   // everybody got full points
-	Pending bool              `json:"pending,omitempty"` // an essay that waits for the teacher
+	// Explanation is what the teacher wrote about the right answer.
+	Explanation *soal.Passage `json:"explanation,omitempty"`
+	Bonus       bool          `json:"bonus,omitempty"`   // everybody got full points
+	Pending     bool          `json:"pending,omitempty"` // an essay that waits for the teacher
 	// How many percent of the participants were fully right.
 	RightShare *int `json:"right_share,omitempty"`
 }
@@ -479,7 +474,7 @@ func studentReview(c *fiber.Ctx) error {
 			return studentResultError(c, err)
 		}
 		q.Outcome = questionOutcome(q.Kind == ispring.QuestionType(soal.TypeEssay), q.Max, state, status)
-		if received >= minForDifficulty {
+		if received >= minForShare {
 			share := (200*correct + received) / (2 * received)
 			q.RightShare = &share
 		}
@@ -513,6 +508,10 @@ func studentReview(c *fiber.Ctx) error {
 			solution := ispring.Solve(original, k).Shown(paper.Items[i], original)
 			q.Key = &solution
 		}
+		// A wrong key may have a wrong explanation.
+		if about, known := doc.Explanations[shown.ID]; known && correction.Mode == "" {
+			q.Explanation = &about
+		}
 		out = append(out, q)
 	}
 	return utils.SuccessResponse(c, fiber.Map{"subject": part.Subject, "questions": out, "passages": sheet.Passages}, "Pembahasan")
@@ -521,7 +520,7 @@ func studentReview(c *fiber.Ctx) error {
 func studentReviewFile(c *fiber.Ctx) error {
 	_, dir, doc, paper, _, err := reviewSource(c)
 	n, numberErr := c.ParamsInt("file")
-	if err != nil || numberErr != nil || !paper.Shows(doc, n) {
+	if err != nil || numberErr != nil || !paper.ReviewShows(doc, n) {
 		return utils.ErrorResponse(c, fiber.StatusNotFound, "Berkas tidak ditemukan.")
 	}
 	c.Set("Cache-Control", "private, max-age=3600")
