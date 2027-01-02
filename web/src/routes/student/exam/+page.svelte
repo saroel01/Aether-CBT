@@ -19,6 +19,7 @@
 	import { QuestionFiles } from '#lib/exam/files.svelte.js';
 	import { answersBody, clearAnswers, dropOldAnswers, loadAnswers, loadByToken, saveAnswers } from '#lib/exam/savedAnswers.js';
 	import { copyOutcome, createAnswerCopy, newestAnswers, readPlays, readServerCopy, type CopyResult } from '#lib/exam/answerCopy.js';
+	import { closePart, isFresh, readPart, type ExamPart } from '#lib/exam/parts.js';
 	import { mediaOf, progress, type Answer, type Sheet } from '#lib/exam/sheet.js';
 	import { LATER_ANSWERS, readStudentReceipt } from '#lib/exam/studentReceipt.js';
 	import { createStepLine, heldStep, holdStep, type StepEvent, type StepLine, type StepReply } from '#lib/exam/steps.js';
@@ -108,6 +109,12 @@
 	let answers = $state.raw<Answer[]>([]);
 	let unsure = $state.raw<boolean[]>([]);
 	let index = $state(0);
+	/** Of a test in two parts: the part on the screen. */
+	let part = $state.raw<ExamPart>();
+	let partBegins = $state(false);
+	/** Part 1 is on its way to the server, which then gives Part 2. */
+	let closing = $state.raw<ReturnType<typeof closePart>>();
+	let reloading = false;
 	let answersSaved = $state(true);
 	// How new the answers are: the device that holds the attempt, and the changes made on it.
 	let epoch = 0;
@@ -124,7 +131,7 @@
 	/** The time ran out, so the student did not press Kumpulkan. */
 	let timeUp = $state(false);
 	const sheetClosed = $derived((submitted || quarantinedReview) && !reading);
-	const allowFinish = $derived(!!sheet && !locked && !resultVisible && !forceSubmitSent);
+	const allowFinish = $derived(!!sheet && !locked && !resultVisible && !forceSubmitSent && !closing);
 	const scope = $derived({ tenantId, pesertaId, sessionId, attemptToken });
 
 	/** What both screens need. Getters, so that the clock renews nothing but the clock. */
@@ -139,9 +146,12 @@
 		get timeDelayed() { return syncDelayed; },
 		get saved() { return answersSaved; },
 		get copied() { return !copyFailing && !lineFailing; },
-		get blocked() { return locked || showCheatModal || (resultVisible && !reading); },
+		get part() { return part; },
+		get partBegins() { return partBegins; },
+		onpart: () => { partBegins = false; },
+		get blocked() { return locked || !!closing || showCheatModal || (resultVisible && !reading); },
 		get canFinish() { return allowFinish; },
-		onanswer: setAnswer, onunsure: toggleUnsure, onmove: moveTo, onfinish: () => triggerForceSubmit()
+		onanswer: setAnswer, onunsure: toggleUnsure, onmove: moveTo, onfinish: () => { if (part?.part === 1) handInPart(); else triggerForceSubmit(); }
 	};
 
 	// Timer handles cleaned up strictly onDestroy
@@ -174,7 +184,7 @@
 		loadError = '';
 		try {
 			const res = await examContent('questions', AbortSignal.timeout(LOAD_TIMEOUT_MS));
-			const { data } = (await res.json()) as { data: { attempt_key: string; epoch?: number; sheet: Sheet; saved?: unknown; crafter?: CrafterSheet; steps?: { start: StepReply; animate: boolean } } };
+			const { data } = (await res.json()) as { data: { attempt_key: string; epoch?: number; sheet: Sheet; part?: unknown; saved?: unknown; crafter?: CrafterSheet; steps?: { start: StepReply; animate: boolean } } };
 			if (destroyed) return;
 			if (data.steps && !(await openSteps(data.attempt_key, data.steps))) return;
 			const total = data.sheet.questions.length;
@@ -186,7 +196,9 @@
 			rev = known?.rev ?? 0;
 			answers = known?.answers ?? Array.from({ length: total }, () => ({}));
 			unsure = known?.unsure ?? [];
-			index = Math.max(Math.min(known?.index ?? 0, total - 1), 0);
+			part = readPart(data.part);
+			index = Math.max(Math.min(known?.index ?? 0, total - 1), part?.from ?? 0, 0);
+			partBegins = isFresh(part, index, answers, unsure);
 			// Videos are read while they play; everything else is on the device before it is needed.
 			videos.clear();
 			for (const q of data.sheet.questions) {
@@ -305,7 +317,7 @@
 		void files?.loadAll(fileList);
 	}
 	function storeAnswers(): void {
-		answersSaved = saveAnswers(submissionStorage(), scope, { attemptKey, answers, unsure, index, epoch, rev });
+		answersSaved = saveAnswers(submissionStorage(), scope, { attemptKey, answers, unsure, index, epoch, rev, ...(part ? { part: part.part } : {}) });
 	}
 	function changed(): void {
 		rev++;
@@ -314,9 +326,47 @@
 	}
 	const countAnswered = (): number => sheet?.questions.filter((q, i) => q.type !== 'info' && progress(q, answers[i]) !== 'empty').length ?? 0;
 
+	const copyBody = (rev: number): string => JSON.stringify({
+		rev, answers, unsure, index, answered: countAnswered(), total: part?.total ?? sheet?.questions.filter(q => q.type !== 'info').length ?? 0, plays: files?.plays,
+		...(part ? { part: part.part } : {})
+	});
+
+	/** Hands in Part 1. The questions stay locked until the server has chosen Part 2. */
+	function handInPart(): void {
+		if (!allowFinish) return;
+		rev++;
+		storeAnswers();
+		const body = copyBody(rev);
+		closing = closePart({
+			send: async () => (await fetch(apiUrl('/exam/part'), {
+				method: 'POST', redirect: 'error', signal: AbortSignal.timeout(12_000),
+				headers: { 'Content-Type': 'application/json', 'X-Aether-Attempt': attemptToken }, body
+			})).status,
+			settled: outcome => {
+				closing = undefined;
+				if (destroyed || forceSubmitSent) return;
+				if (outcome === 'done') void reloadSheet();
+				else void syncRemainingTime(); // locked, out of time, or another device took over
+			},
+			later: (run, ms) => setTimeout(run, ms), cancel: clearTimeout
+		});
+	}
+
+	/** Asks for the questions again, because the server is in another part than this page. */
+	async function reloadSheet(): Promise<void> {
+		if (destroyed || reloading || loadingSheet) return;
+		reloading = true;
+		try {
+			sheet = undefined;
+			await loadSheet();
+		} finally {
+			reloading = false;
+		}
+	}
+
 	/** Gives the server a copy, so that another device can go on from here. */
 	async function sendCopy(rev: number, leaving: boolean): Promise<CopyResult> {
-		const body = JSON.stringify({ rev, answers, unsure, index, answered: countAnswered(), total: sheet?.questions.filter(q => q.type !== 'info').length ?? 0, plays: files?.plays });
+		const body = copyBody(rev);
 		const res = await fetch(apiUrl('/exam/answers'), {
 			method: 'POST',
 			redirect: 'error',
@@ -327,13 +377,14 @@
 			body
 		});
 		const outcome = copyOutcome(res.status);
+		if (res.status === 412 && !leaving && !forceSubmitSent && !closing) void reloadSheet();
 		if (outcome === 'stop' && !leaving && !destroyed) void syncRemainingTime();
 		if (outcome !== 'saved') return { outcome };
 		const { data } = (await res.json()) as { data?: { rev?: number } };
 		return { outcome, rev: data?.rev ?? rev };
 	}
 	function setAnswer(i: number, answer: Answer): void {
-		if (resultVisible || locked || forceSubmitSent) return;
+		if (resultVisible || locked || forceSubmitSent || closing || i < (part?.from ?? 0)) return;
 		answers = answers.map((a, n) => (n === i ? answer : a));
 		changed();
 	}
@@ -534,10 +585,11 @@
 	/** The server handed in its copy, but the answers on this device may be newer. Sends them. */
 	function sendOwnAnswers(): boolean {
 		if (!pendingPayload) {
-			const own = sheet ? answers : loadByToken(submissionStorage(), scope)?.answers;
+			const kept = loadByToken(submissionStorage(), scope);
+			const own = sheet ? answers : kept?.answers;
 			const held = heldWords();
 			if (!own || (!held && !hasAnswers(own))) return false;
-			savePendingPayload(answersBody(scope, pesertaNoId, own, held));
+			savePendingPayload(answersBody(scope, pesertaNoId, own, { held, part: sheet ? part?.part : kept?.part, timeOver: true }));
 		} else if (!shouldAutoRetry(submissionState)) return false;
 		copier.stop();
 		collected = true;
@@ -617,6 +669,10 @@
 				pauseSubmissionForLock();
 				return;
 			}
+			if (meta.decline === 'other_part') {
+				void goOnInPart();
+				return;
+			}
 			if (meta.decline === 'rejected_permanent') {
 				markPermanentRejected(meta.message, pendingPayload, res.status);
 				return;
@@ -630,6 +686,19 @@
 			clearTimeout(deadline);
 			isSubmitting = false;
 		}
+	}
+
+	/** The server did not take the test, because it is in another part: this page catches up. Once
+	 * the time is over it hands in again by itself. */
+	async function goOnInPart(): Promise<void> {
+		clearPendingSubmission(submissionStorage(), currentScope());
+		pendingPayload = null;
+		// The own clock said that the time was over, so it has to be right before it says so again.
+		timerReady = false;
+		await new Promise(done => setTimeout(done, 1000));
+		submissionPending = forceSubmitSent = timeUp = false;
+		await reloadSheet();
+		await syncRemainingTime();
 	}
 
 	function scheduleNextRetry(initialDelay?: number): void {
@@ -841,8 +910,12 @@
 	/** Hands in the answers on the screen, or those kept on this device if the questions cannot be loaded. */
 	function triggerForceSubmit(outOfTime = false): void {
 		if (forceSubmitSent || resultVisible || checkingReceipt || locked) return;
-		const final = sheet ? answers : loadByToken(submissionStorage(), scope)?.answers;
+		const kept = loadByToken(submissionStorage(), scope);
+		const final = sheet ? answers : kept?.answers;
 		if (!final) return;
+		const shown = sheet ? part?.part : kept?.part;
+		closing?.stop();
+		closing = undefined;
 		forceSubmitSent = true;
 		timeUp = outOfTime;
 		retryCount = 0;
@@ -851,7 +924,7 @@
 			// The last words go the way of the steps, because the server holds these answers.
 			if (line && !reading) await Promise.race([stepPage?.flush(), new Promise(done => setTimeout(done, 3000))]);
 			line?.stop();
-			savePendingPayload(answersBody(scope, pesertaNoId, final, heldWords()));
+			savePendingPayload(answersBody(scope, pesertaNoId, final, { held: heldWords(), part: shown, timeOver: outOfTime }));
 			await retrySubmission();
 		})();
 	}
@@ -935,6 +1008,7 @@
 					}, 4000);
 					void flushOfflineInfractions();
 					copier.connected();
+					closing?.again();
 					if (sheet) void files?.loadAll(fileList);
 					else if (loadError) void loadSheet();
 					if (submissionPending && pendingPayload && shouldAutoRetry(submissionState)) {
@@ -1006,7 +1080,7 @@
 		window.addEventListener('offline', onOffline);
 
 		tickTimer = setInterval(() => {
-			if (!countdown || submitted || locked) return;
+			if (!countdown || !timerReady || submitted || locked) return;
 			const next = countdown.remaining();
 			remainingSeconds = next;
 			if (next > 300 && next <= 600 && !warned10) {
@@ -1059,6 +1133,7 @@
 		destroyed = true;
 		copier.flush();
 		copier.stop();
+		closing?.stop();
 		clearAllTimers();
 		files?.close();
 	});
@@ -1135,6 +1210,14 @@
 <Modal open={locked && !submitted && !quarantinedReview && !receiptDisposition && !sessionSuperseded} title="Angkat tangan, panggil pengawas" icon="lock" tone="warning" size="sm" closeOnBackdrop={false}>
 	<p class="t-body text-[var(--text-secondary)]">
 		Ujian Anda dikunci. Minta pengawas membuka kunci. Halaman ini akan terbuka kembali sendiri.
+	</p>
+</Modal>
+
+<Modal open={!!closing && !locked && !sessionSuperseded} title="Mengirim Bagian 1" icon="send" tone={answersSaved ? 'accent' : 'danger'} size="sm" closeOnBackdrop={false}>
+	<p class="t-body text-[var(--text-secondary)]" role="status">
+		{#if isOnline}Bagian 2 terbuka setelah jawaban Bagian 1 sampai.
+		{:else if answersSaved}Sambungan terputus. Jawaban Anda aman di perangkat ini dan dikirim otomatis setelah tersambung. Jika lama, panggil pengawas.
+		{:else}Sambungan terputus. Jangan tutup halaman ini dan panggil pengawas.{/if}
 	</p>
 </Modal>
 

@@ -47,6 +47,8 @@ export function mountExam(target: HTMLElement, options: {
 	student: string;
 	animate: boolean;
 	start: { index: number; answers: Answer[]; unsure: boolean[] };
+	/** Of a test in two parts: the one the student is in, where it begins, and the questions of both. */
+	part?: { part: 1 | 2; from: number; total: number };
 	state: ExamState;
 	sounds: { played(key: string): Played; setPlayed(key: string, played: Played): void };
 	on: {

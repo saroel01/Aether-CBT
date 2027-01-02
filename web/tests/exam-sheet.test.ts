@@ -189,7 +189,7 @@ test('answers go to the submit endpoint unchanged, older reports to the old one'
 	const kept = normalizeSubmissionPayload(body, { tenantId: 1, pesertaId: 2, pesertaNoId: '001', sessionId: 3, attemptToken: 'token-a' });
 	assert.equal(kept, body);
 	// Practice brings along what the server does not have yet, also through a stored copy.
-	const last = answersBody(scope, '001', [], { action: 'save', id: 'q1' });
+	const last = answersBody(scope, '001', [], { held: { action: 'save', id: 'q1' } });
 	assert.deepEqual(JSON.parse(last).held, { action: 'save', id: 'q1' });
 	assert.equal(normalizeSubmissionPayload(last, { tenantId: 1, pesertaId: 2, pesertaNoId: '001', sessionId: 3, attemptToken: 'token-a' }), last);
 });

@@ -23,6 +23,7 @@
 	import type { ExamState, ExamView, StepView } from '#lib/crafter/player.js';
 	import type { Played, QuestionFiles } from '#lib/exam/files.svelte.js';
 	import { examNotice } from '#lib/exam/notice.js';
+	import type { ExamPart } from '#lib/exam/parts.js';
 	import { progress, type Answer, type Sheet } from '#lib/exam/sheet.js';
 	import { toastState } from '#lib/stores/toast.svelte.js';
 	import { supportsFullscreen, toggleFullscreen } from '#lib/utils/platform.js';
@@ -51,11 +52,14 @@
 		blocked: boolean;
 		canFinish: boolean;
 		onfinish: () => void;
+		/** Of a test in two parts. */
+		part?: ExamPart;
+		onpart?: () => void;
 		/** Said instead of where the answers are kept, for a sample. */
 		sample?: string;
 	}
 	const { crafter, steps, onfail, sheet, files, student, answers, unsure, index, onanswer, onunsure, onmove, remaining, online, reconnected, timeDelayed,
-		saved, copied, blocked, canFinish, onfinish, sample }: Props = $props();
+		saved, copied, blocked, canFinish, onfinish, part, onpart, sample }: Props = $props();
 
 	let host = $state<HTMLElement>();
 	let view = $state.raw<ExamView>();
@@ -67,7 +71,7 @@
 	let given = $state.raw<CrafterScreen['files']>({});
 	const used = $derived(crafter?.screen.files ?? given);
 	const list = $derived(crafter?.files ?? [...new Set(Object.values(given).map(f => f.file))]);
-	const unfinished = $derived(sheet.questions.filter((q, i) => q.type !== 'info' && progress(q, answers[i]) !== 'done').length);
+	const unfinished = $derived(sheet.questions.filter((q, i) => i >= (part?.from ?? 0) && q.type !== 'info' && progress(q, answers[i]) !== 'done').length);
 	const missing = $derived(list.some(file => files.failed(file)));
 	const note = $derived.by<ExamState['note']>(() => {
 		const notice = examNotice({ saved, toast: toastState.items.at(-1), online, remaining, unfinished, timeDelayed, reconnected, stepwise: !!steps });
@@ -143,8 +147,8 @@
 						}
 					});
 				} else if (crafter) view = mountExam(host, {
-					screen: crafter.screen, student, animate: crafter.animate, start: { index, answers, unsure }, state: shown, sounds,
-					on: { answer: onanswer, unsure: onunsure, move: onmove, finish: () => { if (canFinish) onfinish(); }, full: () => void toggleFullscreen(), failed: fail }
+					screen: crafter.screen, student, animate: crafter.animate, start: { index, answers, unsure }, part, state: shown, sounds,
+					on: { answer: onanswer, unsure: onunsure, move: at => { onpart?.(); onmove(at); }, finish: () => { if (canFinish) onfinish(); }, full: () => void toggleFullscreen(), failed: fail }
 				});
 			} catch (error) { fail(error); }
 		})();

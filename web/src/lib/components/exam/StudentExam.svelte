@@ -2,6 +2,7 @@
 	import { onMount, tick, untrack } from 'svelte';
 	import type { QuestionFiles } from '#lib/exam/files.svelte.js';
 	import { examNotice, isLow, type NoticeKind } from '#lib/exam/notice.js';
+	import type { ExamPart } from '#lib/exam/parts.js';
 	import { countQuestions, numbering, progress, type Answer, type Sheet } from '#lib/exam/sheet.js';
 	import { toastState } from '#lib/stores/toast.svelte.js';
 	import { supportsFullscreen, toggleFullscreen } from '#lib/utils/platform.js';
@@ -34,17 +35,25 @@
 		/** A message lies over the questions. */
 		blocked: boolean;
 		canFinish: boolean;
+		/** Hands in, or ends Part 1 of a test in two parts. */
 		onfinish: () => void;
+		part?: ExamPart;
+		/** Part 2 has just come. */
+		partBegins?: boolean;
+		onpart?: () => void;
 	}
 	const { sheet, files, label, student, answers, unsure, index, onanswer, onunsure, onmove, remaining, online, reconnected, timeDelayed, saved, copied,
-		blocked, canFinish, onfinish }: Props = $props();
+		blocked, canFinish, onfinish, part, partBegins = false, onpart }: Props = $props();
 
 	const NOTICE_GLYPH: Readonly<Record<NoticeKind, GlyphName>> = { bad: 'alert', off: 'off', warn: 'clock', good: 'check' };
 	const SIZE_KEY = 'aether_exam_text_size';
 	const questions = $derived(sheet.questions);
 	const q = $derived(questions[index]!);
 	const names = $derived(numbering(questions));
-	const total = $derived(countQuestions(questions));
+	const from = $derived(part?.from ?? 0);
+	const open = $derived(questions.slice(from).filter(x => x.type !== 'info').length);
+	const total = $derived(part?.total ?? countQuestions(questions));
+	const endsPart = $derived(part?.part === 1);
 	const states = $derived(questions.map((x, i) => progress(x, answers[i])));
 	const empty = $derived(numbers(i => states[i] === 'empty'));
 	const partly = $derived(numbers(i => states[i] === 'part'));
@@ -63,11 +72,11 @@
 	let pressed = false;
 
 	function numbers(match: (i: number) => boolean): number[] {
-		return questions.map((_, i) => i).filter(match);
+		return questions.map((_, i) => i).filter(i => i >= from && match(i));
 	}
 	function go(i: number): void {
 		dialog = '';
-		if (i < 0 || i >= questions.length || i === index) return;
+		if (i < from || i >= questions.length || i === index) return;
 		onmove(i);
 		void tick().then(() => {
 			const main = document.querySelector<HTMLElement>('.soal main');
@@ -156,7 +165,7 @@
 
 {#snippet head()}
 	<div class="pos num"><b>{names[index]!.name}</b><small>{q.type === 'info' ? total + ' soal' : `dari ${total} soal`}</small></div>
-	<h1 class="ttl"><b>{label}</b>{#if student}<small>{student}</small>{/if}</h1>
+	<h1 class="ttl"><b>{label}</b>{#if part}<small>Bagian {part.part} dari 2{student ? ` · ${student}` : ''}</small>{:else if student}<small>{student}</small>{/if}</h1>
 	<span class="gap"></span>
 	{#if desktop}<span class="stt">{@render bar()}</span>{/if}
 	{#if low || !hideTime}
@@ -166,7 +175,7 @@
 		<button type="button" class="btn ic" aria-label={fullscreen ? 'Keluar dari layar penuh' : 'Layar penuh'} onclick={() => void toggleFullscreen()}><Glyph name="full" /></button>
 	{/if}
 	<button type="button" class="dfs" aria-label="Daftar soal" onclick={() => dialog = 'numbers'}><Glyph name="grid" /><span>Daftar<i>{' soal'}</i></span></button>
-	<span class="rel" aria-hidden="true" style:--p="{100 * (1 - unfinished / Math.max(1, total))}%"></span>
+	<span class="rel" aria-hidden="true" style:--p="{100 * (1 - unfinished / Math.max(1, open))}%"></span>
 {/snippet}
 
 {#snippet message(icon: GlyphName, text: string, role: 'alert' | 'status', good = false)}
@@ -200,37 +209,42 @@
 	{@render legend()}
 	<div class="atur">
 		{@render settings()}
-		<button type="button" class="btn" disabled={!canFinish} onclick={() => dialog = 'finish'}>Kumpulkan</button>
+		<button type="button" class="btn" disabled={!canFinish} onclick={() => dialog = 'finish'}>{endsPart ? 'Selesaikan Bagian 1' : 'Kumpulkan'}</button>
 	</div>
 {/snippet}
 
 {#snippet foot()}
-	<button type="button" class="btn ic" aria-label="Soal sebelumnya" disabled={index === 0} onclick={() => go(index - 1)}><Glyph name="left" /></button>
+	<button type="button" class="btn ic" aria-label="Soal sebelumnya" disabled={index <= from} onclick={() => go(index - 1)}><Glyph name="left" /></button>
 	<button type="button" class="btn flag" aria-pressed={!!unsure[index]} onclick={() => onunsure(index)}><Glyph name="flag" />Ragu-ragu</button>
 	{#if index < questions.length - 1}
 		<button type="button" class="btn pri" onclick={() => go(index + 1)}>Berikutnya<Glyph name="right" /></button>
 	{:else}
-		<button type="button" class="btn pri" disabled={!canFinish} onclick={() => dialog = 'finish'}>Selesai</button>
+		<button type="button" class="btn pri" disabled={!canFinish} onclick={() => dialog = 'finish'}>{endsPart ? 'Selesaikan Bagian 1' : 'Selesai'}</button>
 	{/if}
 {/snippet}
 
 {#snippet overlay()}
-	{#if dialog === 'numbers'}
+	{#if partBegins && !blocked}
+		<SheetDialog title="Bagian 1 selesai" onclose={() => onpart?.()}>
+			<p class="ingat">Masih ada {open} soal di Bagian 2. Soalnya bisa berbeda dengan soal teman Anda. Waktu tetap berjalan.</p>
+			<div class="acts"><button type="button" class="btn pri" onclick={() => onpart?.()}>Mulai Bagian 2</button></div>
+		</SheetDialog>
+	{:else if dialog === 'numbers'}
 		<SheetDialog title="Daftar soal" onclose={() => dialog = ''}>
 			<div class="cells">{@render cells(numbers(() => true))}</div>
 			{@render legend()}
 			<div class="atur">{@render settings()}</div>
-			<div class="acts"><button type="button" class="btn" disabled={!canFinish} onclick={() => dialog = 'finish'}>Selesai dan kumpulkan</button></div>
+			<div class="acts"><button type="button" class="btn" disabled={!canFinish} onclick={() => dialog = 'finish'}>{endsPart ? 'Selesaikan Bagian 1' : 'Selesai dan kumpulkan'}</button></div>
 		</SheetDialog>
 	{:else if dialog === 'finish'}
-		<SheetDialog title={empty.length || partly.length ? 'Masih ada soal yang belum selesai' : 'Kumpulkan jawaban?'} onclose={() => dialog = ''}>
-			<p class="ingat">Setelah dikumpulkan, jawaban tidak bisa diubah lagi.</p>
+		<SheetDialog title={empty.length || partly.length ? 'Masih ada soal yang belum selesai' : endsPart ? 'Selesaikan Bagian 1?' : 'Kumpulkan jawaban?'} onclose={() => dialog = ''}>
+			<p class="ingat">{endsPart ? 'Setelah itu Bagian 1 tidak bisa dibuka lagi.' : 'Setelah dikumpulkan, jawaban tidak bisa diubah lagi.'}</p>
 			{#each [{ list: empty, text: 'belum dijawab' }, { list: partly, text: 'belum lengkap' }, { list: doubtful, text: 'masih ragu-ragu' }].filter(g => g.list.length) as group (group.text)}
 				<div class="sum"><b>{group.list.length} {group.text}</b><div class="cells">{@render cells(group.list)}</div></div>
 			{/each}
 			<div class="acts">
 				<button type="button" class="btn" class:pri={unfinished} onclick={() => dialog = ''}>Periksa lagi</button>
-				<button type="button" class="btn" class:pri={!unfinished} onclick={() => { dialog = ''; onfinish(); }}>Kumpulkan</button>
+				<button type="button" class="btn" class:pri={!unfinished} onclick={() => { dialog = ''; onfinish(); }}>{endsPart ? 'Selesaikan Bagian 1' : 'Kumpulkan'}</button>
 			</div>
 		</SheetDialog>
 	{/if}
