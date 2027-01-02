@@ -2,6 +2,9 @@ name: Instaler
 # Membuat instaler lalu memasang, membuka, dan mencopotnya di Windows dan Ubuntu. Tidak merilis apa pun.
 on:
   workflow_dispatch:
+  workflow_call: # dipakai rilis.yml
+    inputs:
+      versi: {type: string, required: true}
   push:
     branches: ['claude/**']
     paths:
@@ -15,7 +18,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: instaler-${{ github.ref }}
+  group: instaler-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   buat:
@@ -30,7 +33,9 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y nsis libgtk-3-dev libwebkit2gtk-4.1-dev
       - run: cd desktop && go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.1
       - run: (cd web && npm ci) && (cd desktop/frontend && npm ci)
-      - run: go run scripts/build-desktop.go -out release
+      - run: go run scripts/build-desktop.go -version "$VERSI" -out release
+        env:
+          VERSI: ${{ inputs.versi || '2.1.0-rc.1' }}
       - name: Daftar lisensi pihak ketiga sudah terbaru
         run: git diff --exit-code PIHAK_KETIGA.txt
       - uses: actions/upload-artifact@v4
