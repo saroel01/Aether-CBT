@@ -44,7 +44,7 @@
 		{ key: 'essay', label: 'Esai', count: p.essays }
 	].filter((o) => o.count > 0);
 	const levels = (p: StudentPart): { label: string; share: Share }[] =>
-		[{ label: 'Soal mudah', share: p.easy }, { label: 'Soal sedang', share: p.medium }, { label: 'Soal sulit', share: p.hard }]
+		[{ label: 'Soal mudah', share: p.easy }, { label: 'Soal sedang', share: p.medium }, { label: 'Soal sukar', share: p.hard }]
 			.flatMap(({ label, share }) => (share?.of ? [{ label, share }] : []));
 
 	async function load(): Promise<void> {
@@ -159,7 +159,8 @@
 			{/each}
 
 			{#if t.parts.some((p) => levels(p).length)}
-				<p class="t-sm mt-4 text-[var(--text-muted)]">Soal mudah dijawab benar oleh paling sedikit 70% peserta, soal sulit oleh kurang dari 40% peserta.</p>
+				{@const guessable = t.parts.reduce((n, p) => n + (p.guessable ?? 0), 0)}
+				<p class="t-sm mt-4 text-[var(--text-muted)]">Rata-rata nilai peserta di atas 70% pada soal mudah, dan paling tinggi 30% pada soal sukar.{#if guessable}{' '}{guessable} soal tidak dikelompokkan karena mudah ditebak, misalnya benar atau salah.{/if}</p>
 			{/if}
 			{#if reasons.length}
 				<section class="mt-8" aria-labelledby="reasons">

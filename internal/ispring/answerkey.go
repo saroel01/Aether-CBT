@@ -12,6 +12,9 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/saroel01/aether-cbt/internal/crafter/quiz"
+	"github.com/saroel01/aether-cbt/internal/soal"
 )
 
 // Answer-key status values stored in soal_package.answer_key_status (audit C1, D1).
@@ -23,6 +26,13 @@ const (
 
 // AnswerKeyVersion is the schema version of the serialized AnswerKey JSON.
 const AnswerKeyVersion = 1
+
+// CrafterKeyVersion marks the key of a quiz made in Aether Quiz Crafter: its questions are
+// judged by Crafter's own rules, which Rules names.
+const (
+	CrafterKeyVersion = 2
+	CrafterRules      = "crafter-1"
+)
 
 // Key question types the server can recognize (audit C1). Names match the `tp` field of the
 // iSpring player data.
@@ -40,6 +50,7 @@ const (
 	KeyTypeWordBank         = "WordBank"
 	KeyTypeHotspot          = "Hotspot"
 	KeyTypeDND              = "DND"
+	KeyTypeStatements       = "StatementTable" // only in quizzes made in Aether Quiz Crafter
 )
 
 // ErrNoAnswerKeyData is returned when index.html has no `var data = "<base64>"` blob.
@@ -54,10 +65,27 @@ type AnswerKey struct {
 	MaxScoreKnown bool          `json:"max_score_known"` // false when some question's points are unknown
 	Groups        []KeyGroup    `json:"groups"`
 	Questions     []KeyQuestion `json:"questions"`
+	Opinions      []Opinion     `json:"opinions,omitempty"` // asked without points, in the order of the quiz
+
+	Rules string `json:"rules,omitempty"` // how answers are scored; empty for iSpring's way
+	Steps bool   `json:"steps,omitempty"` // practice, given question by question
+	// Ability is set for a test that tells how far a student can go; its results are no scores.
+	Ability *quiz.AbilityPlan `json:"ability,omitempty"`
+	Quiz    string            `json:"quiz,omitempty"` // the quiz in Aether Quiz Crafter; it stays the same when it is exported again
 
 	// Minutes is the time limit typed in iSpring, 0 without one. It only suggests how long an
 	// exam lasts, so it stays out of the stored key, which results refer to by its hash.
 	Minutes int `json:"-"`
+}
+
+// Opinion is a question without a right answer: a scale of attitudes, or any other that the
+// teacher does not score. Nothing of it counts for a score, a class of difficulty or IRT.
+type Opinion struct {
+	ID      string   `json:"id"`
+	Type    string   `json:"type"` // as in results
+	Text    string   `json:"text"`
+	Rows    []string `json:"rows,omitempty"`    // statements of a scale
+	Choices []string `json:"choices,omitempty"` // in the order of the quiz
 }
 
 // KeyGroup is a question group (slide pool) of the quiz.
@@ -66,6 +94,7 @@ type KeyGroup struct {
 	Selection   string   `json:"selection"`    // "randomSelection" | "allQuestions" | ...
 	RandomCount int      `json:"random_count"` // questions drawn when Selection is randomSelection
 	QuestionIDs []string `json:"question_ids"`
+	Set         int      `json:"set,omitempty"` // of Part 2 of a test of ability, from 1
 }
 
 // KeyQuestion is the key of a single scored question.
@@ -90,6 +119,7 @@ type KeyQuestion struct {
 	Gradable bool        `json:"gradable"`
 
 	Penalty       float64      `json:"penalty,omitempty"`        // subtracted for a wrong answer; an empty one costs nothing
+	RetryPenalty  int          `json:"retry_penalty,omitempty"`  // subtracted for every try after the first
 	CaseSensitive bool         `json:"case_sensitive,omitempty"` // capitals must match
 	Numbers       []NumberRule `json:"numbers,omitempty"`
 	Blanks        [][]string   `json:"blanks,omitempty"`
@@ -101,6 +131,66 @@ type KeyQuestion struct {
 	NativeOnly bool `json:"native_only,omitempty"`
 	// TeacherPoints marks an essay whose maximum was entered in the application.
 	TeacherPoints bool `json:"teacher_points,omitempty"`
+	// Shown is the right answer in words where the other fields cannot tell it.
+	Shown string `json:"shown,omitempty"`
+	// Crafter is the question as Aether Quiz Crafter judges it, and Style the way the quiz is
+	// taken. Choices then lists the options in the order of the question.
+	Crafter *quiz.Question `json:"crafter,omitempty"`
+	Style   string         `json:"style,omitempty"`
+	// Rubric is what the teacher looks at when grading an essay.
+	Rubric string `json:"rubric,omitempty"`
+	// Short marks lists, pairs and places that leave at most three to choose from.
+	Short bool `json:"short,omitempty"`
+	// Print tells whether two packages hold the same question with the same key, and Routed
+	// that a branch can pass the question over, so that only some kinds of students get it.
+	Print  string `json:"print,omitempty"`
+	Routed bool   `json:"routed,omitempty"`
+}
+
+// Guessable reports whether somebody who knows nothing gets a third of the points or more.
+// Results then say little about how difficult the question is.
+func (q KeyQuestion) Guessable() bool {
+	switch q.Type {
+	case KeyTypeTrueFalse, KeyTypeStatements:
+		return true
+	case KeyTypeMultipleChoice:
+		return len(q.Choices) <= 3
+	case KeyTypeMatching:
+		if q.Crafter == nil {
+			return len(q.Pairs)+len(q.Extra) <= 3
+		}
+	}
+	return q.Short
+}
+
+// ErrKeyUnusable means that a stored key cannot be read by this version. The answers stay
+// unscored until it can; the points a student's computer reported are no substitute.
+var ErrKeyUnusable = errors.New("answer key cannot be read by this version")
+
+// ReadKey reads a stored key. An empty one is nil.
+func ReadKey(raw string) (*AnswerKey, error) {
+	if strings.TrimSpace(raw) == "" {
+		return nil, nil
+	}
+	key := &AnswerKey{}
+	if err := json.Unmarshal([]byte(raw), key); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrKeyUnusable, err)
+	}
+	if !key.Usable() {
+		return nil, fmt.Errorf("%w: version %d, rules %q", ErrKeyUnusable, key.Version, key.Rules)
+	}
+	return key, nil
+}
+
+// Usable reports whether this version knows how to score with the key.
+func (k *AnswerKey) Usable() bool {
+	switch k.Version {
+	case AnswerKeyVersion:
+		return k.Rules == ""
+	case CrafterKeyVersion:
+		return k.Rules == CrafterRules && !slices.ContainsFunc(k.Questions, func(q KeyQuestion) bool { return q.Crafter == nil && !isEssay(q.Type) })
+	}
+	return false
 }
 
 // NumberRule accepts a typed number. Op is an iSpring comparison; B is only used by between.
@@ -410,12 +500,14 @@ func buildKeyQuestion(sm map[string]any) (q KeyQuestion, scored bool, known bool
 	case KeyTypeBlanks, KeyTypeSelect, KeyTypeWordBank:
 		q.CaseSensitive = jBool(settings, "cs")
 		q.Gradable = true
+		q.Short = q.Type == KeyTypeSelect
 		for _, gap := range gapData(content) {
 			var accepted []string
 			switch v := gap["v"].(type) {
 			case string:
 				accepted = []string{clean(v)}
 			case []any:
+				q.Short = q.Short && len(v) <= 3
 				for i, option := range v {
 					text, _ := option.(string)
 					if at, ok := gap["i"].(float64); q.Type != KeyTypeSelect || (ok && int(at) == i) {
@@ -583,8 +675,34 @@ type KeySummary struct {
 	EssayCount          int      `json:"essay_count"`
 	NonGradableTypes    []string `json:"non_gradable_types,omitempty"`
 	// QuestionsPerStudent is below TotalQuestions when groups draw only some of theirs.
-	QuestionsPerStudent int `json:"questions_per_student,omitempty"`
-	Minutes             int `json:"minutes,omitempty"` // see AnswerKey.Minutes
+	QuestionsPerStudent int             `json:"questions_per_student,omitempty"`
+	Minutes             int             `json:"minutes,omitempty"` // see AnswerKey.Minutes
+	Steps               bool            `json:"steps,omitempty"`
+	Ability             *AbilitySummary `json:"ability,omitempty"`
+	Opinions            int             `json:"opinions,omitempty"` // questions without points
+	Quiz                string          `json:"quiz,omitempty"`
+}
+
+// AbilitySummary tells what kind of test of ability a package is.
+type AbilitySummary struct {
+	Staged bool     `json:"staged,omitempty"`
+	Levels []string `json:"levels"` // those that have questions, the lowest first
+}
+
+func (key *AnswerKey) abilitySummary() *AbilitySummary {
+	if key.Ability == nil {
+		return nil
+	}
+	out := &AbilitySummary{Staged: len(key.Ability.Sets) > 0, Levels: []string{}}
+	for i, name := range key.Ability.Levels {
+		for _, at := range key.Ability.Of {
+			if at == i {
+				out.Levels = append(out.Levels, name)
+				break
+			}
+		}
+	}
+	return out
 }
 
 // SummarizeKey produces a transparent breakdown of server-gradable vs client-fallback/essay
@@ -593,9 +711,11 @@ func SummarizeKey(key *AnswerKey) KeySummary {
 	if key == nil {
 		return KeySummary{}
 	}
-	summary := KeySummary{TotalQuestions: len(key.Questions), Minutes: key.Minutes}
+	summary := KeySummary{TotalQuestions: len(key.Questions), Minutes: key.Minutes, Steps: key.Steps, Ability: key.abilitySummary(), Opinions: len(key.Opinions), Quiz: key.Quiz}
 	for _, g := range key.Groups {
-		summary.QuestionsPerStudent += g.draws()
+		if g.Set <= 1 { // a student gets one of the sets, and all are as long
+			summary.QuestionsPerStudent += g.draws()
+		}
 	}
 	nonGradableSeen := map[string]bool{}
 	for _, q := range key.Questions {
@@ -672,4 +792,12 @@ func jNum(m map[string]any, k string) float64 {
 func jBool(m map[string]any, k string) bool {
 	v, _ := m[k].(bool)
 	return v
+}
+
+// Outcome says how far a student got in a test of ability. Nil for any other exam.
+func (key *AnswerKey) Outcome(marks []quiz.Mark, how *soal.DetailAbility) *quiz.AbilityResult {
+	if key == nil || key.Ability == nil || how == nil || how.Route > len(key.Ability.Sets) {
+		return nil
+	}
+	return key.Ability.Outcome(marks, how.Route, how.Expired)
 }

@@ -60,8 +60,8 @@ func readItemCorrection(c *fiber.Ctx, tx *sql.Tx, id int, question string) (*ite
  WHERE e.soal_package_id=p.id AND s.deleted_at IS NULL AND unixepoch(s.waktu_selesai)>unixepoch('now') AND `+sessionBegun+`),`+packageTransfer+` FROM soal_package p WHERE p.id=?`, id).Scan(&raw, &running, &transfer); err != nil {
 		return nil, err
 	}
-	var key ispring.AnswerKey
-	if json.Unmarshal([]byte(raw), &key) != nil {
+	key, err := ispring.ReadKey(raw)
+	if err != nil || key == nil {
 		return nil, sql.ErrNoRows
 	}
 	v := &itemCorrectionView{QuestionID: question, History: []itemCorrectionVersion{}, Choices: []string{}, Correct: []string{}}
@@ -143,6 +143,9 @@ type itemCorrectionEffect struct {
 	Students int `json:"students"`
 	Raised   int `json:"raised"`
 	Lowered  int `json:"lowered"`
+	// Ability marks a test of ability, where Changed counts the students whose level changes.
+	Ability bool `json:"ability,omitempty"`
+	Changed int  `json:"changed,omitempty"`
 }
 
 // previewItemCorrection works out the effect and keeps nothing.
@@ -217,7 +220,7 @@ func applyItemCorrection(c *fiber.Ctx, tx *sql.Tx, id int, question string, in i
 				}
 			}
 		}
-		if len(correct) == 0 || len(correct) != len(in.Correct) {
+		if len(correct) == 0 || len(correct) != len(in.Correct) || len(correct) > 1 && v.Type != "multipleResponseQuestion" {
 			return nil, errCorrectionInvalid
 		}
 	default:
@@ -240,6 +243,14 @@ func applyItemCorrection(c *fiber.Ctx, tx *sql.Tx, id int, question string, in i
 		return nil, err
 	}
 	effect := &itemCorrectionEffect{Version: version + 1, Students: len(results)}
+	ids := make([]int, len(results))
+	for i, result := range results {
+		ids[i] = int(result)
+	}
+	before, err := readAbilities(ctx, tx, ids)
+	if err != nil {
+		return nil, err
+	}
 	for _, result := range results {
 		change, err := submission.ApplyItemCorrections(ctx, tx, result)
 		switch {
@@ -249,6 +260,16 @@ func applyItemCorrection(c *fiber.Ctx, tx *sql.Tx, id int, question string, in i
 			effect.Raised++
 		case change < -1e-9:
 			effect.Lowered++
+		}
+	}
+	after, err := readAbilities(ctx, tx, ids)
+	if err != nil {
+		return nil, err
+	}
+	effect.Ability = len(after) > 0
+	for id, v := range after {
+		if before[id] == nil || before[id].Title != v.Title {
+			effect.Changed++
 		}
 	}
 	return effect, nil
@@ -295,15 +316,19 @@ func itemCorrectionError(c *fiber.Ctx, err error) error {
 
 // markCorrectable tells the page which questions the caller may correct.
 func markCorrectable(c *fiber.Ctx, tx *sql.Tx, items []*responseItem, banks map[int]*responseBank) error {
-	allowed := map[int]bool{}
+	allowed, running := map[int]bool{}, map[int]bool{}
 	for id := range banks {
 		a, err := readPackageAccess(c, tx, id)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		allowed[id] = err == nil && !a.Viewer
+		allowed[id], running[id] = err == nil && !a.Viewer, err == nil && a.Locked
 	}
 	for _, item := range items {
+		item.CanLabel = allowed[item.PackageID] && !running[item.PackageID] && item.BankPosition > 0
+		if !item.CanLabel {
+			item.Suggestion = ""
+		}
 		item.CanCorrect = allowed[item.PackageID] && item.BankPosition > 0 && item.QuestionType != "essayQuestion" && item.Total > 0
 	}
 	return nil

@@ -15,10 +15,14 @@ export interface PackageCheck {
 	/** Below the total when each student gets a random part. */
 	questions_per_student?: number;
 	image_questions: number;
+	/** Questions without points. */
+	opinions?: number;
 	quiz_title?: string;
 	error_count: number;
 	warning_count: number;
 	findings: PackageFinding[];
+	/** "crafter" for a quiz made in Aether Quiz Crafter. */
+	source?: string;
 }
 
 interface CheckCounts { check_errors?: number | null; check_warnings?: number | null }
@@ -45,9 +49,9 @@ export function findingPlace(f: PackageFinding): string {
 // Plain wording for a ZIP the server refused before looking at the questions.
 export function zipIssue(status: number, message: string): string | undefined {
 	if (status === 413 || message.includes('configured size limit')) return 'Ukuran ZIP terlalu besar. Kecilkan gambar atau video di dalam soal, lalu ekspor ulang.';
-	if (message.includes('not a valid ZIP')) return 'File ZIP rusak atau tidak bisa dibuka. Ekspor ulang dari iSpring, lalu buat ZIP baru.';
-	if (message.includes('must contain index.html')) return 'ZIP ini bukan hasil ekspor soal iSpring. Pilih ZIP yang berisi seluruh folder hasil ekspor.';
-	if (message.toLowerCase().includes('package')) return 'ZIP ini tidak bisa dipakai. Ekspor ulang soal dari iSpring, lalu buat ZIP baru.';
+	if (message.includes('not a valid ZIP')) return 'File ZIP rusak atau tidak bisa dibuka. Buat lagi ZIP-nya dari aplikasi pembuat soal.';
+	if (message.includes('must contain index.html')) return 'ZIP ini bukan soal dari Quiz Crafter atau iSpring. Untuk iSpring, pilih ZIP yang berisi seluruh folder hasil ekspor.';
+	if (message.toLowerCase().includes('package')) return 'ZIP ini tidak bisa dipakai. Buat lagi ZIP-nya dari aplikasi pembuat soal.';
 	return undefined;
 }
 
@@ -115,9 +119,10 @@ export function checkAspects(report: PackageCheck): CheckAspect[] {
 export interface Verdict { state: AspectState; title: string; advice: string }
 
 export function checkVerdict(report: PackageCheck, refused: boolean): Verdict {
+	const maker = report.source === 'crafter' ? 'Quiz Crafter' : 'iSpring';
 	if (report.error_count) return refused
-		? { state: 'error', title: 'Soal belum bisa dipakai', advice: 'Soal tidak disimpan. Perbaiki yang bertanda merah di iSpring, ekspor ulang, lalu unggah lagi.' }
-		: { state: 'error', title: 'Jangan dipakai untuk ujian dulu', advice: 'Perbaiki yang bertanda merah di iSpring, ekspor ulang, lalu unggah sebagai paket baru.' };
+		? { state: 'error', title: 'Soal belum bisa dipakai', advice: `Soal tidak disimpan. Perbaiki yang bertanda merah di ${maker}, ekspor ulang, lalu unggah lagi.` }
+		: { state: 'error', title: 'Jangan dipakai untuk ujian dulu', advice: `Perbaiki yang bertanda merah di ${maker}, ekspor ulang, lalu unggah sebagai paket baru.` };
 	if (!report.readable) return { state: 'unknown', title: 'Isi soal belum bisa diperiksa', advice: 'Soal tersimpan, tetapi coba dulu sendiri sebelum dipakai untuk ujian.' };
 	if (report.warning_count) return { state: 'warning', title: 'Bisa dipakai, tetapi ada yang sebaiknya dilihat', advice: 'Soal sudah tersimpan. Lihat catatan bertanda kuning di bawah ini.' };
 	return { state: 'ok', title: 'Soal siap dipakai', advice: 'Tidak ada yang perlu diperbaiki.' };

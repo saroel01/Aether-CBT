@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"slices"
 	"strings"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/saroel01/aether-cbt/internal/db"
 	"github.com/saroel01/aether-cbt/internal/ispring"
 	"github.com/saroel01/aether-cbt/internal/models"
+	"github.com/saroel01/aether-cbt/internal/repository"
 	"github.com/saroel01/aether-cbt/internal/utils"
 )
 
@@ -63,6 +65,7 @@ func tryoutError(c *fiber.Ctx, err error) error {
 	case errors.Is(err, sql.ErrNoRows):
 		return utils.ErrorResponse(c, fiber.StatusNotFound, "Tryout tidak ditemukan.")
 	}
+	log.Printf("[TRYOUT] %v", err)
 	return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Tryout belum dapat diproses. Coba lagi.")
 }
 
@@ -83,6 +86,7 @@ type tryoutPart struct {
 	// What the committee can do with the part now.
 	Extendable bool `json:"extendable,omitempty"`
 	Startable  bool `json:"startable,omitempty"`
+	quizScreen
 
 	examID int
 	opened bool
@@ -109,11 +113,7 @@ type tryoutItem struct {
 const sessionTaker = `(EXISTS(SELECT 1 FROM exam_session_kelas sk WHERE sk.session_id=s.id AND sk.kelas_id=p.kelas_id)
  AND NOT EXISTS(SELECT 1 FROM exam_elective_out x WHERE x.session_id=s.id AND x.peserta_id=p.id))`
 
-// sessionOpened tells whether any student ever opened the session s.
-const sessionOpened = `(EXISTS(SELECT 1 FROM cek_login l WHERE l.session_id=s.id)
- OR EXISTS(SELECT 1 FROM cek_login_history l WHERE l.session_id=s.id)
- OR EXISTS(SELECT 1 FROM submission_intake l WHERE l.session_id=s.id)
- OR EXISTS(SELECT 1 FROM hasil_tes l WHERE l.exam_session_id=s.id))`
+const sessionOpened = repository.SessionOpened
 
 // readTryouts loads tryouts with their parts in the order they are held. id 0 reads all.
 // A teacher sees the tryouts of the classes they teach.
@@ -156,7 +156,7 @@ type queryer interface {
 }
 
 func readTryoutParts(ctx context.Context, q queryer, t *tryoutItem) error {
-	rows, err := q.QueryContext(ctx, `SELECT s.id,e.id,m.id,m.nama_mapel,COALESCE(k.id,0),COALESCE(k.nama,''),s.waktu_mulai,s.waktu_selesai,
+	rows, err := q.QueryContext(ctx, `SELECT s.id,e.id,m.id,m.nama_mapel,COALESCE(k.id,0),COALESCE(k.nama,''),e.layar,e.layar_animasi,s.waktu_mulai,s.waktu_selesai,
  COALESCE(s.durasi_menit,e.durasi_menit),s.pilihan,
  CASE WHEN s.status='selesai' OR unixepoch(s.waktu_selesai)<=unixepoch('now') THEN 'over'
   WHEN unixepoch(s.waktu_mulai)<=unixepoch('now') THEN 'running' ELSE 'upcoming' END,
@@ -173,7 +173,7 @@ func readTryoutParts(ctx context.Context, q queryer, t *tryoutItem) error {
 	t.State = "upcoming"
 	for rows.Next() {
 		var p tryoutPart
-		if err := rows.Scan(&p.SessionID, &p.examID, &p.SubjectID, &p.Subject, &p.PackageID, &p.PackageName, &p.StartAt, &p.EndAt, &p.Minutes,
+		if err := rows.Scan(&p.SessionID, &p.examID, &p.SubjectID, &p.Subject, &p.PackageID, &p.PackageName, &p.Screen, &p.Animate, &p.StartAt, &p.EndAt, &p.Minutes,
 			&p.Elective, &p.State, &p.opened, &p.Submitted, &p.Expected); err != nil {
 			return err
 		}
@@ -246,12 +246,18 @@ type tryoutPackage struct {
 	Teacher   string `json:"teacher,omitempty"`
 	ClassIDs  []int  `json:"class_ids,omitempty"`
 	Scored    bool   `json:"scored"`
+	// Practice cannot be part of a tryout.
+	Practice bool `json:"practice,omitempty"`
+	// Neither can a test of ability, which has no score.
+	Ability bool `json:"ability,omitempty"`
 	// Set for a copy that was made for one section of a tryout.
 	CopyOf int `json:"copy_of,omitempty"`
 	// What iSpring says about the questions. A student may get only some of them.
 	Questions  int `json:"questions"`
 	PerStudent int `json:"questions_per_student,omitempty"`
 	Minutes    int `json:"minutes,omitempty"`
+	// Crafter tells that the student page of Aether Quiz Crafter can be used.
+	Crafter bool `json:"crafter,omitempty"`
 }
 
 // tryoutOptions lists what a tryout can be made of.
@@ -291,7 +297,7 @@ func tryoutOptions(c *fiber.Ctx) error {
  COALESCE((SELECT json_group_array(pc.class_id) FROM teaching_package_class pc WHERE pc.package_id=p.id),'[]'),
  p.answer_key_status NOT IN ('',?),`+packageQuestionCount+`,
  COALESCE(json_extract(p.grading_summary_json,'$.questions_per_student'),0),COALESCE(json_extract(p.grading_summary_json,'$.minutes'),0),
- CASE WHEN tp.package_id IS NULL THEN COALESCE(p.salinan_dari,0) ELSE 0 END
+ CASE WHEN tp.package_id IS NULL THEN COALESCE(p.salinan_dari,0) ELSE 0 END,p.entry_path='quiz.json',`+practicePackage("p")+`,`+abilityPackage("p")+`
  FROM soal_package p LEFT JOIN teaching_package tp ON tp.package_id=p.id LEFT JOIN teacher_account t ON t.id=tp.teacher_id
  WHERE p.tenant_id=? AND p.deleted_at IS NULL AND NOT `+packageReplaced+` AND NOT `+packageTransfer+` ORDER BY p.id DESC`, ispring.AnswerKeyNone, tenant)
 	if err != nil {
@@ -301,7 +307,7 @@ func tryoutOptions(c *fiber.Ctx) error {
 	for rows.Next() {
 		var p tryoutPackage
 		var classes string
-		if err := rows.Scan(&p.ID, &p.Name, &p.SubjectID, &p.Teacher, &classes, &p.Scored, &p.Questions, &p.PerStudent, &p.Minutes, &p.CopyOf); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.SubjectID, &p.Teacher, &classes, &p.Scored, &p.Questions, &p.PerStudent, &p.Minutes, &p.CopyOf, &p.Crafter, &p.Practice, &p.Ability); err != nil {
 			return tryoutError(c, err)
 		}
 		if err := json.Unmarshal([]byte(classes), &p.ClassIDs); err != nil {
@@ -324,6 +330,7 @@ type tryoutPartInput struct {
 	StartAt     string `json:"start_at"`
 	Minutes     int    `json:"minutes"`
 	Elective    bool   `json:"elective"`
+	quizScreen
 
 	start, end time.Time
 	subject    string
@@ -437,13 +444,13 @@ func (p *tryoutPartInput) packageFit(ctx context.Context, q queryer, tenant int,
 		return
 	}
 	var keyStatus string
-	var replaced, transferring bool
-	err = q.QueryRowContext(ctx, `SELECT p.answer_key_status,`+packageReplaced+`,`+packageTransfer+`,
+	var replaced, transferring, practice, ability bool
+	err = q.QueryRowContext(ctx, `SELECT p.answer_key_status,`+practicePackage("p")+`,`+abilityPackage("p")+`,`+packageReplaced+`,`+packageTransfer+`,
  EXISTS(SELECT 1 FROM teaching_package tp WHERE tp.package_id=p.id AND tp.subject_id<>?),
  EXISTS(SELECT 1 FROM teaching_package tp JOIN json_each(?) x WHERE tp.package_id=p.id
   AND NOT EXISTS(SELECT 1 FROM teaching_package_class pc WHERE pc.package_id=tp.package_id AND pc.class_id=x.value))
  FROM soal_package p WHERE p.id=? AND p.tenant_id=? AND p.deleted_at IS NULL`, p.SubjectID, string(ids), p.PackageID, tenant).
-		Scan(&keyStatus, &replaced, &transferring, &otherSubject, &otherClass)
+		Scan(&keyStatus, &practice, &ability, &replaced, &transferring, &otherSubject, &otherClass)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		err = quizRefuse("Pilih soal untuk " + p.subject + ".")
@@ -452,6 +459,10 @@ func (p *tryoutPartInput) packageFit(ctx context.Context, q queryer, tenant int,
 		err = quizRefuse("Soal " + p.subject + " sudah diganti. Pakai soal penggantinya.")
 	case transferring:
 		err = quizRefuse("Soal " + p.subject + " sedang dipakai ujian di server lain.")
+	case practice:
+		err = quizRefuse("Soal " + p.subject + " adalah kuis latihan yang dikerjakan satu per satu, jadi tidak bisa dipakai untuk tryout.")
+	case ability:
+		err = quizRefuse("Soal " + p.subject + " adalah tes kemampuan yang tidak memakai nilai, jadi tidak bisa dipakai untuk tryout.")
 	case keyStatus == "" || keyStatus == ispring.AnswerKeyNone:
 		err = quizRefuse("Soal " + p.subject + " belum punya nilai. Isi nilai maksimal soal esainya lebih dulu.")
 	}
@@ -470,8 +481,8 @@ func insertTryoutPart(ctx context.Context, tx *sql.Tx, tenant, tryout int, name,
 	}
 	var exam, session int
 	// Without a passing grade: a tryout is for practice, nobody passes or fails it.
-	if err := tx.QueryRowContext(ctx, `INSERT INTO exam(tenant_id,mapel_id,soal_package_id,durasi_menit,kkm,nama,jenis) VALUES(?,?,?,?,0,?,?) RETURNING id`,
-		tenant, p.SubjectID, p.PackageID, p.Minutes, name+" "+p.subject, models.ExamKindTryout).Scan(&exam); err != nil {
+	if err := tx.QueryRowContext(ctx, `INSERT INTO exam(tenant_id,mapel_id,soal_package_id,durasi_menit,kkm,nama,jenis,layar,layar_animasi) VALUES(?,?,?,?,0,?,?,?,?) RETURNING id`,
+		tenant, p.SubjectID, p.PackageID, p.Minutes, name+" "+p.subject, models.ExamKindTryout, p.stored().Layar, p.stored().Animasi).Scan(&exam); err != nil {
 		return err
 	}
 	if err := tx.QueryRowContext(ctx, `INSERT INTO exam_session(tenant_id,exam_id,waktu_mulai,waktu_selesai,token,status,durasi_menit,tryout_id,pilihan)
@@ -716,7 +727,7 @@ func updateTryoutPart(ctx context.Context, tx *sql.Tx, tenant int, was tryoutPar
 	if p.start.After(time.Now().Add(quizMaxAhead)) {
 		return quizRefuse("Tanggal " + p.subject + " terlalu jauh.")
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE exam SET durasi_menit=? WHERE id=?`, p.Minutes, was.examID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE exam SET durasi_menit=?,layar=?,layar_animasi=? WHERE id=?`, p.Minutes, p.stored().Layar, p.stored().Animasi, was.examID); err != nil {
 		return err
 	}
 	_, err := tx.ExecContext(ctx, `UPDATE exam_session SET waktu_mulai=?,waktu_selesai=?,durasi_menit=?,pilihan=?,updated_at=CURRENT_TIMESTAMP WHERE id=?`,

@@ -31,6 +31,8 @@ type examSessionDetail struct {
 	ExamNama           string                        `json:"exam_nama"`
 	MapelNama          string                        `json:"mapel_nama"`
 	Jenis              string                        `json:"jenis"`
+	Latihan            bool                          `json:"latihan,omitempty"`   // its results are not scores
+	Kemampuan          bool                          `json:"kemampuan,omitempty"` // its results are levels
 	HasPackage         bool                          `json:"has_package"`
 	AnswerKeyStatus    string                        `json:"answer_key_status,omitempty"`
 	ClientKeyExposure  string                        `json:"client_key_exposure,omitempty"`
@@ -81,7 +83,7 @@ func buildSessionDetails(tenantID int, sessions []models.ExamSession) []examSess
 	out := make([]examSessionDetail, 0, len(sessions))
 	for _, s := range sessions {
 		examNama, mapelNama, jenis := "", "", models.ExamKindSemester
-		hasPackage := false
+		hasPackage, practice, ability := false, false, false
 		answerKeyStatus := ""
 		clientKeyExposure := ""
 		checkErrors := 0
@@ -95,6 +97,8 @@ func buildSessionDetails(tenantID int, sessions []models.ExamSession) []examSess
 					answerKeyStatus = pkg.AnswerKeyStatus
 					clientKeyExposure = pkg.ClientKeyExposure
 					gradingSummary = pkg.GradingSummary
+					practice = gradingSummary != nil && gradingSummary.Steps && !ex.Counted
+					ability = gradingSummary != nil && gradingSummary.Ability != nil
 					if pkg.ClientKeyExposure != models.ClientKeyExposureServerOnly {
 						warnings = append(warnings, "Berkas soal ini belum bisa diperiksa ulang oleh aplikasi. Unggah lagi soalnya sebelum ujian.")
 					}
@@ -193,6 +197,8 @@ func buildSessionDetails(tenantID int, sessions []models.ExamSession) []examSess
 			ExamNama:           examNama,
 			MapelNama:          mapelNama,
 			Jenis:              jenis,
+			Latihan:            practice && !ability,
+			Kemampuan:          ability,
 			HasPackage:         hasPackage,
 			AnswerKeyStatus:    answerKeyStatus,
 			ClientKeyExposure:  clientKeyExposure,

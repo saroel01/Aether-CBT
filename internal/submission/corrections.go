@@ -135,7 +135,7 @@ func ApplyItemCorrections(ctx context.Context, tx *sql.Tx, resultID int64) (floa
 				if json.Unmarshal([]byte(d.response), &evidence) != nil || len(evidence.Choices) == 0 {
 					return 0, ErrCorrectionEvidence
 				}
-				points, status, correct = ispring.GradeWithKey(kq, ispring.Question{UserChoices: evidence.Choices})
+				points, status, correct = ispring.GradeWithKey(kq, ispring.Question{UserChoices: evidence.Choices, Tries: evidence.Tries})
 			case ispring.AnswerStateEmpty:
 				correct = strings.Join(c.Correct, "; ")
 			default:
@@ -145,8 +145,12 @@ func ApplyItemCorrections(ctx context.Context, tx *sql.Tx, resultID int64) (floa
 		if !d.saved {
 			// The first correction of this result keeps the score as it was. Essay grading
 			// has its own starting score, which stays the reference when it exists.
+			automatic, err := AutomaticTotal(ctx, tx, resultID, before)
+			if err != nil {
+				return 0, err
+			}
 			if _, err := tx.ExecContext(ctx, `INSERT INTO item_correction_result(result_id,base_score)
- VALUES(?1,COALESCE((SELECT automatic_score FROM essay_grade_result_baseline WHERE result_id=?1),?2)) ON CONFLICT(result_id) DO NOTHING`, resultID, before); err != nil {
+ VALUES(?1,COALESCE((SELECT automatic_score FROM essay_grade_result_baseline WHERE result_id=?1),?2)) ON CONFLICT(result_id) DO NOTHING`, resultID, automatic); err != nil {
 				return 0, fmt.Errorf("keep original score: %w", err)
 			}
 			if _, err := tx.ExecContext(ctx, `INSERT INTO item_correction_detail(detail_id,result_id,points,status,correct_answer) VALUES(?,?,?,?,?)`,
@@ -182,6 +186,20 @@ func ItemCorrectionPoints(ctx context.Context, tx *sql.Tx, resultID int64) (floa
 	return points, err
 }
 
+// AutomaticTotal is the score of a result as first graded, before an essay or a correction
+// changed it. Wrong answers can cost more than the right ones earned. The result then shows 0,
+// but what is added later starts from the real total.
+func AutomaticTotal(ctx context.Context, tx *sql.Tx, resultID int64, score float64) (float64, error) {
+	if score > 0 {
+		return score, nil
+	}
+	var total float64
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(sum(awarded_points),0) FROM hasil_tes_detail WHERE hasil_tes_id=?`, resultID).Scan(&total); err != nil {
+		return 0, fmt.Errorf("sum points: %w", err)
+	}
+	return math.Min(score, math.Round(total*100)/100), nil
+}
+
 // ClampScore keeps a corrected score within the exam's range and drops binary rounding noise.
 func ClampScore(score, max float64) float64 {
 	return math.Min(max, math.Max(0, math.Round(score*1e9)/1e9))
@@ -194,8 +212,8 @@ func resultKey(ctx context.Context, tx *sql.Tx, resultID int64) (map[string]ispr
  JOIN soal_package p ON p.id=h.analysis_package_id AND p.tenant_id=h.tenant_id WHERE h.id=?`, resultID).Scan(&raw, &hash); err != nil {
 		return nil, err
 	}
-	var key ispring.AnswerKey
-	if hash == "" || hash != PayloadHash(raw) || json.Unmarshal([]byte(raw), &key) != nil {
+	key, err := ispring.ReadKey(raw)
+	if err != nil || key == nil || hash == "" || hash != PayloadHash(raw) {
 		return nil, ErrCorrectionEvidence
 	}
 	out := make(map[string]ispring.KeyQuestion, len(key.Questions))

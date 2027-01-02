@@ -21,6 +21,8 @@ export interface SavedAnswers {
 	/** How new these answers are, compared with the copy on the server; 0 from before there was one. */
 	epoch: number;
 	rev: number;
+	/** The part of a test in two parts these answers were given in. */
+	part?: number;
 }
 
 const key = (s: AnswerScope): string => `${PREFIX}:${s.tenantId}:${s.pesertaId}:${s.sessionId}`;
@@ -37,7 +39,8 @@ function read(raw: string | null): SavedAnswers | null {
 			unsure: Array.isArray(v.unsure) ? v.unsure.map(Boolean) : [],
 			index: Number.isInteger(v.index) ? v.index! : 0,
 			epoch: Number.isInteger(v.epoch) ? v.epoch! : 0,
-			rev: Number.isInteger(v.rev) ? v.rev! : 0
+			rev: Number.isInteger(v.rev) ? v.rev! : 0,
+			...(v.part === 1 || v.part === 2 ? { part: v.part } : {})
 		};
 	} catch {
 		return null;
@@ -64,7 +67,7 @@ export function loadByToken(storage: StorageLike | null, scope: AnswerScope): Sa
 	return saved && saved.attemptToken === scope.attemptToken ? saved : null;
 }
 
-export function saveAnswers(storage: StorageLike | null, scope: AnswerScope, data: Pick<SavedAnswers, 'attemptKey' | 'answers' | 'unsure' | 'index' | 'epoch' | 'rev'>, now = Date.now()): boolean {
+export function saveAnswers(storage: StorageLike | null, scope: AnswerScope, data: Pick<SavedAnswers, 'attemptKey' | 'answers' | 'unsure' | 'index' | 'epoch' | 'rev' | 'part'>, now = Date.now()): boolean {
 	if (!storage) return false;
 	try {
 		const record: SavedAnswers = { version: 1, attemptToken: scope.attemptToken, savedAt: now, ...data };
@@ -96,6 +99,15 @@ export function dropOldAnswers(storage: Storage | null, now = Date.now()): void 
 	}
 }
 
+interface HandIn {
+	/** The last answer of practice that the server does not have yet. */
+	held?: unknown;
+	/** The part of a test in two parts the answers were given in. */
+	part?: number;
+	/** The clock hands in, not the student. */
+	timeOver?: boolean;
+}
+
 /** The body of a submission. */
-export const answersBody = (scope: AnswerScope, noId: string, answers: Answer[]): string =>
-	JSON.stringify({ attempt_token: scope.attemptToken, no_id: noId, answers });
+export const answersBody = (scope: AnswerScope, noId: string, answers: Answer[], { held, part, timeOver }: HandIn = {}): string =>
+	JSON.stringify({ attempt_token: scope.attemptToken, no_id: noId, answers, ...(held ? { held } : {}), ...(part ? { part } : {}), ...(timeOver ? { time_over: true } : {}) });

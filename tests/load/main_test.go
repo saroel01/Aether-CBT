@@ -14,6 +14,8 @@ func TestReadinessCLI(t *testing.T) {
 		{nil, true},
 		{[]string{"-scenario=lan-readiness", "-concurrency=1"}, true},
 		{[]string{"-scenario=vps-readiness", "-concurrency=350", "-report-out=local.md", "-server-bin=server"}, true},
+		{[]string{"-crafter=kemampuan", "-concurrency=40"}, true},
+		{[]string{"-crafter=latihan"}, false},
 		{[]string{"-scenario=all"}, false},
 		{[]string{"-scenario=full-cycle"}, false},
 		{[]string{"-e2e"}, false},

@@ -29,15 +29,22 @@ func SaveExamAnswers(c *fiber.Ctx) error {
 	if token == "" || SubmissionIntake == nil {
 		return utils.ErrorResponse(c, fiber.StatusConflict, "Ujian ini tidak berjalan di perangkat ini.")
 	}
-	var in submission.AnswerCopy
-	if err := json.Unmarshal(c.Body(), &in); err != nil || in.Rev < 1 || in.Index < 0 || in.Total < 0 || in.Total > maxCopied ||
-		in.Answered < 0 || in.Answered > in.Total || len(in.Answers) > maxCopied || len(in.Unsure) > maxCopied {
+	in, ok := readCopy(c)
+	if !ok {
 		return utils.ErrorResponse(c, fiber.StatusBadRequest, "Jawaban tidak terbaca.")
+	}
+	if in.Total == 0 { // a quiz given question by question; its answers come as steps
+		if err := SubmissionIntake.SavePlays(c.UserContext(), token, in.Plays, time.Now()); err != nil {
+			return stepError(c, err)
+		}
+		return utils.SuccessResponse(c, fiber.Map{"rev": in.Rev}, "Tersimpan")
 	}
 	rev, err := SubmissionIntake.SaveCopy(c.UserContext(), token, in, time.Now())
 	switch {
 	case errors.Is(err, submission.ErrAttemptNotFound):
 		return utils.ErrorResponse(c, fiber.StatusConflict, "Ujian ini tidak berjalan di perangkat ini.")
+	case errors.Is(err, submission.ErrPart):
+		return utils.ErrorResponse(c, statusOtherPart, otherPart)
 	case errors.Is(err, submission.ErrGraceExceeded):
 		return utils.ErrorResponse(c, fiber.StatusForbidden, "Waktu ujian sudah habis.")
 	case err != nil:
@@ -47,13 +54,68 @@ func SaveExamAnswers(c *fiber.Ctx) error {
 	return utils.SuccessResponse(c, fiber.Map{"rev": rev}, "Jawaban tersimpan")
 }
 
+func readCopy(c *fiber.Ctx) (in submission.AnswerCopy, ok bool) {
+	err := json.Unmarshal(c.Body(), &in)
+	return in, err == nil && in.Rev >= 1 && in.Index >= 0 && in.Total >= 0 && in.Total <= maxCopied &&
+		in.Answered >= 0 && in.Answered <= in.Total && len(in.Answers) <= maxCopied && len(in.Unsure) <= maxCopied && playsFit(in.Plays)
+}
+
+// statusOtherPart tells a page that the test went on without it: it has to ask for its
+// questions again.
+const (
+	statusOtherPart = fiber.StatusPreconditionFailed
+	otherPart       = "Bagian ini sudah dikumpulkan."
+)
+
+// CloseExamPart hands in Part 1 of a test of ability. Afterwards the questions of Part 2 are
+// among those of the attempt.
+func CloseExamPart(c *fiber.Ctx) error {
+	token := strings.TrimSpace(c.Get(AttemptHeader))
+	if token == "" || SubmissionIntake == nil {
+		return stepError(c, submission.ErrAttemptNotFound)
+	}
+	in, ok := readCopy(c)
+	if !ok {
+		return stepError(c, submission.ErrBadStep)
+	}
+	doc, err := attemptDocument(c.UserContext(), token)
+	if err == nil {
+		err = SubmissionIntake.ClosePart(c.UserContext(), token, doc, in, time.Now())
+	}
+	if errors.Is(err, submission.ErrPart) {
+		return utils.ErrorResponse(c, statusOtherPart, otherPart)
+	}
+	if err != nil {
+		return stepError(c, err)
+	}
+	return utils.SuccessResponse(c, fiber.Map{}, "Bagian 1 dikumpulkan")
+}
+
+func playsFit(plays map[string]submission.Played) bool {
+	for key, p := range plays {
+		if len(key) > 40 || p.Times < 0 || p.Times > 1000 || p.At < 0 {
+			return false
+		}
+	}
+	return len(plays) <= maxCopied
+}
+
 // fileCopy hands in saved answers. With auto they count at once, otherwise a supervisor decides.
 func fileCopy(ctx context.Context, saved *submission.UnsentCopy, auto bool) (*submission.IntakeResult, error) {
-	detail, err := composeAnswers(ctx, saved.AttemptToken, saved.Copy.Answers)
-	if err != nil {
-		return nil, err
+	var res *submission.IntakeResult
+	err := submission.ErrCopyMoved
+	for tries := 0; tries < 3 && errors.Is(err, submission.ErrCopyMoved); tries++ {
+		if tries > 0 {
+			if saved.Copy, err = submission.CopyByToken(ctx, db.DB, saved.AttemptToken); err != nil {
+				return nil, err
+			}
+		}
+		var detail string
+		if detail, _, err = composeAnswers(ctx, saved.AttemptToken, saved.Copy.Answers, nil, true); err != nil {
+			return nil, err
+		}
+		res, err = SubmissionIntake.FileCopy(ctx, saved.AttemptToken, detail, saved.Copy, auto)
 	}
-	res, err := SubmissionIntake.FileCopy(ctx, saved.AttemptToken, detail, saved.Copy.SavedAt, auto)
 	if err == nil && auto && SubmissionIntakeNotify != nil {
 		SubmissionIntakeNotify()
 	}
@@ -123,8 +185,13 @@ func CollectUnsentCopies(ctx context.Context, now time.Time) (int, error) {
 func RunCopyCollector(ctx context.Context) {
 	tick := time.NewTicker(20 * time.Second)
 	defer tick.Stop()
-	for {
+	for round := 0; ; round++ {
 		if intake := SubmissionIntake; intake != nil {
+			if round%180 == 0 { // once an hour
+				if err := intake.DropOldCopies(ctx, time.Now()); err != nil && ctx.Err() == nil {
+					log.Printf("[EXAM] %v", err)
+				}
+			}
 			if _, err := intake.ReopenExtended(ctx, time.Now()); err != nil && ctx.Err() == nil {
 				log.Printf("[EXAM] reopen exams with more time: %v", err)
 			}

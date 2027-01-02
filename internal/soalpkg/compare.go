@@ -3,9 +3,7 @@ package soalpkg
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -33,11 +31,14 @@ type QuestionMatch struct {
 
 // ReadContent lists the scored questions of an extracted package.
 func ReadContent(packageDir string) ([]ispring.ContentQuestion, error) {
-	html, err := os.ReadFile(filepath.Join(packageDir, "index.html"))
+	s, err := open(inFolder(packageDir))
 	if err != nil {
-		return nil, fmt.Errorf("soalpkg: read package entry: %w", err)
+		return nil, err
 	}
-	return ispring.ReadContent(html)
+	if s.quiz != nil {
+		return s.quiz.Content(), nil
+	}
+	return ispring.ReadContent(s.html)
 }
 
 // ComparePackages matches questions by content. iSpring may give a question a new ID on

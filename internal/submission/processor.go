@@ -3,7 +3,6 @@ package submission
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -305,8 +304,8 @@ func (p *Processor) processOneInTx(ctx context.Context, tx *sql.Tx, job *Submiss
 
 // loadAnswerKey returns the answer key of the soal_package behind the attempt's exam session,
 // or nil when the attempt has no session, the exam has no package, or the package has no
-// stored key (audit C1, D1). A corrupt key is treated as absent so the result is still
-// recorded, labelled as client-reported.
+// stored key (audit C1, D1). A key this version cannot read is an error: the answers wait,
+// because the score a student's computer reports is no substitute.
 func loadAnswerKey(ctx context.Context, tx *sql.Tx, tenantID int, sessionID sql.NullInt64) (*ispringparser.AnswerKey, analysisSnapshot, error) {
 	var snap analysisSnapshot
 	if !sessionID.Valid {
@@ -326,16 +325,15 @@ func loadAnswerKey(ctx context.Context, tx *sql.Tx, tenantID int, sessionID sql.
 	if err != nil {
 		return nil, snap, fmt.Errorf("load answer key (session %d): %w", sessionID.Int64, err)
 	}
-	if !raw.Valid || strings.TrimSpace(raw.String) == "" {
-		return nil, snap, nil
+	key, err := ispringparser.ReadKey(raw.String)
+	if err != nil {
+		return nil, snap, fmt.Errorf("answer key of session %d: %w", sessionID.Int64, err)
 	}
-	var key ispringparser.AnswerKey
-	if err := json.Unmarshal([]byte(raw.String), &key); err != nil || len(key.Questions) == 0 {
-		log.Printf("[PROCESSOR] unusable answer key for session %d: %v", sessionID.Int64, err)
+	if key == nil || len(key.Questions) == 0 {
 		return nil, snap, nil
 	}
 	snap.keyHash = PayloadHash(raw.String)
-	return &key, snap, nil
+	return key, snap, nil
 }
 
 // Process is a convenience wrapper around ProcessBatch for single-job callers: with a batch of

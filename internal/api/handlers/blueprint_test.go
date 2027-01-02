@@ -68,7 +68,6 @@ func TestBlueprintScopeAndPartialUpdates(t *testing.T) {
 	if resp.StatusCode != 200 || strings.Contains(body, "Rahasia") || json.Unmarshal([]byte(body), &got) != nil || got.Data.Revision == "" || got.Data.Version != 0 || len(got.Data.Questions) != 3 || got.Data.Questions[1]["question_id"] != "q2" {
 		t.Fatal(body)
 	}
-	_, before := getRaw(t, app, "/item-analysis")
 	send := func(v int, want int, rows string) {
 		t.Helper()
 		b := fmt.Sprintf(`{"version":%d,"revision":%q,"changes":[%s]}`, v, got.Data.Revision, rows)
@@ -80,16 +79,12 @@ func TestBlueprintScopeAndPartialUpdates(t *testing.T) {
 	}
 	one := `{"question_id":"q1","material":"Atom","tp":"Ion","indicator":"Positif"}`
 	two := `{"question_id":"q2","material":"Atom","tp":"Ion","indicator":""}`
-	for _, bad := range []string{one + "," + one, one + "," + strings.Replace(two, "q2", "missing", 1), one + ",{}", strings.Replace(one, "Ion", strings.Repeat("a", 501), 1)} {
+	for _, bad := range []string{one + "," + one, one + "," + strings.Replace(two, "q2", "missing", 1), one + ",{}", strings.Replace(one, "Ion", strings.Repeat("a", 2001), 1)} {
 		send(0, 400, bad)
 	}
 	send(0, 200, one)
 	send(0, 409, two)
 	send(1, 200, two)
-	_, after := getRaw(t, app, "/item-analysis")
-	if before != after {
-		t.Fatal("old analysis changed")
-	}
 	const detail = "/item-analysis?view=responses"
 	_, body = getRaw(t, app, detail)
 	var data struct {
@@ -141,7 +136,7 @@ func TestBlueprintFilePreviewNeverWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	for cell, value := range map[string]string{"D6": "Termokimia", "E8": "Daya", "B8": "Soal lain", "I8": "bukan-id"} {
+	for cell, value := range map[string]string{"D6": "Termokimia", "E8": "Daya", "B8": "Soal lain", "J8": "bukan-id"} {
 		if err := f.SetCellStr("Kisi-kisi", cell, value); err != nil {
 			t.Fatal(err)
 		}

@@ -8,6 +8,12 @@ const (
 	ClientKeyExposureUnknown           = "unknown"
 )
 
+// AbilitySummary is what teachers see of a test of ability beforehand.
+type AbilitySummary struct {
+	Staged bool     `json:"staged,omitempty"`
+	Levels []string `json:"levels"`
+}
+
 // PackageGradingSummary summarizes server grading authority independently from key secrecy.
 type PackageGradingSummary struct {
 	TotalQuestions      int      `json:"total_questions"`
@@ -18,6 +24,13 @@ type PackageGradingSummary struct {
 	// QuestionsPerStudent is below TotalQuestions when each student gets a random part.
 	QuestionsPerStudent int `json:"questions_per_student,omitempty"`
 	Minutes             int `json:"minutes,omitempty"` // time limit typed in iSpring
+	// Ability tells how far a student can go instead of a score.
+	Ability *AbilitySummary `json:"ability,omitempty"`
+	// Steps marks practice that is given question by question.
+	Steps bool `json:"steps,omitempty"`
+	// Opinions is the number of questions without points.
+	Opinions int    `json:"opinions,omitempty"`
+	Quiz     string `json:"quiz,omitempty"` // see ispring.AnswerKey
 }
 
 // SoalPackage is the metadata record for an uploaded iSpring HTML5 quiz package. The

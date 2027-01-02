@@ -166,13 +166,13 @@ func TestStudentsReadTheirTryout(t *testing.T) {
 	s.want(200)(show(true, true))
 	result := see(best, 200)
 	part := result.Parts[0]
-	judged := 0 // drawn questions that enough participants received to say how difficult they are
+	judged := 0 // drawn questions that fall in a class
 	for _, item := range papers[200+reviewers-2].Items {
-		var received int
-		if err := s.d.QueryRow(`SELECT received FROM tryout_question WHERE session_id=? AND question_id=?`, session, doc.Questions[item.Question].ID).Scan(&received); err != nil {
+		var band string
+		if err := s.d.QueryRow(`SELECT band FROM tryout_question WHERE session_id=? AND question_id=?`, session, doc.Questions[item.Question].ID).Scan(&band); err != nil {
 			t.Fatal(err)
 		}
-		if received >= minForDifficulty {
+		if band != "" && band != "guess" {
 			judged++
 		}
 	}

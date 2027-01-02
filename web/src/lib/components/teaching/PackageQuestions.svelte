@@ -9,6 +9,8 @@
 		needs_points?: boolean;
 		own_points?: boolean;
 		solution?: Solution;
+		explanation?: Passage;
+		rubric?: string;
 	}
 </script>
 
@@ -16,7 +18,7 @@
 	import { onMount, tick } from 'svelte';
 	import { apiPicture, apiRequest } from '#lib/api/client.js';
 	import { QuestionFiles } from '#lib/exam/files.svelte.js';
-	import { plain, typeName } from '#lib/exam/sheet.js';
+	import { countQuestions, filesOf, numbering, plain, typeName, type Passage } from '#lib/exam/sheet.js';
 	import ExamFrame from '#lib/components/exam/ExamFrame.svelte';
 	import Glyph from '#lib/components/exam/Glyph.svelte';
 	import QuestionSheet from '#lib/components/exam/QuestionSheet.svelte';
@@ -30,6 +32,7 @@
 	let busy = $state(true);
 	let issue = $state('');
 	let questions = $state.raw<PackageQuestion[]>([]);
+	let passages = $state.raw<Passage[]>([]);
 	let labels = $state.raw(new Map<string, BankQuestion>());
 	let mayShowKey = $state(false);
 	let canEdit = $state(false);
@@ -49,12 +52,13 @@
 	const reveal = $derived(mayShowKey && showKey);
 	const label = $derived(q && labels.get(q.question_id));
 	const number = new Intl.NumberFormat('id-ID', { maximumFractionDigits: 2 });
+	const names = $derived(numbering(questions));
 	const groups = $derived.by(() => {
 		const word = search.trim().toLowerCase();
 		const out: { name: string; items: { i: number; text: string; needs: boolean }[] }[] = [];
 		questions.forEach((x, i) => {
-			const text = plain(x.html) || typeName(x.type);
-			if (word && !`${i + 1} ${text} ${typeName(x.type)} ${x.group_name}`.toLowerCase().includes(word)) return;
+			const text = plain(x.html) || typeName(x);
+			if (word && !`${names[i]!.mark} ${text} ${typeName(x)} ${x.group_name}`.toLowerCase().includes(word)) return;
 			if (out.at(-1)?.name !== x.group_name) out.push({ name: x.group_name, items: [] });
 			out.at(-1)!.items.push({ i, text, needs: !!x.needs_points });
 		});
@@ -66,10 +70,11 @@
 		issue = '';
 		try {
 			const [{ data }, plan] = await Promise.all([
-				apiRequest<{ show_key: boolean; can_edit: boolean; questions: PackageQuestion[] }>(path + '/questions'),
+				apiRequest<{ show_key: boolean; can_edit: boolean; questions: PackageQuestion[]; passages?: Passage[] }>(path + '/questions'),
 				// The question view works without a blueprint.
 				apiRequest<{ questions: BankQuestion[] }>(path + '/blueprint').catch(() => null)
 			]);
+			passages = data.passages ?? [];
 			questions = data.questions ?? [];
 			mayShowKey = data.show_key;
 			canEdit = data.can_edit;
@@ -110,9 +115,7 @@
 	$effect(() => {
 		for (const x of [q, questions[index + 1], questions[index - 1]]) {
 			if (!x) continue;
-			const inText = [...JSON.stringify([x.html, x.text, x.options, x.targets]).matchAll(/data-file=\\"(\d+)\\"/g)].map(m => Number(m[1]));
-			for (const m of [x.media, ...(x.options ?? []).map(o => o.media), ...(x.targets ?? []).map(t => t.media)].flatMap(l => l ?? [])) void files.load(m.file);
-			for (const file of inText) void files.load(file);
+			for (const file of filesOf(x, x.passage === undefined ? undefined : passages[x.passage])) void files.load(file);
 		}
 	});
 
@@ -137,7 +140,7 @@
 			{#if group.name}<h3>{group.name.replace(/^Question Group (?=\d+$)/, "Bagian ")}</h3>{/if}
 			{#each group.items as item (item.i)}
 				<button type="button" class="ql" aria-current={item.i === index ? 'true' : undefined} onclick={() => go(item.i)}>
-					<b class="num">{item.i + 1}</b><span>{#if item.needs}<i class="perlu">Isi nilai.{' '}</i>{/if}{item.text}</span>
+					<b class="num">{names[item.i]!.mark}</b><span>{#if item.needs}<i class="perlu">Isi nilai.{' '}</i>{/if}{item.text}</span>
 				</button>
 			{/each}
 		{:else}<p class="kosong">Tidak ada soal yang cocok.</p>{/each}
@@ -146,8 +149,8 @@
 
 {#snippet head()}
 	<button type="button" class="btn ic kembali" aria-label="Tutup" onclick={() => box?.close()}><Glyph name="x" /></button>
-	<div class="pos num"><b>{q ? 'Soal ' + (index + 1) : 'Soal'}</b>{#if questions.length}<small>dari {questions.length} soal</small>{/if}</div>
-	<h1 class="ttl"><b>{name}</b><small>{[classes, questions.length ? questions.length + ' soal' : ''].filter(Boolean).join(', ')}</small></h1>
+	<div class="pos num"><b>{names[index]?.name ?? 'Soal'}</b>{#if questions.length}<small>dari {countQuestions(questions)} soal</small>{/if}</div>
+	<h1 class="ttl"><b>{name}</b><small>{[classes, questions.length ? countQuestions(questions) + ' soal' : ''].filter(Boolean).join(', ')}</small></h1>
 	<span class="gap"></span>
 	{#if mayShowKey}
 		<button type="button" class="tog" role="switch" aria-checked={showKey} onclick={() => showKey = !showKey}>
@@ -167,11 +170,11 @@
 {#snippet info()}
 	{#if q}
 		<dl class="info">
-			<dt>Jenis soal</dt><dd>{typeName(q.type)}</dd>
+			<dt>Jenis soal</dt><dd>{typeName(q)}</dd>
 			{#if q.type !== 'info'}
 				<dt>Nilai</dt>
 				<dd>
-					{#if q.points}<p>{number.format(q.points)} poin</p>{/if}
+					{#if q.points}<p>{number.format(q.points)} poin</p>{:else if !q.needs_points}<p>Tidak dinilai</p>{/if}
 					{#if q.type === 'essay' && canEdit && (q.needs_points || q.own_points)}
 						{#if q.needs_points}<p>Belum ada nilai maksimal. Isi dulu supaya jawaban siswa bisa dikoreksi.</p>{/if}
 						<form class="nilai" onsubmit={savePoints}>
@@ -189,6 +192,7 @@
 					{#if q.solution.penalty}<p>Jawaban salah mengurangi {number.format(q.solution.penalty)} poin.</p>{/if}
 				</dd>
 			{/if}
+			{#if reveal && q.rubric}<dt>Pedoman penilaian</dt><dd class="whitespace-pre-wrap">{q.rubric}</dd>{/if}
 			{#if label?.indicator}<dt>Indikator soal</dt><dd>{label.indicator}</dd>{/if}
 			{#if label?.level}<dt>Level kognitif</dt><dd>{tagLabel('level', label.level)}</dd>{/if}
 		</dl>
@@ -208,7 +212,7 @@
 	<ExamFrame {head} {side} {foot} {overlay} bind:desktop {scale} mode={reveal ? 'guru kunci' : 'guru'} label="Isi soal">
 		{#if q}
 			{#key q.question_id}
-				<QuestionSheet question={q} number={index + 1} {files} {desktop} solution={reveal ? q.solution : undefined} {info} />
+				<QuestionSheet question={q} passage={q.passage === undefined ? undefined : passages[q.passage]} number={q.type === 'info' ? '' : names[index]!.mark} explanation={reveal ? q.explanation : undefined} {files} {desktop} solution={reveal ? q.solution : undefined} {info} />
 			{/key}
 		{:else if busy}<p class="memuat" role="status">Memuat soal…</p>
 		{:else}

@@ -8,7 +8,7 @@
 	const { report, name, refused = false }: { report: PackageCheck; name: string; refused?: boolean } = $props();
 	const verdict = $derived(checkVerdict(report, refused));
 	const aspects = $derived(checkAspects(report));
-	const amount = $derived(report.total_questions + ' soal' + (report.questions_per_student && report.questions_per_student < report.total_questions ? `, setiap siswa mendapat ${report.questions_per_student}` : ''));
+	const amount = $derived(report.total_questions + ' soal' + (report.questions_per_student && report.questions_per_student < report.total_questions ? `, setiap siswa mendapat ${report.questions_per_student}` : '') + (report.opinions ? `, ditambah ${report.opinions} yang tidak dinilai` : ''));
 	const firstPlaces = 5;
 	let closed = $state<Record<string, boolean>>({});
 	let expanded = $state<Record<string, boolean>>({});
@@ -48,7 +48,7 @@
 
 	{#if !refused && report.quiz_title && titleOfOtherGrade(report, name)}
 		<div role="status" class="t-sm grid gap-label rounded-lg bg-[var(--status-warning-soft)] px-4 py-3 text-[var(--status-warning)]">
-			<p class="font-semibold">Judul di iSpring masih “{report.quiz_title}”.</p>
+			<p class="font-semibold">Judul di dalam berkas soal masih “{report.quiz_title}”.</p>
 			<p>Siswa tetap melihat judul yang benar. Pastikan berkas yang dipilih memang soal untuk {name}.</p>
 		</div>
 	{/if}

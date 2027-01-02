@@ -5,17 +5,22 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"math"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/saroel01/aether-cbt/internal/db"
 	"github.com/saroel01/aether-cbt/internal/ispring"
+	"github.com/saroel01/aether-cbt/internal/models"
 	"github.com/saroel01/aether-cbt/internal/service"
 	"github.com/saroel01/aether-cbt/internal/soal"
 	"github.com/saroel01/aether-cbt/internal/soalpkg"
+	"github.com/saroel01/aether-cbt/internal/submission"
 	"github.com/saroel01/aether-cbt/internal/utils"
 )
 
@@ -55,6 +60,8 @@ type packageQuestion struct {
 	NeedsPoints bool              `json:"needs_points,omitempty"`
 	OwnPoints   bool              `json:"own_points,omitempty"` // the maximum was entered in the application
 	Solution    *ispring.Solution `json:"solution,omitempty"`
+	Explanation *soal.Passage     `json:"explanation,omitempty"`
+	Rubric      string            `json:"rubric,omitempty"` // for grading an essay
 }
 
 // getPackageQuestions shows the questions the way students see them, with the key.
@@ -91,13 +98,115 @@ func getPackageQuestions(c *fiber.Ctx) error {
 			out.Points, out.OwnPoints = k.Points, k.TeacherPoints
 			if showKey {
 				solution := ispring.Solve(&q, k)
-				out.Solution = &solution
+				out.Solution, out.Rubric = &solution, k.Rubric
+				if about, known := doc.Explanations[q.ID]; known {
+					out.Explanation = &about
+				}
 			}
 		}
-		out.NeedsPoints = q.Type == soal.TypeEssay && out.Points <= 0
+		out.NeedsPoints = q.Type == soal.TypeEssay && out.Points <= 0 && !q.Opinion
 		questions = append(questions, out)
 	}
-	return utils.SuccessResponse(c, fiber.Map{"title": doc.Title, "show_key": showKey, "can_edit": !access.Viewer && !access.Started && !access.Transferring, "questions": questions}, "Isi soal")
+	return utils.SuccessResponse(c, fiber.Map{"title": doc.Title, "show_key": showKey, "can_edit": !access.Viewer && !access.Started && !access.Transferring, "questions": questions, "passages": doc.Passages}, "Isi soal")
+}
+
+// getPackageSample returns what a student would receive, without the key, for the screens of an
+// exam that are shown beforehand.
+func getPackageSample(c *fiber.Ctx) error {
+	c.Set("Cache-Control", "private, no-store")
+	doc, done, err := sampleDocument(c)
+	if done {
+		return err
+	}
+	if doc.Steps != nil {
+		return utils.SuccessResponse(c, fiber.Map{"sheet": soal.Sheet{Title: doc.Title, Questions: []soal.Question{}, Files: []int{}},
+			"steps": fmt.Sprintf("%08x", rand.Uint32())}, "Contoh tampilan")
+	}
+	paper, err := submission.SamplePaper(doc)
+	if err != nil {
+		return utils.ErrorResponse(c, 422, "Isi soal ini tidak bisa ditampilkan.")
+	}
+	paper = paper.Whole() // a test in two parts is shown with the easiest way through
+	sheet, ok := paper.Sheet(doc)
+	if !ok || len(sheet.Questions) == 0 {
+		return utils.ErrorResponse(c, 422, "Isi soal ini tidak bisa ditampilkan.")
+	}
+	return utils.SuccessResponse(c, withScreen(fiber.Map{"sheet": sheet}, doc, paper, models.ExamScreen{Layar: models.ScreenCrafter}), "Contoh tampilan")
+}
+
+// sampleDocument reads the questions of a package for its sample. With done the answer was sent.
+func sampleDocument(c *fiber.Ctx) (doc *soal.Document, done bool, err error) {
+	dir, _, err := packageDir(c)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, true, utils.ErrorResponse(c, 404, "Soal tidak ditemukan.")
+	}
+	if err != nil {
+		return nil, true, teachingError(c)
+	}
+	doc, err = soalpkg.LoadDocument(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, true, utils.ErrorResponse(c, 404, "Berkas soal tidak ada di server. Unggah ulang soal ini.")
+	}
+	if err != nil {
+		return nil, true, utils.ErrorResponse(c, 422, "Isi soal ini tidak bisa ditampilkan.")
+	}
+	return doc, false, nil
+}
+
+// maxSampleSteps is more than anyone does while looking at a sample.
+const maxSampleSteps = 2000
+
+// playPackageSample plays practice for its sample. Nothing is stored: the page sends all that
+// was done so far, with the milliseconds since it began, and learns what follows from the last.
+func playPackageSample(c *fiber.Ctx) error {
+	c.Set("Cache-Control", "private, no-store")
+	var in struct {
+		Code   string `json:"code"`
+		Events []struct {
+			At    int64           `json:"at"`
+			Event json.RawMessage `json:"event"`
+		} `json:"events"`
+	}
+	if c.BodyParser(&in) != nil || len(in.Code) != 8 || len(in.Events) > maxSampleSteps {
+		return utils.ErrorResponse(c, 400, "Langkah tidak terbaca.")
+	}
+	doc, done, err := sampleDocument(c)
+	if done {
+		return err
+	}
+	if doc.Steps == nil {
+		return utils.ErrorResponse(c, 400, "Langkah tidak terbaca.")
+	}
+	pack, code := 0, in.Code
+	if len(doc.Packs) > 0 {
+		pack, code = 1, ""
+	}
+	paper, err := doc.Arrange(pack, code)
+	if err != nil {
+		return utils.ErrorResponse(c, 422, "Isi soal ini tidak bisa ditampilkan.")
+	}
+	run, err := doc.Steps(paper)
+	if err != nil {
+		return utils.ErrorResponse(c, 422, "Isi soal ini tidak bisa ditampilkan.")
+	}
+	began := time.Unix(1_700_000_000, 0)
+	now, kept := began, soal.KeptNot
+	for _, e := range in.Events {
+		if e.At < 0 || e.At > int64(24*time.Hour/time.Millisecond) {
+			return utils.ErrorResponse(c, 400, "Langkah tidak terbaca.")
+		}
+		if at := began.Add(time.Duration(e.At) * time.Millisecond); at.After(now) {
+			now = at
+		}
+		if kept, err = run.Do(e.Event, now); err != nil {
+			return utils.ErrorResponse(c, 400, "Langkah tidak terbaca.")
+		}
+	}
+	reply, err := run.Reply(now, len(in.Events) == 0)
+	if err != nil {
+		return utils.ErrorResponse(c, 422, "Isi soal ini tidak bisa ditampilkan.")
+	}
+	return utils.SuccessResponse(c, fiber.Map{"kept": kept, "reply": reply}, "Contoh tampilan")
 }
 
 // storedKey returns the key of a package, empty when it has none.
@@ -108,11 +217,11 @@ func storedKey(ctx context.Context, q interface {
 	if err := q.QueryRowContext(ctx, `SELECT COALESCE(answer_key,'') FROM soal_package WHERE id=?`, packageID).Scan(&raw); err != nil {
 		return nil, err
 	}
-	key := &ispring.AnswerKey{}
-	if raw == "" {
-		return key, nil
+	key, err := ispring.ReadKey(raw)
+	if key == nil {
+		key = &ispring.AnswerKey{}
 	}
-	return key, json.Unmarshal([]byte(raw), key)
+	return key, err
 }
 
 // getPackageFile serves a picture, sound or video of a package by its number.
@@ -153,10 +262,6 @@ func setEssayPoints(c *fiber.Ctx) error {
 	if err != nil {
 		return teachingError(c)
 	}
-	html, err := os.ReadFile(filepath.Join(dir, "index.html"))
-	if err != nil {
-		return utils.ErrorResponse(c, 404, "Berkas soal tidak ada di server. Unggah ulang soal ini.")
-	}
 	tx, err := db.DB.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
 	if err != nil {
 		return teachingError(c)
@@ -173,14 +278,17 @@ func setEssayPoints(c *fiber.Ctx) error {
 	for question, p := range in.Points {
 		points[question] = p
 	}
-	key, err := ispring.ExtractAnswerKeyWith(html, points)
+	key, err := soalpkg.ReadStoredKey(dir, points)
+	if errors.Is(err, os.ErrNotExist) {
+		return utils.ErrorResponse(c, 404, "Berkas soal tidak ada di server. Unggah ulang soal ini.")
+	}
 	if err != nil {
 		return utils.ErrorResponse(c, 422, "Isi soal ini tidak bisa dibaca.")
 	}
 	saved := key.EssayPoints()
 	for question := range in.Points {
 		if saved[question] == 0 {
-			return utils.ErrorResponse(c, 400, "Nilai soal ini sudah diatur di iSpring.")
+			return utils.ErrorResponse(c, 400, "Nilai soal ini sudah diatur di berkas soalnya.")
 		}
 	}
 	if err := service.SetPackageKey(ctx, tx, tenant, id, key); err != nil {

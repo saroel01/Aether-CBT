@@ -1,3 +1,4 @@
+import type { ExamScreen } from '#lib/types/api.js';
 import type { AttemptState, QuizState } from '#lib/utils/quiz.js';
 
 export interface Named {
@@ -25,6 +26,8 @@ export interface TryoutPart {
 	extendable?: boolean;
 	/** The committee can decide when it starts. */
 	startable?: boolean;
+	screen?: ExamScreen;
+	animate?: boolean;
 }
 
 export interface Tryout {
@@ -99,6 +102,12 @@ export interface TryoutPackage extends Named {
 	questions_per_student?: number;
 	/** Time limit typed in iSpring. */
 	minutes?: number;
+	/** Can use the student page of Aether Quiz Crafter. */
+	crafter?: boolean;
+	/** Practice cannot be part of a tryout. */
+	practice?: boolean;
+	/** Neither can a test of ability, which has no score. */
+	ability?: boolean;
 }
 
 export interface TryoutOptions {
@@ -124,6 +133,9 @@ export interface PartRow {
 	minutes: string;
 	elective: boolean;
 	begun: boolean;
+	/** Only for questions of Aether Quiz Crafter. */
+	screen: ExamScreen;
+	animate: boolean;
 	/** Only for a part that has begun and may have been given extra time. */
 	end?: string;
 }
@@ -192,7 +204,7 @@ export function withSections(subjects: Named[]): Named[] {
 export function utbkRows(subjects: Named[], key: () => number): PartRow[] {
 	return UTBK_SECTIONS.map(({ name, minutes }) => ({
 		key: key(), session_id: 0, subject_id: subjects.find((s) => s.name.toLowerCase() === name.toLowerCase())?.id ?? 0, package_id: 0,
-		start: '', minutes: String(minutes), elective: false, begun: false
+		start: '', minutes: String(minutes), elective: false, begun: false, screen: 'cbt' as const, animate: false
 	}));
 }
 
@@ -235,7 +247,7 @@ export function packageOptions(options: TryoutOptions, subject: number, classes:
 		.filter((p) => (sequential || !p.subject_id || p.subject_id === subject) && (!p.copy_of || p.id === current))
 		.map((p) => {
 			const missing = p.subject_id && !sequential ? classes.filter((id) => !p.class_ids?.includes(id)).map((id) => names.get(id) ?? '') : [];
-			const reason = !p.scored ? 'nilai esai belum diisi' : missing.length ? `belum untuk ${missing.join(', ')}` : '';
+			const reason = p.practice ? 'kuis latihan' : p.ability ? 'tes kemampuan' : !p.scored ? 'nilai esai belum diisi' : missing.length ? `belum untuk ${missing.join(', ')}` : '';
 			return { value: p.id, label: [p.name, p.teacher, reason].filter(Boolean).join(', '), disabled: Boolean(reason), own: p.subject_id === subject };
 		})
 		.sort((a, b) => Number(a.disabled) - Number(b.disabled) || Number(b.own) - Number(a.own))

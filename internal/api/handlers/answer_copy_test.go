@@ -510,6 +510,41 @@ func TestMoreTimeOpensACollectedExamAgain(t *testing.T) {
 	}
 }
 
+// The server only saw a page without answers, then the clock handed in what the device had. With
+// more time that must not get lost when the student has already left.
+func TestMoreTimeAfterTheClockKeepsTheAnswers(t *testing.T) {
+	s := newCopySchool(t)
+	a := s.start("dev-A")
+	right := s.right(a)
+	s.save(a, 1, 1-right)
+	s.exec(`UPDATE exam_answer_copy SET answers='[{},{}]',answered=0`)
+	s.left(0)
+	if code, _, _ := s.call("POST", "/api/exam/submit", fmt.Sprintf(`{"attempt_token":%q,"no_id":"2026101","answers":[{"picks":[%d]},{}],"time_over":true}`, a.token, right), "X-Aether-Client-Protocol", "2"); code != 200 {
+		t.Fatalf("hand in: %d", code)
+	}
+	s.grade()
+	s.exec(`UPDATE exam_session SET durasi_menit=90`)
+	if n, err := s.intake.ReopenExtended(context.Background(), time.Now()); err != nil || n != 1 {
+		t.Fatalf("reopened %d, %v", n, err)
+	}
+	s.left(40)
+	if n := s.collect(); n != 1 {
+		t.Fatalf("collected %d", n)
+	}
+	s.grade()
+	if n := s.results("Jakarta"); n != 1 {
+		t.Fatal("the answers are gone")
+	}
+	// Two days after the end nothing is kept any more, and the result stays.
+	if err := s.intake.DropOldCopies(context.Background(), time.Now()); err != nil || s.count(`SELECT count(*) FROM exam_answer_copy`) != 1 {
+		t.Fatal("dropped too early", err)
+	}
+	s.exec(`UPDATE exam_session SET waktu_mulai=datetime('now','-4 days'),waktu_selesai=datetime('now','-3 days')`)
+	if err := s.intake.DropOldCopies(context.Background(), time.Now()); err != nil || s.count(`SELECT count(*) FROM exam_answer_copy`) != 0 || s.count(`SELECT count(*) FROM hasil_tes`) != 1 {
+		t.Fatal("old answers stay", err)
+	}
+}
+
 // After a long power cut the devices kept working while the server was off.
 func TestMoreTimeGoesOnFromTheLaterAnswersOfTheDevice(t *testing.T) {
 	s := newCopySchool(t)
@@ -609,5 +644,29 @@ func TestLostQuestionsOfTheLastExamDoNotBlockTheNextOne(t *testing.T) {
 	}
 	if n := s.count(`SELECT count(*) FROM exam_answer_copy`); n != 1 {
 		t.Fatal("the answers must stay on the server")
+	}
+}
+
+// A recording that was played stays played, on another device and after a cleared browser.
+func TestPlaysAreNeverGivenBack(t *testing.T) {
+	s := newCopySchool(t)
+	d := s.start("dev-1")
+	send := func(rev int, plays string) int {
+		code, _, _ := s.call("POST", "/api/exam/answers",
+			fmt.Sprintf(`{"rev":%d,"answers":[{"picks":[0]},{}],"unsure":[],"answered":1,"total":2,"plays":%s}`, rev, plays), "X-Aether-Attempt", d.token)
+		return code
+	}
+	for i, plays := range []string{`{"3:7":{"times":2,"at":1.5}}`, `{"3:7":{"times":1,"at":0},"4:8":{"times":1,"at":0}}`, `{}`} {
+		if code := send(i+1, plays); code != 200 {
+			t.Fatal(code)
+		}
+	}
+	_, data, _ := s.call("GET", "/api/exam/content/questions", "", "Cookie", "aether_exam="+d.cookie)
+	plays := fmt.Sprint(data["saved"].(map[string]any)["plays"])
+	if plays != "map[3:7:map[at:1.5 times:2] 4:8:map[at:0 times:1]]" {
+		t.Fatal(plays)
+	}
+	if code := send(9, `{"3:7":{"times":-1,"at":0}}`); code != 400 {
+		t.Fatal("nonsense was accepted", code)
 	}
 }

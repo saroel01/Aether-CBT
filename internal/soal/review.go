@@ -33,6 +33,10 @@ func (q *Question) Restore(d DetailQuestion) Answer {
 	if !d.Answered || d.Type != q.Type {
 		return a
 	}
+	if q.Back != nil && len(d.Crafter) > 0 {
+		a, _ = q.Back(d.Crafter)
+		return a
+	}
 	switch q.Type {
 	case TypeSingle, TypeTrueFalse, TypeMultiple:
 		for _, label := range d.Choices {
@@ -54,6 +58,13 @@ func (q *Question) Restore(d DetailQuestion) Answer {
 		for _, pair := range d.Pairs {
 			if target := at(q.Targets, pair[0]); target >= 0 {
 				a.Slots[target] = take(pair[1])
+			}
+		}
+	case TypeTable: // only reached without the record of the program that made the quiz
+		a.Slots = empty(len(q.Targets))
+		for _, pair := range d.Pairs {
+			if row := at(q.Targets, pair[0]); row >= 0 {
+				a.Slots[row] = at(q.Options, pair[1])
 			}
 		}
 	case TypePlace:
@@ -87,6 +98,47 @@ func (q *Question) Restore(d DetailQuestion) Answer {
 	return a
 }
 
+// own translates an answer from the student's screen into the positions of the document. The
+// answer was checked before.
+func (item PaperItem) own(q *Question, a Answer) Answer {
+	move := func(order, list []int) []int {
+		out := slices.Clone(list)
+		for i, shown := range out {
+			if shown >= 0 && shown < len(order) {
+				out[i] = order[shown]
+			}
+		}
+		return out
+	}
+	switch q.Type {
+	case TypeSingle, TypeTrueFalse, TypeMultiple:
+		a.Picks = move(item.Options, a.Picks)
+	case TypeOrder:
+		a.Order = move(item.Options, a.Order)
+	case TypeMatch, TypeWords, TypeTable:
+		a.Slots = move(item.Options, a.Slots)
+	case TypePlace:
+		slots := make([]int, len(q.Options))
+		for i := range slots {
+			slots[i] = -1
+		}
+		for shown, target := range move(item.Targets, a.Slots) {
+			if at, ok := original(item.Options, len(slots), shown); ok {
+				slots[at] = target
+			}
+		}
+		a.Slots = slots
+	case TypeSelect:
+		a.Slots = slices.Clone(a.Slots)
+		for gap := range a.Slots {
+			if gap < len(item.Lists) {
+				a.Slots[gap] = move(item.Lists[gap], a.Slots[gap:gap+1])[0]
+			}
+		}
+	}
+	return a
+}
+
 // Shown translates an answer from the positions of the document into those on the student's
 // screen. It is the reverse of what Compose does with an answer that comes in.
 func (item PaperItem) Shown(q *Question, a Answer) Answer {
@@ -109,9 +161,15 @@ func (item PaperItem) Shown(q *Question, a Answer) Answer {
 		slices.Sort(a.Picks)
 	case TypeOrder:
 		a.Order = move(a.Order)
-	case TypeMatch, TypeWords:
+	case TypeMatch, TypeWords, TypeTable:
 		a.Slots = move(a.Slots)
 	case TypePlace: // one entry per option, so the entries move and not what they hold
+		if len(item.Targets) > 0 {
+			a.Slots = slices.Clone(a.Slots)
+			for i, target := range a.Slots {
+				a.Slots[i] = position(item.Targets, target)
+			}
+		}
 		if len(item.Options) == len(a.Slots) && len(a.Slots) > 0 {
 			slots := make([]int, len(a.Slots))
 			for shown, at := range item.Options {

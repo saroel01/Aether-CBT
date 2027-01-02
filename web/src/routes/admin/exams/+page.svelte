@@ -4,9 +4,10 @@
 	import { onMount } from 'svelte';
 	import { apiRequest } from '#lib/api/client.js';
 	import { toastState } from '#lib/stores/toast.svelte.js';
-	import { EXAM_KIND_LABEL, type Exam, type ExamKind, type SoalPackage, type Subject } from '#lib/types/api.js';
+	import { EXAM_KIND_LABEL, isCrafter, type Exam, type ExamScreen, type ExamKind, type SoalPackage, type Subject } from '#lib/types/api.js';
 	import { getErrorMessage } from '#lib/utils/errors.js';
 	import { describeFacts, packageFacts, suggestMinutes } from '#lib/utils/packageFacts.js';
+	import ScreenChoice from '#lib/components/exam/ScreenChoice.svelte';
 	import Button from '#lib/components/ui/Button.svelte';
 	import ConfirmDialog from '#lib/components/ui/ConfirmDialog.svelte';
 	import EmptyState from '#lib/components/ui/EmptyState.svelte';
@@ -36,6 +37,9 @@
 	let formTingkat = $state('XII');
 	let formDurasi = $state('90');
 	let formKkm = $state('75');
+	let formLayar = $state<ExamScreen>('cbt');
+	let formAnimasi = $state(false);
+	let formMasukNilai = $state(false);
 	let saving = $state(false);
 	let justSavedExamId = $state(0);
 	let justSavedReadyExam = $state('');
@@ -44,9 +48,13 @@
 	let deleting = $state(false);
 
 	const mapelMap = $derived(new Map(subjects.map((m) => [m.id, m.nama_mapel])));
+	const ability = $derived(new Set(packages.filter((p) => p.grading_summary?.ability).map((p) => p.id)));
+	const practice = $derived(new Set(packages.filter((p) => p.grading_summary?.steps).map((p) => p.id)));
 	const pkgMap = $derived(new Map(packages.map((p) => [p.id, p.nama])));
 
-	const facts = $derived(packageFacts(packages.find((p) => p.id === formPackageId)?.grading_summary));
+	const formPackage = $derived(packages.find((p) => p.id === formPackageId));
+	const facts = $derived(packageFacts(formPackage?.grading_summary));
+	const editing = $derived(editingId ? exams.find((exam) => exam.id === editingId) : undefined);
 
 	const tingkatOptions: ReadonlyArray<SelectOption<string>> = [
 		{ value: '', label: 'Tidak ditentukan' },
@@ -100,6 +108,9 @@
 		formTingkat = 'XII';
 		formDurasi = suggestMinutes(facts, '90', 1, 1440);
 		formKkm = '75';
+		formLayar = 'cbt';
+		formAnimasi = false;
+		formMasukNilai = false;
 		showModal = true;
 	}
 
@@ -112,6 +123,9 @@
 		formTingkat = ex.tingkat || '';
 		formDurasi = String(ex.durasi_menit);
 		formKkm = ex.kkm > 0 ? String(ex.kkm) : '';
+		formLayar = ex.layar ?? 'cbt';
+		formAnimasi = ex.layar_animasi ?? false;
+		formMasukNilai = ex.masuk_nilai ?? false;
 		showModal = true;
 	}
 
@@ -125,7 +139,7 @@
 		try {
 			const parsedKkm = String(formKkm ?? '').trim() === '' ? 0 : Math.max(0, Math.min(100, Number(formKkm) || 0));
 			const hasPkg = Number(formPackageId) > 0;
-			const existing = editingId ? exams.find((exam) => exam.id === editingId) : undefined;
+			const existing = editing;
 			const payload = {
 				nama: formNama.trim(),
 				jenis: formJenis,
@@ -134,6 +148,8 @@
 				tingkat: formTingkat || null,
 				durasi_menit: Math.max(1, Number(formDurasi) || 90),
 				kkm: parsedKkm,
+				...(isCrafter(formPackage) && { layar: formPackage?.grading_summary?.steps ? 'crafter' : formLayar, layar_animasi: formAnimasi }),
+				...(formPackage?.grading_summary?.steps && { masuk_nilai: formMasukNilai }),
 				...(existing && { shuffle_questions: existing.shuffle_questions, shuffle_answers: existing.shuffle_answers })
 			};
 			if (editingId) {
@@ -241,7 +257,7 @@
 												<SubjectMark name={subject ?? ex.nama} />
 												<div class="min-w-0">
 													<p class="t-body font-medium">{ex.nama}</p>
-													<p class="t-sm font-normal text-[var(--text-muted)]">{ex.jenis && ex.jenis !== 'semester' ? `${EXAM_KIND_LABEL[ex.jenis]}, ` : ''}{subject ?? 'Mapel belum dipilih'}{ex.tingkat ? `, tingkat ${ex.tingkat}` : ''}</p>
+													<p class="t-sm font-normal text-[var(--text-muted)]">{ex.jenis && ex.jenis !== 'semester' ? `${EXAM_KIND_LABEL[ex.jenis]}, ` : ''}{subject ?? 'Mapel belum dipilih'}{ex.tingkat ? `, tingkat ${ex.tingkat}` : ''}{practice.has(ex.soal_package_id ?? 0) ? `, latihan ${ex.masuk_nilai ? 'masuk nilai' : 'tidak masuk nilai'}` : ''}{ability.has(ex.soal_package_id ?? 0) ? ', tes kemampuan' : ''}</p>
 												</div>
 											</div>
 										</td>
@@ -249,7 +265,7 @@
 											{ex.soal_package_id ? (pkgMap.get(ex.soal_package_id) ?? 'Soal tidak ditemukan') : 'Belum ada soal'}
 										</td>
 										<td data-label="Durasi" class="t-sm tabular py-3 text-[var(--text-secondary)]">{ex.durasi_menit} menit</td>
-										<td data-label="KKM" class="t-sm tabular py-3 text-[var(--text-secondary)]">{ex.kkm > 0 ? ex.kkm : 'Belum diisi'}</td>
+										<td data-label="KKM" class="t-sm tabular py-3 text-[var(--text-secondary)]">{ability.has(ex.soal_package_id ?? 0) ? 'Tanpa nilai' : ex.kkm > 0 ? ex.kkm : 'Belum diisi'}</td>
 										<td class="row-menu py-2 text-right">
 											<RowMenu label={ex.nama} actions={[
 												{ label: 'Ubah ujian', icon: 'edit', onselect: () => openEdit(ex) },
@@ -287,12 +303,15 @@
 		{#if !formPackageId}
 			<p class="t-sm text-[var(--status-warning)]">Tanpa soal, ujian disimpan sebagai draf dan belum bisa dijadwalkan.</p>
 		{:else}
-			<p class="t-sm text-[var(--text-muted)]">{facts ? describeFacts(facts) + ' ' : ''}Urutan soal dan pilihan jawaban mengikuti pengaturan di iSpring.</p>
+			<p class="t-sm text-[var(--text-muted)]">{facts ? describeFacts(facts) + ' ' : ''}Urutan soal dan pilihan jawaban mengikuti pengaturan saat soal dibuat.</p>
+		{/if}
+		{#if formPackage && isCrafter(formPackage)}
+			<ScreenChoice bind:screen={formLayar} bind:animate={formAnimasi} bind:counted={formMasukNilai} practice={formPackage.grading_summary?.steps} path={`/admin/teaching/packages/${formPackage.id}`} name={formPackage.nama} locked={editing?.layar_tetap} disabled={saving} />
 		{/if}
 
 		<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
 			<Input label="Lama ujian (menit)" type="number" min="1" max="1440" hint="Bisa diubah lagi di setiap jadwal." bind:value={formDurasi} required />
-			<Input label="Nilai ketuntasan / KKM (opsional)" type="number" min="0" max="100" placeholder="Kosongkan jika belum diatur" bind:value={formKkm} />
+			{#if !facts?.ability}<Input label="Nilai ketuntasan / KKM (opsional)" type="number" min="0" max="100" placeholder="Kosongkan jika belum diatur" bind:value={formKkm} />{/if}
 		</div>
 
 	</form>

@@ -475,6 +475,8 @@ type ExamResultRow struct {
 	HasEssays          bool     `json:"has_essays"`
 	PendingEssayCount  int      `json:"pending_essay_count"`
 	WaktuSelesai       string   `json:"waktu_selesai"`
+	// Ability is the result of a test of ability, which has no score.
+	Ability *abilityView `json:"ability,omitempty"`
 }
 
 // A result belongs to the attempt's placement, not the participant's
@@ -500,8 +502,12 @@ func resultsFilterClauses(c *fiber.Ctx) (string, []any) {
 		b.WriteString(" AND ht.exam_session_id = ?")
 		args = append(args, sessionID)
 	}
-	if jenis := strings.TrimSpace(c.Query("jenis")); jenis != "" {
-		b.WriteString(" AND EXISTS(SELECT 1 FROM exam_session js JOIN exam je ON je.id=js.exam_id WHERE js.id=ht.exam_session_id AND je.jenis = ?)")
+	if jenis := strings.TrimSpace(c.Query("jenis")); jenis == kindAbility {
+		b.WriteString(" AND " + abilityResult)
+	} else if jenis == kindPractice {
+		b.WriteString(" AND " + practiceResult + " AND NOT " + abilityResult)
+	} else if jenis != "" {
+		b.WriteString(" AND EXISTS(SELECT 1 FROM exam_session js JOIN exam je ON je.id=js.exam_id WHERE js.id=ht.exam_session_id AND je.jenis = ? AND NOT " + practiceOnly("je", "ht.analysis_package_id") + " AND NOT " + abilityOnly("je", "ht.analysis_package_id") + ")")
 		args = append(args, jenis)
 	}
 	if kelasID := c.QueryInt("kelas_id", 0); kelasID > 0 {
@@ -544,6 +550,10 @@ func resultSelection(c *fiber.Ctx, tenantID, limit int) (string, []any, error) {
 	filter, filterArgs := resultsFilterClauses(c)
 	args := append([]any{tenantID}, scopeArgs...)
 	args = append(args, filterArgs...)
+	// Practice and tests of ability show when they are asked for, never among the scores.
+	if jenis := c.Query("jenis"); jenis != kindPractice && jenis != kindAbility && c.QueryInt("session_id", 0) <= 0 && c.Query("hasil_tes_id") == "" {
+		filter += " AND NOT " + practiceResult + " AND NOT " + abilityResult
+	}
 	return scope + filter, append(args, limit+1), nil
 }
 
@@ -584,7 +594,7 @@ func ListExamResults(c *fiber.Ctx) error {
 		       COALESCE(ht.analysis_class_id, 0), COALESCE(k.nama_kelas, '—'),
 		       COALESCE(ht.analysis_room_id, 0), COALESCE(r.nama_ruang, '—'),
 		       ht.exam_session_id,
-		       COALESCE(es.nama, ''), COALESCE(e.nama, ''), COALESCE(e.jenis, ''), COALESCE(m.nama_mapel, '—'),
+		       COALESCE(es.nama, ''), COALESCE(e.nama, ''), `+examKind("ht")+`, COALESCE(m.nama_mapel, '—'),
 		       ht.skor, ht.skor_maks,
 		       COALESCE(ht.status, ''), COALESCE(ht.score_source, 'client'),
 		       EXISTS (
@@ -601,7 +611,7 @@ func ListExamResults(c *fiber.Ctx) error {
 	}
 	defer rows.Close()
 
-	list := make([]ExamResultRow, 0)
+	list, abilities := make([]ExamResultRow, 0), []int{}
 	truncated := false
 	for rows.Next() {
 		if page == nil && len(list) >= maxEssayListRows {
@@ -636,10 +646,24 @@ func ListExamResults(c *fiber.Ctx) error {
 		r.Nilai = finalScore(points, max, r.AwaitingCorrection)
 		r.NilaiSementara = provisionalScore(points, max, essays)
 		r.Tuntas = passed(r.Nilai, r.KKM)
+		if r.Jenis == kindAbility {
+			r.Ability, r.Skor, r.SkorMaks, r.KKM, r.Nilai, r.NilaiSementara, r.Tuntas = unreadAbility, 0, 0, 0, nil, nil, nil
+			abilities = append(abilities, r.ID)
+		}
 		list = append(list, r)
 	}
 	if err := rows.Err(); err != nil {
 		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to iterate exam results")
+	}
+	rows.Close()
+	views, err := readAbilities(ctx, tx, abilities)
+	if err != nil {
+		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Hasil tes kemampuan belum bisa dibaca. Coba lagi.")
+	}
+	for i := range list {
+		if v := views[list[i].ID]; v != nil {
+			list[i].Ability = v
+		}
 	}
 
 	if truncated {
@@ -698,6 +722,15 @@ func ExportResultsByFormat(c *fiber.Ctx) error {
 	}
 
 	rows.Close() // Free the connection before querying the institution.
+	if err := fillAbilities(c.UserContext(), records); err != nil {
+		log.Printf("[export-results] ability: %v", err)
+		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Ekspor dibatalkan karena hasil tes kemampuan tidak terbaca.")
+	}
+	columns, scoreColumn, title, fileName := recapColumns, recapScoreColumn, "REKAPITULASI NILAI UJIAN PESERTA", "rekap_hasil_ujian"
+	ability := onlyAbility(records) || len(records) == 0 && c.Query("jenis") == kindAbility
+	if ability {
+		columns, scoreColumn, title, fileName = abilityColumns(records), -1, "HASIL TES KEMAMPUAN", "hasil_tes_kemampuan"
+	}
 	var tenantName string
 	_ = db.DB.QueryRow("SELECT name FROM tenants WHERE id = ?", tenantID).Scan(&tenantName)
 	if tenantName == "" {
@@ -705,18 +738,31 @@ func ExportResultsByFormat(c *fiber.Ctx) error {
 	}
 
 	switch format {
+	case "lembar":
+		if !onlyAbility(records) {
+			return utils.ErrorResponse(c, fiber.StatusBadRequest, "Lembar hasil hanya ada untuk tes kemampuan yang sudah dikerjakan.")
+		}
+		sheets, err := abilitySheets(records, tenantName, printedAt(tenantID))
+		if err != nil {
+			return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Lembar hasil gagal dibuat.")
+		}
+		c.Set("Content-Type", "application/pdf")
+		markTruncated()
+		c.Set("Content-Disposition", "attachment; filename="+exportFilename("lembar_hasil_tes_kemampuan", "pdf", truncated))
+		return c.Send(sheets)
+
 	case "csv":
 		var buf bytes.Buffer
 		buf.WriteString("\xEF\xBB\xBF")
 		writer := csv.NewWriter(&buf)
-		header := make([]string, len(recapColumns))
-		for i, col := range recapColumns {
+		header := make([]string, len(columns))
+		for i, col := range columns {
 			header[i] = strings.ReplaceAll(col.title, " ", "_")
 		}
 		_ = writer.Write(header)
 		for i := range records {
-			line := make([]string, len(recapColumns))
-			for j, col := range recapColumns {
+			line := make([]string, len(columns))
+			for j, col := range columns {
 				line[j] = col.csvText(&records[i])
 			}
 			_ = writer.Write(line)
@@ -724,7 +770,7 @@ func ExportResultsByFormat(c *fiber.Ctx) error {
 		writer.Flush()
 		c.Set("Content-Type", "text/csv; charset=utf-8")
 		markTruncated()
-		c.Set("Content-Disposition", "attachment; filename="+exportFilename("rekap_hasil_ujian", "csv", truncated))
+		c.Set("Content-Disposition", "attachment; filename="+exportFilename(fileName, "csv", truncated))
 		return c.Send(buf.Bytes())
 
 	case "xlsx":
@@ -732,9 +778,12 @@ func ExportResultsByFormat(c *fiber.Ctx) error {
 		defer f.Close()
 
 		sheetName := "Rekap Nilai Ujian"
+		if ability {
+			sheetName = "Hasil Tes Kemampuan"
+		}
 		f.SetSheetName("Sheet1", sheetName)
 
-		for i, col := range recapColumns {
+		for i, col := range columns {
 			cell, _ := excelize.CoordinatesToCellName(i+1, 1)
 			_ = f.SetCellValue(sheetName, cell, col.title)
 			name, _ := excelize.ColumnNumberToName(i + 1)
@@ -748,7 +797,7 @@ func ExportResultsByFormat(c *fiber.Ctx) error {
 		_ = f.SetRowStyle(sheetName, 1, 1, headerStyle)
 
 		for i := range records {
-			for j, col := range recapColumns {
+			for j, col := range columns {
 				cell, _ := excelize.CoordinatesToCellName(j+1, i+2)
 				_ = f.SetCellValue(sheetName, cell, col.cell(&records[i]))
 			}
@@ -764,10 +813,12 @@ func ExportResultsByFormat(c *fiber.Ctx) error {
 		oneDecimal := "0.0"
 		scoreStyle, _ := f.NewStyle(&excelize.Style{Border: border, CustomNumFmt: &oneDecimal, Alignment: &excelize.Alignment{Horizontal: "right"}})
 		if last := len(records) + 1; last > 1 {
-			lastColumn, _ := excelize.ColumnNumberToName(len(recapColumns))
+			lastColumn, _ := excelize.ColumnNumberToName(len(columns))
 			_ = f.SetCellStyle(sheetName, "A2", fmt.Sprintf("%s%d", lastColumn, last), dataStyle)
-			score, _ := excelize.ColumnNumberToName(recapScoreColumn + 1)
-			_ = f.SetCellStyle(sheetName, score+"2", fmt.Sprintf("%s%d", score, last), scoreStyle)
+			if scoreColumn >= 0 {
+				score, _ := excelize.ColumnNumberToName(scoreColumn + 1)
+				_ = f.SetCellStyle(sheetName, score+"2", fmt.Sprintf("%s%d", score, last), scoreStyle)
+			}
 		}
 		_ = f.SetPanes(sheetName, &excelize.Panes{Freeze: true, XSplit: 2, YSplit: 1, TopLeftCell: "C2", ActivePane: "bottomRight"})
 
@@ -777,19 +828,12 @@ func ExportResultsByFormat(c *fiber.Ctx) error {
 		}
 		c.Set("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 		markTruncated()
-		c.Set("Content-Disposition", "attachment; filename="+exportFilename("rekap_hasil_ujian", "xlsx", truncated))
+		c.Set("Content-Disposition", "attachment; filename="+exportFilename(fileName, "xlsx", truncated))
 		return c.Send(buf.Bytes())
 
 	case "pdf":
 		pdf := gofpdf.New("L", "mm", "A4", "")
-		tr := pdf.UnicodeTranslatorFromDescriptor("")
-		pdfText := func(s string) string {
-			replacer := strings.NewReplacer(
-				"—", "-", "–", "-", "‘", "'", "’", "'", "“", `"`, "”", `"`, "…", "...",
-				"≤", "<=", "≥", ">=", "≠", "!=", "×", "x", "÷", "/", "•", "*",
-			)
-			return tr(replacer.Replace(s))
-		}
+		pdfText := pdfText(pdf)
 		pdf.SetMargins(12, 12, 12)
 		pdf.AliasNbPages("")
 		pdf.AddPage()
@@ -799,7 +843,7 @@ func ExportResultsByFormat(c *fiber.Ctx) error {
 		pdf.CellFormat(273, 7, pdfText(strings.ToUpper(tenantName)), "", 1, "C", false, 0, "")
 		pdf.SetTextColor(50, 50, 50)
 		pdf.SetFont("Arial", "B", 11)
-		pdf.CellFormat(273, 6, pdfText("REKAPITULASI NILAI UJIAN PESERTA"), "", 1, "C", false, 0, "")
+		pdf.CellFormat(273, 6, pdfText(title), "", 1, "C", false, 0, "")
 		pdf.SetFont("Arial", "I", 8.5)
 		pdf.SetTextColor(120, 120, 120)
 		pdf.CellFormat(273, 5, pdfText(fmt.Sprintf("Dicetak otomatis pada: %s", printedAt(tenantID))), "", 1, "C", false, 0, "")
@@ -807,6 +851,10 @@ func ExportResultsByFormat(c *fiber.Ctx) error {
 
 		colWidths := []float64{20, 40, 21, 21, 36, 25, 28, 24, 10, 19, 29}
 		colLabels := []string{"No. Peserta", "Nama Peserta", "Kelas", "Ruang", "Ujian", "Gelombang", "Mata Pelajaran", "Nilai", "KKM", "Ketuntasan", "Waktu Kirim"}
+		if ability {
+			colWidths = []float64{20, 38, 18, 32, 24, 46, 60, 35}
+			colLabels = []string{"No. Peserta", "Nama Peserta", "Kelas", "Ujian", "Mata Pelajaran", "Hasil", "Benar per Tingkat", "Waktu Kirim"}
+		}
 
 		renderHeader := func() {
 			pdf.SetFont("Arial", "B", 8.5)
@@ -843,6 +891,10 @@ func ExportResultsByFormat(c *fiber.Ctx) error {
 					passedLabel(passed(rec.score(), rec.kkm)), rec.createdAt,
 				}
 				aligns := []string{"L", "L", "L", "L", "L", "L", "L", "R", "R", "C", "L"}
+				if ability {
+					vals = []string{rec.noID, rec.nama, rec.kelas, rec.exam, rec.mapel, rec.scoreCell(), rec.ability.short(), rec.createdAt}
+					aligns = []string{"L", "L", "L", "L", "L", "L", "L", "L"}
+				}
 				for i, v := range vals {
 					pdf.CellFormat(colWidths[i], 6.5, fitCell(pdf, pdfText(v), colWidths[i]), "1", 0, aligns[i], fill, 0, "")
 				}
@@ -863,12 +915,22 @@ func ExportResultsByFormat(c *fiber.Ctx) error {
 		}
 		c.Set("Content-Type", "application/pdf")
 		markTruncated()
-		c.Set("Content-Disposition", "attachment; filename="+exportFilename("rekap_hasil_ujian", "pdf", truncated))
+		c.Set("Content-Disposition", "attachment; filename="+exportFilename(fileName, "pdf", truncated))
 		return c.Send(buf.Bytes())
 
 	default:
 		return utils.ErrorResponse(c, fiber.StatusBadRequest, "Invalid export format. Supported formats: csv, xlsx, pdf")
 	}
+}
+
+// pdfText turns text into the one-byte encoding of the font.
+func pdfText(pdf *gofpdf.Fpdf) func(string) string {
+	tr := pdf.UnicodeTranslatorFromDescriptor("")
+	replacer := strings.NewReplacer(
+		"—", "-", "–", "-", "‘", "'", "’", "'", "“", `"`, "”", `"`, "…", "...",
+		"≤", "<=", "≥", ">=", "≠", "!=", "×", "x", "÷", "/", "•", "*",
+	)
+	return func(s string) string { return tr(replacer.Replace(s)) }
 }
 
 // fitCell shortens text that is already in the font's one-byte encoding until it fits the cell.
@@ -909,9 +971,9 @@ func ExportResultsCSV(c *fiber.Ctx) error {
 	// Write CSV headers
 	writer.Write([]string{"NO_ID", "NAMA_PESERTA", "KELAS", "MATA_PELAJARAN", "NILAI", "KKM", "KETUNTASAN", "STATUS", "WAKTU_SUBMIT", "SUMBER_SKOR", "SKOR_MENTAH"})
 
-	n, truncated := 0, false
+	records, truncated := []recapRow{}, false
 	for rows.Next() {
-		if n++; n > maxExportRows {
+		if len(records) >= maxExportRows {
 			truncated = true
 			break
 		}
@@ -920,7 +982,19 @@ func ExportResultsCSV(c *fiber.Ctx) error {
 			log.Printf("[export-csv] scan error: %v", err)
 			return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Ekspor dibatalkan karena ada hasil yang tidak dapat dibaca.")
 		}
-
+		records = append(records, rec)
+	}
+	if err := rows.Err(); err != nil {
+		log.Printf("[export-csv] row iteration error: %v", err)
+		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Ekspor dibatalkan karena data tidak terbaca lengkap.")
+	}
+	rows.Close()
+	if err := fillAbilities(c.UserContext(), records); err != nil {
+		log.Printf("[export-csv] ability: %v", err)
+		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Ekspor dibatalkan karena hasil tes kemampuan tidak terbaca.")
+	}
+	for i := range records {
+		rec := &records[i]
 		writer.Write([]string{
 			SanitizeFormulaField(rec.noID),
 			SanitizeFormulaField(rec.nama),
@@ -934,10 +1008,6 @@ func ExportResultsCSV(c *fiber.Ctx) error {
 			scoreSourceLabel(rec.scoreSource),
 			rec.points(),
 		})
-	}
-	if err := rows.Err(); err != nil {
-		log.Printf("[export-csv] row iteration error: %v", err)
-		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Ekspor dibatalkan karena data tidak terbaca lengkap.")
 	}
 	writer.Flush()
 

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
+	import { countQuestions, filesOf, numbering, type Passage } from '#lib/exam/sheet.js';
 	import { apiPicture, apiRequest } from '#lib/api/client.js';
 	import { QuestionFiles } from '#lib/exam/files.svelte.js';
 	import { getErrorMessage } from '#lib/utils/errors.js';
@@ -16,6 +17,7 @@
 	let busy = $state(true);
 	let issue = $state('');
 	let questions = $state.raw<ReviewQuestion[]>([]);
+	let passages = $state.raw<Passage[]>([]);
 	let index = $state(0);
 	let keyView = $state(false);
 	let desktop = $state(false);
@@ -24,6 +26,7 @@
 	let box = $state<HTMLDialogElement>();
 	const files = new QuestionFiles((file, signal) => apiPicture(path + '/files/' + file, signal));
 	const q = $derived(questions[index]);
+	const names = $derived(numbering(questions));
 	const both = $derived(!!q && showsBoth(q));
 	// Without an answer of their own there is only the key to look at.
 	const choice = $derived(!!q?.key && !both && q.outcome !== 'empty');
@@ -36,7 +39,11 @@
 	async function load(): Promise<void> {
 		busy = true;
 		issue = '';
-		try { questions = (await apiRequest<{ questions: ReviewQuestion[] }>(path)).data.questions ?? []; }
+		try {
+			const { data } = await apiRequest<{ questions: ReviewQuestion[]; passages?: Passage[] }>(path);
+			passages = data.passages ?? [];
+			questions = data.questions ?? [];
+		}
 		catch (e) { issue = getErrorMessage(e, 'Pembahasan belum dapat dimuat.'); }
 		finally { busy = false; }
 	}
@@ -53,9 +60,7 @@
 	$effect(() => {
 		for (const x of [q, questions[index + 1], questions[index - 1]]) {
 			if (!x) continue;
-			const inText = [...JSON.stringify([x.html, x.text, x.options, x.targets]).matchAll(/data-file=\\"(\d+)\\"/g)].map((m) => Number(m[1]));
-			for (const m of [x.media, ...(x.options ?? []).map((o) => o.media), ...(x.targets ?? []).map((t) => t.media)].flatMap((l) => l ?? [])) void files.load(m.file);
-			for (const file of inText) void files.load(file);
+			for (const file of filesOf(x, x.passage === undefined ? undefined : passages[x.passage])) void files.load(file);
 		}
 	});
 
@@ -76,8 +81,8 @@
 	<div class="cells">
 		{#each questions as x, i (i)}
 			{@const sign = ICON[tone(x)]}
-			<button type="button" class="cell num {tone(x)}" class:kini={i === index} aria-current={i === index ? 'true' : undefined} aria-label="Soal {i + 1}, {verdict(x)}" onclick={() => go(i)}>
-				{i + 1}{#if sign}<sup><Glyph name={sign} /></sup>{/if}
+			<button type="button" class="cell num {tone(x)}" class:kini={i === index} aria-current={i === index ? 'true' : undefined} aria-label="{names[i]!.name}{x.type === 'info' ? '' : ', ' + verdict(x)}" onclick={() => go(i)}>
+				{names[i]!.mark}{#if sign}<sup><Glyph name={sign} /></sup>{/if}
 			</button>
 		{/each}
 	</div>
@@ -86,7 +91,7 @@
 
 {#snippet head()}
 	<button type="button" class="btn ic kembali" aria-label="Tutup pembahasan" onclick={() => box?.close()}><Glyph name="x" /></button>
-	<div class="pos num"><b>{q ? 'Soal ' + (index + 1) : 'Soal'}</b>{#if questions.length}<small>dari {questions.length} soal</small>{/if}</div>
+	<div class="pos num"><b>{names[index]?.name ?? 'Soal'}</b>{#if questions.length}<small>dari {countQuestions(questions)} soal</small>{/if}</div>
 	<h1 class="ttl"><b>Pembahasan {name}</b><small>{detail}</small></h1>
 	<span class="gap"></span>
 	<button type="button" class="dfs" aria-label="Daftar soal" disabled={!questions.length} onclick={() => (listOpen = true)}><Glyph name="grid" /><span>Daftar</span></button>
@@ -113,7 +118,7 @@
 			{#if q.type !== 'info'}
 				<div class="vonis {tone(q)}">
 					<b>{#if sign}<Glyph name={sign} />{/if}{verdict(q)}</b>
-					{#if !q.pending}<span class="num">{number.format(q.awarded)} dari {number.format(q.max)} poin</span>{/if}
+					{#if !q.pending && q.outcome !== 'unscored'}<span class="num">{number.format(q.awarded)} dari {number.format(q.max)} poin</span>{/if}
 					{#if q.right_share !== undefined && !q.bonus}<span class="num">{q.right_share}% peserta menjawab benar</span>{/if}
 					{#if withKey && !both && !choice}<span>Di bawah ini kuncinya.</span>{/if}
 					{#if choice}
@@ -126,7 +131,7 @@
 				</div>
 			{/if}
 			{#key `${index}-${withKey}`}
-				<QuestionSheet question={q} number={index + 1} {files} {desktop} {solution} mine={both || q.type === 'essay' ? q.answer : undefined} />
+				<QuestionSheet question={q} passage={q.passage === undefined ? undefined : passages[q.passage]} number={q.type === 'info' ? '' : names[index]!.mark} explanation={withKey || !choice ? q.explanation : undefined} {files} {desktop} {solution} mine={both || q.type === 'essay' ? q.answer : undefined} />
 			{/key}
 		{:else if busy}<p class="memuat" role="status">Memuat pembahasan…</p>
 		{:else}

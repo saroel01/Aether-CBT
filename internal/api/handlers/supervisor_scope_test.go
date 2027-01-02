@@ -100,26 +100,26 @@ func TestItemAnalysisGroupsPerPackage(t *testing.T) {
 	mustExec(t, d, "UPDATE hasil_tes SET analysis_package_id=CASE id WHEN 1 THEN 10 ELSE 20 END")
 	_, body := getRaw(t, scopeApp("admin", 1), "/item-analysis")
 	var out struct {
-		Data []ItemDifficultyAnalysis `json:"data"`
+		Data responseAnalysis `json:"data"`
 	}
 	if err := json.Unmarshal([]byte(body), &out); err != nil {
 		t.Fatal(err)
 	}
-	if len(out.Data) != 2 {
-		t.Fatalf("want 2 rows (one per package), got %d: %s", len(out.Data), body)
+	if len(out.Data.Items) != 2 {
+		t.Fatalf("want 2 rows (one per package), got %d: %s", len(out.Data.Items), body)
 	}
-	got := map[int]ItemDifficultyAnalysis{}
-	for _, r := range out.Data {
-		got[r.SoalPackageID] = r
+	got := map[int]*responseItem{}
+	for _, r := range out.Data.Items {
+		got[r.PackageID] = r
 	}
-	if a := got[10]; a.TotalAttempts != 1 || a.CorrectCount != 1 || a.PackageNama != "Paket A" {
+	if a := got[10]; a == nil || a.Total != 1 || a.PackageName != "Paket A" {
 		t.Errorf("package 10 = %+v", a)
 	}
-	if b := got[20]; b.TotalAttempts != 1 || b.CorrectCount != 0 || b.PackageNama != "Paket B" {
+	if b := got[20]; b == nil || b.Total != 1 || b.PackageName != "Paket B" {
 		t.Errorf("package 20 = %+v", b)
 	}
 	_, body = getRaw(t, scopeApp("admin", 1), "/item-analysis?package_id=20")
-	if strings.Contains(body, "Paket A") || !strings.Contains(body, "Paket B") {
+	if _, items, _ := strings.Cut(body, `"items"`); strings.Contains(items, "Paket A") || !strings.Contains(items, "Paket B") {
 		t.Errorf("package_id filter: %s", body)
 	}
 }

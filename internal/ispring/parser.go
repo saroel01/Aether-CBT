@@ -1,6 +1,7 @@
 package ispring
 
 import (
+	"encoding/json"
 	"encoding/xml"
 	"fmt"
 	"io"
@@ -48,10 +49,14 @@ type Question struct {
 	UserBlanks        []string // WordBank slots in report order; empty strings preserve unfilled slots
 	// Structured user answers for server-side grading (audit C1, D2), so the grader does not
 	// have to split the "a; b" display strings. Filled for MC/TF/MR, matching and sequence.
-	UserChoices []string     // selected option texts (MC/TF/MR)
-	UserPairs   [][2]string  // premise -> response chosen by the student (matching)
-	UserOrder   []string     // item texts in the order the student arranged them (sequence)
-	UserPoints  [][2]float64 // places pressed on a picture, as fractions of it (hotspot)
+	UserChoices []string        // selected option texts (MC/TF/MR)
+	UserPairs   [][2]string     // premise -> response chosen by the student (matching)
+	UserOrder   []string        // item texts in the order the student arranged them (sequence)
+	UserPoints  [][2]float64    // places pressed on a picture, as fractions of it (hotspot)
+	Crafter     json.RawMessage `json:",omitempty"` // the answer as Aether Quiz Crafter judges it
+	Tries       int             `json:",omitempty"` // after the first, when they cost points
+	First       *float64        `json:",omitempty"` // see soal.DetailQuestion
+	Unreached   bool            `json:",omitempty"`
 }
 
 type quizReportXML struct {

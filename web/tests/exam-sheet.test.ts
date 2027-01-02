@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { contents, isUsed, layout, mark, optionHtml, optionMark, pick, pickedText, progress, put, readable, takeOut, takesSeveral, withFiles, type Question } from '../src/lib/exam/sheet.ts';
+import { contents, cropped, filesOf, isNumber, isTaken, isUsed, layout, mark, optionHtml, optionMark, pick, pickedText, plain, numbering, progress, put, readable, takeOut, takesSeveral, withFiles, wordCount, type Question } from '../src/lib/exam/sheet.ts';
 import { answersBody, clearAnswers, dropOldAnswers, loadAnswers, loadByToken, saveAnswers } from '../src/lib/exam/savedAnswers.ts';
 import { normalizeSubmissionPayload, submissionTarget } from '../src/lib/exam/pendingSubmission.ts';
 
@@ -60,6 +60,61 @@ test('progress never calls an unfinished answer done', () => {
 	assert.equal(progress({ type: 'text', html: '' }, { text: '  ' }), 'empty');
 	assert.equal(progress({ type: 'order', html: '', options: two }, undefined), 'empty');
 	assert.equal(progress({ type: 'info', html: '' }, undefined), 'done');
+});
+
+test('statements, smallest numbers of picks and units decide when an answer is complete', () => {
+	const table: Question = { type: 'table', html: '', options: [{ html: 'Benar' }, { html: 'Salah' }], targets: two };
+	const a = put(table, put(table, undefined, 0, 1), 1, 1);
+	assert.deepEqual(a.slots, [1, 1, -1]);
+	assert.deepEqual([progress(table, a), progress(table, put(table, a, 2, 0))], ['part', 'done']);
+	const many: Question = { type: 'multiple', html: '', options: two, min: 2 };
+	assert.deepEqual([progress(many, { picks: [0] }), progress(many, { picks: [0, 1] })], ['part', 'done']);
+	const number: Question = { type: 'number', html: '', unit: true };
+	assert.deepEqual([progress(number, { text: '3' }), progress(number, { text: '3', unit: 'km' })], ['part', 'done']);
+});
+
+test('an option that may be reused stays available, a full target keeps what it has', () => {
+	const again = { ...match, reuse: true };
+	const a = put(again, put(again, undefined, 0, 1), 1, 1);
+	assert.deepEqual([a.slots, isUsed(again, a, 1)], [[1, 1, -1], false]);
+	const pair: Question = { ...place, targets: [{ limit: 2 }, { limit: 1 }] };
+	let b = put(pair, put(pair, undefined, 0, 0), 0, 1);
+	assert.equal(isTaken(pair, b, 0), true);
+	assert.deepEqual(put(pair, b, 0, 2).slots, [0, 0, -1]);
+	b = put(pair, put(pair, b, 1, 2), 1, 0);
+	assert.deepEqual(b.slots, [1, 0, -1]);
+});
+
+test('gaps inside a table count, and every file of a question is known beforehand', () => {
+	const q: Question = { type: 'blanks', html: '<p><img data-file="4" alt="Peta"></p>', media: [{ kind: 'image', file: 1 }],
+		text: [[{ gap: 0 }, { table: [[{ parts: [{ gap: 1 }] }, { parts: [{ html: '<img data-file="7">' }] }]] }]] };
+	assert.equal(progress(q, { texts: ['a', ''] }), 'part');
+	assert.deepEqual(filesOf(q, { html: '', media: [{ kind: 'audio', file: 9 }] }).sort(), [1, 4, 7, 9]);
+});
+
+test('a turned and cropped picture takes the room of what is seen', () => {
+	assert.equal(cropped({ kind: 'image', file: 0, width: 100, height: 50 }), undefined);
+	assert.deepEqual(cropped({ kind: 'image', file: 0, width: 100, height: 50, crop: [0.1, 0, 0.5, 1], turn: 90 }),
+		{ width: 50, height: 50, move: 'translate(50 0) rotate(90)', x: -10, y: -0 });
+});
+
+test('formulas and pictures have words in lists, essays say how long they should be', () => {
+	assert.equal(plain('Hitung <math aria-label="x kuadrat"><mi>x</mi></math> dari <img data-file="1" alt="grafik">'), 'Hitung x kuadrat dari grafik');
+	assert.equal(wordCount('satu dua', { type: 'essay', html: '', min_words: 5 }), '2 kata, diminta paling sedikit 5 kata');
+});
+
+test('an answer that the server cannot count is not complete', () => {
+	assert.deepEqual(['12,5', '-3', '1.000,5', '1,000.5', '−2'].map(isNumber), [true, true, true, true, true]);
+	assert.deepEqual(['-', '12,', 'lima', '1e5', '1.2.3'].map(isNumber), [false, false, false, false, false]);
+	assert.equal(progress({ type: 'number', html: '' }, { text: '-' }), 'part');
+	const all: Question = { ...place, every: true };
+	assert.deepEqual([progress(all, { slots: [0, 1, -1] }), progress(all, { slots: [1, 1, 1] })], ['part', 'done']);
+	const three: Question = { type: 'hotspot', html: '', min: 3, limit: 3 };
+	assert.deepEqual([progress(three, { points: [[0, 0]] }), progress(three, { points: [[0, 0], [1, 1], [0, 1]] })], ['part', 'done']);
+});
+
+test('pages to read have no number', () => {
+	assert.deepEqual(numbering([{ type: 'info', html: '' }, match, { type: 'info', html: '' }, place]).map(x => x.mark), ['i', '1', 'i', '2']);
 });
 
 test('marks on a picture stay inside it, can be removed, and respect the limit', () => {
@@ -133,4 +188,8 @@ test('answers go to the submit endpoint unchanged, older reports to the old one'
 	assert.notDeepEqual(submissionTarget(body), submissionTarget('sid=1&dr=x'));
 	const kept = normalizeSubmissionPayload(body, { tenantId: 1, pesertaId: 2, pesertaNoId: '001', sessionId: 3, attemptToken: 'token-a' });
 	assert.equal(kept, body);
+	// Practice brings along what the server does not have yet, also through a stored copy.
+	const last = answersBody(scope, '001', [], { held: { action: 'save', id: 'q1' } });
+	assert.deepEqual(JSON.parse(last).held, { action: 'save', id: 'q1' });
+	assert.equal(normalizeSubmissionPayload(last, { tenantId: 1, pesertaId: 2, pesertaNoId: '001', sessionId: 3, attemptToken: 'token-a' }), last);
 });

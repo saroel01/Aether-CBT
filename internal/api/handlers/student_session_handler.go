@@ -146,20 +146,20 @@ func (r resolvedSession) sessionFor(tenantID, pesertaID int) *models.ExamSession
 
 // questionsPerStudent is only information before the start, so a package that cannot be read
 // gives 0 and the page leaves the number out.
-func questionsPerStudent(tenantID, packageID int) int {
+func questionsPerStudent(tenantID, packageID int) (n int, practice bool) {
 	var uuid string
 	if err := db.DB.QueryRow(`SELECT package_uuid FROM soal_package WHERE id = ? AND tenant_id = ?`, packageID, tenantID).Scan(&uuid); err != nil {
-		return 0
+		return 0, false
 	}
 	slug, err := tenantSlug(tenantID)
 	if err != nil {
-		return 0
+		return 0, false
 	}
 	doc, err := soalpkg.LoadDocument(filepath.Join(soalStorageDir, slug, uuid))
 	if err != nil {
-		return 0
+		return 0, false
 	}
-	return doc.Drawn()
+	return doc.Drawn(), doc.Steps != nil
 }
 
 // MySessions returns the sessions the student is linked to, enriched with exam name,
@@ -188,6 +188,7 @@ func MySessions(c *fiber.Ctx) error {
 		HasPackage bool `json:"has_package"`
 		// Questions one student gets, counted as the exam counts them.
 		QuestionCount int  `json:"question_count,omitempty"`
+		Practice      bool `json:"practice,omitempty"` // question by question, which needs the server
 		Submitted     bool `json:"submitted"`
 		Enterable     bool `json:"enterable"`
 	}
@@ -242,9 +243,9 @@ func MySessions(c *fiber.Ctx) error {
 		}
 
 		enterable := svc.EffectiveEnterable(&sessions[i]) && hasPackage && !submitted
-		questions := 0
+		questions, practice := 0, false
 		if enterable {
-			questions = questionsPerStudent(tenantID, *packageID)
+			questions, practice = questionsPerStudent(tenantID, *packageID)
 		}
 		untilStart := 0
 		if wait := time.Until(sessions[i].WaktuMulai); series.sequential && wait > 0 {
@@ -262,6 +263,7 @@ func MySessions(c *fiber.Ctx) error {
 			MulaiDalam:    untilStart,
 			HasPackage:    hasPackage,
 			QuestionCount: questions,
+			Practice:      practice,
 			Submitted:     submitted,
 			Enterable:     enterable,
 		})

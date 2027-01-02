@@ -35,7 +35,7 @@
 	let rejected = $state.raw<PackageCheck>();
 	let result = $state.raw<Replacement>();
 	let controller: AbortController | undefined;
-	const invalid = $derived(zip && (!/\.zip$/i.test(zip.name) || !zip.size) ? 'Pilih berkas ZIP dari iSpring yang tidak kosong.' : '');
+	const invalid = $derived(zip && (!/\.zip$/i.test(zip.name) || !zip.size) ? 'Pilih berkas ZIP yang tidak kosong.' : '');
 	const edits = $derived(result?.questions.filter(q => q.status !== 'same') ?? []);
 
 	async function upload(e: SubmitEvent) {

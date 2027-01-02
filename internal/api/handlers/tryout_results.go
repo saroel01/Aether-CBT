@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/saroel01/aether-cbt/internal/db"
 	"github.com/saroel01/aether-cbt/internal/irt"
+	"github.com/saroel01/aether-cbt/internal/itemstats"
 	"github.com/saroel01/aether-cbt/internal/submission"
 	"github.com/saroel01/aether-cbt/internal/utils"
 )
@@ -58,7 +60,8 @@ const latestResult = `h.status='submitted' AND h.id=(SELECT max(x.id) FROM hasil
 
 // answersBasis changes whenever the calculation of a part could turn out differently.
 func answersBasis(ctx context.Context, q queryer, session int) (basis string, err error) {
-	err = q.QueryRowContext(ctx, `SELECT count(DISTINCT h.id)||':'||COALESCE(max(h.id),0)||':'||count(d.id)||':'||COALESCE(sum(d.status='correct'),0)
+	// The leading number changes with the way of calculating.
+	err = q.QueryRowContext(ctx, `SELECT '2:'||count(DISTINCT h.id)||':'||COALESCE(max(h.id),0)||':'||count(d.id)||':'||COALESCE(sum(d.status='correct'),0)
  ||':'||COALESCE((SELECT max(c.id) FROM item_correction c JOIN exam_session s ON s.id=?1 JOIN exam e ON e.id=s.exam_id WHERE c.package_id=e.soal_package_id),0)
  FROM hasil_tes h LEFT JOIN hasil_tes_detail d ON d.hasil_tes_id=h.id AND d.question_type<>'essayQuestion'
  WHERE h.exam_session_id=?1 AND `+latestResult, session).Scan(&basis)
@@ -115,6 +118,7 @@ type partAnswers struct {
 	students          []int
 	questions         []string
 	received, correct []int // per question
+	bands             []string
 	responses         []irt.Response
 	bonus             map[string]bool // full points for everybody: says nothing about ability
 }
@@ -138,7 +142,15 @@ func readPartAnswers(ctx context.Context, tx *sql.Tx, session int) (*partAnswers
 	for id, c := range corrections {
 		a.bonus[id] = c.Mode == submission.CorrectionAll
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT h.peserta_id,d.question_id,d.status='correct' FROM hasil_tes h JOIN hasil_tes_detail d ON d.hasil_tes_id=h.id
+	// The class of a question follows the same rules as in the analysis for teachers.
+	var bank *responseBank
+	if key, err := storedKey(ctx, tx, int(packageID.Int64)); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	} else if key != nil {
+		bank = newResponseBank(int(packageID.Int64), "", *key)
+	}
+	tallies := []itemstats.Tally{}
+	rows, err := tx.QueryContext(ctx, `SELECT h.peserta_id,d.question_id,d.status='correct',COALESCE(d.answer_state,''),COALESCE(d.status,''),COALESCE(d.response_json,''),COALESCE(d.awarded_points,0),d.max_points FROM hasil_tes h JOIN hasil_tes_detail d ON d.hasil_tes_id=h.id
  WHERE h.exam_session_id=? AND `+latestResult+` AND d.question_type<>'essayQuestion' AND COALESCE(d.max_points,0)>0 ORDER BY h.peserta_id,d.question_id`, session)
 	if err != nil {
 		return nil, err
@@ -149,7 +161,8 @@ func readPartAnswers(ctx context.Context, tx *sql.Tx, session int) (*partAnswers
 		var student int
 		var question string
 		var right bool
-		if err := rows.Scan(&student, &question, &right); err != nil {
+		var answer answerRow
+		if err := rows.Scan(&student, &question, &right, &answer.state, &answer.status, &answer.payload, &answer.awarded, &answer.max); err != nil {
 			return nil, err
 		}
 		if n := len(a.students); n == 0 || a.students[n-1] != student {
@@ -160,12 +173,29 @@ func readPartAnswers(ctx context.Context, tx *sql.Tx, session int) (*partAnswers
 			i = len(a.questions)
 			at[question] = i
 			a.questions, a.received, a.correct = append(a.questions, question), append(a.received, 0), append(a.correct, 0)
+			tallies = append(tallies, itemstats.Tally{})
 		}
 		a.received[i]++
 		if right {
 			a.correct[i]++
 		}
+		if bank != nil && bank.items[question] != nil {
+			if cell, ok := bank.items[question].firstTry(answer); ok {
+				tallies[i].Add(cell.Share)
+			}
+		}
 		a.responses = append(a.responses, irt.Response{Person: len(a.students) - 1, Question: i, Right: right})
+	}
+	for i, question := range a.questions {
+		band := ""
+		if r := tallies[i].Read(); r != nil && r.Band != "" && !a.bonus[question] {
+			if band = r.Band; bank.items[question].NoClass == "routed" {
+				band = ""
+			} else if bank.items[question].NoClass != "" {
+				band = bank.items[question].NoClass
+			}
+		}
+		a.bands = append(a.bands, band)
 	}
 	return a, rows.Err()
 }
@@ -211,7 +241,7 @@ func (a *partAnswers) store(ctx context.Context, tx *sql.Tx, tryout int) error {
 		}
 	}
 	for i, id := range a.questions {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO tryout_question(session_id,question_id,received,correct) VALUES(?,?,?,?)`, a.session, id, a.received[i], a.correct[i]); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO tryout_question(session_id,question_id,received,correct,band) VALUES(?,?,?,?,?)`, a.session, id, a.received[i], a.correct[i], a.bands[i]); err != nil {
 			return err
 		}
 	}

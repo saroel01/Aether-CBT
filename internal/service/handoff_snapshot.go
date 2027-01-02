@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/saroel01/aether-cbt/internal/blueprint"
 	"strings"
 
 	"github.com/saroel01/aether-cbt/internal/ispring"
@@ -29,6 +30,11 @@ type WaveSnapshot struct {
 	Minimum                                                            float64
 	ShuffleQuestions, ShuffleAnswers                                   bool
 	KeyPolicy, PackageChecksum, KeyHash, KeyExposure, PackageAssurance string
+	// What students see, when it is not the screen of this application.
+	Screen  string `json:",omitempty"`
+	Animate bool   `json:",omitempty"`
+	// Practice that is to be a score.
+	Counted bool `json:",omitempty"`
 	// Maximum points a teacher entered for essays, by question ID.
 	EssayPoints map[string]float64 `json:",omitempty"`
 	Classes     []HandoffNamedClass
@@ -65,10 +71,11 @@ func ReadWaveSnapshot(ctx context.Context, tx *sql.Tx, tenantID, sessionID int64
 	s := WaveSnapshot{Version: snapshotVersion, Classes: []HandoffNamedClass{}, Rooms: []string{}, Students: []HandoffStudent{}}
 	ids := SnapshotLocalIDs{Classes: map[string]int64{}, Rooms: map[string]int64{}, Students: map[string]int64{}}
 	var answerKey, status, kind string
+	var screen sql.NullString
 	err := tx.QueryRowContext(ctx, `SELECT t.slug,t.name,m.nama_mapel, coalesce(m.kode_mapel,''),
 		coalesce(e.nama,''),coalesce(e.tingkat,''),coalesce(s.nama,''),unixepoch(s.waktu_mulai),unixepoch(s.waktu_selesai),
 		coalesce(s.durasi_menit,e.durasi_menit),e.kkm,e.shuffle_questions,e.shuffle_answers,s.key_exposure_policy,coalesce(p.checksum,''),
-		coalesce(p.answer_key,''),p.client_key_exposure,coalesce(p.answer_key_status,''),s.status,e.jenis,
+		coalesce(p.answer_key,''),p.client_key_exposure,coalesce(p.answer_key_status,''),s.status,e.jenis,nullif(e.layar,'cbt'),e.layar_animasi,e.masuk_nilai,
 		e.id,p.id,m.id,p.package_uuid
 		FROM exam_session s
 		JOIN tenants t ON t.id=s.tenant_id AND t.deleted_at IS NULL AND t.is_active=1
@@ -78,13 +85,14 @@ func ReadWaveSnapshot(ctx context.Context, tx *sql.Tx, tenantID, sessionID int64
 		WHERE s.tenant_id=? AND s.id=? AND s.deleted_at IS NULL`, tenantID, sessionID).Scan(
 		&s.School, &s.SchoolName, &s.Subject, &s.SubjectCode, &s.Exam, &s.Level, &s.Wave, &s.Start, &s.End,
 		&s.Minutes, &s.Minimum, &s.ShuffleQuestions, &s.ShuffleAnswers, &s.KeyPolicy, &s.PackageChecksum, &answerKey,
-		&s.KeyExposure, &s.PackageAssurance, &status, &kind, &ids.Exam, &ids.Package, &ids.Subject, &ids.PackageUUID)
+		&s.KeyExposure, &s.PackageAssurance, &status, &kind, &screen, &s.Animate, &s.Counted, &ids.Exam, &ids.Package, &ids.Subject, &ids.PackageUUID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return s, ids, fmt.Errorf("%w: ujian dan paket soal harus tersedia", ErrHandoffConflict)
 	}
 	if err != nil {
 		return s, ids, err
 	}
+	s.Screen = screen.String
 	if kind != models.ExamKindSemester {
 		return s, ids, fmt.Errorf("%w: hanya ujian semester yang bisa dipindahkan ke server lain", ErrHandoffConflict)
 	}
@@ -101,9 +109,8 @@ func ReadWaveSnapshot(ctx context.Context, tx *sql.Tx, tenantID, sessionID int64
 	if s.KeyPolicy == models.KeyExposurePolicyForbidClientKey && s.KeyExposure != models.ClientKeyExposureServerOnly {
 		return s, ids, fmt.Errorf("%w: kebijakan ujian tidak mengizinkan kunci tertanam di paket iSpring", ErrHandoffConflict)
 	}
-	var key ispring.AnswerKey
-	if err := json.Unmarshal([]byte(answerKey), &key); err != nil ||
-		key.Version != ispring.AnswerKeyVersion || key.Status != s.PackageAssurance || len(key.Questions) == 0 {
+	key, err := ispring.ReadKey(answerKey)
+	if err != nil || key == nil || key.Status != s.PackageAssurance || len(key.Questions) == 0 {
 		return s, ids, fmt.Errorf("%w: paket tidak memiliki kunci soal yang dapat diverifikasi", ErrHandoffConflict)
 	}
 	// A scored essay must have a portable item ID and a known maximum so
@@ -129,7 +136,7 @@ func ReadWaveSnapshot(ctx context.Context, tx *sql.Tx, tenantID, sessionID int64
 		return s, ids, err
 	}
 	if err == nil {
-		s.Blueprint, err = normalizeHandoffBlueprint([]byte(labels), &key)
+		s.Blueprint, err = normalizeHandoffBlueprint([]byte(labels), key)
 		if err != nil {
 			return s, ids, err
 		}
@@ -224,8 +231,7 @@ func someNames(names []string) string {
 }
 
 func handoffBlueprintRevision(tenantID, packageID int64, packageUUID, checksum, keyHash string) string {
-	sum := sha256.Sum256([]byte(fmt.Sprintf("v1:%d:%d:%q:%q:%s", tenantID, packageID, packageUUID, checksum, keyHash)))
-	return hex.EncodeToString(sum[:])
+	return blueprint.Revision(tenantID, packageID, packageUUID, checksum, keyHash)
 }
 
 func normalizeHandoffBlueprint(raw []byte, key *ispring.AnswerKey) (json.RawMessage, error) {
@@ -235,13 +241,7 @@ func normalizeHandoffBlueprint(raw []byte, key *ispring.AnswerKey) (json.RawMess
 	if len(raw) > 8<<20 {
 		return nil, ErrHandoffConflict
 	}
-	type label struct {
-		Material  string `json:"material"`
-		TP        string `json:"tp"`
-		Indicator string `json:"indicator"`
-		Level     string `json:"level,omitempty"`
-	}
-	var labels map[string]label
+	var labels map[string]blueprint.Record
 	d := json.NewDecoder(strings.NewReader(string(raw)))
 	d.DisallowUnknownFields()
 	if err := d.Decode(&labels); err != nil || labels == nil {

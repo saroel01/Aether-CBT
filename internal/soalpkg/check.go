@@ -3,7 +3,6 @@ package soalpkg
 import (
 	"bytes"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -17,12 +16,16 @@ import (
 // questions without a key or points and files that are missing, empty or damaged.
 // essayPoints are the maxima teachers entered in the application, by question ID.
 func CheckPackage(packageDir string, essayPoints map[string]float64) (ispring.CheckReport, error) {
-	html, err := os.ReadFile(filepath.Join(packageDir, "index.html"))
+	s, err := open(inFolder(packageDir))
 	if err != nil {
-		return ispring.CheckReport{}, fmt.Errorf("soalpkg: read package entry: %w", err)
+		return ispring.CheckReport{}, err
 	}
-
-	return ispring.CheckPackage(html, essayPoints, func(rel string) string { return assetProblem(packageDir, rel) }), nil
+	if s.quiz != nil {
+		r := s.quiz.Check()
+		r.Source = "crafter"
+		return r, nil
+	}
+	return ispring.CheckPackage(s.html, essayPoints, func(rel string) string { return assetProblem(packageDir, rel) }), nil
 }
 
 // assetProblem uses the same lookup as content serving, so a file is only reported when a

@@ -16,23 +16,29 @@ import (
 )
 
 type Item struct {
-	ID                                                string
-	Position                                          int
-	Text, Group, Type, Material, TP, Indicator, Level string
+	ID                                                            string
+	Position                                                      int
+	Text, Group, Type, Material, TP, Indicator, Level, Difficulty string
 }
 
 // Row is one filled question row of a template. Problem explains a row that cannot be
 // used as it is; the other rows stay usable.
 type Row struct {
-	Number, Position                                                                    int
-	ID, Fingerprint, Digest, Text, Group, Type, Material, TP, Indicator, Level, Problem string
+	Number, Position                                                                                int
+	ID, Fingerprint, Digest, Text, Group, Type, Material, TP, Indicator, Level, Difficulty, Problem string
 }
 
-// Levels are the cognitive levels a teacher chooses from. Only the code is stored.
+// levels are the cognitive levels a teacher chooses from. Only the code is stored.
 var levels = []struct{ code, label, meaning string }{
 	{"L1", "L1 Memahami", "Mengingat atau menjelaskan konsep."},
 	{"L2", "L2 Menerapkan", "Memakai konsep atau rumus untuk menyelesaikan soal."},
 	{"L3", "L3 Menalar", "Menganalisis, menilai, atau menyimpulkan dari data atau masalah baru."},
+	{"C1", "C1 Mengingat", "Menyebutkan kembali fakta, istilah, atau rumus."},
+	{"C2", "C2 Memahami", "Menjelaskan atau memberi contoh dengan kalimat sendiri."},
+	{"C3", "C3 Menerapkan", "Memakai cara yang sudah dipelajari."},
+	{"C4", "C4 Menganalisis", "Menguraikan bagian-bagian dan hubungannya."},
+	{"C5", "C5 Mengevaluasi", "Menilai dengan alasan atau kriteria."},
+	{"C6", "C6 Mencipta", "Menyusun sesuatu yang baru."},
 }
 
 // Level returns the stored code for a level as chosen in the template or the app.
@@ -168,7 +174,7 @@ const (
 // Warning is printed on every sheet, because each of them can be printed on its own.
 const Warning = "Memuat soal ujian. Jangan dibagikan ke siswa."
 
-var tableHeaders = []string{"No. soal", "Pertanyaan (otomatis dari soal)", "Bentuk soal", "Materi", "Tujuan pembelajaran", "Level kognitif", "Indikator soal", "Grup", "ID soal", "Paket soal", "Sidik soal"}
+var tableHeaders = []string{"No. soal", "Pertanyaan (otomatis dari soal)", "Bentuk soal", "Materi", "Tujuan pembelajaran", "Level kognitif", "Indikator soal", "Kesulitan", "Grup", "ID soal", "Paket soal", "Sidik soal"}
 
 // book collects the first error, so that a sheet can be described step by step.
 type book struct {
@@ -274,13 +280,13 @@ func (b *book) widths(ws string, widths ...float64) {
 }
 
 func (b *book) table(ws string, items []Item, fingerprint string, open bool) {
-	for _, part := range []struct{ from, to, text, color string }{{"A4", "C4", "Sudah terisi dari soal", colorMuted}, {"D4", "G4", "Diisi guru", colorAccent}} {
+	for _, part := range []struct{ from, to, text, color string }{{"A4", "C4", "Sudah terisi dari soal", colorMuted}, {"D4", "H4", "Diisi guru", colorAccent}} {
 		b.do(b.f.MergeCell(ws, part.from, part.to))
 		b.set(ws, part.from, part.text, cellStyle{size: 9, bold: true, color: part.color, align: "left"})
 	}
 	columns := len(tableHeaders)
 	if !open {
-		columns = 7
+		columns = 8
 	}
 	cell := func(col, row int) string {
 		name, _ := excelize.CoordinatesToCellName(col, row)
@@ -294,7 +300,7 @@ func (b *book) table(ws string, items []Item, fingerprint string, open bool) {
 	}
 	for j := 1; j <= columns; j++ {
 		fill := colorAccent
-		if j < 4 || j > 7 {
+		if j < 4 || j > 8 {
 			fill = colorInk2
 		}
 		align, indent := side(j)
@@ -305,20 +311,20 @@ func (b *book) table(ws string, items []Item, fingerprint string, open bool) {
 	shown := excerpts(items)
 	for i, item := range items {
 		r := firstRow + i
-		values := []any{item.Position, shown[i], item.Type, item.Material, item.TP, LevelLabel(item.Level), item.Indicator, item.Group, item.ID, fingerprint, Digest(item.Text)}
+		values := []any{item.Position, shown[i], item.Type, item.Material, item.TP, LevelLabel(item.Level), item.Indicator, DifficultyLabel(item.Difficulty), item.Group, item.ID, fingerprint, Digest(item.Text)}
 		lines := 1
 		for j := 1; j <= columns; j++ {
 			text, _ := values[j-1].(string)
-			if len(text) > 4096 {
+			if len(text) > 4*MaxText {
 				b.do(errors.New("Teks kisi-kisi terlalu panjang."))
 				return
 			}
-			if j <= 7 {
-				lines = max(lines, wrapped(text, []int{9, 42, 15, 20, 33, 14, 42}[j-1]))
+			if j <= 8 {
+				lines = max(lines, wrapped(text, []int{9, 42, 15, 20, 33, 14, 42, 11}[j-1]))
 			}
 			style := cellStyle{size: 10, bold: j == 1, color: colorInk, fill: "FFFFFF", vertical: "top", box: true, text: j > 1}
 			style.align, style.indent = side(j)
-			if j < 4 || j > 7 {
+			if j < 4 || j > 8 {
 				style.fill = colorCanvas
 				if j > 1 {
 					style.color = colorInk2
@@ -330,7 +336,7 @@ func (b *book) table(ws string, items []Item, fingerprint string, open bool) {
 		}
 		b.do(b.f.SetRowHeight(ws, r, float64(min(405, max(48, 13*lines+8)))))
 	}
-	b.widths(ws, 9, 48, 18, 24, 38, 17, 48)
+	b.widths(ws, 9, 48, 18, 24, 38, 17, 48, 14)
 }
 
 func wrapped(text string, width int) int {
@@ -354,6 +360,15 @@ func (b *book) limit(ws, area string, n int) {
 	dv.Sqref = area
 	b.do(dv.SetRange(0, n, excelize.DataValidationTypeTextLength, excelize.DataValidationOperatorBetween))
 	dv.SetError(excelize.DataValidationErrorStyleStop, "Terlalu panjang", fmt.Sprintf("Paling banyak %d huruf.", n))
+	b.do(b.f.AddDataValidation(ws, dv))
+}
+
+// pick offers a short fixed list.
+func (b *book) pick(ws, area, name string, values []string) {
+	dv := excelize.NewDataValidation(true)
+	dv.Sqref = area
+	b.do(dv.SetDropList(values))
+	dv.SetError(excelize.DataValidationErrorStyleStop, name, "Pilih salah satu dari daftar di sel itu.")
 	b.do(b.f.AddDataValidation(ws, dv))
 }
 
@@ -394,13 +409,13 @@ func Template(name, fingerprint string, items []Item) ([]byte, error) {
 	last := firstRow + len(items) - 1
 	sub := Preview(name)
 
-	b.head(sheet, "Lembar isian guru", sub, "G")
+	b.head(sheet, "Lembar isian guru", sub, "H")
 	b.table(sheet, items, fingerprint, true)
-	b.do(b.f.SetColVisible(sheet, "H:K", false))
+	b.do(b.f.SetColVisible(sheet, "I:L", false))
 	b.do(b.f.SetPanes(sheet, &excelize.Panes{Freeze: true, XSplit: 2, YSplit: headerRow, TopLeftCell: "C6", ActivePane: "bottomRight", Selection: []excelize.Selection{{Pane: "bottomRight", ActiveCell: "D6", SQRef: "D6"}}}))
-	b.do(b.f.AutoFilter(sheet, fmt.Sprintf("A%d:G%d", headerRow, last), nil))
+	b.do(b.f.AutoFilter(sheet, fmt.Sprintf("A%d:H%d", headerRow, last), nil))
 	area := func(col string) string { return fmt.Sprintf("%s%d:%s%d", col, firstRow, col, last) }
-	b.tintBlank(sheet, fmt.Sprintf("D%d:G%d", firstRow, last), "D6")
+	b.tintBlank(sheet, fmt.Sprintf("D%d:H%d", firstRow, last), "D6")
 	listEnd := func(list []string) int { return listStart - 1 + max(40, len(list)+10) }
 	choices := func(col string, end int) string {
 		start := fmt.Sprintf("%s!$%s$%d", listSheet, col, listStart)
@@ -408,16 +423,17 @@ func Template(name, fingerprint string, items []Item) ([]byte, error) {
 	}
 	b.validate(sheet, area("D"), choices("B", listEnd(materials)), "Materi belum ada di daftar", "Tulis materinya dulu di lembar Daftar, lalu pilih di sini.")
 	b.validate(sheet, area("E"), choices("D", listEnd(objectives)), "Tujuan belum ada di daftar", "Tulis tujuannya dulu di lembar Daftar, lalu pilih di sini.")
-	dv := excelize.NewDataValidation(true)
-	dv.Sqref = area("F")
 	names := make([]string, len(levels))
 	for i, l := range levels {
 		names[i] = l.label
 	}
-	b.do(dv.SetDropList(names))
-	dv.SetError(excelize.DataValidationErrorStyleStop, "Pilih level kognitif", "Pilih salah satu: "+strings.Join(names, ", ")+".")
-	b.do(b.f.AddDataValidation(sheet, dv))
-	b.limit(sheet, area("G"), 500)
+	b.pick(sheet, area("F"), "Pilih level kognitif", names)
+	b.limit(sheet, area("G"), MaxText)
+	names = nil
+	for _, o := range Difficulties {
+		names = append(names, o.Label)
+	}
+	b.pick(sheet, area("H"), "Pilih kesulitan", names)
 	b.finish(sheet, "$4:$5")
 
 	b.lists(materials, listEnd(materials), objectives, listEnd(objectives))
@@ -444,7 +460,7 @@ func (b *book) lists(materials []string, endMaterials int, objectives []string, 
 		number, col, name string
 		values            []string
 		end, limit        int
-	}{{"A", "B", "Daftar materi", materials, endMaterials, 200}, {"C", "D", "Daftar tujuan pembelajaran", objectives, endObjectives, 500}} {
+	}{{"A", "B", "Daftar materi", materials, endMaterials, MaxMaterial}, {"C", "D", "Daftar tujuan pembelajaran", objectives, endObjectives, MaxText}} {
 		header := cellStyle{size: 10, bold: true, color: "FFFFFF", fill: colorAccent, align: "center", box: true}
 		b.set(ws, part.number+"4", "No.", header)
 		header.align, header.indent = "left", 1
@@ -471,15 +487,15 @@ func (b *book) lists(materials []string, endMaterials int, objectives []string, 
 
 func (b *book) example() {
 	const ws = "Contoh"
-	b.head(ws, "Contoh pengisian", "Contoh umum untuk melihat cara mengisi. Lembar ini tidak ikut masuk ke aplikasi.", "G")
+	b.head(ws, "Contoh pengisian", "Contoh umum untuk melihat cara mengisi. Lembar ini tidak ikut masuk ke aplikasi.", "H")
 	b.table(ws, []Item{
-		{Position: 1, Type: "Pilihan ganda", Level: "L2", Material: "Persentase", TP: "Menerapkan persentase dalam masalah jual beli",
+		{Position: 1, Type: "Pilihan ganda", Level: "L2", Difficulty: "easy", Material: "Persentase", TP: "Menerapkan persentase dalam masalah jual beli",
 			Text:      "Sebuah toko memberi potongan 20% untuk sepatu seharga Rp250.000. Harga yang harus dibayar adalah …",
 			Indicator: "Disajikan harga barang dan potongannya, peserta didik dapat menghitung harga yang harus dibayar."},
-		{Position: 2, Type: "Pilihan ganda kompleks", Level: "L3", Material: "Penyajian data", TP: "Menganalisis data yang disajikan dalam tabel dan grafik",
+		{Position: 2, Type: "Pilihan ganda kompleks", Level: "L3", Difficulty: "hard", Material: "Penyajian data", TP: "Menganalisis data yang disajikan dalam tabel dan grafik",
 			Text:      "Perhatikan grafik jumlah pengunjung perpustakaan selama enam bulan. Pilih semua pernyataan yang benar.",
 			Indicator: "Disajikan grafik garis, peserta didik dapat menentukan pernyataan yang sesuai dengan data."},
-		{Position: 3, Type: "Esai", Level: "L1", Material: "Ukuran pemusatan data", TP: "Menjelaskan ukuran pemusatan data",
+		{Position: 3, Type: "Esai", Level: "L1", Difficulty: "medium", Material: "Ukuran pemusatan data", TP: "Menjelaskan ukuran pemusatan data",
 			Text:      "Jelaskan perbedaan antara median dan rata-rata dari sekumpulan data.",
 			Indicator: "Peserta didik dapat menjelaskan perbedaan median dan rata-rata."},
 	}, "", false)
@@ -496,7 +512,7 @@ func (b *book) guide(sub string, last int) {
 		height float64
 	}{
 		{"Buka lembar Daftar. Tulis semua materi dan tujuan pembelajaran yang diujikan, masing-masing satu kali.", 34},
-		{"Buka lembar Kisi-kisi. Untuk setiap soal, pilih materi, tujuan pembelajaran, dan level kognitif, lalu tulis indikatornya. Kolom biru muda adalah yang masih kosong.", 34},
+		{"Buka lembar Kisi-kisi. Untuk setiap soal, pilih materi, tujuan pembelajaran, dan level kognitif, lalu tulis indikatornya. Kesulitan adalah perkiraan Anda dan boleh dikosongkan. Kolom biru muda adalah yang masih kosong.", 48},
 		{"Simpan berkas ini, lalu unggah di aplikasi pada soal yang sama. Kisi-kisi untuk dibagikan atau dicetak diunduh dari aplikasi, bukan dari berkas ini.", 34},
 	} {
 		b.set(ws, at("A"), i+1, cellStyle{size: 12, bold: true, color: colorAccent, align: "center", vertical: "top"})
@@ -519,14 +535,14 @@ func (b *book) guide(sub string, last int) {
 		b.do(b.f.SetRowHeight(ws, r, 20))
 	}
 	section("Yang sudah terisi")
-	for i, name := range tableHeaders[3:7] {
+	for i, name := range tableHeaders[3:8] {
 		col := string(rune('D' + i))
 		label(name, false)
 		b.set(ws, at("C"), nil, cellStyle{size: 10, bold: true, color: colorInk, align: "left"})
 		b.do(b.f.SetCellFormula(ws, at("C"), fmt.Sprintf(`COUNTA('%s'!%s%d:%s%d)&" dari "&COUNT('%s'!A%d:A%d)&" soal"`, sheet, col, firstRow, col, last, sheet, firstRow, last)))
 		r++
 	}
-	section("Level kognitif: tingkat berpikir yang dibutuhkan untuk menjawab soal")
+	section("Level kognitif: tingkat berpikir yang dibutuhkan untuk menjawab soal. Pakai L1 sampai L3, atau C1 sampai C6 bila sekolah memakainya.")
 	for _, l := range levels {
 		label(l.label, true)
 		b.set(ws, at("C"), l.meaning, cellStyle{size: 10, color: colorInk, align: "left"})

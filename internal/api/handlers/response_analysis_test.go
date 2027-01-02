@@ -154,13 +154,13 @@ func TestResponseAnalysisPoolLimits(t *testing.T) {
 		t.Fatal("a correct total is not sufficient, counts must match per group")
 	}
 	item := b.items["a"]
-	item.add("answered", "partially", `{"choices":["B","A"]}`)
-	item.add("empty", "incorrect", `{"choices":["C"]}`)
-	item.add("unknown", "incorrect", `{"choices":["C"]}`)
+	item.add(answerRow{state: "answered", status: "partially", payload: `{"choices":["B","A"]}`})
+	item.add(answerRow{state: "empty", status: "incorrect", payload: `{"choices":["C"]}`})
+	item.add(answerRow{state: "unknown", status: "incorrect", payload: `{"choices":["C"]}`})
 	if item.Choices[0].Count != 1 || item.Choices[1].Count != 1 || item.Choices[2].Count != 0 {
 		t.Fatal("incorrect multiple response counts")
 	}
-	item.add("answered", "incorrect", `{"choices":["C","missing"]}`)
+	item.add(answerRow{state: "answered", status: "incorrect", payload: `{"choices":["C","missing"]}`})
 	if item.Choices != nil {
 		t.Fatal("ambiguous histogram published")
 	}

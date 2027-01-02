@@ -16,6 +16,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/saroel01/aether-cbt/internal/crafter"
 	"github.com/saroel01/aether-cbt/internal/soalpkg"
 )
 
@@ -181,7 +182,7 @@ func CaptureMedia(root, slug, packageUUID string) (*Media, error) {
 		}
 	}
 	m := &Media{Digest: mediaDigest(payload), Payload: payload}
-	if _, err := m.Entry(); err != nil {
+	if _, _, err := m.assets(); err != nil {
 		return nil, err
 	}
 	return m, nil
@@ -203,6 +204,7 @@ func readField(buf *bytes.Buffer) ([]byte, error) {
 	return buf.Next(int(n))[:n:n], nil
 }
 
+// assets lists the files and reports the one with the questions, which every package has.
 func (m *Media) assets() ([]asset, []byte, error) {
 	if m == nil || len(m.Payload) > MaxMediaBytes || mediaDigest(m.Payload) != m.Digest {
 		return nil, nil, ErrInvalidMedia
@@ -246,7 +248,7 @@ func (m *Media) assets() ([]asset, []byte, error) {
 		if err != nil {
 			return nil, nil, err
 		}
-		if name == "index.html" {
+		if name == "index.html" || name == crafter.Entry {
 			index = content
 		}
 		files = append(files, asset{name, content})
@@ -257,11 +259,19 @@ func (m *Media) assets() ([]asset, []byte, error) {
 	return files, index, nil
 }
 
-// Entry returns the validated index.html for re-extracting the answer key.
-// The returned bytes alias the snapshot and must not be modified.
-func (m *Media) Entry() ([]byte, error) {
-	_, entry, err := m.assets()
-	return entry, err
+// File returns one file by its name, for reading the answer key again. The bytes alias the
+// snapshot and must not be modified.
+func (m *Media) File(name string) ([]byte, error) {
+	files, _, err := m.assets()
+	if err != nil {
+		return nil, err
+	}
+	for _, f := range files {
+		if f.name == name {
+			return f.data, nil
+		}
+	}
+	return nil, fs.ErrNotExist
 }
 
 // InstallMedia validates all records before touching disk, writes to a private

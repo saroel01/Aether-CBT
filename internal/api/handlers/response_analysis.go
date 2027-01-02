@@ -3,7 +3,6 @@ package handlers
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -28,6 +27,9 @@ type responseAnalysis struct {
 	Sessions   []analysisOption `json:"sessions"`
 	Classes    []analysisOption `json:"classes"`
 	Items      []*responseItem  `json:"items"`
+	Opinions   []*opinionItem   `json:"opinions,omitempty"`
+	// NoOverall: all classes together are too much to read at once.
+	NoOverall bool `json:"no_overall,omitempty"`
 }
 
 var errAnalysisLimit = errors.New("response analysis limit")
@@ -102,6 +104,12 @@ func getResponseAnalysis(c *fiber.Ctx, tenantID int) error {
 	if err != nil {
 		return failure(err)
 	}
+	report.Opinions = opinionsOf(banks)
+	if err := readOverall(ctx, tx, tenantID, report.Items, banks); errors.Is(err, errAnalysisLimit) {
+		report.NoOverall = true
+	} else if err != nil {
+		return failure(err)
+	}
 	if role == "teacher" || includeUnseen {
 		if err := markCorrectable(c, tx, report.Items, banks); err != nil {
 			return failure(err)
@@ -117,7 +125,7 @@ func getResponseAnalysis(c *fiber.Ctx, tenantID int) error {
 // Filter options depend on the caller's visibility, not on other selections.
 func (r *responseAnalysis) filters(ctx context.Context, tx *sql.Tx, scope string, args []any) error {
 	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT COALESCE(sp.id,0),COALESCE(sp.nama,''),
- COALESCE(es.id,0),COALESCE(es.nama,''),COALESCE(e.jenis,''),COALESCE(NULLIF(TRIM(e.nama),''),m.nama_mapel,''),
+ COALESCE(es.id,0),COALESCE(es.nama,''),`+examKind("h")+`,COALESCE(NULLIF(TRIM(e.nama),''),m.nama_mapel,''),
  COALESCE(k.id,0),COALESCE(k.nama_kelas,'')`+analysisJoins+scope, args...)
 	if err != nil {
 		return err
@@ -193,15 +201,15 @@ func readBanks(ctx context.Context, tx *sql.Tx, tenantID int, scope string, args
 		if lo == "" || lo != hi || lo != submission.PayloadHash(key) {
 			continue
 		}
-		var source ispring.AnswerKey
-		if json.Unmarshal([]byte(key), &source) != nil || source.Version != ispring.AnswerKeyVersion {
+		source, err := ispring.ReadKey(key)
+		if err != nil {
 			continue
 		}
 		total += len(source.Questions)
 		if total > maxAnalysisItems {
 			return nil, errAnalysisLimit
 		}
-		if b := newResponseBank(id, name, source); b != nil {
+		if b := newResponseBank(id, name, *source); b != nil {
 			banks[id] = b
 			revisions[id] = blueprintRevision(tenantID, id, uuid, checksum, lo)
 		}
@@ -221,6 +229,12 @@ func readBanks(ctx context.Context, tx *sql.Tx, tenantID int, scope string, args
 			for question, c := range corrections {
 				if item := bank.items[question]; item != nil {
 					item.Correction = c.Mode
+					if c.Mode == submission.CorrectionKey {
+						item.identity += fmt.Sprintf(":%q", c.Correct) // judged by another key now
+					}
+					if c.Mode == submission.CorrectionAll {
+						item.NoClass = "given"
+					}
 				}
 			}
 		}
@@ -229,9 +243,10 @@ func readBanks(ctx context.Context, tx *sql.Tx, tenantID int, scope string, args
 }
 
 func aggregateResponses(ctx context.Context, tx *sql.Tx, scope string, args []any, banks map[int]*responseBank, includeUnseen bool) ([]*responseItem, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT h.id,COALESCE(sp.id,0),COALESCE(sp.nama,''),COALESCE(m.id,0),COALESCE(m.nama_mapel,''),COALESCE(es.id,0),
+	rows, err := tx.QueryContext(ctx, `SELECT h.id,h.peserta_id,COALESCE(sp.id,0),COALESCE(sp.nama,''),COALESCE(m.id,0),COALESCE(m.nama_mapel,''),COALESCE(es.id,0),
  hd.id,COALESCE(hd.question_id,''),COALESCE(hd.question_type,''),COALESCE(hd.question_text,''),COALESCE(hd.answer_state,'unknown'),
- COALESCE(hd.status,''),COALESCE(hd.response_json,'')
+ COALESCE(hd.status,''),COALESCE(hd.response_json,''),COALESCE(hd.awarded_points,0),COALESCE(hd.max_points,0),
+ CASE WHEN COALESCE(hd.max_points,0)>0 THEN '' ELSE COALESCE(hd.user_answer,'') END
  `+analysisJoins+` LEFT JOIN hasil_tes_detail hd ON hd.hasil_tes_id=h.id`+scope+` ORDER BY h.id,hd.id LIMIT ?`, append(args, maxAnalysisRows+1)...)
 	if err != nil {
 		return nil, err
@@ -253,9 +268,10 @@ func aggregateResponses(ctx context.Context, tx *sql.Tx, scope string, args []an
 		var resultID int
 		var detailID sql.NullInt64
 		var r responseItem
-		var state, status, payload string
-		if err := rows.Scan(&resultID, &r.PackageID, &r.PackageName, &r.SubjectID, &r.SubjectName, &r.SessionID,
-			&detailID, &r.QuestionID, &r.QuestionType, &r.Text, &state, &status, &payload); err != nil {
+		var a answerRow
+		var words string
+		if err := rows.Scan(&resultID, &a.person, &r.PackageID, &r.PackageName, &r.SubjectID, &r.SubjectName, &r.SessionID,
+			&detailID, &r.QuestionID, &r.QuestionType, &r.Text, &a.state, &a.status, &a.payload, &a.awarded, &a.max, &words); err != nil {
 			return nil, err
 		}
 		bank := banks[r.PackageID]
@@ -271,10 +287,17 @@ func aggregateResponses(ctx context.Context, tx *sql.Tx, scope string, args []an
 			continue
 		}
 		if bank != nil {
+			if o := bank.opinion(r.QuestionID); o != nil {
+				if !draw.seen[r.QuestionID] {
+					draw.seen[r.QuestionID] = true
+					o.add(a.state, a.payload, words)
+				}
+				continue
+			}
 			item := bank.items[r.QuestionID]
 			if item == nil || item.QuestionType != r.QuestionType {
 				bank.complete = false
-				state = ispring.AnswerStateUnknown
+				a.state = ispring.AnswerStateUnknown
 			} else {
 				if draw.seen[r.QuestionID] {
 					bank.complete = false
@@ -284,7 +307,7 @@ func aggregateResponses(ctx context.Context, tx *sql.Tx, scope string, args []an
 				if item.GroupIndex > 0 {
 					draw.counts[item.GroupIndex-1]++
 				}
-				item.add(state, status, payload)
+				item.add(a)
 				continue
 			}
 		}
@@ -297,7 +320,8 @@ func aggregateResponses(ctx context.Context, tx *sql.Tx, scope string, args []an
 			}
 			fallback[key] = &r
 		}
-		fallback[key].add(state, status, "")
+		a.payload = ""
+		fallback[key].add(a)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

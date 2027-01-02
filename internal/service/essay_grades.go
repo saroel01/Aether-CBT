@@ -161,7 +161,7 @@ func ReadEssayGradeEvidence(ctx context.Context, tx *sql.Tx, tenantID, resultID 
 	if last.Version == 0 || !flush() {
 		return evidence, ErrEssayGradeConflict
 	}
-	expected, err := withItemCorrections(ctx, tx, resultID, automatic+delta)
+	expected, err := withItemCorrections(ctx, tx, resultID, automatic, automatic+delta)
 	if err != nil {
 		return evidence, err
 	}
@@ -172,10 +172,10 @@ func ReadEssayGradeEvidence(ctx context.Context, tx *sql.Tx, tenantID, resultID 
 }
 
 // withItemCorrections adds corrections of automatically graded questions, which are kept
-// apart from the essay baseline.
-func withItemCorrections(ctx context.Context, tx *sql.Tx, resultID int64, score float64) (float64, error) {
+// apart from the essay baseline. A start below zero never shows in the score.
+func withItemCorrections(ctx context.Context, tx *sql.Tx, resultID int64, automatic, score float64) (float64, error) {
 	points, err := submission.ItemCorrectionPoints(ctx, tx, resultID)
-	if err != nil || points == 0 {
+	if err != nil || (points == 0 && automatic >= 0) {
 		return score, err
 	}
 	var max float64
@@ -214,8 +214,12 @@ func AppendEssayGrade(ctx context.Context, tx *sql.Tx, tenant, result, detail in
 	if (version > 0 || state == "blank") && strings.TrimSpace(e.Reason) == "" {
 		return 0, ErrEssayGradeReason
 	}
+	automatic, err := submission.AutomaticTotal(ctx, tx, result, score)
+	if err != nil {
+		return 0, err
+	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO essay_grade_result_baseline(result_id,tenant_id,automatic_score)
- VALUES(?1,?2,COALESCE((SELECT base_score FROM item_correction_result WHERE result_id=?1),?3)) ON CONFLICT(result_id) DO NOTHING`, result, tenant, score); err != nil {
+ VALUES(?1,?2,COALESCE((SELECT base_score FROM item_correction_result WHERE result_id=?1),?3)) ON CONFLICT(result_id) DO NOTHING`, result, tenant, automatic); err != nil {
 		return 0, err
 	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO essay_grade_baseline(detail_id,result_id,question_id,points,max_points,status)
@@ -231,13 +235,13 @@ func AppendEssayGrade(ctx context.Context, tx *sql.Tx, tenant, result, detail in
 	}
 	// Aggregate deltas against the original package score. Unrelated automatic
 	// items and any pre-existing legacy scoring policy are unchanged.
-	err = tx.QueryRowContext(ctx, `SELECT b.automatic_score+COALESCE((SELECT sum(d.awarded_points-a.points)
+	err = tx.QueryRowContext(ctx, `SELECT b.automatic_score,b.automatic_score+COALESCE((SELECT sum(d.awarded_points-a.points)
  FROM essay_grade_baseline a JOIN hasil_tes_detail d ON d.id=a.detail_id AND d.hasil_tes_id=a.result_id
- WHERE a.result_id=b.result_id),0) FROM essay_grade_result_baseline b WHERE b.result_id=? AND b.tenant_id=?`, result, tenant).Scan(&score)
+ WHERE a.result_id=b.result_id),0) FROM essay_grade_result_baseline b WHERE b.result_id=? AND b.tenant_id=?`, result, tenant).Scan(&automatic, &score)
 	if err != nil {
 		return 0, err
 	}
-	if score, err = withItemCorrections(ctx, tx, result, score); err != nil {
+	if score, err = withItemCorrections(ctx, tx, result, automatic, score); err != nil {
 		return 0, err
 	}
 	if !essayScoreEqual(score, score) || !essayScoreEqual(examMax, examMax) || examMax < 0 ||

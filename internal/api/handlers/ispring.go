@@ -188,6 +188,8 @@ func recordSubmission(c *fiber.Ctx, req submission.WebhookIntakeRequest) error {
 		switch {
 		case errors.Is(intakeErr, submission.ErrAttemptNotFound):
 			return c.Status(fiber.StatusForbidden).SendString("active session not found")
+		case errors.Is(intakeErr, submission.ErrPart):
+			return c.Status(statusOtherPart).SendString("another part of the test is open")
 		case errors.Is(intakeErr, submission.ErrAttemptLocked):
 			return c.Status(fiber.StatusForbidden).SendString("session is locked")
 		case errors.Is(intakeErr, submission.ErrAttemptSuperseded):
@@ -260,6 +262,12 @@ func SubmitExamAnswers(c *fiber.Ctx) error {
 		AttemptToken string        `json:"attempt_token"`
 		NoID         string        `json:"no_id"`
 		Answers      []soal.Answer `json:"answers"`
+		// Held is the last answer of practice that only the device has; see exam_steps.go.
+		Held json.RawMessage `json:"held"`
+		// Part is the part of a test in two parts that the page shows.
+		Part int `json:"part"`
+		// TimeOver tells that the clock handed in, not the student.
+		TimeOver bool `json:"time_over"`
 	}
 	if err := json.Unmarshal(c.Body(), &in); err != nil {
 		return c.Status(fiber.StatusBadRequest).SendString("Invalid answers")
@@ -272,7 +280,16 @@ func SubmitExamAnswers(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusForbidden).SendString("invalid attempt token")
 	}
 	collectBeforeLate(c.Context(), in.AttemptToken)
-	detail, err := composeAnswers(c.Context(), in.AttemptToken, in.Answers)
+	late, practice, err := takeHeldAnswer(c.Context(), in.AttemptToken, in.Held)
+	var detail string
+	var paper *soal.Paper
+	var byClock bool
+	if err == nil {
+		detail, paper, byClock, err = composeHandIn(c.Context(), in.AttemptToken, in.Answers, late, in.Part, in.TimeOver)
+	}
+	if errors.Is(err, submission.ErrPart) {
+		return c.Status(statusOtherPart).SendString("another part of the test is open")
+	}
 	if errors.Is(err, submission.ErrAttemptNotFound) || errors.Is(err, submission.ErrNoPaper) {
 		return c.Status(fiber.StatusForbidden).SendString("active session not found")
 	}
@@ -280,27 +297,90 @@ func SubmitExamAnswers(c *fiber.Ctx) error {
 		log.Printf("[EXAM] answers (no_id=%s): %v", in.NoID, err)
 		return c.Status(fiber.StatusInternalServerError).SendString("Failed to store submission")
 	}
+	later := paper.Settled(in.Answers)
+	// Practice goes on from its steps. And a page that is behind knows nothing of Part 2: it
+	// must not empty what another page saved there.
+	if practice || paper.Part() != 0 && in.Part != paper.Part() {
+		later = nil
+	}
 	return recordSubmission(c, submission.WebhookIntakeRequest{
 		AttemptToken: in.AttemptToken, NoID: in.NoID, SanitizedNoID: SanitizeFormulaField(in.NoID),
-		ScoreRaw: "0", MaxScoreRaw: "0", DetailXML: detail, Answers: in.Answers, SubmittedAt: time.Now().UTC(),
+		ScoreRaw: "0", MaxScoreRaw: "0", DetailXML: detail, Answers: later, SubmittedAt: time.Now().UTC(),
+		Part: paper.Part(), TimeOver: byClock,
 	})
 }
 
+// composeHandIn writes out what a device hands in. part is the one its page shows, and timeOver
+// what it says about who handed in; byClock is whether the time was really over. When a
+// supervisor ended the exam it was not the student either, but more time changes nothing then.
+func composeHandIn(ctx context.Context, token string, answers []soal.Answer, late json.RawMessage, part int, timeOver bool) (detail string, paper *soal.Paper, byClock bool, err error) {
+	now := time.Now()
+	var tenant int
+	var forced, running bool
+	err = db.DB.QueryRowContext(ctx, `SELECT tenant_id,COALESCE(force_submit,0),COALESCE(attempt_status,'active') IN ('','active') FROM cek_login WHERE attempt_token=?`, token).Scan(&tenant, &forced, &running)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", nil, false, err
+	}
+	over := !running || submission.CheckOver(ctx, db.DB, tenant, token, now) != nil
+	byClock = over || timeOver && submission.AlmostOver(ctx, db.DB, tenant, token, now)
+	ended := byClock || timeOver && forced
+	detail, paper, err = composeAnswers(ctx, token, answers, late, ended)
+	if err != nil || soal.ReadAbility(detail) == nil {
+		return detail, paper, byClock, err
+	}
+	// While the exam goes on, a page that is behind asks for its questions again, and Part 1
+	// is not the end. Afterwards nothing may get lost, so what it has is taken as it is.
+	if paper.Part() > 0 && running && submission.CheckGrace(ctx, db.DB, tenant, token, now) == nil && (part != paper.Part() || part == 1 && !ended) {
+		return "", nil, false, submission.ErrPart
+	}
+	// The same answers can arrive again a moment later, when the clock says something else.
+	other, _, err := composeAnswers(ctx, token, answers, late, !ended)
+	if err != nil {
+		return "", nil, false, err
+	}
+	known := func(detail string) (known bool) {
+		err = errors.Join(err, db.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM submission_intake WHERE attempt_token=? AND payload_sha256=?)`, token, submission.PayloadHash(detail)).Scan(&known))
+		return
+	}
+	if !known(detail) && known(other) {
+		detail = other
+	}
+	return detail, paper, byClock, err
+}
+
 // composeAnswers writes the answers of an attempt out in words, against the paper it received.
-func composeAnswers(ctx context.Context, attemptToken string, answers []soal.Answer) (string, error) {
+// late is an answer of practice that came after the end, for a person to decide about. expired
+// tells that it was not the student who ended the exam.
+func composeAnswers(ctx context.Context, attemptToken string, answers []soal.Answer, late json.RawMessage, expired bool) (string, *soal.Paper, error) {
 	found, err := submission.PaperByToken(ctx, db.DB, attemptToken)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	doc, err := soalpkg.LoadDocument(filepath.Join(soalStorageDir, found.TenantSlug, found.PackageUUID))
 	if err != nil {
-		return "", fmt.Errorf("package %s cannot be read: %w", found.PackageUUID, err)
+		return "", nil, fmt.Errorf("package %s cannot be read: %w", found.PackageUUID, err)
 	}
-	detail, refused, err := soal.Compose(doc, found.Paper, answers)
+	if doc.Steps != nil {
+		if late != nil {
+			paper, all, err := submission.LateAnswer(ctx, db.DB, found.AttemptID, doc, late)
+			if err != nil {
+				return "", nil, err
+			}
+			if paper != nil {
+				detail, _, err := soal.Compose(doc, paper, all)
+				return detail, paper, err
+			}
+		}
+		var handed string
+		if answers, handed, err = submission.StepAnswers(ctx, db.DB, found.AttemptID); err != nil || handed != "" {
+			return handed, found.Paper, err
+		}
+	}
+	detail, refused, err := soal.ComposeEnded(doc, found.Paper, answers, expired)
 	if len(refused) > 0 {
 		log.Printf("[EXAM] answers that do not fit questions %v of package %s count as empty", refused, found.PackageUUID)
 	}
-	return detail, err
+	return detail, found.Paper, err
 }
 
 // graceRejectedMessage is the submission_failure.error_message for a webhook refused by

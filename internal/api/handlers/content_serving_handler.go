@@ -15,6 +15,7 @@ import (
 	"github.com/gofiber/fiber/v2"
 
 	"github.com/saroel01/aether-cbt/internal/db"
+	"github.com/saroel01/aether-cbt/internal/models"
 	"github.com/saroel01/aether-cbt/internal/service"
 	"github.com/saroel01/aether-cbt/internal/soal"
 	"github.com/saroel01/aether-cbt/internal/soalpkg"
@@ -56,7 +57,7 @@ func examPaper(c *fiber.Ctx) (*service.ContentContext, string, *soal.Document, *
 	}
 	// Attempts that were open during an update get their paper here.
 	paper, err := submission.EnsurePaper(c.UserContext(), db.DB, submission.PaperOwner{
-		AttemptID: ctx.AttemptID, TenantID: ctx.TenantID, PesertaID: ctx.PesertaID, PackageID: ctx.PackageID}, doc)
+		AttemptID: ctx.AttemptID, TenantID: ctx.TenantID, PesertaID: ctx.PesertaID, PackageID: ctx.PackageID, SessionID: ctx.SessionID}, doc)
 	return ctx, dir, doc, paper, err
 }
 
@@ -67,6 +68,9 @@ func GetExamQuestions(c *fiber.Ctx) error {
 	ctx, _, doc, paper, err := examPaper(c)
 	if err != nil {
 		return mapContentError(c, err)
+	}
+	if doc.Steps != nil {
+		return startSteps(c, ctx, doc)
 	}
 	sheet, ok := paper.Sheet(doc)
 	if !ok || len(sheet.Questions) == 0 {
@@ -80,7 +84,34 @@ func GetExamQuestions(c *fiber.Ctx) error {
 		log.Printf("[EXAM] saved answers of attempt %s: %v", ctx.AttemptKey, err)
 		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Jawaban yang tersimpan belum bisa dibaca. Muat ulang soal.")
 	}
-	return utils.SuccessResponse(c, fiber.Map{"attempt_key": ctx.AttemptKey, "epoch": ctx.Epoch, "sheet": sheet, "saved": saved}, "Soal ujian")
+	out := fiber.Map{"attempt_key": ctx.AttemptKey, "epoch": ctx.Epoch, "sheet": sheet, "saved": saved}
+	if part := paper.Part(); part > 0 {
+		out["part"] = fiber.Map{"part": part, "from": partStart(paper), "total": paper.Count(doc)}
+	}
+	return utils.SuccessResponse(c, withScreen(out, doc, paper, ctx.Screen), "Soal ujian")
+}
+
+// partStart is the place of the first question of the part a student is in.
+func partStart(paper *soal.Paper) int {
+	if paper.Part() == 2 {
+		return paper.Stage.First
+	}
+	return 0
+}
+
+// withScreen adds what the student page of Aether Quiz Crafter needs, for an exam that uses it.
+// The sheet stays: answers are kept by it, and it is shown when that page fails.
+func withScreen(out fiber.Map, doc *soal.Document, paper *soal.Paper, want models.ExamScreen) fiber.Map {
+	if want.Layar != models.ScreenCrafter || doc.Screen == nil {
+		return out
+	}
+	screen, files, err := doc.Screen(paper)
+	if err != nil {
+		log.Printf("[EXAM] Crafter screen: %v", err)
+		return out
+	}
+	out["crafter"] = fiber.Map{"screen": screen, "files": files, "animate": want.Animasi}
+	return out
 }
 
 // GetExamFile serves a picture, sound or video of the student's own questions by number.

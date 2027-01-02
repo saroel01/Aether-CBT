@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-	breakdown, classify, coverageFor, evidenceFor, groupLabel, rateLabel, rowsFor, typeLabel, legacyAnalysis,
+	breakdown, coverageFor, evidenceFor, groupLabel, meanShare, noClassReason, rateLabel, rowsFor, typeLabel, warningsFor,
 	type ResponseItem
 } from '../src/lib/utils/responseAnalysis.ts';
 
@@ -66,17 +66,8 @@ describe('Analisis jawaban', () => {
 		assert.equal(breakdown([neverDrawn]).success_rate, null);
 		assert.equal(breakdown([{ ...neverDrawn, total_attempts: 3, unknown_count: 3 }]).success_rate, null);
 		assert.equal(breakdown([{ ...neverDrawn, total_attempts: 3, empty_count: 3, success_rate: 0 }]).success_rate, 0);
-		assert.equal(classify(null), '');
-		assert.deepEqual([0, 30, 50, 70, 85, 85.1].map(classify), ['Sangat sukar', 'Sukar', 'Sedang', 'Mudah', 'Mudah', 'Sangat mudah']);
 	});
-	it('keeps historical counts without inferring wrong or skipped answers', () => {
-		const result = legacyAnalysis([{ ...sample, success_rate: 37.5, difficulty_classification: 'Sukar' }]);
-		assert.equal(result.items[0]?.incorrect_count, 0);
-		const uncertain = legacyAnalysis([{ ...sample, correct_count: 0, success_rate: 0, difficulty_classification: 'Sangat sukar' }]);
-		assert.equal(uncertain.items[0]?.success_rate, null);
-		assert.equal(result.items[0]?.unknown_count, 5);
-		assert.equal(result.items[0]?.not_drawn_count, null);
-		assert.equal(result.items[0]?.group_index, 0);
+	it('names question types', () => {
 		assert.equal(typeLabel('wordBankQuestion'), 'Seret kata');
 		assert.equal(typeLabel('sequenceQuestion'), 'Mengurutkan');
 		assert.equal(typeLabel('toString'), 'Jenis lain');
@@ -97,15 +88,36 @@ describe('Materi dan tujuan pembelajaran', () => {
 		assert.equal(rowsFor(items, 'tp').reduce((n, r) => n + r.stats.total_attempts, 0), breakdown(items).total_attempts);
 	});
 	it('reserves review hints for enough clear, independent, consistent evidence', () => {
-		assert.equal(evidenceFor([weak], 'item')?.label, 'Periksa soal');
+		assert.equal(evidenceFor([weak], 'material')?.label, 'Periksa soal');
 		assert.equal(evidenceFor([weak, second], 'material')?.label, 'Bahas ulang materi');
 		assert.equal(evidenceFor([weak, second], 'tp')?.label, 'Bahas ulang tujuan pembelajaran');
 		assert.equal(evidenceFor([weak, weak], 'material')?.label, 'Periksa soal');
 		assert.equal(evidenceFor([weak, second, { ...weak, question_id: 'q3', incorrect_count: 0 }], 'material')?.label, 'Periksa soal');
 		assert.equal(evidenceFor([sample, neverDrawn], 'material')?.label, 'Data belum cukup');
-		assert.equal(evidenceFor([{ ...weak, unknown_count: 1 }], 'item')?.label, 'Data belum cukup');
-		assert.equal(evidenceFor([{ ...weak, total_attempts: 9 }], 'item')?.label, 'Data belum cukup');
-		assert.equal(evidenceFor([{ ...weak, incorrect_count: 0, empty_count: 7 }], 'item'), null);
-		assert.equal(evidenceFor([{ ...weak, incorrect_count: 0, partial_count: 7 }], 'item'), null);
+		assert.equal(evidenceFor([{ ...weak, unknown_count: 1 }], 'material')?.label, 'Data belum cukup');
+		assert.equal(evidenceFor([{ ...weak, total_attempts: 9 }], 'material')?.label, 'Data belum cukup');
+		assert.equal(evidenceFor([{ ...weak, incorrect_count: 0, empty_count: 7 }], 'material'), null);
+		assert.equal(evidenceFor([{ ...weak, incorrect_count: 0, partial_count: 7 }], 'material'), null);
+	});
+});
+
+describe('Kesulitan dan daya beda', () => {
+	const reading = { students: 20, sum: 5, share: 25, full: 25, band: 'hard' as const };
+	it('adds questions up by the students who got them', () => {
+		assert.equal(meanShare([{ ...sample, reading }, { ...sample, reading: { ...reading, students: 60, sum: 45, share: 75 } }, neverDrawn]), 62.5);
+		assert.equal(meanShare([neverDrawn]), null);
+	});
+	it('says why there is no class', () => {
+		assert.equal(noClassReason({ ...sample, reading }), '');
+		assert.equal(noClassReason(neverDrawn), '');
+		assert.match(noClassReason({ ...sample, reading: { ...reading, band: undefined } }), /20 siswa/);
+		assert.match(noClassReason({ ...sample, no_class: 'guess' }), /ditebak/);
+	});
+	it('warns about the key once, and names the option strong students chose', () => {
+		const power = { value: -0.4, label: 'weak' as const, check: true, students: 60 };
+		const overall = { ...reading, extreme: 'wrong' as const };
+		assert.deepEqual(warningsFor({ ...sample, power, rival: 'Oksigen', overall }), ['Periksa kunci. Siswa yang nilainya tinggi lebih banyak memilih “Oksigen”.']);
+		assert.match(warningsFor({ ...sample, overall })[0]!, /Hampir semua salah/);
+		assert.deepEqual(warningsFor({ ...sample, reading }), []);
 	});
 });

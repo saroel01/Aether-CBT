@@ -63,7 +63,7 @@ func TestTemplateRoundTrip(t *testing.T) {
 			t.Fatal("teacher cells must be open and keep literal codes", cell, style, err)
 		}
 	}
-	for _, c := range []string{"H", "I", "J", "K"} {
+	for _, c := range []string{"I", "J", "K", "L"} {
 		if visible, err := f.GetColVisible(sheet, c); err != nil || visible {
 			t.Fatal(c, visible, err)
 		}
@@ -76,10 +76,10 @@ func TestTemplateRoundTrip(t *testing.T) {
 	if v, _ := f.GetCellValue(listSheet, "B5"); v != "=1+1" {
 		t.Fatalf("saved topics belong in the list: %q", v)
 	}
-	if dv, err := f.GetDataValidations(sheet); err != nil || len(dv) != 4 {
+	if dv, err := f.GetDataValidations(sheet); err != nil || len(dv) != 5 {
 		t.Fatal(dv, err)
 	}
-	fill(t, f, map[string]string{"D6": "Mol", "E6": "3.10", "F6": "L2 Menerapkan", "G6": "A & B < C"})
+	fill(t, f, map[string]string{"D6": "Mol", "E6": "3.10", "F6": "L2 Menerapkan", "G6": "A & B < C", "H6": "Sukar"})
 	// Teachers sort and filter the table; each row carries its own identity.
 	a, err := f.GetRows(sheet)
 	if err != nil {
@@ -97,10 +97,10 @@ func TestTemplateRoundTrip(t *testing.T) {
 	}
 	if len(rows) != 2 || rows[0].Number != 6 || rows[0].ID != "002" || rows[0].Fingerprint != "sha-1" || rows[0].Material != "=1+1" || rows[0].Level != "L3 Menalar" ||
 		!rows[0].Describes(strings.Repeat("Kelas XI  ", 40)) || rows[0].Problem != "" ||
-		rows[1].ID != "001" || rows[1].TP != "3.10" || rows[1].Indicator != "A & B < C" || rows[1].Position != 1 || rows[1].Level != "L2 Menerapkan" || rows[1].Problem != "" {
+		rows[1].ID != "001" || rows[1].TP != "3.10" || rows[1].Indicator != "A & B < C" || rows[1].Position != 1 || rows[1].Level != "L2 Menerapkan" || rows[1].Difficulty != "Sukar" || rows[1].Problem != "" {
 		t.Fatalf("%+v", rows)
 	}
-	fill(t, f, map[string]string{"I6": ""})
+	fill(t, f, map[string]string{"J6": ""})
 	if rows, err = Parse("a.xlsx", save(t, f)); err != nil || len(rows) != 2 || rows[0].Problem == "" || rows[1].Problem != "" {
 		t.Fatalf("a row without identity must be reported on its own: %+v %v", rows, err)
 	}
@@ -148,12 +148,12 @@ func TestOnlyTheTemplateIsAccepted(t *testing.T) {
 }
 
 func TestLevel(t *testing.T) {
-	for in, want := range map[string]string{"": "", "L2": "L2", " l3  menalar ": "L3", "Memahami": "L1"} {
+	for in, want := range map[string]string{"": "", "L2": "L2", " l3  menalar ": "L3", "Memahami": "L1", "C2 Memahami": "C2", "c4": "C4"} {
 		if got, ok := Level(in); !ok || got != want {
 			t.Errorf("%q: %q %v", in, got, ok)
 		}
 	}
-	if _, ok := Level("C4"); ok {
+	if _, ok := Level("C7"); ok {
 		t.Error("unknown level accepted")
 	}
 }

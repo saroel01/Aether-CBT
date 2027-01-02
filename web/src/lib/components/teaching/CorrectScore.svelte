@@ -4,7 +4,7 @@
 		question_text: string; question_type: string; choices: string[]; correct: string[]; multiple: boolean;
 		students: number; blocked: '' | 'running' | 'transfer'; history: Version[];
 	}
-	interface Effect { students: number; raised: number; lowered: number }
+	interface Effect { students: number; raised: number; lowered: number; ability?: boolean; changed?: number }
 </script>
 
 <script lang="ts">
@@ -122,7 +122,7 @@
 				{#if ready}
 					<p role="status" class="t-sm rounded-lg bg-[var(--bg-subtle)] p-3">
 						{#if impact}
-							Dari {impact.students} siswa yang mendapat soal ini, <strong>{impact.raised} nilai naik</strong> dan <strong>{impact.lowered} nilai turun</strong>.
+							{#if impact.ability}Dari {impact.students} siswa yang mendapat soal ini, <strong>{impact.changed ?? 0} siswa</strong> berubah tingkatnya.{:else}Dari {impact.students} siswa yang mendapat soal ini, <strong>{impact.raised} nilai naik</strong> dan <strong>{impact.lowered} nilai turun</strong>.{/if}
 						{:else if !issue}Menghitung pengaruhnya…{:else}Pengaruhnya belum bisa dihitung.{/if}
 					</p>
 					<label class="grid gap-1">

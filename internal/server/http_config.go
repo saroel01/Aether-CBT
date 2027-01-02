@@ -167,7 +167,7 @@ func BodyLimitGuard(uploadMax int64) fiber.Handler {
 			}
 			limit, msg = (5<<20)+(64<<10), "Ukuran berkas kisi-kisi maksimum 5 MB."
 		}
-		if strings.HasPrefix(p, "/api/ispring/webhook") || p == "/api/exam/submit" || p == "/api/exam/answers" {
+		if strings.HasPrefix(p, "/api/ispring/webhook") || p == "/api/exam/submit" || p == "/api/exam/answers" || p == "/api/exam/part" {
 			limit, msg = webhookBodyLimit, "Webhook payload exceeds maximum allowed size (1 MB)"
 		}
 		if cl > limit {

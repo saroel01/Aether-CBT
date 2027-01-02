@@ -2,6 +2,8 @@
 	export interface ZoomPicture {
 		file: number;
 		title: string;
+		/** Given when the picture may be cropped or turned. */
+		media?: Media;
 		/** Set for the picture of an option that can be chosen here. */
 		option?: number;
 	}
@@ -9,7 +11,7 @@
 
 <script lang="ts">
 	import { onMount, untrack } from 'svelte';
-	import { letter } from '#lib/exam/sheet.js';
+	import { cropped, letter, type Media } from '#lib/exam/sheet.js';
 	import Glyph from './Glyph.svelte';
 
 	interface Props {
@@ -28,6 +30,7 @@
 	let at = $state(untrack(() => start));
 	const picture = $derived(pictures[at]!);
 	const chosen = $derived(picture.option !== undefined && picks.includes(picture.option));
+	const cut = $derived(picture.media && cropped(picture.media));
 	let box = $state<HTMLDivElement>();
 	let stage = $state<HTMLDivElement>();
 	let natural = $state({ w: 0, h: 0 });
@@ -56,6 +59,9 @@
 		y = 0;
 		settle();
 	}
+	const size = (): { naturalWidth: number; naturalHeight: number } | null | undefined =>
+		cut ? { naturalWidth: cut.width, naturalHeight: cut.height } : stage?.querySelector('img');
+	$effect(() => { if (cut) { const now = size()!; untrack(() => fit(now)); } });
 	function zoomTo(next: number, cx: number, cy: number): void {
 		const to = Math.min(MAX, Math.max(1, next));
 		x = cx - ((cx - x) * to) / scale;
@@ -126,7 +132,7 @@
 		box?.focus();
 		// The browser would scroll or zoom the page itself when the listener is passive.
 		stage?.addEventListener('wheel', wheel, { passive: false });
-		const watch = new ResizeObserver(() => { const img = stage?.querySelector('img'); if (img) fit(img); });
+		const watch = new ResizeObserver(() => { const img = size(); if (img) fit(img); });
 		if (stage) watch.observe(stage);
 		return () => { watch.disconnect(); if (before instanceof HTMLElement) before.focus({ preventScroll: true }); };
 	});
@@ -140,7 +146,8 @@
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div class="lbs" bind:this={stage} onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={e => fingers.delete(e.pointerId)}>
 		<div class="lbw" style:width="{width}px" style:height="{height}px" style:transform="translate({x}px,{y}px)">
-			{#key picture.file}<img src={url(picture.file)} alt={picture.title} draggable="false" onload={e => fit(e.currentTarget as HTMLImageElement)} />{/key}
+			{#if cut}<svg viewBox="0 0 {cut.width} {cut.height}" role="img" aria-label={picture.title}><g transform={cut.move}><image href={url(picture.file)} x={cut.x} y={cut.y} width={picture.media!.width} height={picture.media!.height} /></g></svg>
+			{:else}{#key picture.file}<img src={url(picture.file)} alt={picture.title} draggable="false" onload={e => fit(e.currentTarget as HTMLImageElement)} />{/key}{/if}
 			{#if onmark}{#each points as p, i (i)}<i class="pin" style:left="{p[0] * 100}%" style:top="{p[1] * 100}%"></i>{/each}{/if}
 		</div>
 	</div>

@@ -16,6 +16,7 @@ import (
 	"github.com/saroel01/aether-cbt/internal/ispring"
 	"github.com/saroel01/aether-cbt/internal/models"
 	"github.com/saroel01/aether-cbt/internal/repository"
+	"github.com/saroel01/aether-cbt/internal/soalpkg"
 	"github.com/saroel01/aether-cbt/internal/utils"
 )
 
@@ -53,45 +54,42 @@ func SnapshotWavePackage(ctx context.Context, tx *sql.Tx, root string, tenantID,
 		return nil, ids, err
 	}
 	p := &WavePackage{Snapshot: s, Media: m}
-	if _, err := p.checkedKey(); err != nil {
+	if _, _, err := p.checkedKey(); err != nil {
 		return nil, ids, err
 	}
 	return p, ids, nil
 }
 
-func (p *WavePackage) checkedKey() (*ispring.AnswerKey, error) {
+// checkedKey reads the key from the media again and names the entry file of the package.
+func (p *WavePackage) checkedKey() (*ispring.AnswerKey, string, error) {
 	if p == nil || p.Media == nil {
-		return nil, ErrHandoffConflict
+		return nil, "", ErrHandoffConflict
 	}
 	s := p.Snapshot
 	if s.Version != snapshotVersion || s.Start >= s.End || s.Minutes <= 0 || !validHandoffDigest(s.PackageChecksum) ||
 		(len(s.Classes) == 0 || len(s.Classes) > 5000) || (len(s.Rooms) == 0 || len(s.Rooms) > 5000) || (len(s.Students) == 0 || len(s.Students) > 5000) {
-		return nil, ErrHandoffConflict
-	}
-	html, err := p.Media.Entry()
-	if err != nil {
-		return nil, err
+		return nil, "", ErrHandoffConflict
 	}
 	// Essay maxima entered by a teacher are part of the key but not of the package.
-	key, err := ispring.ExtractAnswerKeyWith(html, s.EssayPoints)
+	key, entry, err := soalpkg.ReadKey(p.Media.File, s.EssayPoints)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	raw, err := json.Marshal(key)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	sum := sha256.Sum256(raw)
 	if s.KeyHash != hex.EncodeToString(sum[:]) || s.PackageAssurance != key.Status ||
 		(key.Status != ispring.AnswerKeyFull && key.Status != ispring.AnswerKeyPartial) ||
 		(s.KeyExposure != models.ClientKeyExposureEmbeddedInPackage && s.KeyExposure != models.ClientKeyExposureServerOnly) {
-		return nil, ErrHandoffConflict
+		return nil, "", ErrHandoffConflict
 	}
 	labels, err := normalizeHandoffBlueprint(s.Blueprint, key)
 	if err != nil || !bytes.Equal(labels, s.Blueprint) {
-		return nil, ErrHandoffConflict
+		return nil, "", ErrHandoffConflict
 	}
-	return key, nil
+	return key, entry, nil
 }
 
 // StageWavePackage provisions a new local exam/schedule and installs its quiz
@@ -110,7 +108,7 @@ func (s HandoffLifecycle) StageWavePackage(ctx context.Context, h Handoff, root 
 	if err := validateDocumentPlan(p.DocumentPlan, p.Snapshot); err != nil {
 		return 0, err
 	}
-	key, err := p.checkedKey()
+	key, entry, err := p.checkedKey()
 	if err != nil {
 		return 0, err
 	}
@@ -162,7 +160,7 @@ func (s HandoffLifecycle) StageWavePackage(ctx context.Context, h Handoff, root 
 			label = w.Subject
 		}
 		pkg, err := repository.CreateSoalPackageTx(tx, int(h.TenantID), repository.SoalPackageInput{
-			Nama: label, PackageUUID: installed, EntryPath: "index.html", TotalSize: int64(len(p.Media.Payload)),
+			Nama: label, PackageUUID: installed, EntryPath: entry, TotalSize: int64(len(p.Media.Payload)),
 			Checksum: &w.PackageChecksum, AnswerKeyJSON: string(raw), AnswerKeyStatus: key.Status,
 			ClientKeyExposure: w.KeyExposure, GradingSummaryJSON: string(summary),
 		})
@@ -176,8 +174,9 @@ func (s HandoffLifecycle) StageWavePackage(ctx context.Context, h Handoff, root 
 				return 0, err
 			}
 		}
-		exam, err := handoffInsert(ctx, tx, `INSERT INTO exam(tenant_id,mapel_id,tingkat,soal_package_id,durasi_menit,kkm,shuffle_questions,shuffle_answers,nama)
-			VALUES(?,?,nullif(?,''),?,?,?,?,?,nullif(?,''))`, h.TenantID, subject, w.Level, pkg.ID, w.Minutes, w.Minimum, w.ShuffleQuestions, w.ShuffleAnswers, w.Exam)
+		screen := models.ExamScreen{Layar: w.Screen, Animasi: w.Animate}.Clean()
+		exam, err := handoffInsert(ctx, tx, `INSERT INTO exam(tenant_id,mapel_id,tingkat,soal_package_id,durasi_menit,kkm,shuffle_questions,shuffle_answers,nama,layar,layar_animasi,masuk_nilai)
+			VALUES(?,?,nullif(?,''),?,?,?,?,?,nullif(?,''),?,?,?)`, h.TenantID, subject, w.Level, pkg.ID, w.Minutes, w.Minimum, w.ShuffleQuestions, w.ShuffleAnswers, w.Exam, screen.Layar, screen.Animasi, w.Counted)
 		if err != nil {
 			return 0, err
 		}

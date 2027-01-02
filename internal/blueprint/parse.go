@@ -92,6 +92,8 @@ func label(s string) string {
 		return "level"
 	case "indikator", "indikatorsoal":
 		return "indicator"
+	case "kesulitan":
+		return "difficulty"
 	case "idsoal":
 		return "id"
 	case "paketsoal":
@@ -103,7 +105,7 @@ func label(s string) string {
 }
 
 // teacherColumns are the columns a teacher fills in.
-var teacherColumns = []string{"material", "tp", "level", "indicator"}
+var teacherColumns = []string{"material", "tp", "level", "indicator", "difficulty"}
 
 // add reads one sheet row. formulas holds the columns whose value is not plain text.
 func (d *document) add(t *table, n int, cells []string, formulas map[int]bool) error {
@@ -113,7 +115,7 @@ func (d *document) add(t *table, n int, cells []string, formulas map[int]bool) e
 	}
 	for _, s := range cells {
 		d.bytes += len(s)
-		if len(s) > 4096 || d.bytes > 4<<20 {
+		if len(s) > 4*MaxText || d.bytes > 4<<20 {
 			return errSize
 		}
 	}
@@ -148,7 +150,7 @@ func (d *document) add(t *table, n int, cells []string, formulas map[int]bool) e
 		return ""
 	}
 	r := Row{Number: n, Text: get("text"), Group: get("group"), Type: get("type"), ID: get("id"), Fingerprint: get("package"), Digest: get("digest"),
-		Material: get("material"), TP: get("tp"), Indicator: get("indicator"), Level: get("level")}
+		Material: get("material"), TP: get("tp"), Indicator: get("indicator"), Level: get("level"), Difficulty: get("difficulty")}
 	r.Position, _ = strconv.Atoi(get("position"))
 	for _, k := range teacherColumns {
 		if i, ok := t.columns[k]; ok && formulas[i] && r.Problem == "" {
@@ -156,7 +158,7 @@ func (d *document) add(t *table, n int, cells []string, formulas map[int]bool) e
 			r.Problem = "Sel " + cell + " berisi rumus. Ganti dengan tulisan biasa."
 		}
 	}
-	if r.Problem == "" && r.Material == "" && r.TP == "" && r.Indicator == "" && r.Level == "" {
+	if r.Problem == "" && r.Material == "" && r.TP == "" && r.Indicator == "" && r.Level == "" && r.Difficulty == "" {
 		return nil
 	}
 	if r.Problem == "" && (r.ID == "" || r.Fingerprint == "") {

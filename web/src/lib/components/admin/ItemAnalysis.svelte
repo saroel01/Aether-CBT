@@ -7,9 +7,10 @@
 	import Modal from '#lib/components/ui/Modal.svelte';
 	import CorrectScore from '#lib/components/teaching/CorrectScore.svelte';
 	import StatusBadge from '#lib/components/ui/StatusBadge.svelte';
-	import { hasTags, tagLabel } from '#lib/utils/blueprint.js';
+	import { tagLabel } from '#lib/utils/blueprint.js';
 	import { toastState } from '#lib/stores/toast.svelte.js';
 	import LoadIssue from '#lib/components/admin/LoadIssue.svelte';
+	import OpinionResults from '#lib/components/admin/OpinionResults.svelte';
 	import PageWindow from '#lib/components/admin/PageWindow.svelte';
 	import Button from '#lib/components/ui/Button.svelte';
 	import LinkButton from '#lib/components/ui/LinkButton.svelte';
@@ -17,10 +18,10 @@
 	import Icon from '#lib/components/ui/Icon.svelte';
 	import Select from '#lib/components/ui/Select.svelte';
 	import Spinner from '#lib/components/ui/Spinner.svelte';
-	import type { ItemDifficultyAnalysis } from '#lib/types/api.js';
+	import { formatDateTime } from '#lib/utils/format.js';
 	import { ApiError, getErrorMessage } from '#lib/utils/errors.js';
 	import {
-		breakdown, classify, coverageFor, evidenceFor, groupLabel, legacyAnalysis, outcomes, packageLabel, rateLabel, rowsFor,
+		breakdown, coverageFor, evidenceFor, groupLabel, meanShare, noClassReason, outcomes, packageLabel, powerLabel, rateLabel, rowsFor, warningsFor,
 		type Analysis, type AnalysisRow, type ResponseItem, type View
 	} from '#lib/utils/responseAnalysis.js';
 
@@ -36,6 +37,8 @@
 	};
 	const modes: View[] = ['item', 'type', 'group', 'material', 'tp'];
 	const number = new Intl.NumberFormat('id-ID');
+	const bandLabel = (band?: string) => tagLabel('difficulty', band);
+	const decimal = new Intl.NumberFormat('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 	const rate = new Intl.NumberFormat('id-ID', { maximumFractionDigits: 1 });
 	let loading = $state(true);
 	let loadError = $state('');
@@ -43,7 +46,8 @@
 	let packageId = $state(0);
 	let sessionId = $state(0);
 	let classId = $state(0);
-	let legacy = $state(false);
+	let deciding = $state('');
+	let opinionsOpen = $state(false);
 	let view = $state<View>('item');
 	let drill = $state.raw<AnalysisRow | null>(null);
 	let viewBar = $state<HTMLDivElement>();
@@ -71,6 +75,32 @@
 		return (teacher ? '/teacher' : '/admin') + '/teaching/packages/' + q.soal_package_id + '/corrections/' + encodeURIComponent(q.question_id);
 	}
 
+	/** A question without a label can take the one that its results point to. */
+	const offered = (q: ResponseItem) => !!q.can_label && !q.difficulty && !!q.suggestion;
+
+	/** Changes the label to what the results say, keeps it, or takes the last answer back. */
+	async function decide(q: ResponseItem, action: 'change' | 'keep' | 'undo') {
+		if (deciding) return;
+		deciding = q.question_id;
+		try {
+			const res = await apiRequest<{ difficulty: ResponseItem['difficulty']; decision: ResponseItem['decision'] }>(
+				(teacher ? '/teacher' : '/admin') + '/teaching/packages/' + q.soal_package_id + '/label-decision',
+				{ method: 'POST', body: { question_id: q.question_id, action, to: q.suggestion ?? '' } });
+			if (action === 'undo') {
+				toastState.success('Keputusan dibatalkan.');
+				await loadAnalysis();
+				return;
+			}
+			data = { ...data, items: data.items.map(x => x.soal_package_id === q.soal_package_id && x.question_id === q.question_id
+				? { ...x, difficulty: res.data.difficulty, decision: res.data.decision ?? undefined, suggestion: undefined } : x) };
+			toastState.success(action === 'change' ? 'Label kesulitan sudah diubah.' : 'Label tidak diubah.');
+		} catch (err: unknown) {
+			toastState.error(getErrorMessage(err, 'Label belum tersimpan.'));
+		} finally {
+			deciding = '';
+		}
+	}
+
 	function closeCorrection(saved: boolean) {
 		correcting = undefined;
 		if (!saved) return;
@@ -78,9 +108,9 @@
 		void loadAnalysis();
 	}
 
+	const opinions = $derived(opinionsOpen && !drill && data.opinions?.length ? data.opinions : undefined);
 	const hasFilters = $derived(Boolean(packageId || sessionId || classId));
-	const selectedItems = $derived(legacy && packageId
-		? data.items.filter(q => q.soal_package_id === packageId) : data.items);
+	const selectedItems = $derived(data.items);
 	const current = $derived(drill ? 'item' : view);
 	const active = $derived(views[current]);
 	const coverage = $derived(current === 'material' || current === 'tp' ? coverageFor(selectedItems, current) : null);
@@ -106,22 +136,14 @@
 		if (sessionId) params.set('session_id', String(sessionId));
 		if (classId) params.set('class_id', String(classId));
 		try {
-			const res = await apiRequest<Analysis | ItemDifficultyAnalysis[] | null>(endpoint + '?' + params);
+			const res = await apiRequest<Analysis | null>(endpoint + '?' + params);
 			if (ticket !== request) return;
 			const report = res.data;
-			if (!report || Array.isArray(report)) {
-				if (teacher || classId || sessionId) throw new Error('Versi server ini belum mendukung pilihan jadwal dan kelas.');
-				legacy = true;
-				data = legacyAnalysis(report ?? []);
-				view = 'item';
-			} else {
-				legacy = false;
-				data = {
-					packages: report.packages ?? [], sessions: report.sessions ?? [],
-					classes: report.classes ?? [], items: report.items ?? [], tp_coverage: report.tp_coverage
-				};
-				if ((view === 'material' || view === 'tp') && !coverageFor(data.items, view).linked) view = 'item';
-			}
+			data = {
+				packages: report?.packages ?? [], sessions: report?.sessions ?? [],
+				classes: report?.classes ?? [], items: report?.items ?? [], tp_coverage: report?.tp_coverage, no_overall: report?.no_overall, opinions: report?.opinions
+			};
+			if ((view === 'material' || view === 'tp') && !coverageFor(data.items, view).linked) view = 'item';
 		} catch (err: unknown) {
 			if (ticket !== request) return;
 			// On very large cohorts the server still supplies the available filters.
@@ -168,7 +190,7 @@
 			}
 			void goto(url, { replace: true, reset: false });
 		}
-		if (!legacy) void loadAnalysis();
+		void loadAnalysis();
 	}
 
 	function resetFilters() {
@@ -208,7 +230,7 @@
 				<Button variant="ghost" size="sm" onclick={resetFilters}>Hapus filter</Button>
 			{/if}
 			{#if essays}<LinkButton href={essays} variant="secondary"><Icon name="essay" size={16} />Koreksi esai</LinkButton>{/if}
-			{#if !teacher && !legacy && data.packages.length}
+			{#if !teacher && data.packages.length}
 				<Button variant="secondary" size="sm" disabled={loading} onclick={openBlueprint}>
 					<Icon name="blueprint" size={16} /> Isi kisi-kisi
 				</Button>
@@ -217,12 +239,10 @@
 	</header>
 
 	{#if (!teacher && !loading) || data.packages.length || data.sessions.length || data.classes.length}
-		<div class="filters" class:legacy>
+		<div class="filters">
 			<Select label="Soal" placeholder={teacher ? 'Soal tanpa hasil' : undefined} options={options('Semua soal', data.packages)} bind:value={packageId} onchange={filterChanged} />
-			{#if !legacy}
 				<Select label="Jadwal ujian" options={options('Semua', data.sessions)} bind:value={sessionId} onchange={filterChanged} />
 				<Select label="Kelas" ariaLabel="Kelas saat hasil dicatat" options={options('Semua', data.classes)} bind:value={classId} onchange={filterChanged} />
-			{/if}
 		</div>
 	{/if}
 
@@ -269,14 +289,16 @@
 					</button>
 				{:else}
 					{#each modes as mode}
-						{#if mode === 'item' || mode === 'type' || (!legacy && (mode === 'group' || selectedItems.some(q => q[mode]?.trim())))}
-							<button type="button" aria-pressed={mode === view} onclick={() => (view = mode)}>
+						{#if mode === 'item' || mode === 'type' || mode === 'group' || selectedItems.some(q => q[mode]?.trim())}
+							<button type="button" aria-pressed={mode === view && !opinions} onclick={() => { view = mode; opinionsOpen = false; }}>
 								{views[mode].label}
 							</button>
 						{/if}
 					{/each}
+					{#if data.opinions?.length}<button type="button" aria-pressed={!!opinions} onclick={() => (opinionsOpen = true)}>Pendapat siswa</button>{/if}
 				{/if}
 			</div>
+			{#if opinions}<OpinionResults items={opinions} several={new Set(opinions.map(o => o.soal_package_id)).size > 1} />{:else}
 			{#if coverage}
 				<div class="coverage t-sm tabular">
 					<strong>{coverage.linked} dari {selectedItems.length} soal memiliki {active.title.toLowerCase()}</strong>
@@ -294,7 +316,7 @@
 									{#each outcomes as outcome}
 										<th scope="col">{outcome.label}</th>
 									{/each}
-									<th scope="col">% {total.success_rate === null ? 'benar' : rateLabel(total)}</th>
+									<th scope="col">Rata-rata nilai</th>
 								</tr>
 							</thead>
 							<tbody>
@@ -302,7 +324,7 @@
 									{@const first = row.items[0]!}
 									{@const s = row.stats}
 									{@const tp = current === 'tp' && first.tp ? tpCoverage.get(JSON.stringify([first.soal_package_id, first.tp.trim()])) : null}
-									{@const advice = !legacy && (current === 'item' || ((current === 'material' || current === 'tp') && first[current]))
+									{@const advice = (current === 'material' || current === 'tp') && first[current]
 										? evidenceFor(row.items, current) : null}
 									<tr>
 										<td>
@@ -315,6 +337,8 @@
 												{#if first.tp}<p class="meta">Tujuan: {first.tp}</p>{/if}
 												{#if first.level}<p class="meta">Level: {tagLabel('level', first.level)}</p>{/if}
 												{#if first.indicator}<p class="meta">Indikator: {first.indicator}</p>{/if}
+												{#if first.difficulty}<p class="meta">Kesulitan menurut guru: {tagLabel('difficulty', first.difficulty)}</p>{/if}
+												{#if first.solo}<p class="meta">Taksonomi SOLO: {tagLabel('solo', first.solo)}</p>{/if}
 												{#if first.not_drawn_count != null && first.not_drawn_count > 0}
 													<p class="meta">Tidak mendapat soal: {number.format(first.not_drawn_count)}</p>
 												{/if}
@@ -343,11 +367,29 @@
 													{/if}
 												</p>
 											{/if}
-											{#if current === 'item' && (first.correction || first.can_correct)}
+											{#if current === 'item' && (first.correction || first.can_correct || offered(first))}
 												<div class="correct">
 													{#if first.correction}<StatusBadge tone="warning">{first.correction === 'key' ? 'Kunci dikoreksi' : 'Dianggap benar'}</StatusBadge>{/if}
 													{#if first.can_correct}<button type="button" class="drill" onclick={() => correcting = first}><Icon name="edit" size={15} />Koreksi nilai</button>{/if}
+													{#if offered(first)}<button type="button" class="drill" disabled={!!deciding} onclick={() => void decide(first, 'change')}>Beri label {bandLabel(first.suggestion)} (perkiraan)</button>{/if}
 												</div>
+											{/if}
+											{#if current === 'item'}
+												{#each warningsFor(first) as warning}<p class="advice"><Icon name="alert" size={15} /> {warning}</p>{/each}
+												{#if first.can_label && first.suggestion && first.difficulty}
+													<div class="suggest">
+														<p>Labelnya {bandLabel(first.difficulty)}, tetapi hasil {number.format(first.overall?.students ?? 0)} siswa menunjukkan {bandLabel(first.suggestion)}.</p>
+														<div>
+															<Button size="sm" variant="secondary" disabled={!!deciding} loading={deciding === first.question_id} onclick={() => void decide(first, 'change')}>Ubah menjadi {bandLabel(first.suggestion)}</Button>
+															<Button size="sm" variant="ghost" disabled={!!deciding} onclick={() => void decide(first, 'keep')}>Biarkan {bandLabel(first.difficulty)}</Button>
+														</div>
+													</div>
+												{:else if first.decision}
+													<p class="meta">
+														{first.decision.kept ? `Label tidak diubah menjadi ${bandLabel(first.decision.to)}` : first.decision.from ? `Label diubah dari ${bandLabel(first.decision.from)}` : 'Label diberi dari hasil ujian'} oleh {first.decision.by}, {formatDateTime(first.decision.at)}, dari {number.format(first.decision.students)} siswa.
+														{#if first.can_label}<button type="button" class="drill" disabled={!!deciding} onclick={() => void decide(first, 'undo')}>Batalkan</button>{/if}
+													</p>
+												{/if}
 											{/if}
 											{#if advice}
 												<p class="advice"><strong>{advice.label === 'Data belum cukup' ? '' : 'Saran: '}{advice.label}.</strong> {advice.reason}</p>
@@ -358,13 +400,24 @@
 											<td><span>{outcome.label}</span>{s.total_attempts ? number.format(s[outcome.key]) : '—'}</td>
 										{/each}
 										<td class="rate">
-											{#if s.success_rate !== null}
-												<strong>{rate.format(s.success_rate)}%<span>{' '}{rateLabel(s)}</span></strong>
-												{#if current === 'item' && !s.unknown_count && s.total_attempts >= 10}
-													<p class="meta">{classify(s.success_rate)}</p>
+											{#if current === 'item'}
+												{@const reading = first.reading}
+												{#if reading}
+													<strong>{rate.format(reading.share)}%<span>{' '}rata-rata nilai</span></strong>
+													{#if reading.band}<p class="band">{bandLabel(reading.band)}{reading.rough ? ' (perkiraan)' : ''}</p>{/if}
+													{#if rate.format(reading.full) !== rate.format(reading.share)}<p class="meta">Benar penuh {rate.format(reading.full)}%</p>{/if}
+												{:else}
+													<span class="text-[var(--text-muted)]">{rateLabel(s)}</span>
 												{/if}
+												{#if noClassReason(first)}<p class="meta">{noClassReason(first)}</p>{/if}
+												{#if first.overall && first.overall.students > (reading?.students ?? 0)}
+													<p class="meta">Semua kelas: {rate.format(first.overall.share)}% dari {number.format(first.overall.students)} siswa{first.overall.band ? ', ' + bandLabel(first.overall.band) : ''}</p>
+												{/if}
+												{#if first.power}<p class="meta">Daya beda {powerLabel[first.power.label]}{first.power.label === 'unclear' ? '' : ` (${decimal.format(first.power.value)})`}</p>{/if}
 											{:else}
-												<span class="text-[var(--text-muted)]">{rateLabel(s)}</span>
+												{@const mean = meanShare(row.items)}
+												{#if mean !== null}<strong>{rate.format(mean)}%<span>{' '}rata-rata nilai</span></strong>
+												{:else}<span class="text-[var(--text-muted)]">{rateLabel(s)}</span>{/if}
 											{/if}
 										</td>
 									</tr>
@@ -374,6 +427,11 @@
 					{/snippet}
 				</PageWindow>
 			{/key}
+			{#if data.no_overall}<p class="legend t-sm">Jawaban semua kelas terlalu banyak untuk dihitung sekaligus. Karena itu daya beda, saran label, dan angka semua kelas tidak ditampilkan.</p>{/if}
+			{#if current === 'item'}
+				<p class="legend t-sm">Mudah: rata-rata nilai di atas 70%. Sedang: di atas 30% sampai 70%. Sukar: sampai 30%. Yang dihitung adalah percobaan pertama siswa. Daya beda menunjukkan apakah siswa yang nilainya tinggi juga lebih sering benar di soal itu.</p>
+			{/if}
+			{/if}
 		</section>
 	{/if}
 </div>
@@ -408,7 +466,6 @@
 	.filters { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 5fr) minmax(0, 3fr); gap: var(--spacing-compact); }
 	.teacher .filters { padding: var(--spacing-field) var(--spacing-group); border: 1px solid var(--border-default); background: var(--bg-surface); border-radius: .75rem; }
 	.teacher .views { scroll-margin-top: 4rem; }
-	.filters.legacy { grid-template-columns: minmax(0, 24rem); }
 	.panel { border: 1px solid var(--border-default); border-radius: .875rem; background: var(--bg-surface); box-shadow: var(--shadow-card); }
 	.summary { padding: var(--spacing-field) var(--spacing-group); }
 	.strip { display: flex; margin-block: var(--spacing-compact); height: var(--spacing-related); border-radius: .25rem; overflow: hidden; }
@@ -419,6 +476,12 @@
 	.coverage { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--spacing-related); padding: var(--spacing-compact) var(--spacing-field); background: var(--bg-subtle); color: var(--text-secondary); }
 	.correct { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spacing-related) var(--spacing-compact); margin-top: var(--spacing-label); min-height: 2.25rem; }
 	.advice { margin-top: var(--spacing-related); font-weight: 400; color: var(--text-secondary); }
+	.advice :global(svg) { display: inline; vertical-align: -2px; color: var(--status-warning); }
+	.suggest { display: grid; gap: var(--spacing-related); margin-top: var(--spacing-related); border-radius: .5rem; background: var(--bg-subtle); padding: var(--spacing-related) var(--spacing-compact); font-weight: 400; }
+	.suggest div { display: flex; flex-wrap: wrap; gap: var(--spacing-related); }
+	.meta .drill { min-height: 1.5rem; }
+	.band { font-weight: 600; }
+	.legend { border-top: 1px solid var(--border-default); padding: var(--spacing-compact) var(--spacing-field); color: var(--text-muted); }
 	.advice strong { font-weight: 600; }
 	.views { display: flex; flex-wrap: wrap; row-gap: 0; column-gap: var(--spacing-group); padding-inline: var(--spacing-field); border-bottom: 1px solid var(--border-default); scroll-margin-top: 5rem; }
 	.views button, .drill {
@@ -438,8 +501,8 @@
 	.analysis tbody td, .summary { overflow-wrap: anywhere; }
 	th, td { padding-block: var(--spacing-field); vertical-align: top; }
 	th { vertical-align: middle; padding-block: var(--spacing-compact); }
-	th:first-child, td:first-child { text-align: left; width: 40%; }
-	th:last-child, td:last-child { width: 14%; }
+	th:first-child, td:first-child { text-align: left; width: 38%; }
+	th:last-child, td:last-child { width: 20%; }
 	tr + tr, tbody { border-top: 1px solid var(--border-default); }
 	.meta { margin-top: var(--spacing-label); color: var(--text-muted); font-weight: 400; }
 	.rate strong { color: var(--accent); }
@@ -451,7 +514,7 @@
 		.analysis tbody td, .analysis tbody td:first-child, .analysis tbody td:last-child { display: flex; justify-content: space-between; gap: var(--spacing-label); padding: 0; width: auto; text-align: left; }
 		.analysis tbody td:first-child { display: block; grid-column: 1/-1; padding-bottom: var(--spacing-related); }
 		.analysis tbody td:not(:first-child) { overflow-wrap: normal; }
-		td.rate { grid-column: 1/-1; align-items: baseline; }
+		.analysis tbody td.rate { grid-column: 1/-1; display: block; }
 		td:not(.rate) > span, .rate strong span { display: inline; color: var(--text-muted); }
 		.rate strong span { color: inherit; }
 	}

@@ -282,7 +282,8 @@ export function confirmedSubmissionState(
 	return undefined;
 }
 
-type WebhookDecline = 'locked' | 'rejected_permanent';
+/** other_part: the test went on without this page, which has to ask for its questions again. */
+type WebhookDecline = 'locked' | 'rejected_permanent' | 'other_part';
 
 const permanentWebhookResponses: Record<number, readonly string[]> = {
 	400: [
@@ -309,6 +310,7 @@ export function classifyWebhookDecline(
 	}
 	const body = text.trim();
 	if (status === 403 && body === 'session is locked') return 'locked';
+	if (status === 412 && body === 'another part of the test is open') return 'other_part';
 	return permanentWebhookResponses[status]?.includes(body) ? 'rejected_permanent' : undefined;
 }
 

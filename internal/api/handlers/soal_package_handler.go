@@ -12,6 +12,7 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 
+	"github.com/saroel01/aether-cbt/internal/crafter"
 	"github.com/saroel01/aether-cbt/internal/db"
 	"github.com/saroel01/aether-cbt/internal/repository"
 	"github.com/saroel01/aether-cbt/internal/soalpkg"
@@ -151,7 +152,7 @@ func receiveSoalPackage(c *fiber.Ctx, file *multipart.FileHeader, defaultName st
 	}
 
 	// A package that would break an exam is discarded, never listed. The teacher fixes it
-	// in iSpring QuizMaker and uploads a new export.
+	// in the program it was made with and uploads a new export.
 	check, err := soalpkg.CheckPackage(filepath.Join(soalStorageDir, slug, res.PackageUUID), nil)
 	if err != nil {
 		_ = soalpkg.RemovePackage(soalStorageDir, slug, res.PackageUUID)
@@ -161,8 +162,12 @@ func receiveSoalPackage(c *fiber.Ctx, file *multipart.FileHeader, defaultName st
 		if err := soalpkg.RemovePackage(soalStorageDir, slug, res.PackageUUID); err != nil {
 			log.Printf("[SOAL] remove rejected package %s: %v", res.PackageUUID, err)
 		}
+		maker := "iSpring"
+		if soalpkg.MadeInCrafter(res.EntryPath) {
+			maker = "Quiz Crafter"
+		}
 		return fail(c.Status(fiber.StatusUnprocessableEntity).JSON(utils.Response{
-			Error: "Soal belum tersimpan karena ada yang perlu diperbaiki. Perbaiki di iSpring, ekspor ulang, lalu unggah lagi.",
+			Error: "Soal belum tersimpan karena ada yang perlu diperbaiki. Perbaiki di " + maker + ", ekspor ulang, lalu unggah lagi.",
 			Data:  check,
 		}))
 	}
@@ -193,6 +198,7 @@ func receiveSoalPackage(c *fiber.Ctx, file *multipart.FileHeader, defaultName st
 		AnswerKeyStatus:    res.AnswerKeyStatus,
 		ClientKeyExposure:  res.ClientKeyExposure,
 		GradingSummaryJSON: res.GradingSummaryJSON,
+		Labels:             res.Labels,
 		CheckErrors:        &check.ErrorCount,
 		CheckWarnings:      &check.WarningCount,
 	}, slug, nil
@@ -250,7 +256,11 @@ func soalStoreErrorToHTTP(err error) (int, string, bool) {
 	case errors.Is(err, soalpkg.ErrNotZip), errors.Is(err, zip.ErrChecksum), errors.Is(err, zip.ErrFormat):
 		return fiber.StatusBadRequest, "Uploaded file is not a valid ZIP archive", true
 	case errors.Is(err, soalpkg.ErrMissingIndex):
-		return fiber.StatusBadRequest, "Package must contain index.html at its root", true
+		return fiber.StatusBadRequest, "ZIP ini bukan soal dari iSpring atau Quiz Crafter. Ekspor soalnya lagi dari aplikasi itu, lalu unggah ZIP-nya apa adanya.", true
+	case errors.Is(err, crafter.ErrUpdate):
+		return fiber.StatusUnprocessableEntity, "Soal ini dibuat dengan Quiz Crafter yang lebih baru. Perbarui Aether CBT, lalu unggah lagi.", true
+	case errors.Is(err, crafter.ErrDamaged):
+		return fiber.StatusUnprocessableEntity, "ZIP dari Quiz Crafter ini rusak atau sudah diubah. Ekspor soalnya lagi, lalu unggah ZIP-nya apa adanya.", true
 	case errors.Is(err, soalpkg.ErrTooManyFiles):
 		return fiber.StatusBadRequest, "Package exceeds the configured file-count limit", true
 	case errors.Is(err, soalpkg.ErrZipSlip):

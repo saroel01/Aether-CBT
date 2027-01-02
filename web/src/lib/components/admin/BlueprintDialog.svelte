@@ -2,7 +2,7 @@
 	import { onMount, tick } from 'svelte';
 	import { apiDownloadBlob, apiRequest } from '#lib/api/client.js';
 	import {
-		editsFor, fields, hasTags, levels, preparePreview, suggestedChanges, tagLabel, type BankQuestion, type Change, type Blueprint, type Preview, type Tags
+		choicesFor, editsFor, fields, fieldsFor, hasTags, preparePreview, suggestedChanges, tagLabel, type BankQuestion, type Change, type Blueprint, type Preview, type Tags
 	} from '#lib/utils/blueprint.js';
 	import { ApiError, getErrorMessage } from '#lib/utils/errors.js';
 	import { typeLabel } from '#lib/utils/responseAnalysis.js';
@@ -34,7 +34,7 @@
 	let panel = $state<HTMLDivElement>();
 	let selected = $state<string[]>([]);
 	let editing = $state.raw<BankQuestion[]>([]);
-	let input = $state<Record<keyof Tags, string>>({ material: '', tp: '', level: '', indicator: '' });
+	let input = $state<Record<keyof Tags, string>>({ material: '', tp: '', level: '', indicator: '', difficulty: '', solo: '' });
 	let confirming = $state(false);
 	let preview = $state<ReturnType<typeof preparePreview> | null>(null);
 	let filter = $state<Filter>('all');
@@ -139,7 +139,7 @@
 	function edit(list: BankQuestion[]) {
 		if (!list.length || busy || stale || locked) return;
 		const q = list.length === 1 ? list[0] : undefined;
-		input = { material: q?.material ?? '', tp: q?.tp ?? '', level: q?.level ?? '', indicator: q?.indicator ?? '' };
+		input = { material: q?.material ?? '', tp: q?.tp ?? '', level: q?.level ?? '', indicator: q?.indicator ?? '', difficulty: q?.difficulty ?? '', solo: q?.solo ?? '' };
 		editing = list;
 		saved = 0;
 		message = '';
@@ -170,7 +170,7 @@
 	}
 
 	function search(q: BankQuestion) {
-		return [q.bank_position, q.question_text, q.group_name, q.material, q.tp, tagLabel('level', q.level), q.indicator].join(' ');
+		return [q.bank_position, q.question_text, q.group_name, q.material, q.tp, tagLabel('level', q.level), q.indicator, tagLabel('difficulty', q.difficulty)].join(' ');
 	}
 
 	onMount(() => { void load(); });
@@ -272,10 +272,11 @@
 						<p class="muted">Kosongkan kolom yang ingin dipertahankan.</p>
 					</div>
 				{/if}
-				{#each fields as field}
-					{#if field.key === 'level'}
-						<Select label={field.label} hint={field.hint} bind:value={input.level} disabled={!!busy || stale}
-							options={[{ value: '', label: editing.length > 1 ? 'Tidak diubah' : 'Belum dipilih' }, ...levels]} />
+				{#each fieldsFor(questions) as field (field.key)}
+					{@const choices = choicesFor[field.key]}
+					{#if choices}
+						<Select label={field.label} hint={field.hint} bind:value={input[field.key]} disabled={!!busy || stale}
+							options={[{ value: '', label: editing.length > 1 ? 'Tidak diubah' : 'Belum dipilih' }, ...choices]} />
 					{:else}
 					<label class="grid gap-1">
 						<span class="font-medium">{field.label}</span>

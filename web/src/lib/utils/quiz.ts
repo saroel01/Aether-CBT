@@ -1,4 +1,5 @@
-import type { LiveStudentStatus, PackageGradingSummary, RoomSessionSummary } from '#lib/types/api.js';
+import type { ExamScreen, LiveStudentStatus, PackageGradingSummary, RoomSessionSummary } from '#lib/types/api.js';
+import type { AbilityResult } from '#lib/utils/ability.js';
 import type { Group, GroupPackage } from '#lib/utils/teaching.js';
 
 export type QuizKind = 'susulan' | 'remedial';
@@ -25,6 +26,16 @@ export interface Quiz {
 	state: QuizState;
 	submitted: number;
 	expected: number;
+	screen?: ExamScreen;
+	animate?: boolean;
+	/** The questions can use the student page of Aether Quiz Crafter. */
+	crafter?: boolean;
+	screen_locked?: boolean;
+	/** Practice, given question by question. Its results are scores only when counted. */
+	practice?: boolean;
+	counted?: boolean;
+	/** It tells how far a student can go: no score, no KKM, no remedial. */
+	ability?: boolean;
 }
 
 export type AttemptState = 'absent' | 'scheduled' | 'working' | 'grading' | 'essay' | 'scored';
@@ -43,6 +54,8 @@ export interface QuizScore {
 	remedial_state?: AttemptState;
 	final?: number;
 	passed?: boolean;
+	/** In the place of every score. */
+	ability?: AbilityResult;
 }
 
 export interface QuizDetail {
@@ -77,6 +90,10 @@ export interface QuizChoice {
 	shared: string[];
 	/** How many questions there are, and the time limit typed in iSpring. */
 	summary?: PackageGradingSummary | null;
+	/** See Quiz. */
+	crafter?: boolean;
+	practice?: boolean;
+	ability?: boolean;
 }
 
 /** The server admits students this many minutes longer than the working time. */
@@ -99,7 +116,10 @@ export function quizChoice(group: Group, pkg: GroupPackage): QuizChoice | null {
 		id: pkg.id, name: pkg.nama, subject: pkg.subject_name, subject_id: pkg.subject_id,
 		classes: [...own].map(([id, name]) => ({ id, name })),
 		shared: (pkg.classes ?? []).filter((c) => !own.has(c.class_id)).map((c) => c.class_name),
-		summary: pkg.grading_summary
+		summary: pkg.grading_summary,
+		...(pkg.entry_path === 'quiz.json' && { crafter: true }),
+		...(pkg.grading_summary?.steps && { practice: true }),
+		...(pkg.grading_summary?.ability && { ability: true })
 	};
 }
 

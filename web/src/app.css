@@ -26,6 +26,13 @@
 		U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
 }
 
+/* Formulas in questions. Loaded only when a page holds one. */
+@font-face {
+	font-family: 'Noto Sans Math';
+	font-display: block;
+	src: url('/fonts/noto-sans-math.woff2') format('woff2');
+}
+
 /* Typed signatures. The server prints the same files (internal/api/handlers/signfonts). */
 @font-face {
 	font-family: 'Tanda Tangan 1';

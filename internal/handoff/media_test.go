@@ -65,7 +65,7 @@ func TestCaptureAndInstallMedia(t *testing.T) {
 	if err = json.Unmarshal(plain, &received); err != nil {
 		t.Fatal(err)
 	}
-	entry, err := received.Entry()
+	entry, err := received.File("index.html")
 	if err != nil || string(entry) != "<html><head></head><body>exam</body></html>" {
 		t.Fatalf("wrong entry: %v", err)
 	}
@@ -186,7 +186,7 @@ func TestMediaRejectsPortabilityConflictsBeforeStaging(t *testing.T) {
 			raw = append(raw, 'x')
 		}
 		m := &Media{Digest: mediaDigest(raw), Payload: raw}
-		if _, err := m.Entry(); err == nil {
+		if _, err := m.File("index.html"); err == nil {
 			t.Errorf("accepted path conflict %q", names)
 		}
 	}

@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"database/sql"
 	"math"
 	"strconv"
@@ -105,6 +106,8 @@ type recapRow struct {
 	skor, skorMaks                                                                        sql.NullFloat64
 	kkm                                                                                   float64
 	essays                                                                                essayShare
+	id                                                                                    int
+	ability                                                                               *abilityView // set for a test of ability, which has no score
 }
 
 // kindLabel names the kind of exam for teachers. A result without a session predates the kinds.
@@ -116,15 +119,19 @@ func (r *recapRow) kindLabel() string {
 		return "Tryout"
 	case models.ExamKindSemester:
 		return "Ujian semester"
+	case kindPractice:
+		return "Latihan"
+	case kindAbility:
+		return "Tes kemampuan"
 	}
 	return "—"
 }
 
 func (r *recapRow) awaiting() bool { return r.essays.pending > 0 }
 
-const recapQuery = `
-	SELECT p.no_id, p.nama_peserta, COALESCE(k.nama_kelas, '—'), COALESCE(r.nama_ruang, '—'),
-	       COALESCE(e.jenis, ''), COALESCE(NULLIF(TRIM(e.nama), ''), m.nama_mapel, '—'), COALESCE(es.nama, '—'), COALESCE(m.nama_mapel, '—'),
+var recapQuery = `
+	SELECT ht.id, p.no_id, p.nama_peserta, COALESCE(k.nama_kelas, '—'), COALESCE(r.nama_ruang, '—'),
+	       ` + examKind("ht") + `, COALESCE(NULLIF(TRIM(e.nama), ''), m.nama_mapel, '—'), COALESCE(es.nama, '—'), COALESCE(m.nama_mapel, '—'),
 	       ht.skor, ht.skor_maks, COALESCE(ht.status, ''), COALESCE(ht.waktu_selesai, ht.created_at, ''), COALESCE(ht.score_source, 'client'),
 	       COALESCE(e.kkm, 0), ` + essayColumns + `,
 	       COALESCE((SELECT timezone FROM school_profiles WHERE tenant_id = ht.tenant_id), '')
@@ -139,10 +146,33 @@ const recapQuery = `
 
 func (r *recapRow) scan(rows *sql.Rows) error {
 	var timezone string
-	err := rows.Scan(append(append([]any{&r.noID, &r.nama, &r.kelas, &r.ruang, &r.jenis, &r.exam, &r.session, &r.mapel,
+	err := rows.Scan(append(append([]any{&r.id, &r.noID, &r.nama, &r.kelas, &r.ruang, &r.jenis, &r.exam, &r.session, &r.mapel,
 		&r.skor, &r.skorMaks, &r.status, &r.createdAt, &r.scoreSource, &r.kkm}, r.essays.columns()...), &timezone)...)
 	r.createdAt = schoolClock(r.createdAt, timezone)
+	if r.jenis == kindAbility {
+		r.ability, r.kkm = unreadAbility, 0
+	}
 	return err
+}
+
+// fillAbilities works out the results of the tests of ability among the records.
+func fillAbilities(ctx context.Context, records []recapRow) error {
+	ids := []int{}
+	for i := range records {
+		if records[i].ability != nil {
+			ids = append(ids, records[i].id)
+		}
+	}
+	views, err := readAbilities(ctx, db.DB, ids)
+	if err != nil {
+		return err
+	}
+	for i := range records {
+		if v := views[records[i].id]; v != nil {
+			records[i].ability = v
+		}
+	}
+	return nil
 }
 
 // schoolClock writes a stored UTC time as the school's own clock, for people to read.
@@ -156,11 +186,32 @@ func schoolClock(stored, timezone string) string {
 	return stored
 }
 
-func (r *recapRow) score() *float64 { return finalScore(r.skor, r.skorMaks, r.awaiting()) }
+// longClock writes what schoolClock gave with the month in words, as on the other prints.
+func longClock(at string) string {
+	const short = "2006-01-02 15:04"
+	if len(at) < len(short) {
+		return at
+	}
+	t, err := time.Parse(short, at[:len(short)])
+	if err != nil {
+		return at
+	}
+	return schoolDate(t) + t.Format(", 15.04") + at[len(short):]
+}
+
+func (r *recapRow) score() *float64 {
+	if r.ability != nil {
+		return nil
+	}
+	return finalScore(r.skor, r.skorMaks, r.awaiting())
+}
 
 // scoreCell is the score for a text cell. A provisional score always says so in the same cell,
 // because recaps are copied into official gradebooks. As text it also stays out of averages.
 func (r *recapRow) scoreCell() string {
+	if r.ability != nil {
+		return r.ability.Title
+	}
 	if s := r.score(); s != nil {
 		return scoreText(*s)
 	}
@@ -174,7 +225,12 @@ func (r *recapRow) scoreCell() string {
 }
 
 // csvScore uses a decimal point, which every program reads as a number in a CSV file.
-func (r *recapRow) csvScore() string { return strings.Replace(r.scoreCell(), ",", ".", 1) }
+func (r *recapRow) csvScore() string {
+	if r.ability != nil {
+		return SanitizeFormulaField(r.scoreCell())
+	}
+	return strings.Replace(r.scoreCell(), ",", ".", 1)
+}
 
 func (r *recapRow) kkmCell() string {
 	if r.kkm <= 0 {
@@ -187,7 +243,7 @@ func (r *recapRow) statusLabel() string { return resultStatusLabel(r.status, r.a
 
 // points keeps the raw points for checking a score by hand.
 func (r *recapRow) points() string {
-	if !r.skor.Valid || !r.skorMaks.Valid || r.awaiting() {
+	if r.ability != nil || !r.skor.Valid || !r.skorMaks.Valid || r.awaiting() {
 		return "—"
 	}
 	number := func(v float64) string {

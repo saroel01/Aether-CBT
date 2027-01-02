@@ -1,3 +1,5 @@
+import type { AbilityResult } from '#lib/utils/ability.js';
+
 export interface ResultPagination {
 	page: number;
 	page_size: number;
@@ -112,6 +114,12 @@ export interface PackageGradingSummary {
 	questions_per_student?: number;
 	/** Time limit typed in iSpring. */
 	minutes?: number;
+	/** Practice that is given question by question. */
+	steps?: boolean;
+	/** A test that tells how far a student can go instead of a score. */
+	ability?: { staged: boolean; levels: string[] };
+	/** Questions without points. */
+	opinions?: number;
 }
 
 export interface SoalPackage {
@@ -131,6 +139,12 @@ export interface SoalPackage {
 	created_at: string;
 }
 
+/** What students see: the screen of this application or the student page of Aether Quiz Crafter. */
+export type ExamScreen = 'cbt' | 'crafter';
+
+/** Questions made with Aether Quiz Crafter; only those can use its student page. */
+export const isCrafter = (pkg?: { entry_path?: string } | null): boolean => pkg?.entry_path === 'quiz.json';
+
 export type ExamKind = 'semester' | 'ulangan' | 'tryout';
 
 export const EXAM_KIND_LABEL: Readonly<Record<ExamKind, string>> = {
@@ -138,6 +152,11 @@ export const EXAM_KIND_LABEL: Readonly<Record<ExamKind, string>> = {
 	ulangan: 'Ulangan harian',
 	tryout: 'Tryout'
 };
+
+/** Results also come from practice, which is not among the scores unless someone chose so, and
+ * from tests of ability, which never are. */
+export type ResultKind = ExamKind | 'latihan' | 'kemampuan';
+export const RESULT_KIND_LABEL: Readonly<Record<ResultKind, string>> = { ...EXAM_KIND_LABEL, latihan: 'Latihan', kemampuan: 'Tes kemampuan' };
 
 export interface Exam {
 	id: number;
@@ -154,6 +173,12 @@ export interface Exam {
 	kkm: number;
 	shuffle_questions: boolean;
 	shuffle_answers: boolean;
+	layar?: ExamScreen;
+	layar_animasi?: boolean;
+	/** A student already opened the exam, so the screen stays. */
+	layar_tetap?: boolean;
+	/** The results of practice are among the scores. */
+	masuk_nilai?: boolean;
 	created_at?: string;
 }
 
@@ -187,11 +212,17 @@ export interface ExamSession {
 	enterable?: boolean;
 	exam_nama?: string;
 	jenis?: ExamKind;
+	/** Practice whose results are not scores. */
+	latihan?: boolean;
+	/** A test of ability, whose results are levels. */
+	kemampuan?: boolean;
 	mapel_nama?: string;
 	durasi_menit?: number;
 	has_package?: boolean;
 	/** Questions one student gets, counted as the exam counts them. */
 	question_count?: number;
+	/** Practice that comes question by question, so it needs the server. */
+	practice?: boolean;
 	submitted?: boolean;
 	kelas_ids?: number[];
 	ruang_ids?: number[];
@@ -254,7 +285,9 @@ export interface ExamResultRow {
 	exam_session_id?: number | null;
 	session_nama: string;
 	exam_nama: string;
-	jenis?: ExamKind | '';
+	jenis?: ResultKind | '';
+	/** In the place of every score. */
+	ability?: AbilityResult;
 	nama_mapel: string;
 	skor: number;
 	skor_maks: number;
@@ -290,6 +323,8 @@ export interface LiveStudentStatus {
 	session_id?: number | null;
 	mapel_id?: number | null;
 	nama_mapel?: string | null;
+	/** In the place of every score. */
+	ability?: AbilityResult;
 	skor?: number | null;
 	skor_maks?: number | null;
 	nilai?: number | null;
@@ -414,6 +449,8 @@ export interface EssayAnswer {
 	grade_version?: number;
 	can_grade?: boolean;
 	automatic_points?: number;
+	/** How the maker of the question wants it graded. */
+	rubric?: string;
 	last_grade?: EssayGradeEvent;
 	peserta_id: number;
 	no_id: string;
@@ -432,19 +469,6 @@ export interface GradeEssayResponse {
 	grade_version?: number;
 	grading_state?: EssayGradingState;
 	status: 'correct' | 'partial' | 'incorrect';
-}
-
-export interface ItemDifficultyAnalysis {
-	soal_package_id: number;
-	package_nama: string;
-	mapel_id: number;
-	question_id: string;
-	question_text: string;
-	question_type: string;
-	correct_count: number;
-	total_attempts: number;
-	success_rate: number;
-	difficulty_classification: string;
 }
 
 export interface CSVImportRowError {

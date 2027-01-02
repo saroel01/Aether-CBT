@@ -114,12 +114,12 @@ const TRANSLATIONS: ReadonlyArray<readonly [string, string]> = [
 	['quarantined submission not found', 'Kiriman jawaban ini tidak ditemukan. Mungkin sudah diputuskan.'],
 
 	// Questions
-	['only .zip packages are accepted', 'Pilih berkas ZIP dari iSpring.'],
-	['not a valid zip archive', 'Berkas ini bukan ZIP yang utuh. Ekspor ulang dari iSpring, lalu unggah lagi.'],
-	['must contain index.html', 'ZIP ini bukan hasil ekspor HTML5 dari iSpring. Ekspor ulang sebagai HTML5, lalu unggah lagi.'],
+	['only .zip packages are accepted', 'Pilih berkas ZIP dari Quiz Crafter atau iSpring.'],
+	['not a valid zip archive', 'Berkas ini bukan ZIP yang utuh. Buat lagi dari aplikasi pembuat soal, lalu unggah lagi.'],
+	['must contain index.html', 'ZIP ini bukan soal dari Quiz Crafter atau iSpring. Kalau dari iSpring, ekspor ulang sebagai HTML5, lalu unggah lagi.'],
 	['configured size limit', 'Ukuran berkas soal terlalu besar.'],
-	['configured file-count limit', 'Isi berkas soal terlalu banyak. Ekspor ulang dari iSpring sebagai HTML5.'],
-	['unsafe path', 'Berkas soal ini tidak bisa dipakai. Ekspor ulang dari iSpring.'],
+	['configured file-count limit', 'Isi berkas soal terlalu banyak. Kalau dari iSpring, ekspor ulang sebagai HTML5.'],
+	['unsafe path', 'Berkas soal ini tidak bisa dipakai. Buat lagi dari aplikasi pembuat soal.'],
 	['package is linked to an exam', 'Soal ini masih dipakai ujian. Ganti soal di ujian itu dulu.'],
 	['package not found', 'Soal tidak ditemukan. Mungkin sudah dihapus.'],
 	['no file uploaded', 'Pilih berkasnya dulu.'],

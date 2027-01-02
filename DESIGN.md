@@ -54,6 +54,8 @@ Kartu putih di atas latar abu-abu sejuk, dengan satu bidang biru malam sebagai c
 
 Satu keluarga huruf: **Geist**, disimpan di aplikasi. Angka dalam tabel memakai `tabular-nums`.
 
+Ada satu pengecualian. Ujian yang memakai tampilan Quiz Crafter ditampilkan dengan halaman siswa dari Aether Quiz Crafter, lengkap dengan hurufnya: **Onest**, **JetBrains Mono** untuk kode, dan **Noto Sans Math** untuk lambang matematika. Hurufnya hanya dimuat di halaman itu dan di contohnya, dan disimpan di `web/static/fonts/crafter` bersama izinnya (`NOTICES.txt`). Berkasnya disalin dengan `go run ./scripts/copycrafter`, jadi ubah di repositori Quiz Crafter.
+
 | Kelas | Ukuran | Pemakaian |
 | --- | --- | --- |
 | `.t-section` | 24px (28px mulai layar 48rem), 600 | Judul halaman |

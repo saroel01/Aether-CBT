@@ -22,6 +22,10 @@ type ResponseEvidence struct {
 	Pairs   [][2]string `json:"pairs,omitempty"`
 	Order   []string    `json:"order,omitempty"`
 	Blanks  []string    `json:"blanks,omitempty"`
+	Tries   int         `json:"tries,omitempty"` // after the first
+	// See soal.DetailQuestion.
+	First     *float64 `json:"first,omitempty"`
+	Unreached bool     `json:"unreached,omitempty"`
 }
 
 // replaceDetails is shared by durable intake and the legacy queue worker.
@@ -73,8 +77,8 @@ func CanonicalDetail(q ispring.Question) (DetailRow, error) {
 	if row.State == "" {
 		row.State = ispring.AnswerStateUnknown
 	}
-	if row.State == ispring.AnswerStateAnswered {
-		raw, err := json.Marshal(ResponseEvidence{Choices: q.UserChoices, Pairs: q.UserPairs, Order: q.UserOrder, Blanks: q.UserBlanks})
+	if row.State == ispring.AnswerStateAnswered || q.Unreached || q.First != nil {
+		raw, err := json.Marshal(ResponseEvidence{Choices: q.UserChoices, Pairs: q.UserPairs, Order: q.UserOrder, Blanks: q.UserBlanks, Tries: q.Tries, First: q.First, Unreached: q.Unreached})
 		if err != nil {
 			return DetailRow{}, fmt.Errorf("encode response: %w", err)
 		}

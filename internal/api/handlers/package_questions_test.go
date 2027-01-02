@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/saroel01/aether-cbt/internal/service"
+	"github.com/saroel01/aether-cbt/internal/soal"
 	"github.com/saroel01/aether-cbt/internal/submission"
 )
 
@@ -25,6 +26,9 @@ type shownPackage struct {
 		NeedsPoints bool `json:"needs_points"`
 		OwnPoints   bool `json:"own_points"`
 		Media       []struct{ File int }
+		Kind        string `json:"question_type"`
+		Explanation *soal.Passage
+		Rubric      string
 		Solution    *map[string]any
 	}
 }

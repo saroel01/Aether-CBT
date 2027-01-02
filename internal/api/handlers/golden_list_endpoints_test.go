@@ -112,16 +112,6 @@ func TestGoldenGetEssayAnswers(t *testing.T) {
 	}
 }
 
-// TestGoldenGetItemAnalysis records item_analysis.go GetItemAnalysis, including the derived
-// success_rate float and the difficulty bucket string. The seed produces one item per bucket
-// boundary region (100% / 50% / 33.33%) so the classification ladder is covered.
-func TestGoldenGetItemAnalysis(t *testing.T) {
-	app, _ := newGoldenApp(t, "admin")
-	app.Get("/api/item-analysis", GetItemAnalysis)
-
-	assertGolden(t, "get_item_analysis.json", getOK(t, app, "/api/item-analysis"))
-}
-
 // TestGoldenListEndpointOrderingIsNotPinnedBySQL documents, as an executable note for task 6.29,
 // which recorded payloads have an order that SQL guarantees and which do not.
 //
@@ -137,7 +127,6 @@ func TestGoldenListEndpointOrderingIsNotPinnedBySQL(t *testing.T) {
 		"GetClassSubjects":                  false, // no ORDER BY
 		"GetStudents":                       false, // no ORDER BY
 		"GetRooms":                          false, // no ORDER BY
-		"GetItemAnalysis":                   false, // GROUP BY only, no ORDER BY
 		"GetEssayAnswers":                   true,  // ORDER BY p.nama_peserta ASC, htd.id ASC
 	}
 
@@ -148,7 +137,7 @@ func TestGoldenListEndpointOrderingIsNotPinnedBySQL(t *testing.T) {
 			t.Logf("row order NOT pinned by SQL: %s — golden order is incidental, compare as a set in task 6.29", name)
 		}
 	}
-	if unpinned != 7 {
-		t.Fatalf("ordering inventory drifted: %d unpinned endpoints, want 7 — re-check the queries before trusting the goldens", unpinned)
+	if unpinned != 6 {
+		t.Fatalf("ordering inventory drifted: %d unpinned endpoints, want 6 — re-check the queries before trusting the goldens", unpinned)
 	}
 }

@@ -1,4 +1,4 @@
-import type { Answer, Question } from '#lib/exam/sheet.js';
+import type { Answer, Passage, Question } from '#lib/exam/sheet.js';
 import type { IrtState } from '#lib/utils/tryout.js';
 
 export interface Share { right: number; of: number }
@@ -24,6 +24,8 @@ export interface StudentPart {
 	easy?: Share;
 	medium?: Share;
 	hard?: Share;
+	/** Questions left out of these three, because guessing gets too many of them right. */
+	guessable?: number;
 	review: 'open' | 'off' | 'busy' | 'missing';
 }
 
@@ -39,7 +41,7 @@ export interface StudentTryout {
 	irt?: number;
 }
 
-export type Outcome = 'right' | 'partial' | 'wrong' | 'empty' | 'essay' | 'info';
+export type Outcome = 'right' | 'partial' | 'wrong' | 'empty' | 'essay' | 'info' | 'unscored';
 
 /** The key, or the student's own answer in the same form. */
 export interface ShownAnswer extends Answer {
@@ -53,6 +55,8 @@ export interface ReviewQuestion extends Question {
 	max: number;
 	answer: Answer;
 	key?: ShownAnswer;
+	/** What the teacher wrote about the right answer. */
+	explanation?: Passage;
 	/** Everybody got full points, because the question was wrong. */
 	bonus?: boolean;
 	/** An essay that waits for the teacher. */
@@ -62,7 +66,7 @@ export interface ReviewQuestion extends Question {
 }
 
 export const OUTCOME_LABEL: Readonly<Record<Outcome, string>> = {
-	right: 'Benar', partial: 'Benar sebagian', wrong: 'Salah', empty: 'Tidak dijawab', essay: 'Esai', info: 'Bacaan'
+	right: 'Benar', partial: 'Benar sebagian', wrong: 'Salah', empty: 'Tidak dijawab', essay: 'Esai', info: 'Bacaan', unscored: 'Tidak dinilai'
 };
 
 export function verdict(q: ReviewQuestion): string {
@@ -78,7 +82,7 @@ export function asShown(q: Question, a: Answer): ShownAnswer {
 	switch (q.type) {
 		case 'blanks': return { ...a, accepted: (a.texts ?? []).map((t) => [t || '–']) };
 		case 'text': return { ...a, accepted: [[a.text || '–']] };
-		case 'number': return { ...a, rule: a.text || '–' };
+		case 'number': return { ...a, rule: [a.text, a.unit].filter(Boolean).join(' ') || '–' };
 		default: return a;
 	}
 }

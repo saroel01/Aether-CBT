@@ -24,7 +24,26 @@ type ExamInput struct {
 	Nama             *string
 	// Jenis is one of the exam kinds; empty means a semester exam, or no change on update.
 	Jenis string
+	// Screen is nil for no change, or on a new exam for the screen of this application.
+	Screen *models.ExamScreen
+	// Counted is nil for no change; see models.Exam.
+	Counted *bool
 }
+
+// SessionOpened tells whether any student ever opened the session s.
+const SessionOpened = `(EXISTS(SELECT 1 FROM cek_login l WHERE l.session_id=s.id)
+ OR EXISTS(SELECT 1 FROM cek_login_history l WHERE l.session_id=s.id)
+ OR EXISTS(SELECT 1 FROM submission_intake l WHERE l.session_id=s.id)
+ OR EXISTS(SELECT 1 FROM hasil_tes l WHERE l.exam_session_id=s.id))`
+
+// ErrPracticeTryout refuses practice as a tryout.
+var ErrPracticeTryout = errors.New("practice cannot be a tryout")
+
+// ErrAbilityTryout refuses a test of ability as a tryout, which compares scores.
+var ErrAbilityTryout = errors.New("a test of ability cannot be a tryout")
+
+// ErrScreenLocked refuses another screen for an exam that a student already opened.
+var ErrScreenLocked = errors.New("exam screen is fixed once a student opened the exam")
 
 // ExamRepository manages reusable exam definitions. All access is tenant-scoped
 // (Requirement 15.2); mapel and soal-package references are validated against the tenant
@@ -37,7 +56,8 @@ func NewExamRepository(db *sql.DB) *ExamRepository {
 	return &ExamRepository{db: db}
 }
 
-const examColumns = `id, tenant_id, mapel_id, tingkat, soal_package_id, durasi_menit, kkm, shuffle_questions, shuffle_answers, nama, jenis, created_at, updated_at, deleted_at`
+const examColumns = `id, tenant_id, mapel_id, tingkat, soal_package_id, durasi_menit, kkm, shuffle_questions, shuffle_answers, nama, jenis, layar, layar_animasi, masuk_nilai,
+ EXISTS(SELECT 1 FROM exam_session s WHERE s.exam_id=exam.id AND ` + SessionOpened + `), created_at, updated_at, deleted_at`
 
 func scanExam(s scanner) (*models.Exam, error) {
 	e := &models.Exam{}
@@ -46,7 +66,7 @@ func scanExam(s scanner) (*models.Exam, error) {
 	var deletedAt sql.NullTime
 	if err := s.Scan(
 		&e.ID, &e.TenantID, &e.MapelID, &tingkat, &soalPackageID, &e.DurasiMenit, &e.KKM,
-		&e.ShuffleQuestions, &e.ShuffleAnswers, &nama, &e.Jenis, &e.CreatedAt, &e.UpdatedAt, &deletedAt,
+		&e.ShuffleQuestions, &e.ShuffleAnswers, &nama, &e.Jenis, &e.Layar, &e.Animasi, &e.Counted, &e.ScreenLocked, &e.CreatedAt, &e.UpdatedAt, &deletedAt,
 	); err != nil {
 		return nil, err
 	}
@@ -77,7 +97,8 @@ func (r *ExamRepository) packageExists(tenantID, packageID int) (bool, error) {
 
 // validateReferences checks that the mapel (required) and the optional soal package both
 // belong to the tenant, returning ErrInvalidReference otherwise (Requirements 2.2, 2.3).
-func (r *ExamRepository) validateReferences(tenantID int, in ExamInput) error {
+// A test of ability has no score, so its passing grade is dropped.
+func (r *ExamRepository) validateReferences(tenantID int, in *ExamInput) error {
 	ok, err := r.mapelExists(tenantID, in.MapelID)
 	if err != nil {
 		return err
@@ -93,23 +114,40 @@ func (r *ExamRepository) validateReferences(tenantID int, in ExamInput) error {
 		if !ok {
 			return ErrInvalidReference
 		}
+		var practice, ability bool
+		if err := r.db.QueryRow(`SELECT COALESCE(json_extract(NULLIF(grading_summary_json,''),'$.steps'),0),COALESCE(json_type(NULLIF(grading_summary_json,''),'$.ability') IS 'object',0) FROM soal_package WHERE id=?`, *in.SoalPackageID).Scan(&practice, &ability); err != nil {
+			return err
+		}
+		if practice && in.Jenis == models.ExamKindTryout {
+			return ErrPracticeTryout
+		}
+		if ability {
+			if in.Jenis == models.ExamKindTryout {
+				return ErrAbilityTryout
+			}
+			in.KKM = 0
+		}
 	}
 	return nil
 }
 
 // Create inserts a new exam definition after validating its references (Requirement 2.1).
 func (r *ExamRepository) Create(tenantID int, in ExamInput) (*models.Exam, error) {
-	if err := r.validateReferences(tenantID, in); err != nil {
+	if err := r.validateReferences(tenantID, &in); err != nil {
 		return nil, err
 	}
 	durasi := in.DurasiMenit
 	if durasi <= 0 {
 		durasi = defaultExamDurationMinutes
 	}
+	screen := models.ExamScreen{Layar: models.ScreenCBT}
+	if in.Screen != nil {
+		screen = in.Screen.Clean()
+	}
 	res, err := r.db.Exec(`
-		INSERT INTO exam (tenant_id, mapel_id, tingkat, soal_package_id, durasi_menit, kkm, shuffle_questions, shuffle_answers, nama, jenis)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(NULLIF(?, ''), 'semester'))
-	`, tenantID, in.MapelID, in.Tingkat, in.SoalPackageID, durasi, in.KKM, in.ShuffleQuestions, in.ShuffleAnswers, in.Nama, in.Jenis)
+		INSERT INTO exam (tenant_id, mapel_id, tingkat, soal_package_id, durasi_menit, kkm, shuffle_questions, shuffle_answers, nama, jenis, layar, layar_animasi, masuk_nilai)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(NULLIF(?, ''), 'semester'), ?, ?, COALESCE(?, 0))
+	`, tenantID, in.MapelID, in.Tingkat, in.SoalPackageID, durasi, in.KKM, in.ShuffleQuestions, in.ShuffleAnswers, in.Nama, in.Jenis, screen.Layar, screen.Animasi, in.Counted)
 	if err != nil {
 		return nil, err
 	}
@@ -163,10 +201,14 @@ func (r *ExamRepository) List(tenantID int) ([]models.Exam, error) {
 // ErrNotFound if no such exam belongs to the tenant (Requirement 2.2, 2.3), and
 // ErrConflict if clearing soal_package_id while a scheduled or active session references it.
 func (r *ExamRepository) Update(tenantID, id int, in ExamInput) (*models.Exam, error) {
-	if _, err := r.GetByID(tenantID, id); err != nil {
+	old, err := r.GetByID(tenantID, id)
+	if err != nil {
 		return nil, err
 	}
-	if err := r.validateReferences(tenantID, in); err != nil {
+	if in.Jenis == "" {
+		in.Jenis = old.Jenis
+	}
+	if err := r.validateReferences(tenantID, &in); err != nil {
 		return nil, err
 	}
 	if in.SoalPackageID == nil {
@@ -186,17 +228,26 @@ func (r *ExamRepository) Update(tenantID, id int, in ExamInput) (*models.Exam, e
 	if durasi <= 0 {
 		durasi = defaultExamDurationMinutes
 	}
+	screen := old.ExamScreen
+	if in.Screen != nil {
+		screen = in.Screen.Clean()
+	}
+	// The condition is checked again in the statement: a student may open the exam right now.
 	res, err := r.db.Exec(`
 		UPDATE exam SET
 			mapel_id = ?, tingkat = ?, soal_package_id = ?, durasi_menit = ?, kkm = ?,
-			shuffle_questions = ?, shuffle_answers = ?, nama = ?, jenis = COALESCE(NULLIF(?, ''), jenis), updated_at = CURRENT_TIMESTAMP
+			shuffle_questions = ?, shuffle_answers = ?, nama = ?, jenis = COALESCE(NULLIF(?, ''), jenis), layar = ?, layar_animasi = ?, masuk_nilai = COALESCE(?, masuk_nilai), updated_at = CURRENT_TIMESTAMP
 		WHERE id = ? AND tenant_id = ? AND deleted_at IS NULL
-	`, in.MapelID, in.Tingkat, in.SoalPackageID, durasi, in.KKM, in.ShuffleQuestions, in.ShuffleAnswers, in.Nama, in.Jenis, id, tenantID)
+		AND ((layar = ? AND layar_animasi = ?) OR NOT EXISTS(SELECT 1 FROM exam_session s WHERE s.exam_id = exam.id AND `+SessionOpened+`))
+	`, in.MapelID, in.Tingkat, in.SoalPackageID, durasi, in.KKM, in.ShuffleQuestions, in.ShuffleAnswers, in.Nama, in.Jenis, screen.Layar, screen.Animasi, in.Counted, id, tenantID, screen.Layar, screen.Animasi)
 	if err != nil {
 		return nil, err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
-		return nil, ErrNotFound
+		if _, err := r.GetByID(tenantID, id); err != nil {
+			return nil, err
+		}
+		return nil, ErrScreenLocked
 	}
 	return r.GetByID(tenantID, id)
 }
