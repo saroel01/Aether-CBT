@@ -128,28 +128,33 @@ func TestNothingNewOpensAfterTheEnd(t *testing.T) {
 	}
 }
 
+func playUntilKilled(t *testing.T, kill func(s *stepSchool)) (string, int) {
+	s := newStepSchool(t)
+	a := s.start("dev-A")
+	s.load(a)
+	s.step(a, "begin", -1)
+	kill(s)
+	s.step(a, "save", 0, s.wrongAnswer(0))
+	kill(s)
+	s.step(a, "next", 0, s.rightAnswer(0))
+	kill(s)
+	s.step(a, "continue", 0)
+	s.step(a, "next", 2, preview.Answer{IDs: s.rightAnswer(2).IDs[:1]}, 0)
+	kill(s)
+	s.step(a, "next", 2, s.rightAnswer(2), 1)
+	kill(s)
+	x := s.load(a).Reply
+	x.Left = 0
+	raw, _ := json.Marshal(x)
+	return string(raw), s.count(`SELECT count(*) FROM exam_step`)
+}
+
 // A server that was killed goes on from the same place, whether it was before an event was
 // stored or after the answer to it.
 func TestStepsGoOnAfterTheServerWasKilled(t *testing.T) {
-	play := func(kill func(s *stepSchool)) (string, int) {
-		s := newStepSchool(t)
-		a := s.start("dev-A")
-		s.load(a)
-		s.step(a, "begin", -1)
-		kill(s)
-		s.step(a, "save", 0, s.wrongAnswer(0))
-		kill(s)
-		s.step(a, "next", 0, s.rightAnswer(0))
-		kill(s)
-		s.step(a, "continue", 0)
-		s.step(a, "next", 2, preview.Answer{IDs: s.rightAnswer(2).IDs[:1]}, 0)
-		kill(s)
-		s.step(a, "next", 2, s.rightAnswer(2), 1)
-		kill(s)
-		x := s.load(a).Reply
-		x.Left = 0
-		raw, _ := json.Marshal(x)
-		return string(raw), s.count(`SELECT count(*) FROM exam_step`)
+	play := func(kill func(s *stepSchool)) (seen string, rows int) {
+		t.Run("", func(t *testing.T) { seen, rows = playUntilKilled(t, kill) }) // each closes its own database
+		return
 	}
 	restart := func(s *stepSchool) {
 		s.intake = submission.NewIntakeService(db.DB)

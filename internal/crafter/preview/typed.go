@@ -149,11 +149,10 @@ func TypedScore(q *quiz.Question, a Answer, expired bool) (int, string) {
 				if len(p) != 2 || !quiz.InCrop(sp, p) {
 					return 0, bad
 				}
-				pt := [2]int{p[0], p[1]}
-				if coords[pt] {
-					return 0, "Gunakan titik yang berbeda."
-				}
-				coords[pt] = true
+				coords[[2]int{p[0], p[1]}] = true
+			}
+			if len(coords) != len(a.Points) {
+				return 0, "Gunakan titik yang berbeda."
 			}
 			if sp.Layered {
 				if len(a.Points) == 0 {
