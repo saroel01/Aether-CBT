@@ -23,6 +23,17 @@ import (
 
 func crafterZIP(t *testing.T, name string) []byte {
 	t.Helper()
+	if name == "pendapat" { // an exam that also asks for opinions: a scale, a choice and a text
+		return changedZIP(t, "ujian", func(quiz map[string]any, items []map[string]any) {
+			quiz["flow"].(map[string]any)["items"] = map[string]any{items[0]["id"].(string): map[string]any{"assessment": "survey"}}
+			for _, q := range items {
+				if q["type"] == "essay" {
+					q["essay"] = map[string]any{"mode": "survey"}
+					delete(q, "maxPoints")
+				}
+			}
+		})
+	}
 	raw, err := os.ReadFile(filepath.Join("..", "..", "crafter", "testdata", name+".zip"))
 	if err != nil {
 		t.Fatal(err)

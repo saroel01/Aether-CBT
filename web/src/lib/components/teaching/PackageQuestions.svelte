@@ -57,8 +57,8 @@
 		const word = search.trim().toLowerCase();
 		const out: { name: string; items: { i: number; text: string; needs: boolean }[] }[] = [];
 		questions.forEach((x, i) => {
-			const text = plain(x.html) || typeName(x.type);
-			if (word && !`${names[i]!.mark} ${text} ${typeName(x.type)} ${x.group_name}`.toLowerCase().includes(word)) return;
+			const text = plain(x.html) || typeName(x);
+			if (word && !`${names[i]!.mark} ${text} ${typeName(x)} ${x.group_name}`.toLowerCase().includes(word)) return;
 			if (out.at(-1)?.name !== x.group_name) out.push({ name: x.group_name, items: [] });
 			out.at(-1)!.items.push({ i, text, needs: !!x.needs_points });
 		});
@@ -170,7 +170,7 @@
 {#snippet info()}
 	{#if q}
 		<dl class="info">
-			<dt>Jenis soal</dt><dd>{typeName(q.type)}</dd>
+			<dt>Jenis soal</dt><dd>{typeName(q)}</dd>
 			{#if q.type !== 'info'}
 				<dt>Nilai</dt>
 				<dd>

@@ -80,6 +80,7 @@
 	.q p+p,.q .gulir+p,.q p+.gulir{margin-top:12px}
 	.q b{font-weight:600}
 	.how{color:var(--text-secondary);font-size:calc(14px*var(--fs,1));line-height:1.45;margin-bottom:12px;text-wrap:pretty}
+	.how.pendapat{margin:10px 0 0}
 	.banyakan{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px;padding:9px 12px;border-radius:var(--r);background:var(--accent-soft);color:var(--accent);font-size:calc(14px*var(--fs,1));font-weight:500;line-height:1.4}
 	.banyakan p{display:flex;align-items:center;gap:8px}
 	.banyakan .num{flex:none;font-weight:600}

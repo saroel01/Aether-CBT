@@ -34,6 +34,7 @@ type Finding struct {
 type CheckReport struct {
 	Readable       bool      `json:"readable"` // false when the question data could not be read
 	TotalQuestions int       `json:"total_questions"`
+	Opinions       int       `json:"opinions,omitempty"`    // questions without points
 	PerStudent     int       `json:"questions_per_student"` // below the total when groups draw some of theirs
 	ImageQuestions int       `json:"image_questions"`       // questions that show a picture anywhere
 	ErrorCount     int       `json:"error_count"`

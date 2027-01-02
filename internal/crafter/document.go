@@ -46,6 +46,8 @@ func (s *Source) Document() *soal.Document {
 		q.Group = group.Title
 		if n := d.EffectiveMax(src); n != nil {
 			q.Points = float64(*n)
+		} else {
+			q.Opinion = true
 		}
 		if s := d.PassageOf(src); s != nil {
 			n, seen := passages[s.ID]

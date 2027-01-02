@@ -56,6 +56,8 @@ export interface Question {
 	max_words?: number;
 	/** Position in the passages that come along. */
 	passage?: number;
+	/** Asks what a student thinks: no right answer, no points. */
+	opinion?: boolean;
 }
 
 export interface Sheet { title: string; questions: Question[]; files: number[]; passages?: Passage[] }
@@ -250,7 +252,7 @@ const TYPE_NAMES: Record<QuestionType, string> = {
 	select: 'Memilih kata', words: 'Menyusun kata', place: 'Menempatkan pilihan', hotspot: 'Menandai gambar',
 	essay: 'Esai', info: 'Halaman bacaan', table: 'Tabel pernyataan'
 };
-export const typeName = (type: QuestionType): string => TYPE_NAMES[type];
+export const typeName = (q: Pick<Question, 'type' | 'opinion'>): string => q.opinion && q.type === 'table' ? 'Skala sikap' : TYPE_NAMES[q.type];
 
 export const pictures = (list: Media[] | undefined): Media[] => (list ?? []).filter(m => m.kind === 'image');
 export const plain = (html: string | undefined): string =>

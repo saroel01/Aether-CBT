@@ -44,6 +44,10 @@ func TestHandoffRoundTripCrafterHTTP(t *testing.T) {
 	testHandoffRoundTrip(t, false, "", "ujian-nilai")
 }
 
+func TestHandoffRoundTripOpinionsHTTP(t *testing.T) {
+	testHandoffRoundTrip(t, false, "", "pendapat")
+}
+
 // Practice that is a score here is one there, and every try counts the same.
 func TestHandoffRoundTripPracticeHTTP(t *testing.T) {
 	testHandoffRoundTrip(t, false, "", "latihan")

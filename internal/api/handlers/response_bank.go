@@ -124,10 +124,19 @@ func (r *responseItem) finalize() {
 type responseBank struct {
 	quiz     string
 	items    map[string]*responseItem
+	opinions []*opinionItem
 	expected []int
 	attempts int
 	complete bool
 }
+
+func (b *responseBank) opinion(id string) *opinionItem {
+	if i := slices.IndexFunc(b.opinions, func(o *opinionItem) bool { return o.QuestionID == id }); i >= 0 {
+		return b.opinions[i]
+	}
+	return nil
+}
+
 type drawEvidence struct {
 	resultID int
 	bank     *responseBank
@@ -174,6 +183,9 @@ func newResponseBank(id int, name string, source ispring.AnswerKey) *responseBan
 			}
 		}
 		b.items[q.ID] = item
+	}
+	for _, o := range source.Opinions {
+		b.opinions = append(b.opinions, newOpinion(id, name, o))
 	}
 	for i, g := range source.Groups {
 		n := len(g.QuestionIDs)

@@ -511,6 +511,7 @@
 		{#if passage}{@render reading(passage, passage.title || 'Bacaan', 'bacaan', !passage.folded)}{/if}
 		<div class="ask">
 			<div class="q" class:long={isLong(q)} dir="auto">{@render rich(q.html)}</div>
+			{#if q.opinion && !teacher}<p class="how pendapat">Pertanyaan ini tidak dinilai. Jawablah sesuai pendapat Anda.</p>{/if}
 			{#each other as m (m.file)}{@render sound(m)}{/each}
 			{#each figures as m (m.file)}{@render figure(m, 'Gambar soal')}{/each}
 		</div>

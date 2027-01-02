@@ -104,7 +104,7 @@ func getPackageQuestions(c *fiber.Ctx) error {
 				}
 			}
 		}
-		out.NeedsPoints = q.Type == soal.TypeEssay && out.Points <= 0
+		out.NeedsPoints = q.Type == soal.TypeEssay && out.Points <= 0 && !q.Opinion
 		questions = append(questions, out)
 	}
 	return utils.SuccessResponse(c, fiber.Map{"title": doc.Title, "show_key": showKey, "can_edit": !access.Viewer && !access.Started && !access.Transferring, "questions": questions, "passages": doc.Passages}, "Isi soal")

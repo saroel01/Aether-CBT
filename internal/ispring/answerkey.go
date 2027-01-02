@@ -64,6 +64,7 @@ type AnswerKey struct {
 	MaxScoreKnown bool          `json:"max_score_known"` // false when some question's points are unknown
 	Groups        []KeyGroup    `json:"groups"`
 	Questions     []KeyQuestion `json:"questions"`
+	Opinions      []Opinion     `json:"opinions,omitempty"` // asked without points, in the order of the quiz
 
 	Rules string `json:"rules,omitempty"` // how answers are scored; empty for iSpring's way
 	Steps bool   `json:"steps,omitempty"` // practice, given question by question
@@ -72,6 +73,16 @@ type AnswerKey struct {
 	// Minutes is the time limit typed in iSpring, 0 without one. It only suggests how long an
 	// exam lasts, so it stays out of the stored key, which results refer to by its hash.
 	Minutes int `json:"-"`
+}
+
+// Opinion is a question without a right answer: a scale of attitudes, or any other that the
+// teacher does not score. Nothing of it counts for a score, a class of difficulty or IRT.
+type Opinion struct {
+	ID      string   `json:"id"`
+	Type    string   `json:"type"` // as in results
+	Text    string   `json:"text"`
+	Rows    []string `json:"rows,omitempty"`    // statements of a scale
+	Choices []string `json:"choices,omitempty"` // in the order of the quiz
 }
 
 // KeyGroup is a question group (slide pool) of the quiz.
@@ -663,6 +674,7 @@ type KeySummary struct {
 	QuestionsPerStudent int    `json:"questions_per_student,omitempty"`
 	Minutes             int    `json:"minutes,omitempty"` // see AnswerKey.Minutes
 	Steps               bool   `json:"steps,omitempty"`
+	Opinions            int    `json:"opinions,omitempty"` // questions without points
 	Quiz                string `json:"quiz,omitempty"`
 }
 
@@ -672,7 +684,7 @@ func SummarizeKey(key *AnswerKey) KeySummary {
 	if key == nil {
 		return KeySummary{}
 	}
-	summary := KeySummary{TotalQuestions: len(key.Questions), Minutes: key.Minutes, Steps: key.Steps, Quiz: key.Quiz}
+	summary := KeySummary{TotalQuestions: len(key.Questions), Minutes: key.Minutes, Steps: key.Steps, Opinions: len(key.Opinions), Quiz: key.Quiz}
 	for _, g := range key.Groups {
 		summary.QuestionsPerStudent += g.draws()
 	}

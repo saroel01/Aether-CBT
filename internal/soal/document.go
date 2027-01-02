@@ -112,6 +112,7 @@ type Question struct {
 	MinWords int  `json:"min_words,omitempty"` // length asked for; never enforced
 	MaxWords int  `json:"max_words,omitempty"`
 	Passage  *int `json:"passage,omitempty"` // position in the passages sent along
+	Opinion  bool `json:"opinion,omitempty"` // asked without a right answer or points
 
 	Shuffle     bool  `json:"-"` // options may be shown in another order
 	ScreenFiles []int `json:"-"` // files only the page of Document.Screen shows

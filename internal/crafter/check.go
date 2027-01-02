@@ -42,6 +42,9 @@ func (s *Source) Check() ispring.CheckReport {
 			if q.HasImage() {
 				r.ImageQuestions++
 			}
+			if q.Opinion {
+				r.Opinions++
+			}
 			if q.Type == soal.TypeInfo || q.Points <= 0 {
 				continue
 			}

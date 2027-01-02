@@ -114,6 +114,8 @@ export interface PackageGradingSummary {
 	minutes?: number;
 	/** Practice that is given question by question. */
 	steps?: boolean;
+	/** Questions without points. */
+	opinions?: number;
 }
 
 export interface SoalPackage {

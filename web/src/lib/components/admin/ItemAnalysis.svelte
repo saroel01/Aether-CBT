@@ -10,6 +10,7 @@
 	import { tagLabel } from '#lib/utils/blueprint.js';
 	import { toastState } from '#lib/stores/toast.svelte.js';
 	import LoadIssue from '#lib/components/admin/LoadIssue.svelte';
+	import OpinionResults from '#lib/components/admin/OpinionResults.svelte';
 	import PageWindow from '#lib/components/admin/PageWindow.svelte';
 	import Button from '#lib/components/ui/Button.svelte';
 	import LinkButton from '#lib/components/ui/LinkButton.svelte';
@@ -46,6 +47,7 @@
 	let sessionId = $state(0);
 	let classId = $state(0);
 	let deciding = $state('');
+	let opinionsOpen = $state(false);
 	let view = $state<View>('item');
 	let drill = $state.raw<AnalysisRow | null>(null);
 	let viewBar = $state<HTMLDivElement>();
@@ -106,6 +108,7 @@
 		void loadAnalysis();
 	}
 
+	const opinions = $derived(opinionsOpen && !drill && data.opinions?.length ? data.opinions : undefined);
 	const hasFilters = $derived(Boolean(packageId || sessionId || classId));
 	const selectedItems = $derived(data.items);
 	const current = $derived(drill ? 'item' : view);
@@ -138,7 +141,7 @@
 			const report = res.data;
 			data = {
 				packages: report?.packages ?? [], sessions: report?.sessions ?? [],
-				classes: report?.classes ?? [], items: report?.items ?? [], tp_coverage: report?.tp_coverage, no_overall: report?.no_overall
+				classes: report?.classes ?? [], items: report?.items ?? [], tp_coverage: report?.tp_coverage, no_overall: report?.no_overall, opinions: report?.opinions
 			};
 			if ((view === 'material' || view === 'tp') && !coverageFor(data.items, view).linked) view = 'item';
 		} catch (err: unknown) {
@@ -287,13 +290,15 @@
 				{:else}
 					{#each modes as mode}
 						{#if mode === 'item' || mode === 'type' || mode === 'group' || selectedItems.some(q => q[mode]?.trim())}
-							<button type="button" aria-pressed={mode === view} onclick={() => (view = mode)}>
+							<button type="button" aria-pressed={mode === view && !opinions} onclick={() => { view = mode; opinionsOpen = false; }}>
 								{views[mode].label}
 							</button>
 						{/if}
 					{/each}
+					{#if data.opinions?.length}<button type="button" aria-pressed={!!opinions} onclick={() => (opinionsOpen = true)}>Pendapat siswa</button>{/if}
 				{/if}
 			</div>
+			{#if opinions}<OpinionResults items={opinions} several={new Set(opinions.map(o => o.soal_package_id)).size > 1} />{:else}
 			{#if coverage}
 				<div class="coverage t-sm tabular">
 					<strong>{coverage.linked} dari {selectedItems.length} soal memiliki {active.title.toLowerCase()}</strong>
@@ -425,6 +430,7 @@
 			{#if data.no_overall}<p class="legend t-sm">Jawaban semua kelas terlalu banyak untuk dihitung sekaligus. Karena itu daya beda, saran label, dan angka semua kelas tidak ditampilkan.</p>{/if}
 			{#if current === 'item'}
 				<p class="legend t-sm">Mudah: rata-rata nilai di atas 70%. Sedang: di atas 30% sampai 70%. Sukar: sampai 30%. Yang dihitung adalah percobaan pertama siswa. Daya beda menunjukkan apakah siswa yang nilainya tinggi juga lebih sering benar di soal itu.</p>
+			{/if}
 			{/if}
 		</section>
 	{/if}

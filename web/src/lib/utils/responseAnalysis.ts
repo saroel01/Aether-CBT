@@ -78,7 +78,26 @@ export interface TPCoverage {
 	bank_complete: boolean;
 }
 
+/** A question without a right answer. The report counts answers and names nobody. */
+export interface OpinionItem {
+	soal_package_id: number;
+	package_nama: string;
+	question_id: string;
+	question_type: string;
+	question_text: string;
+	choices?: string[];
+	rows?: { name?: string; counts: number[]; answered: number }[];
+	texts?: { text: string; count: number }[];
+	more?: number;
+	answered: number;
+	empty: number;
+}
+
+export const opinionType = (q: OpinionItem): string =>
+	q.question_type === 'likertScaleQuestion' ? 'Skala sikap' : q.question_type === 'openQuestion' ? 'Jawaban bebas' : typeLabel(q.question_type);
+
 export interface Analysis {
+	opinions?: OpinionItem[];
 	/** All classes together are too much to read at once. */
 	no_overall?: boolean;
 	tp_coverage?: TPCoverage[];

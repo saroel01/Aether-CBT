@@ -57,6 +57,7 @@ type DetailQuestion struct {
 	// changes a score.
 	First     *float64 `json:"first,omitempty"`
 	Unreached bool     `json:"unreached,omitempty"`
+	Opinion   bool     `json:"opinion,omitempty"` // see Question.Opinion
 }
 
 // errBadAnswer means that an answer does not fit the questions the student received.
@@ -115,7 +116,7 @@ func (q *Question) record(a Answer, item PaperItem) (DetailQuestion, error) {
 }
 
 func (q *Question) detail(a Answer, item PaperItem) (DetailQuestion, error) {
-	d := DetailQuestion{ID: q.ID, Type: q.Type, Text: q.Plain, Max: q.Points}
+	d := DetailQuestion{ID: q.ID, Type: q.Type, Text: q.Plain, Max: q.Points, Opinion: q.Opinion}
 	// option returns the option a shown position stands for.
 	option := func(shown int) (Item, error) {
 		at, ok := original(item.Options, len(q.Options), shown)

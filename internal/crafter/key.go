@@ -36,6 +36,9 @@ func (s *Source) Key(doc *soal.Document) *ispring.AnswerKey {
 		}
 		for _, at := range g.Questions {
 			q := &doc.Questions[at]
+			if q.Opinion {
+				key.Opinions = append(key.Opinions, opinion(q))
+			}
 			if q.Type == soal.TypeInfo || q.Points <= 0 {
 				continue
 			}
@@ -62,6 +65,22 @@ func (s *Source) Key(doc *soal.Document) *ispring.AnswerKey {
 		}
 	}
 	return key
+}
+
+func opinion(q *soal.Question) ispring.Opinion {
+	o := ispring.Opinion{ID: q.ID, Type: ispring.OpinionType(q.Type), Text: q.Plain}
+	switch q.Type {
+	case soal.TypeTable:
+		for _, row := range q.Targets {
+			o.Rows = append(o.Rows, row.Label)
+		}
+		fallthrough
+	case soal.TypeSingle, soal.TypeTrueFalse, soal.TypeMultiple:
+		for _, choice := range q.Options {
+			o.Choices = append(o.Choices, choice.Label)
+		}
+	}
+	return o
 }
 
 // routed lists the questions a branch can pass over.

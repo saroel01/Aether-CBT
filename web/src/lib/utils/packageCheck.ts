@@ -15,6 +15,8 @@ export interface PackageCheck {
 	/** Below the total when each student gets a random part. */
 	questions_per_student?: number;
 	image_questions: number;
+	/** Questions without points. */
+	opinions?: number;
 	quiz_title?: string;
 	error_count: number;
 	warning_count: number;
