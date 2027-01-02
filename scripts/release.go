@@ -50,7 +50,7 @@ func main() {
 var releaseVersion = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?(\+[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$`)
 
 func run() error {
-	version := flag.String("version", "2.0.0", "Release version string")
+	version := flag.String("version", "2.1.0-rc.1", "Release version string")
 	outDir := flag.String("out", "release", "Output directory for release archives")
 	targetList := flag.String("targets", "", "Comma-separated GOOS/GOARCH list (default: windows/amd64,linux/amd64,linux/arm64)")
 	skipWeb := flag.Bool("skip-web", false, "Skip `npm run build` in web/ (use existing web/build)")
@@ -94,6 +94,13 @@ func run() error {
 
 	if _, err := os.Stat(filepath.Join("web", "build", "index.html")); err != nil {
 		return fmt.Errorf("web/build/index.html missing: %v", err)
+	}
+
+	notices := exec.Command("go", "run", "scripts/notices.go")
+	notices.Stdout = os.Stdout
+	notices.Stderr = os.Stderr
+	if err := notices.Run(); err != nil {
+		return fmt.Errorf("collect third-party licenses: %w", err)
 	}
 
 	// Stage web/build into internal/webui/dist for //go:embed.
@@ -242,8 +249,11 @@ func packageZip(dstZip, binPath, binName string) error {
 	if _, err := os.Stat(".env.example"); err == nil {
 		_ = addFileToZip(zw, ".env.example", ".env.example")
 	}
-	if _, err := os.Stat("LICENSE"); err == nil {
-		_ = addFileToZip(zw, "LICENSE", "LICENSE")
+	for _, name := range []string{"LICENSE", "PIHAK_KETIGA.txt"} {
+		if err := addFileToZip(zw, name, name); err != nil {
+			zw.Close()
+			return err
+		}
 	}
 	return zw.Close()
 }
@@ -298,8 +308,12 @@ func packageTarGz(dstTar, binPath, binName string) error {
 	if _, err := os.Stat(".env.example"); err == nil {
 		_ = addFileToTar(tw, ".env.example", ".env.example", 0o644)
 	}
-	if _, err := os.Stat("LICENSE"); err == nil {
-		_ = addFileToTar(tw, "LICENSE", "LICENSE", 0o644)
+	for _, name := range []string{"LICENSE", "PIHAK_KETIGA.txt"} {
+		if err := addFileToTar(tw, name, name, 0o644); err != nil {
+			tw.Close()
+			gw.Close()
+			return err
+		}
 	}
 	if err := tw.Close(); err != nil {
 		gw.Close()

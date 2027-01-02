@@ -14,8 +14,8 @@
   "info": {
     "companyName": "Aether CBT",
     "productName": "Aether CBT Proctor",
-    "productVersion": "2.0.0",
-    "copyright": "Copyright © 2026 Aether CBT",
+    "productVersion": "2.1.0",
+    "copyright": "© 2026-2027 Syahrul Hamdi, AGPL-3.0",
     "comments": "Panel Desktop Universal untuk Proktor Aether CBT"
   },
   "nsisType": "single"

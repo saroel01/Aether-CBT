@@ -106,7 +106,16 @@ aether-cbt/
 ### A. Untuk Sekolah & Proktor (Tanpa Instalasi Go / Node.js)
 
 1. **Panel Proktor Desktop (Direkomendasikan untuk Lab/LAN Sekolah)**:
-   - Jalankan aplikasi `aether-cbt-proctor` (Windows 10/11 atau Linux).
+   - Pasang dengan satu perintah, atau unduh instaler Windows (`.exe`) dan paket Linux (`.deb`) dari [halaman rilis](https://github.com/saroel01/Aether-CBT/releases):
+     ```powershell
+     # Windows 10/11, di PowerShell
+     irm https://raw.githubusercontent.com/saroel01/Aether-CBT/main/pasang.ps1 | iex
+     ```
+     ```bash
+     # Ubuntu 22.04+ atau Debian 12+, di terminal
+     curl -fsSL https://raw.githubusercontent.com/saroel01/Aether-CBT/main/pasang.sh | bash
+     ```
+   - Jalankan aplikasi **Aether CBT Proctor**.
    - Buka **Data dan akun** untuk membuat akun Admin pertama jika belum ada.
    - Tekan **Nyalakan server** di **Beranda**, ikuti kartu **Kesiapan**, lalu bagikan alamat atau kode QR ke perangkat Pengawas dan Peserta.
 2. **Biner Tunggal CLI (`aether-cbt`)**:
@@ -167,11 +176,16 @@ npm run dev                    # Backend :3000 + Frontend :5173
 
 ## Lisensi
 
-Kode sumber dan dokumentasi asli Aether CBT yang haknya dimiliki atau telah
-diberikan untuk dilisensikan oleh pengelola proyek tersedia dengan [Lisensi MIT](LICENSE),
-kecuali dinyatakan lain.
+Hak cipta (C) 2026-2027 Syahrul Hamdi.
 
-Lisensi MIT proyek ini tidak melisensikan ulang dependensi, kode dan aset pihak
-ketiga, paket ekspor iSpring di `contoh_soal/`, atau materi pihak ketiga dalam
-fixture pengujian. Materi tersebut tetap tunduk pada ketentuan pemegang haknya
-masing-masing. Lisensi ini tidak memberikan hak atas merek pihak ketiga.
+Aether CBT adalah perangkat lunak bebas dengan lisensi [GNU Affero General Public License
+versi 3](LICENSE) (AGPL-3.0-only). Anda boleh memakai, mempelajari, mengubah, dan membagikannya. Versi
+yang Anda ubah harus dibagikan dengan lisensi yang sama, dan kalau versi itu dijalankan sebagai
+layanan untuk orang lain, kode sumbernya harus bisa mereka peroleh.
+
+Rilis sampai v2.0.0-rc.2 dibagikan dengan lisensi MIT. Salinan rilis itu tetap berlisensi MIT.
+
+Lisensi ini tidak melisensikan ulang dependensi dan aset pihak ketiga yang tercantum di
+[PIHAK_KETIGA.txt](PIHAK_KETIGA.txt), paket ekspor iSpring di `contoh_soal/` dan `docs/bahan-uji/`,
+atau materi pihak ketiga lain dalam bahan pengujian. Semuanya tetap tunduk pada ketentuan pemegang
+haknya masing-masing. Lisensi ini tidak memberikan hak atas merek pihak ketiga.

@@ -5,7 +5,8 @@
 // for single-binary `-tags embedweb` embedding, runs `wails build` for Linux
 // (`webkit2_41,embedweb`, optional `.deb` package) and/or Windows 10/11
 // (`windows/amd64`, `-tags embedweb`, optional `-nsis`), and packages complete distribution
-// archives + SHA256SUMS-desktop.txt into release/.
+// archives + SHA256SUMS-desktop.txt into release/. The Windows installer and the .deb are also
+// released on their own: pasang.ps1 and pasang.sh download them and check them against that file.
 //
 // Usage:
 //
@@ -16,6 +17,7 @@ import (
 	"archive/zip"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -31,10 +33,10 @@ import (
 	"time"
 )
 
-// The sample question package has to be a complete iSpring export: the app refuses one whose
-// data folder is missing.
+// The sample comes from Aether Quiz Crafter. An iSpring export carries iSpring's own player, which
+// this project may not pass on.
 const (
-	sampleQuiz     = "docs/bahan-uji/kisi-kisi-ispring/soal-awal-ASLI.zip"
+	sampleQuiz     = "internal/crafter/testdata/ujian.zip"
 	sampleQuizName = "contoh-paket-soal.zip"
 )
 
@@ -75,7 +77,7 @@ func guideText(guide, version string) ([]byte, error) {
 }
 
 func main() {
-	version := flag.String("version", "2.0.0", "Desktop release version string")
+	version := flag.String("version", "2.1.0-rc.1", "Desktop release version string")
 	targetsFlag := flag.String("targets", "linux,windows", "Comma-separated desktop targets: linux,windows")
 	withNSIS := flag.Bool("nsis", true, "Build Windows NSIS installer when building windows target")
 	withDeb := flag.Bool("deb", true, "Build Debian/Ubuntu .deb package when building linux target")
@@ -115,6 +117,16 @@ func main() {
 		if _, statErr := os.Stat(candidate); statErr == nil {
 			wailsBin = candidate
 		}
+	}
+
+	if err := checkVersion(*version); err != nil {
+		fatalf("%v", err)
+	}
+	notices := exec.Command("go", "run", "scripts/notices.go")
+	notices.Stdout = os.Stdout
+	notices.Stderr = os.Stderr
+	if err := notices.Run(); err != nil {
+		fatalf("collect third-party licenses: %v", err)
 	}
 
 	ldflags := fmt.Sprintf("-X main.AppVersion=%s", *version)
@@ -169,6 +181,14 @@ func main() {
 		}
 		fmt.Printf("  -> Packaged %s\n", winZip)
 		releaseArtifacts = append(releaseArtifacts, winZip)
+		if *withNSIS {
+			installer := filepath.Join(*outDir, installerName(*version))
+			if err := copyFile(filepath.Join("desktop", "build", "bin", nsisOutput), installer, 0o644); err != nil {
+				fatalf("copy the installer into %s: %v", *outDir, err)
+			}
+			fmt.Printf("  -> Packaged %s\n", installer)
+			releaseArtifacts = append(releaseArtifacts, installer)
+		}
 	}
 
 	if builtLinux {
@@ -208,6 +228,32 @@ func main() {
 	fmt.Printf("Desktop release complete! Artifacts in %s/\n", *outDir)
 }
 
+const nsisOutput = "Aether CBT Proctor-amd64-installer.exe"
+
+func installerName(version string) string {
+	return fmt.Sprintf("aether-cbt-proctor-%s-windows-amd64-instaler.exe", version)
+}
+
+// checkVersion keeps the number Windows shows, which comes from wails.json, equal to -version.
+func checkVersion(version string) error {
+	raw, err := os.ReadFile(filepath.Join("desktop", "wails.json"))
+	if err != nil {
+		return err
+	}
+	var cfg struct {
+		Info struct {
+			ProductVersion string `json:"productVersion"`
+		} `json:"info"`
+	}
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		return err
+	}
+	if number, _, _ := strings.Cut(version, "-"); number != cfg.Info.ProductVersion {
+		return fmt.Errorf("version %s does not match productVersion %s in desktop/wails.json", version, cfg.Info.ProductVersion)
+	}
+	return nil
+}
+
 func debianArch(goarch string) string {
 	if goarch == "386" {
 		return "i386"
@@ -243,6 +289,7 @@ func buildDebPackage(version, goarch string) {
 		filepath.Join(stageRoot, "usr", "bin"),
 		filepath.Join(stageRoot, "usr", "share", "applications"),
 		filepath.Join(stageRoot, "usr", "share", "icons", "hicolor", "512x512", "apps"),
+		filepath.Join(stageRoot, "usr", "share", "doc", "aether-cbt-proctor"),
 	}
 	for _, d := range dirs {
 		if err := os.MkdirAll(d, 0o755); err != nil {
@@ -259,6 +306,21 @@ func buildDebPackage(version, goarch string) {
 		}
 	}
 
+	license, err := os.ReadFile("LICENSE")
+	if err != nil {
+		fatalf("read the license: %v", err)
+	}
+	docDir := filepath.Join(stageRoot, "usr", "share", "doc", "aether-cbt-proctor")
+	copyright := "Aether CBT\nCopyright (C) 2026-2027 Syahrul Hamdi\n" +
+		"Source: https://github.com/saroel01/Aether-CBT\nLicense: AGPL-3.0\n" +
+		"Third-party components: PIHAK_KETIGA.txt in this folder.\n\n" + string(license)
+	if err := os.WriteFile(filepath.Join(docDir, "copyright"), []byte(copyright), 0o644); err != nil {
+		fatalf("write copyright: %v", err)
+	}
+	if err := copyFile("PIHAK_KETIGA.txt", filepath.Join(docDir, "PIHAK_KETIGA.txt"), 0o644); err != nil {
+		fatalf("copy third-party licenses into deb: %v", err)
+	}
+
 	installedKB := (binInfo.Size() + 1023) / 1024
 	control := fmt.Sprintf(`Package: aether-cbt-proctor
 Version: %s
@@ -272,7 +334,7 @@ Installed-Size: %d
 Description: Panel Proktor Desktop Aether CBT
  Aplikasi desktop native untuk mengendalikan server ujian lokal Aether CBT,
  konfigurasi jaringan LAN, firewall, IP statis, diagnostik, dan backup/restore.
-`, version, debArch, installedKB)
+`, strings.Replace(version, "-", "~", 1), debArch, installedKB) // 2.1.0~rc.1 sorts before 2.1.0
 
 	if err := os.WriteFile(filepath.Join(stageRoot, "DEBIAN", "control"), []byte(control), 0o644); err != nil {
 		fatalf("write DEBIAN/control: %v", err)
@@ -341,8 +403,7 @@ func packageDesktopZip(dstZip, rootFolder, version, targetOS string, includeNSIS
 			return err
 		}
 		if includeNSIS {
-			nsisName := "Aether CBT Proctor-amd64-installer.exe"
-			if err := addPath(filepath.Join("desktop", "build", "bin", nsisName), nsisName, 0o755); err != nil {
+			if err := addPath(filepath.Join("desktop", "build", "bin", nsisOutput), installerName(version), 0o755); err != nil {
 				zw.Close()
 				return err
 			}
@@ -370,8 +431,8 @@ func packageDesktopZip(dstZip, rootFolder, version, targetOS string, includeNSIS
 		}
 	}
 
-	if _, err := os.Stat("LICENSE"); err == nil {
-		if err := addPath("LICENSE", "LICENSE", 0o644); err != nil {
+	for _, name := range []string{"LICENSE", "PIHAK_KETIGA.txt"} {
+		if err := addPath(name, name, 0o644); err != nil {
 			zw.Close()
 			return err
 		}
@@ -405,21 +466,24 @@ func renderWindowsReadme(version string) string {
 ====================================================================
 
 ISI PAKET:
-1. Aether CBT Proctor-amd64-installer.exe
+1. %s
    -> Installer Windows 10/11 (disarankan; otomatis cek WebView2).
 2. aether-cbt-proctor.exe
    -> Versi portable (langsung klik dua kali tanpa instalasi).
 3. contoh-paket-soal.zip
-   -> Contoh paket soal iSpring "Air dan Perubahan Wujud" (13 soal dengan
-      gambar), siap diunggah di Halaman admin.
+   -> Contoh paket dari Aether Quiz Crafter: 17 soal dari semua tipe, siap
+      diunggah di Halaman admin. Isinya sengaja beragam (teks panjang,
+      gambar, suara) untuk mencoba tampilan, bukan soal ujian sekolah.
 4. contoh-peserta.csv
    -> Contoh berkas CSV peserta siap impor (buat kelas "X IPA 1" &
       ruang "Ruang A" terlebih dahulu).
 5. panduan/
    -> Panduan admin, guru, dan siswa, ulangan harian, tryout, jaringan,
       cadangan, dan daftar uji coba. Buka dengan Notepad.
-6. LICENSE
-   -> Lisensi MIT untuk kode asli Aether CBT.
+6. LICENSE dan PIHAK_KETIGA.txt
+   -> Aether CBT berlisensi GNU AGPL versi 3. Komponen pihak ketiga tetap
+      memakai lisensinya masing-masing.
+      Kode sumber: https://github.com/saroel01/Aether-CBT
 
 LANGKAH CEPAT MEMULAI (TERMASUK SETEL PASSWORD ADMIN):
 1. Jalankan aplikasi "Aether CBT Proctor".
@@ -456,7 +520,7 @@ CATATAN DATA:
   (%%AppData%%\AetherCBT\). Anda dapat mengganti lokasi folder data
   kapan saja melalui menu "Pengaturan".
 ====================================================================
-`, version), "\n", "\r\n")
+`, version, installerName(version)), "\n", "\r\n")
 }
 
 func renderLinuxReadme(version, debArch string) string {
@@ -471,16 +535,19 @@ ISI PAKET:
 2. aether-cbt-proctor
    -> Versi portable tanpa instalasi (Ubuntu 24.04+ / Debian 13+).
 3. contoh-paket-soal.zip
-   -> Contoh paket soal iSpring "Air dan Perubahan Wujud" (13 soal dengan
-      gambar), siap diunggah di Halaman admin.
+   -> Contoh paket dari Aether Quiz Crafter: 17 soal dari semua tipe, siap
+      diunggah di Halaman admin. Isinya sengaja beragam (teks panjang,
+      gambar, suara) untuk mencoba tampilan, bukan soal ujian sekolah.
 4. contoh-peserta.csv
    -> Contoh berkas CSV peserta siap impor (buat kelas "X IPA 1" &
       ruang "Ruang A" terlebih dahulu).
 5. panduan/
    -> Panduan admin, guru, dan siswa, ulangan harian, tryout, jaringan,
       cadangan, dan daftar uji coba. Buka dengan editor teks.
-6. LICENSE
-   -> Lisensi MIT untuk kode asli Aether CBT.
+6. LICENSE dan PIHAK_KETIGA.txt
+   -> Aether CBT berlisensi GNU AGPL versi 3. Komponen pihak ketiga tetap
+      memakai lisensinya masing-masing.
+      Kode sumber: https://github.com/saroel01/Aether-CBT
 
 CARA INSTALASI (.deb — DISARANKAN):
   sudo apt install ./aether-cbt-proctor_%s_%s.deb

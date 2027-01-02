@@ -1,0 +1,67 @@
+name: Instaler
+# Membuat instaler lalu memasang, membuka, dan mencopotnya di Windows dan Ubuntu. Tidak merilis apa pun.
+on:
+  workflow_dispatch:
+  push:
+    branches: ['claude/**']
+    paths:
+      - .github/workflows/instaler.yml
+      - tests/instaler/**
+      - scripts/build-desktop.go
+      - scripts/notices.go
+      - desktop/build/**
+      - desktop/wails.json
+      - pasang.*
+permissions:
+  contents: read
+concurrency:
+  group: instaler-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  buat:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: {go-version: 1.26.8}
+      - uses: actions/setup-node@v4
+        with: {node-version: 22, cache: npm, cache-dependency-path: '**/package-lock.json'}
+      - run: sudo apt-get update && sudo apt-get install -y nsis libgtk-3-dev libwebkit2gtk-4.1-dev
+      - run: cd desktop && go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.1
+      - run: (cd web && npm ci) && (cd desktop/frontend && npm ci)
+      - run: go run scripts/build-desktop.go -out release
+      - name: Daftar lisensi pihak ketiga sudah terbaru
+        run: git diff --exit-code PIHAK_KETIGA.txt
+      - uses: actions/upload-artifact@v4
+        with: {name: instaler, path: release/, retention-days: 7, compression-level: 0}
+  windows:
+    needs: buat
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {name: instaler, path: instaler}
+      - shell: powershell # PowerShell 5.1, yang ada di setiap Windows
+        run: ./tests/instaler/uji.ps1 -Sumber "$pwd\instaler" -Tangkapan "$env:RUNNER_TEMP\tangkapan"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: {name: tangkapan-instaler, path: '${{ runner.temp }}/tangkapan', retention-days: 7}
+  ubuntu:
+    needs: buat
+    strategy:
+      matrix: {os: [ubuntu-22.04, ubuntu-24.04]}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {name: instaler, path: instaler}
+      - run: AETHER_SUMBER="$PWD/instaler" bash pasang.sh
+      - name: Buka di layar maya, lalu copot
+        run: |
+          sudo apt-get install -y xvfb x11-utils
+          timeout 60 xvfb-run -a dbus-run-session bash -c '"$0" & sleep 12; xwininfo -root -tree | tee /dev/stderr | grep -q "\"$1\""' aether-cbt-proctor 'Aether CBT Proctor'
+          sudo apt-get remove -y aether-cbt-proctor
+          ! command -v aether-cbt-proctor
