@@ -3,6 +3,7 @@ package submission
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 )
@@ -27,6 +28,12 @@ func CheckGrace(ctx context.Context, q rowQuerier, tenantID int, attemptToken st
 // CheckOver does the same without the grace: the student cannot go on any more.
 func CheckOver(ctx context.Context, q rowQuerier, tenantID int, attemptToken string, at time.Time) error {
 	return checkEnd(ctx, q, tenantID, attemptToken, at, 0)
+}
+
+// AlmostOver tells whether the time of an attempt is over, or so nearly that a device whose
+// clock is a little fast may already say so.
+func AlmostOver(ctx context.Context, q rowQuerier, tenantID int, attemptToken string, at time.Time) bool {
+	return errors.Is(checkEnd(ctx, q, tenantID, attemptToken, at, -time.Minute), ErrGraceExceeded)
 }
 
 func checkEnd(ctx context.Context, q rowQuerier, tenantID int, attemptToken string, at time.Time, grace time.Duration) error {

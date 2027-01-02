@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/saroel01/aether-cbt/internal/crafter/quiz"
+	"github.com/saroel01/aether-cbt/internal/soal"
 )
 
 // Answer-key status values stored in soal_package.answer_key_status (audit C1, D1).
@@ -68,7 +69,9 @@ type AnswerKey struct {
 
 	Rules string `json:"rules,omitempty"` // how answers are scored; empty for iSpring's way
 	Steps bool   `json:"steps,omitempty"` // practice, given question by question
-	Quiz  string `json:"quiz,omitempty"`  // the quiz in Aether Quiz Crafter; it stays the same when it is exported again
+	// Ability is set for a test that tells how far a student can go; its results are no scores.
+	Ability *quiz.AbilityPlan `json:"ability,omitempty"`
+	Quiz    string            `json:"quiz,omitempty"` // the quiz in Aether Quiz Crafter; it stays the same when it is exported again
 
 	// Minutes is the time limit typed in iSpring, 0 without one. It only suggests how long an
 	// exam lasts, so it stays out of the stored key, which results refer to by its hash.
@@ -91,6 +94,7 @@ type KeyGroup struct {
 	Selection   string   `json:"selection"`    // "randomSelection" | "allQuestions" | ...
 	RandomCount int      `json:"random_count"` // questions drawn when Selection is randomSelection
 	QuestionIDs []string `json:"question_ids"`
+	Set         int      `json:"set,omitempty"` // of Part 2 of a test of ability, from 1
 }
 
 // KeyQuestion is the key of a single scored question.
@@ -671,11 +675,34 @@ type KeySummary struct {
 	EssayCount          int      `json:"essay_count"`
 	NonGradableTypes    []string `json:"non_gradable_types,omitempty"`
 	// QuestionsPerStudent is below TotalQuestions when groups draw only some of theirs.
-	QuestionsPerStudent int    `json:"questions_per_student,omitempty"`
-	Minutes             int    `json:"minutes,omitempty"` // see AnswerKey.Minutes
-	Steps               bool   `json:"steps,omitempty"`
-	Opinions            int    `json:"opinions,omitempty"` // questions without points
-	Quiz                string `json:"quiz,omitempty"`
+	QuestionsPerStudent int             `json:"questions_per_student,omitempty"`
+	Minutes             int             `json:"minutes,omitempty"` // see AnswerKey.Minutes
+	Steps               bool            `json:"steps,omitempty"`
+	Ability             *AbilitySummary `json:"ability,omitempty"`
+	Opinions            int             `json:"opinions,omitempty"` // questions without points
+	Quiz                string          `json:"quiz,omitempty"`
+}
+
+// AbilitySummary tells what kind of test of ability a package is.
+type AbilitySummary struct {
+	Staged bool     `json:"staged,omitempty"`
+	Levels []string `json:"levels"` // those that have questions, the lowest first
+}
+
+func (key *AnswerKey) abilitySummary() *AbilitySummary {
+	if key.Ability == nil {
+		return nil
+	}
+	out := &AbilitySummary{Staged: len(key.Ability.Sets) > 0, Levels: []string{}}
+	for i, name := range key.Ability.Levels {
+		for _, at := range key.Ability.Of {
+			if at == i {
+				out.Levels = append(out.Levels, name)
+				break
+			}
+		}
+	}
+	return out
 }
 
 // SummarizeKey produces a transparent breakdown of server-gradable vs client-fallback/essay
@@ -684,9 +711,11 @@ func SummarizeKey(key *AnswerKey) KeySummary {
 	if key == nil {
 		return KeySummary{}
 	}
-	summary := KeySummary{TotalQuestions: len(key.Questions), Minutes: key.Minutes, Steps: key.Steps, Opinions: len(key.Opinions), Quiz: key.Quiz}
+	summary := KeySummary{TotalQuestions: len(key.Questions), Minutes: key.Minutes, Steps: key.Steps, Ability: key.abilitySummary(), Opinions: len(key.Opinions), Quiz: key.Quiz}
 	for _, g := range key.Groups {
-		summary.QuestionsPerStudent += g.draws()
+		if g.Set <= 1 { // a student gets one of the sets, and all are as long
+			summary.QuestionsPerStudent += g.draws()
+		}
 	}
 	nonGradableSeen := map[string]bool{}
 	for _, q := range key.Questions {
@@ -763,4 +792,12 @@ func jNum(m map[string]any, k string) float64 {
 func jBool(m map[string]any, k string) bool {
 	v, _ := m[k].(bool)
 	return v
+}
+
+// Outcome says how far a student got in a test of ability. Nil for any other exam.
+func (key *AnswerKey) Outcome(marks []quiz.Mark, how *soal.DetailAbility) *quiz.AbilityResult {
+	if key == nil || key.Ability == nil || how == nil || how.Route > len(key.Ability.Sets) {
+		return nil
+	}
+	return key.Ability.Outcome(marks, how.Route, how.Expired)
 }

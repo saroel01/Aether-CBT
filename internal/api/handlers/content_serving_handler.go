@@ -84,7 +84,19 @@ func GetExamQuestions(c *fiber.Ctx) error {
 		log.Printf("[EXAM] saved answers of attempt %s: %v", ctx.AttemptKey, err)
 		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Jawaban yang tersimpan belum bisa dibaca. Muat ulang soal.")
 	}
-	return utils.SuccessResponse(c, withScreen(fiber.Map{"attempt_key": ctx.AttemptKey, "epoch": ctx.Epoch, "sheet": sheet, "saved": saved}, doc, paper, ctx.Screen), "Soal ujian")
+	out := fiber.Map{"attempt_key": ctx.AttemptKey, "epoch": ctx.Epoch, "sheet": sheet, "saved": saved}
+	if part := paper.Part(); part > 0 {
+		out["part"] = fiber.Map{"part": part, "from": partStart(paper), "total": paper.Count(doc)}
+	}
+	return utils.SuccessResponse(c, withScreen(out, doc, paper, ctx.Screen), "Soal ujian")
+}
+
+// partStart is the place of the first question of the part a student is in.
+func partStart(paper *soal.Paper) int {
+	if paper.Part() == 2 {
+		return paper.Stage.First
+	}
+	return 0
 }
 
 // withScreen adds what the student page of Aether Quiz Crafter needs, for an exam that uses it.

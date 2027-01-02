@@ -3,6 +3,7 @@ package crafter
 import (
 	"errors"
 	"hash/fnv"
+	"maps"
 	"math"
 	"math/rand/v2"
 	"slices"
@@ -105,6 +106,10 @@ func (s *Source) Document() *soal.Document {
 	w.extras(d)
 	w.explanations(d)
 	doc.Arrange, doc.Screen = p.arrange, p.screen
+	if d.Ability() != nil {
+		doc.Ability = true
+		_, p.parts = d.AbilityPlan()
+	}
 	if d.Flow.Mode != "batch" {
 		doc.Steps = p.steps
 	}
@@ -169,6 +174,7 @@ type printer struct {
 	before  map[string]int // passage -> its own page
 	opening map[string]int // group -> its first page
 	welcome bool           // the first question is the page everybody starts with
+	parts   map[string]int // of a test in two parts: 0 for Part 1, then the set; others close it
 }
 
 var errDraw = errors.New("crafter: this package cannot be drawn")
@@ -190,26 +196,63 @@ func (p *printer) arrange(pack int, code string) (*soal.Paper, error) {
 	if err != nil {
 		return nil, errors.Join(errDraw, err)
 	}
-	if p.welcome {
-		out.Items = append(out.Items, soal.PaperItem{Question: 0})
+	if p.parts == nil {
+		out.Items, err = p.lay(a, a.IDs, pack, code, map[string]bool{})
+		return out, err
 	}
-	opened, read := map[string]bool{}, map[string]bool{}
+	const closing = -1
+	of := map[int][]string{}
 	for _, id := range a.IDs {
+		part, ok := p.parts[id]
+		if !ok {
+			part = closing
+		}
+		of[part] = append(of[part], id)
+	}
+	if len(of[0]) == 0 {
+		return nil, errDraw
+	}
+	first := map[string]bool{}
+	if out.Items, err = p.lay(a, of[0], pack, code, first); err != nil {
+		return nil, err
+	}
+	out.Stage = &soal.Stage{First: len(out.Items)}
+	for _, part := range slices.Sorted(maps.Keys(of)) {
+		if part == 0 {
+			continue
+		}
+		list, err := p.lay(a, of[part], pack, code, maps.Clone(first))
+		if err != nil {
+			return nil, err
+		}
+		out.Stage.Later = append(out.Stage.Later, soal.Later{Set: max(part, 0), Items: list})
+	}
+	return out, nil
+}
+
+// lay lays out these questions of a draw with the pages that come before them. read holds
+// the pages the student has seen by then.
+func (p *printer) lay(a quiz.Assignment, ids []string, pack int, code string, read map[string]bool) (out []soal.PaperItem, err error) {
+	if p.welcome && len(ids) > 0 && !read["welcome"] {
+		read["welcome"] = true
+		out = append(out, soal.PaperItem{Question: 0})
+	}
+	for _, id := range ids {
 		src := p.items[id]
 		index, ok := p.at[id]
 		if src == nil || !ok {
 			return nil, errDraw
 		}
-		if g := a.Groups[id]; !opened[g] {
-			opened[g] = true
-			if page, ok := p.opening[g]; ok {
-				out.Items = append(out.Items, soal.PaperItem{Question: page})
+		if g := "group:" + a.Groups[id]; !read[g] {
+			read[g] = true
+			if page, ok := p.opening[a.Groups[id]]; ok {
+				out = append(out, soal.PaperItem{Question: page})
 			}
 		}
-		if s := src.Passage; s != "" && !read[s] {
-			read[s] = true
+		if s := src.Passage; s != "" && !read["passage:"+s] {
+			read["passage:"+s] = true
 			if page, ok := p.before[s]; ok {
-				out.Items = append(out.Items, soal.PaperItem{Question: page})
+				out = append(out, soal.PaperItem{Question: page})
 			}
 		}
 		item := soal.PaperItem{Question: index}
@@ -237,7 +280,7 @@ func (p *printer) arrange(pack int, code string) (*soal.Paper, error) {
 		default:
 			item.Options = order
 		}
-		out.Items = append(out.Items, item)
+		out = append(out, item)
 	}
 	return out, nil
 }

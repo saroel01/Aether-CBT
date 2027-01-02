@@ -29,9 +29,8 @@ func SaveExamAnswers(c *fiber.Ctx) error {
 	if token == "" || SubmissionIntake == nil {
 		return utils.ErrorResponse(c, fiber.StatusConflict, "Ujian ini tidak berjalan di perangkat ini.")
 	}
-	var in submission.AnswerCopy
-	if err := json.Unmarshal(c.Body(), &in); err != nil || in.Rev < 1 || in.Index < 0 || in.Total < 0 || in.Total > maxCopied ||
-		in.Answered < 0 || in.Answered > in.Total || len(in.Answers) > maxCopied || len(in.Unsure) > maxCopied || !playsFit(in.Plays) {
+	in, ok := readCopy(c)
+	if !ok {
 		return utils.ErrorResponse(c, fiber.StatusBadRequest, "Jawaban tidak terbaca.")
 	}
 	if in.Total == 0 { // a quiz given question by question; its answers come as steps
@@ -44,6 +43,8 @@ func SaveExamAnswers(c *fiber.Ctx) error {
 	switch {
 	case errors.Is(err, submission.ErrAttemptNotFound):
 		return utils.ErrorResponse(c, fiber.StatusConflict, "Ujian ini tidak berjalan di perangkat ini.")
+	case errors.Is(err, submission.ErrPart):
+		return utils.ErrorResponse(c, statusOtherPart, otherPart)
 	case errors.Is(err, submission.ErrGraceExceeded):
 		return utils.ErrorResponse(c, fiber.StatusForbidden, "Waktu ujian sudah habis.")
 	case err != nil:
@@ -51,6 +52,43 @@ func SaveExamAnswers(c *fiber.Ctx) error {
 		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Jawaban belum tersimpan di server.")
 	}
 	return utils.SuccessResponse(c, fiber.Map{"rev": rev}, "Jawaban tersimpan")
+}
+
+func readCopy(c *fiber.Ctx) (in submission.AnswerCopy, ok bool) {
+	err := json.Unmarshal(c.Body(), &in)
+	return in, err == nil && in.Rev >= 1 && in.Index >= 0 && in.Total >= 0 && in.Total <= maxCopied &&
+		in.Answered >= 0 && in.Answered <= in.Total && len(in.Answers) <= maxCopied && len(in.Unsure) <= maxCopied && playsFit(in.Plays)
+}
+
+// statusOtherPart tells a page that the test went on without it: it has to ask for its
+// questions again.
+const (
+	statusOtherPart = fiber.StatusPreconditionFailed
+	otherPart       = "Bagian ini sudah dikumpulkan."
+)
+
+// CloseExamPart hands in Part 1 of a test of ability. Afterwards the questions of Part 2 are
+// among those of the attempt.
+func CloseExamPart(c *fiber.Ctx) error {
+	token := strings.TrimSpace(c.Get(AttemptHeader))
+	if token == "" || SubmissionIntake == nil {
+		return stepError(c, submission.ErrAttemptNotFound)
+	}
+	in, ok := readCopy(c)
+	if !ok {
+		return stepError(c, submission.ErrBadStep)
+	}
+	doc, err := attemptDocument(c.UserContext(), token)
+	if err == nil {
+		err = SubmissionIntake.ClosePart(c.UserContext(), token, doc, in, time.Now())
+	}
+	if errors.Is(err, submission.ErrPart) {
+		return utils.ErrorResponse(c, statusOtherPart, otherPart)
+	}
+	if err != nil {
+		return stepError(c, err)
+	}
+	return utils.SuccessResponse(c, fiber.Map{}, "Bagian 1 dikumpulkan")
 }
 
 func playsFit(plays map[string]submission.Played) bool {
@@ -73,7 +111,7 @@ func fileCopy(ctx context.Context, saved *submission.UnsentCopy, auto bool) (*su
 			}
 		}
 		var detail string
-		if detail, err = composeAnswers(ctx, saved.AttemptToken, saved.Copy.Answers, nil); err != nil {
+		if detail, _, err = composeAnswers(ctx, saved.AttemptToken, saved.Copy.Answers, nil, true); err != nil {
 			return nil, err
 		}
 		res, err = SubmissionIntake.FileCopy(ctx, saved.AttemptToken, detail, saved.Copy, auto)

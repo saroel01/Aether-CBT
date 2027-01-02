@@ -177,6 +177,8 @@ type Document struct {
 	// Steps begins an attempt at a quiz that is given question by question. Nil for a sheet.
 	Steps func(paper *Paper) (Steps, error)
 	Packs []string // names of the packages
+	// Ability marks a test that tells how far a student can go instead of a score.
+	Ability bool
 
 	// Screen lays out a paper for the student page of the program that made the quiz, and
 	// lists the files it shows. Nil when there is no such page.

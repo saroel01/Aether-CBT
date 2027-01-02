@@ -29,12 +29,17 @@ type stepSchool struct {
 	draft quiz.Draft
 }
 
-func newStepSchool(t *testing.T) *stepSchool {
+func newStepSchool(t *testing.T) *stepSchool { return newSampleSchool(t, "latihan") }
+
+// newSampleSchool gives the exam of copySchool the questions of a sample from Quiz Crafter.
+func newSampleSchool(t *testing.T, sample string) *stepSchool {
+	t.Helper()
 	s := &stepSchool{copySchool: newCopySchool(t)}
 	s.app.Post("/api/exam/steps", TakeExamStep)
+	s.app.Post("/api/exam/part", CloseExamPart)
 	s.app.Get("/api/exam/content/files/:file", GetExamFile)
-	dir := filepath.Join(soalStorageDir, "default", "pkg-latihan")
-	raw := crafterZIP(t, "latihan")
+	dir := filepath.Join(soalStorageDir, "default", "pkg-"+sample)
+	raw := crafterZIP(t, sample)
 	z, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
 	if err != nil {
 		t.Fatal(err)
@@ -61,7 +66,7 @@ func newStepSchool(t *testing.T) *stepSchool {
 		t.Fatal(err)
 	}
 	stored, _ := json.Marshal(key)
-	s.exec(`UPDATE soal_package SET package_uuid='pkg-latihan',entry_path='quiz.json',answer_key=?,answer_key_status='full'`, string(stored))
+	s.exec(`UPDATE soal_package SET package_uuid=?,entry_path='quiz.json',answer_key=?,answer_key_status='full'`, "pkg-"+sample, string(stored))
 	return s
 }
 

@@ -24,6 +24,9 @@ const LaterAnswersReason = "sent after the saved answers were handed in"
 // collectedAuto marks a submission made from the saved answers when the time was over.
 const collectedAuto = "auto"
 
+// collectedTime marks one that the screen of the student made because the time was over.
+const collectedTime = "time"
+
 // fromCopy tells whether the submission s was made from saved answers.
 const fromCopy = `(collected='` + collectedAuto + `' OR (quarantine_reason='` + ServerCopyReason + `' AND status='approved'))`
 
@@ -49,6 +52,8 @@ type AnswerCopy struct {
 	SavedAt  time.Time     `json:"saved_at"`
 	// Plays counts the recordings that may be played a limited number of times.
 	Plays map[string]Played `json:"plays,omitempty"`
+	// Part is the part of a test in two parts that the page shows, otherwise 0.
+	Part int `json:"part,omitempty"`
 }
 
 // Played is how often a recording was started, and where it stands in seconds. 0 is not running.
@@ -101,10 +106,6 @@ func (s *IntakeService) SaveCopy(ctx context.Context, attemptToken string, c Ans
 	if attemptToken == "" {
 		return 0, ErrAttemptNotFound
 	}
-	answers, err := json.Marshal(c.Answers)
-	if err != nil {
-		return 0, err
-	}
 	unsure, err := json.Marshal(c.Unsure)
 	if err != nil {
 		return 0, err
@@ -124,12 +125,19 @@ func (s *IntakeService) SaveCopy(ctx context.Context, attemptToken string, c Ans
 	if err != nil {
 		return 0, err
 	}
-	var steps bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM exam_paper WHERE attempt_id=? AND json_extract(paper,'$.s') IS NOT NULL)`, owner.key).Scan(&steps); err != nil {
-		return 0, fmt.Errorf("save answers: %w", err)
+	paper, err := inPart(ctx, tx, owner.key, c.Part)
+	if err != nil {
+		return 0, err
 	}
-	if steps { // given question by question: only its steps say what was answered
-		return 0, ErrAttemptNotFound
+	if paper != nil {
+		if paper.Steps != nil { // given question by question: only its steps say what was answered
+			return 0, ErrAttemptNotFound
+		}
+		c.Answers = paper.Settled(c.Answers)
+	}
+	answers, err := json.Marshal(c.Answers)
+	if err != nil {
+		return 0, err
 	}
 	var held string
 	if err := tx.QueryRowContext(ctx, `SELECT plays FROM exam_answer_copy WHERE attempt_id=?`, owner.key).Scan(&held); err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -369,6 +377,26 @@ func keepLaterAnswers(ctx context.Context, tx *sql.Tx, attemptID string, answers
 	return err
 }
 
+// keepLastAnswers keeps what was handed in when the time was over, for a student who gets more
+// time after all. Practice goes on from its steps.
+func keepLastAnswers(ctx context.Context, tx *sql.Tx, req IntakeRequest, now time.Time) error {
+	if req.AttemptID == "" || len(req.Answers) == 0 {
+		return nil
+	}
+	raw, err := json.Marshal(req.Answers)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO exam_answer_copy(attempt_id,tenant_id,peserta_id,epoch,rev,answers,unsure,position,answered,saved_at)
+ SELECT ?1,?2,?3,COALESCE((SELECT lease_epoch FROM cek_login WHERE attempt_token=?4),1),1,?5,'[]',0,1,?6 WHERE true
+ ON CONFLICT(attempt_id) DO UPDATE SET answers=excluded.answers,rev=rev+1,saved_at=excluded.saved_at`,
+		req.AttemptID, req.TenantID, req.PesertaID, req.AttemptToken, string(raw), now.UTC())
+	if err != nil {
+		return fmt.Errorf("keep last answers: %w", err)
+	}
+	return nil
+}
+
 func acceptSameAnswers(ctx context.Context, tx *sql.Tx, req IntakeRequest) (*IntakeResult, error) {
 	res := IntakeResult{TenantID: req.TenantID, PayloadSHA256: PayloadHash(req.DetailXML), Status: IntakeStatusAccepted, SubmittedAt: req.SubmittedAt}
 	err := tx.QueryRowContext(ctx, `UPDATE submission_intake SET status='accepted',quarantine_reason='',retention_until=NULL,collected=?,updated_at=CURRENT_TIMESTAMP
@@ -391,8 +419,10 @@ func (s *IntakeService) ReopenExtended(ctx context.Context, now time.Time) (int,
 	rows, err := s.db.QueryContext(ctx, `SELECT i.id,h.id FROM submission_intake i
  JOIN cek_login_history h ON h.tenant_id=i.tenant_id AND h.attempt_token=i.attempt_token AND h.attempt_status='submitted'
  JOIN exam_session s ON s.id=i.session_id AND s.tenant_id=i.tenant_id JOIN exam e ON e.id=s.exam_id
- WHERE i.collected='auto' AND i.status='graded' AND s.deleted_at IS NULL AND s.status IN ('terjadwal','aktif')
+ WHERE i.collected IN ('auto','time') AND i.status='graded' AND s.deleted_at IS NULL AND s.status IN ('terjadwal','aktif')
   AND unixepoch(s.waktu_selesai)>?1 AND unixepoch(h.login_time)+60*COALESCE(s.durasi_menit,e.durasi_menit)>?1
+  -- A device whose clock is a little fast is no reason to open an exam again.
+  AND (i.collected='auto' OR min(unixepoch(s.waktu_selesai),unixepoch(h.login_time)+60*COALESCE(s.durasi_menit,e.durasi_menit))>unixepoch(i.created_at)+120)
   AND EXISTS(SELECT 1 FROM exam_answer_copy c WHERE c.attempt_id=i.attempt_id)
   AND NOT EXISTS(SELECT 1 FROM cek_login l WHERE l.tenant_id=i.tenant_id AND l.peserta_id=i.peserta_id AND l.session_id IS NOT NULL)
   AND NOT EXISTS(SELECT 1 FROM submission_intake o WHERE o.tenant_id=i.tenant_id AND o.validasi=i.validasi AND o.id<>i.id

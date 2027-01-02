@@ -10,6 +10,84 @@ type Paper struct {
 	Pack    int         `json:"p,omitempty"` // the package drawn, counted from 1
 	Code    string      `json:"c,omitempty"` // names the draw, so that it can be made again
 	Steps   *StepMarks  `json:"s,omitempty"` // of a quiz given question by question
+	Stage   *Stage      `json:"g,omitempty"` // of a test in two parts
+}
+
+// Stage keeps what the second part of a test needs. Items holds only what the student may see by
+// now; nothing that lays out or serves a paper reads Later.
+type Stage struct {
+	First   int      `json:"n"`           // items of Part 1, which everybody gets
+	Route   int      `json:"r,omitempty"` // the set of Part 2 that was given, from 1; 0 while Part 1 runs
+	Later   []Later  `json:"w,omitempty"`
+	Answers []Answer `json:"a,omitempty"` // of Part 1, as it was handed in
+}
+
+// Later is drawn with the rest and waits: a set of Part 2, or with 0 what closes the test.
+type Later struct {
+	Set   int         `json:"k,omitempty"`
+	Items []PaperItem `json:"q"`
+}
+
+func (s *Stage) later(set int) []PaperItem {
+	for _, l := range s.Later {
+		if l.Set == set {
+			return l.Items
+		}
+	}
+	return nil
+}
+
+// Close ends Part 1 with these answers and adds the set that follows. A set is given only once.
+func (p *Paper) Close(route int, answers []Answer) {
+	s := p.Stage
+	s.Answers = make([]Answer, s.First)
+	copy(s.Answers, answers)
+	p.Items = slices.Concat(p.Items, s.later(route), s.later(0))
+	s.Route, s.Later = route, nil
+}
+
+// Settled gives answers the length of the paper. What was handed in with Part 1 stays as it was.
+func (p *Paper) Settled(answers []Answer) []Answer {
+	if p.Stage == nil || p.Stage.Route == 0 {
+		return answers
+	}
+	out := make([]Answer, len(p.Items))
+	copy(out, answers)
+	copy(out, p.Stage.Answers)
+	return out
+}
+
+// Part is the part of the test the student is in, or 0 for a paper without parts.
+func (p *Paper) Part() int {
+	switch {
+	case p.Stage == nil:
+		return 0
+	case p.Stage.Route == 0:
+		return 1
+	}
+	return 2
+}
+
+// Whole is the paper of one way through the test, for what is counted or shown beforehand.
+func (p *Paper) Whole() *Paper {
+	if p.Part() != 1 {
+		return p
+	}
+	out, stage := *p, *p.Stage
+	out.Stage = &stage
+	out.Close(1, nil)
+	return &out
+}
+
+// Count is the number of questions of the whole test, also of those still to come. Every set of
+// a test has as many.
+func (p *Paper) Count(doc *Document) (n int) {
+	for _, item := range p.Whole().Items {
+		if item.Question >= 0 && item.Question < len(doc.Questions) && doc.Questions[item.Question].Type != TypeInfo {
+			n++
+		}
+	}
+	return n
 }
 
 // Counted is the paper without the questions that a branch passed over.
@@ -35,12 +113,7 @@ func (d *Document) Drawn() int {
 		if err != nil {
 			return 0
 		}
-		for _, item := range paper.Items {
-			if d.Questions[item.Question].Type != TypeInfo {
-				total++
-			}
-		}
-		return total
+		return paper.Count(d)
 	}
 	for _, group := range d.Groups {
 		n := len(group.Questions)

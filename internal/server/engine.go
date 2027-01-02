@@ -816,6 +816,7 @@ func buildFiberApp(
 		},
 	})
 	api.Post("/exam/steps", stepLimiter, sebGuard, handlers.TakeExamStep)
+	api.Post("/exam/part", stepLimiter, sebGuard, handlers.CloseExamPart)
 	// Results of attempts that were open in the iSpring player during an update.
 	api.Post("/ispring/webhook", webhookLimiter, handlers.ISpringWebhook)
 

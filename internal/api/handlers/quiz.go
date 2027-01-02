@@ -149,6 +149,12 @@ func practicePackage(p string) string {
 	return `COALESCE(json_extract(NULLIF(` + p + `.grading_summary_json,''),'$.steps'),0)`
 }
 
+// abilityPackage tells whether the questions of soal_package p are a test of ability, whose
+// results say how far a student can go.
+func abilityPackage(p string) string {
+	return `COALESCE(json_type(NULLIF(` + p + `.grading_summary_json,''),'$.ability') IS 'object',0)`
+}
+
 // kindPractice stands for practice whose results are not scores, next to the kinds of exam.
 const kindPractice = "latihan"
 

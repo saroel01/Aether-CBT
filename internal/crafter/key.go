@@ -24,6 +24,8 @@ func (s *Source) Key(doc *soal.Document) *ispring.AnswerKey {
 	d := s.Draft
 	key := &ispring.AnswerKey{Version: ispring.CrafterKeyVersion, Rules: Rules, Status: ispring.AnswerKeyFull, MaxScoreKnown: true, Steps: d.Flow.Mode != "batch", Minutes: (d.Flow.Seconds + 59) / 60, Quiz: d.QuizID}
 	routed, digests := routed(d), s.digests()
+	plan, parts := d.AbilityPlan()
+	key.Ability = plan
 	items := map[string]*quiz.Question{}
 	for _, q := range d.Items {
 		items[q.ID] = q
@@ -50,6 +52,7 @@ func (s *Source) Key(doc *soal.Document) *ispring.AnswerKey {
 			sum := sha256.Sum256([]byte(s.meaning(items[q.ID], digests)))
 			kq.Print = hex.EncodeToString(sum[:12])
 			points[at] = kq.Points
+			group.Set = parts[q.ID] // all of a group are in one part
 			group.QuestionIDs = append(group.QuestionIDs, q.ID)
 			key.Questions = append(key.Questions, kq)
 		}
@@ -60,7 +63,7 @@ func (s *Source) Key(doc *soal.Document) *ispring.AnswerKey {
 	}
 	// Crafter refuses draws of unequal worth, so any paper tells the maximum.
 	if paper, err := doc.Arrange(1, "00000000"); err == nil {
-		for _, item := range paper.Items {
+		for _, item := range paper.Whole().Items {
 			key.MaxScore += points[item.Question]
 		}
 	}

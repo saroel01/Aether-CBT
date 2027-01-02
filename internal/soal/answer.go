@@ -34,6 +34,25 @@ type Detail struct {
 	Format    string           `json:"format"`
 	Version   int              `json:"version"`
 	Questions []DetailQuestion `json:"questions"`
+	Ability   *DetailAbility   `json:"ability,omitempty"`
+}
+
+// DetailAbility is what the outcome of a test of ability needs beside the answers.
+type DetailAbility struct {
+	Staged  bool `json:"staged,omitempty"`
+	Route   int  `json:"route,omitempty"`   // the set of Part 2, from 1; 0 when Part 1 was never closed
+	Expired bool `json:"expired,omitempty"` // the student did not decide to stop
+}
+
+// ReadAbility returns that part of a stored record, or nil.
+func ReadAbility(detail string) *DetailAbility {
+	var d struct {
+		Ability *DetailAbility `json:"ability"`
+	}
+	if json.Unmarshal([]byte(detail), &d) != nil {
+		return nil
+	}
+	return d.Ability
 }
 
 // DetailQuestion is one question a student received, with the answer.
@@ -68,7 +87,20 @@ var errBadAnswer = errors.New("answer does not fit the question")
 // its question also counts as empty, so that one of them never costs a student the whole
 // exam; refused lists the numbers of those questions.
 func Compose(doc *Document, paper *Paper, answers []Answer) (detail string, refused []int, err error) {
+	return ComposeEnded(doc, paper, answers, false)
+}
+
+// ComposeEnded does so for an exam that also tells how it ended: expired when time ran out or
+// somebody else handed it in.
+func ComposeEnded(doc *Document, paper *Paper, answers []Answer, expired bool) (detail string, refused []int, err error) {
 	d := Detail{Format: DetailFormat, Version: 1, Questions: []DetailQuestion{}}
+	if doc.Ability {
+		d.Ability = &DetailAbility{Staged: paper.Stage != nil, Expired: expired}
+		if paper.Stage != nil {
+			d.Ability.Route = paper.Stage.Route
+		}
+	}
+	answers = paper.Settled(answers)
 	for i, item := range paper.Items {
 		if item.Question < 0 || item.Question >= len(doc.Questions) {
 			return "", nil, fmt.Errorf("paper does not fit the question set (question %d)", i+1)

@@ -58,6 +58,25 @@ func EnsurePaper(ctx context.Context, database *sql.DB, owner PaperOwner, doc *s
 
 var drawing sync.Mutex
 
+// ErrPart means that the answers come from a page that shows another part of the test than the
+// student is in. That page has to ask for its questions again.
+var ErrPart = errors.New("submission: the page shows another part of the test")
+
+// inPart checks that a page and the server agree about the part. Papers without parts have 0.
+func inPart(ctx context.Context, q rowQuerier, attemptID string, part int) (*soal.Paper, error) {
+	paper, _, err := readPaper(ctx, q, attemptID)
+	if errors.Is(err, ErrNoPaper) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if paper.Part() != part {
+		return nil, ErrPart
+	}
+	return paper, nil
+}
+
 // SamplePaper draws a paper that belongs to nobody, to show beforehand what students will see.
 func SamplePaper(doc *soal.Document) (*soal.Paper, error) {
 	switch {
@@ -112,7 +131,7 @@ func draw(ctx context.Context, database *sql.DB, owner PaperOwner, doc *soal.Doc
 	return doc.Arrange(pack, "")
 }
 
-func readPaper(ctx context.Context, database *sql.DB, attemptID string) (*soal.Paper, int, error) {
+func readPaper(ctx context.Context, database rowQuerier, attemptID string) (*soal.Paper, int, error) {
 	var raw string
 	var packageID int
 	err := database.QueryRowContext(ctx, `SELECT paper,package_id FROM exam_paper WHERE attempt_id=?`, attemptID).Scan(&raw, &packageID)

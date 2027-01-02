@@ -55,7 +55,11 @@ type WebhookIntakeRequest struct {
 	MaxScoreRaw   string
 	DetailXML     string
 	Answers       []soal.Answer // the same as on the device, kept in case the student gets more time
-	SubmittedAt   time.Time
+	// Part is the part the answers were written out for; see ErrPart.
+	Part int
+	// TimeOver tells that the student did not hand in, but the clock.
+	TimeOver    bool
+	SubmittedAt time.Time
 }
 
 // IntakeRequest carries a validated final submission entering the SQLite durable intake.
@@ -74,7 +78,7 @@ type IntakeRequest struct {
 	Quarantine       bool
 	QuarantineReason string
 	Answers          []soal.Answer
-	Collected        string // collectedAuto when the server handed in the saved answers
+	Collected        string // collectedAuto or collectedTime when it was not the student who handed in
 	SubmittedAt      time.Time
 }
 
@@ -329,6 +333,13 @@ func (s *IntakeService) RecordWebhookSubmission(ctx context.Context, req Webhook
 		`, sessionID.Int64, resolvedTenantID).Scan(&mapelID)
 	}
 
+	if _, err := inPart(ctx, tx, attemptID, req.Part); err != nil {
+		return nil, fmt.Errorf("webhook intake: %w", err)
+	}
+	collected := ""
+	if req.TimeOver && !quarantine && !replayOnly {
+		collected = collectedTime
+	}
 	validasi := fmt.Sprintf("%d_%s_%d", resolvedTenantID, req.NoID, mapelID.Int64)
 	if sessionID.Valid {
 		validasi = fmt.Sprintf("%d_%s_%d", resolvedTenantID, req.NoID, int(sessionID.Int64))
@@ -349,6 +360,7 @@ func (s *IntakeService) RecordWebhookSubmission(ctx context.Context, req Webhook
 		Answers:          req.Answers,
 		Quarantine:       quarantine,
 		QuarantineReason: quarantineReason,
+		Collected:        collected,
 		SubmittedAt:      now,
 	}, now, replayOnly)
 	if err != nil {
@@ -425,7 +437,7 @@ func (s *IntakeService) recordFinalSubmissionTx(
 				SubmittedAt:   existingSubmittedAt,
 			}, nil
 		}
-		if !existingCopy || req.Collected != "" || req.QuarantineReason == ServerCopyReason {
+		if !existingCopy || req.Collected == collectedAuto || req.QuarantineReason == ServerCopyReason {
 			return nil, ErrOverwriteRejected
 		}
 		// The device was away when its saved answers were handed in. What it holds must not
@@ -592,6 +604,11 @@ func (s *IntakeService) recordFinalSubmissionTx(
 		req.ScoreRaw, req.MaxScoreRaw, req.DetailXML, now, req.Collected,
 	); err != nil {
 		return nil, fmt.Errorf("intake insert accepted: %w", err)
+	}
+	if req.Collected == collectedTime {
+		if err := keepLastAnswers(ctx, tx, req, now); err != nil {
+			return nil, err
+		}
 	}
 
 	return &IntakeResult{
@@ -1246,8 +1263,8 @@ func gradeAndPersistIntakeTx(ctx context.Context, tx *sql.Tx, rec IntakeRecord, 
 	}
 	// After an automatic one the saved answers stay: with more time the student goes on.
 	if _, err := tx.ExecContext(ctx, `DELETE FROM exam_answer_copy WHERE attempt_id = ? AND tenant_id = ?
-		AND NOT EXISTS (SELECT 1 FROM submission_intake WHERE id = ? AND collected = ?)`,
-		rec.AttemptID, rec.TenantID, rec.ID, collectedAuto); err != nil {
+		AND NOT EXISTS (SELECT 1 FROM submission_intake WHERE id = ? AND collected <> '')`,
+		rec.AttemptID, rec.TenantID, rec.ID); err != nil {
 		return fmt.Errorf("drop answer copy: %w", err)
 	}
 	if err := dropSteps(ctx, tx, rec.AttemptID); err != nil {

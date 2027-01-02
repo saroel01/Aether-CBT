@@ -38,8 +38,9 @@ const (
 
 // known lists the abilities a quiz may ask for that this version has.
 var known = []string{
-	"scale-1", // questions without a mark inside a marked quiz
-	"steps-1", // practice: one question at a time, with tries, branches or time of its own
+	"scale-1",   // questions without a mark inside a marked quiz
+	"ability-1", // how far a student can go, instead of a score
+	"steps-1",   // practice: one question at a time, with tries, branches or time of its own
 }
 
 var (
