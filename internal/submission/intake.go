@@ -136,6 +136,7 @@ type IntakeStats struct {
 type IntakeService struct {
 	db              *sql.DB
 	writeMu         sync.Mutex
+	plays           map[string]*play // attempts at practice, under writeMu
 	maxRetries      int
 	maxQuarantine   int
 	retentionWindow time.Duration

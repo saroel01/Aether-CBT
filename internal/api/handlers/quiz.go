@@ -152,16 +152,19 @@ func practicePackage(p string) string {
 // kindPractice stands for practice whose results are not scores, next to the kinds of exam.
 const kindPractice = "latihan"
 
-// practiceOnly tells whether exam e is practice whose results stay out of the scores.
-func practiceOnly(e string) string {
-	return `(` + e + `.masuk_nilai=0 AND EXISTS(SELECT 1 FROM soal_package jp WHERE jp.id=` + e + `.soal_package_id AND ` + practicePackage("jp") + `))`
+// practiceOnly tells whether a result of exam e with the questions pkg is practice that stays out
+// of the scores. The questions are those that were answered: an exam can get others later.
+func practiceOnly(e, pkg string) string {
+	return `(` + e + `.masuk_nilai=0 AND EXISTS(SELECT 1 FROM soal_package jp WHERE jp.id=COALESCE(` + pkg + `,` + e + `.soal_package_id) AND ` + practicePackage("jp") + `))`
 }
 
-// practiceResult tells the same of the exam of result ht.
-var practiceResult = `EXISTS(SELECT 1 FROM exam_session js JOIN exam je ON je.id=js.exam_id WHERE js.id=ht.exam_session_id AND ` + practiceOnly("je") + `)`
+// practiceResult tells the same of result ht.
+var practiceResult = `EXISTS(SELECT 1 FROM exam_session js JOIN exam je ON je.id=js.exam_id WHERE js.id=ht.exam_session_id AND ` + practiceOnly("je", "ht.analysis_package_id") + `)`
 
-// examKind is the kind of exam e, or of nothing when it is NULL.
-var examKind = `CASE WHEN ` + practiceOnly("e") + ` THEN '` + kindPractice + `' ELSE COALESCE(e.jenis,'') END`
+// examKind is the kind of exam e that result r belongs to.
+func examKind(r string) string {
+	return `CASE WHEN ` + practiceOnly("e", r+".analysis_package_id") + ` THEN '` + kindPractice + `' ELSE COALESCE(e.jenis,'') END`
+}
 
 // quizRoster is who may take the quiz s: its classes, or the students named for a follow-up.
 const quizRoster = `(EXISTS(SELECT 1 FROM exam_session_kelas sk WHERE sk.session_id=s.id AND sk.kelas_id=p.kelas_id)

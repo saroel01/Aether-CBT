@@ -64,11 +64,20 @@ func playsFit(plays map[string]submission.Played) bool {
 
 // fileCopy hands in saved answers. With auto they count at once, otherwise a supervisor decides.
 func fileCopy(ctx context.Context, saved *submission.UnsentCopy, auto bool) (*submission.IntakeResult, error) {
-	detail, err := composeAnswers(ctx, saved.AttemptToken, saved.Copy.Answers)
-	if err != nil {
-		return nil, err
+	var res *submission.IntakeResult
+	err := submission.ErrCopyMoved
+	for tries := 0; tries < 3 && errors.Is(err, submission.ErrCopyMoved); tries++ {
+		if tries > 0 {
+			if saved.Copy, err = submission.CopyByToken(ctx, db.DB, saved.AttemptToken); err != nil {
+				return nil, err
+			}
+		}
+		var detail string
+		if detail, err = composeAnswers(ctx, saved.AttemptToken, saved.Copy.Answers, nil); err != nil {
+			return nil, err
+		}
+		res, err = SubmissionIntake.FileCopy(ctx, saved.AttemptToken, detail, saved.Copy, auto)
 	}
-	res, err := SubmissionIntake.FileCopy(ctx, saved.AttemptToken, detail, saved.Copy.SavedAt, auto)
 	if err == nil && auto && SubmissionIntakeNotify != nil {
 		SubmissionIntakeNotify()
 	}

@@ -126,7 +126,7 @@ func (r *recapRow) awaiting() bool { return r.essays.pending > 0 }
 
 var recapQuery = `
 	SELECT p.no_id, p.nama_peserta, COALESCE(k.nama_kelas, '—'), COALESCE(r.nama_ruang, '—'),
-	       ` + examKind + `, COALESCE(NULLIF(TRIM(e.nama), ''), m.nama_mapel, '—'), COALESCE(es.nama, '—'), COALESCE(m.nama_mapel, '—'),
+	       ` + examKind("ht") + `, COALESCE(NULLIF(TRIM(e.nama), ''), m.nama_mapel, '—'), COALESCE(es.nama, '—'), COALESCE(m.nama_mapel, '—'),
 	       ht.skor, ht.skor_maks, COALESCE(ht.status, ''), COALESCE(ht.waktu_selesai, ht.created_at, ''), COALESCE(ht.score_source, 'client'),
 	       COALESCE(e.kkm, 0), ` + essayColumns + `,
 	       COALESCE((SELECT timezone FROM school_profiles WHERE tenant_id = ht.tenant_id), '')

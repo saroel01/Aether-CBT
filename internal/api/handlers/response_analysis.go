@@ -116,7 +116,7 @@ func getResponseAnalysis(c *fiber.Ctx, tenantID int) error {
 // Filter options depend on the caller's visibility, not on other selections.
 func (r *responseAnalysis) filters(ctx context.Context, tx *sql.Tx, scope string, args []any) error {
 	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT COALESCE(sp.id,0),COALESCE(sp.nama,''),
- COALESCE(es.id,0),COALESCE(es.nama,''),`+examKind+`,COALESCE(NULLIF(TRIM(e.nama),''),m.nama_mapel,''),
+ COALESCE(es.id,0),COALESCE(es.nama,''),`+examKind("h")+`,COALESCE(NULLIF(TRIM(e.nama),''),m.nama_mapel,''),
  COALESCE(k.id,0),COALESCE(k.nama_kelas,'')`+analysisJoins+scope, args...)
 	if err != nil {
 		return err

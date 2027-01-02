@@ -257,7 +257,10 @@
 				noteVideos((out.reply as StepFiles).files);
 				return out;
 			},
-			hold: (event: StepEvent | null) => { answersSaved = holdStep(submissionStorage(), key, event) || !event; },
+			hold: (event: StepEvent | null) => {
+				unsent = event;
+				answersSaved = holdStep(submissionStorage(), key, event) || !event;
+			},
 			done: () => {
 				reading = true;
 				triggerForceSubmit();
@@ -265,10 +268,18 @@
 			close: () => {
 				reading = false;
 				if (submitted) void handleFinishAndExit();
+				else triggerForceSubmit(); // the first time another request was under way
 			}
 		};
 		return true;
 	}
+
+	let unsent: StepEvent | null = null;
+	/** The last words of practice that the server does not have yet. */
+	const heldWords = (): StepEvent | null => {
+		const key = attemptKey || loadByToken(submissionStorage(), scope)?.attemptKey;
+		return unsent?.action === 'save' ? unsent : key ? heldStep(submissionStorage(), key) : null;
+	};
 
 	/** Begins again from what the server holds, as after a lock or in an old tab. */
 	async function restartSteps(): Promise<void> {
@@ -459,6 +470,7 @@
 		clearPendingSubmission(storage, currentScope());
 		clearAnswers(storage, scope);
 		line?.stop();
+		unsent = null;
 		holdStep(storage, attemptKey, null);
 		pendingPayload = null;
 		submissionPending = false;
@@ -523,8 +535,9 @@
 	function sendOwnAnswers(): boolean {
 		if (!pendingPayload) {
 			const own = sheet ? answers : loadByToken(submissionStorage(), scope)?.answers;
-			if (!own || !hasAnswers(own)) return false;
-			savePendingPayload(answersBody(scope, pesertaNoId, own));
+			const held = heldWords();
+			if (!own || (!held && !hasAnswers(own))) return false;
+			savePendingPayload(answersBody(scope, pesertaNoId, own, held));
 		} else if (!shouldAutoRetry(submissionState)) return false;
 		copier.stop();
 		collected = true;
@@ -838,7 +851,7 @@
 			// The last words go the way of the steps, because the server holds these answers.
 			if (line && !reading) await Promise.race([stepPage?.flush(), new Promise(done => setTimeout(done, 3000))]);
 			line?.stop();
-			savePendingPayload(answersBody(scope, pesertaNoId, final));
+			savePendingPayload(answersBody(scope, pesertaNoId, final, heldWords()));
 			await retrySubmission();
 		})();
 	}

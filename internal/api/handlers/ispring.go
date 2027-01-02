@@ -260,6 +260,8 @@ func SubmitExamAnswers(c *fiber.Ctx) error {
 		AttemptToken string        `json:"attempt_token"`
 		NoID         string        `json:"no_id"`
 		Answers      []soal.Answer `json:"answers"`
+		// Held is the last answer of practice that only the device has; see exam_steps.go.
+		Held json.RawMessage `json:"held"`
 	}
 	if err := json.Unmarshal(c.Body(), &in); err != nil {
 		return c.Status(fiber.StatusBadRequest).SendString("Invalid answers")
@@ -272,7 +274,11 @@ func SubmitExamAnswers(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusForbidden).SendString("invalid attempt token")
 	}
 	collectBeforeLate(c.Context(), in.AttemptToken)
-	detail, err := composeAnswers(c.Context(), in.AttemptToken, in.Answers)
+	late, practice, err := takeHeldAnswer(c.Context(), in.AttemptToken, in.Held)
+	var detail string
+	if err == nil {
+		detail, err = composeAnswers(c.Context(), in.AttemptToken, in.Answers, late)
+	}
 	if errors.Is(err, submission.ErrAttemptNotFound) || errors.Is(err, submission.ErrNoPaper) {
 		return c.Status(fiber.StatusForbidden).SendString("active session not found")
 	}
@@ -280,14 +286,19 @@ func SubmitExamAnswers(c *fiber.Ctx) error {
 		log.Printf("[EXAM] answers (no_id=%s): %v", in.NoID, err)
 		return c.Status(fiber.StatusInternalServerError).SendString("Failed to store submission")
 	}
+	later := in.Answers
+	if practice { // it goes on from its steps
+		later = nil
+	}
 	return recordSubmission(c, submission.WebhookIntakeRequest{
 		AttemptToken: in.AttemptToken, NoID: in.NoID, SanitizedNoID: SanitizeFormulaField(in.NoID),
-		ScoreRaw: "0", MaxScoreRaw: "0", DetailXML: detail, Answers: in.Answers, SubmittedAt: time.Now().UTC(),
+		ScoreRaw: "0", MaxScoreRaw: "0", DetailXML: detail, Answers: later, SubmittedAt: time.Now().UTC(),
 	})
 }
 
 // composeAnswers writes the answers of an attempt out in words, against the paper it received.
-func composeAnswers(ctx context.Context, attemptToken string, answers []soal.Answer) (string, error) {
+// late is an answer of practice that came after the end, for a person to decide about.
+func composeAnswers(ctx context.Context, attemptToken string, answers []soal.Answer, late json.RawMessage) (string, error) {
 	found, err := submission.PaperByToken(ctx, db.DB, attemptToken)
 	if err != nil {
 		return "", err
@@ -297,6 +308,16 @@ func composeAnswers(ctx context.Context, attemptToken string, answers []soal.Ans
 		return "", fmt.Errorf("package %s cannot be read: %w", found.PackageUUID, err)
 	}
 	if doc.Steps != nil {
+		if late != nil {
+			paper, all, err := submission.LateAnswer(ctx, db.DB, found.AttemptID, doc, late)
+			if err != nil {
+				return "", err
+			}
+			if paper != nil {
+				detail, _, err := soal.Compose(doc, paper, all)
+				return detail, err
+			}
+		}
 		var handed string
 		if answers, handed, err = submission.StepAnswers(ctx, db.DB, found.AttemptID); err != nil || handed != "" {
 			return handed, err

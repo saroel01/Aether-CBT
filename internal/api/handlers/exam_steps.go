@@ -75,6 +75,26 @@ func TakeExamStep(c *fiber.Ctx) error {
 	return utils.SuccessResponse(c, out, "Tersimpan")
 }
 
+// takeHeldAnswer takes the last answer of practice when the device hands in. It returns the
+// answer when it came too late, for example from a phone that was offline for long.
+func takeHeldAnswer(ctx context.Context, token string, held json.RawMessage) (late json.RawMessage, practice bool, err error) {
+	doc, err := attemptDocument(ctx, token)
+	if err != nil || doc.Steps == nil {
+		return nil, false, nil // the hand-in itself says what is the matter
+	}
+	if len(held) == 0 || string(held) == "null" || len(held) > maxStep {
+		return nil, true, nil
+	}
+	_, err = SubmissionIntake.Step(ctx, token, doc, &submission.StepEvent{Event: held}, time.Now())
+	switch {
+	case errors.Is(err, submission.ErrGraceExceeded), errors.Is(err, submission.ErrAttemptNotFound):
+		return held, true, nil
+	case errors.Is(err, submission.ErrBadStep), errors.Is(err, submission.ErrAttemptHeld), errors.Is(err, submission.ErrNoPaper):
+		return nil, true, nil
+	}
+	return nil, true, err
+}
+
 func attemptDocument(ctx context.Context, token string) (*soal.Document, error) {
 	found, err := submission.PaperByToken(ctx, db.DB, token)
 	if err != nil {

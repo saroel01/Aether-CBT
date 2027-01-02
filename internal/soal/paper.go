@@ -213,10 +213,8 @@ func (p *Paper) Shows(doc *Document, file int) bool {
 	}
 	items := p.Items
 	if p.Steps != nil {
-		for _, at := range p.Steps.Over {
-			if at >= 0 && at < len(p.Items) && slices.Contains(doc.Questions[p.Items[at].Question].AfterFiles, file) {
-				return true
-			}
+		if slices.Contains(p.Steps.Files, file) {
+			return true
 		}
 		items = make([]PaperItem, 0, len(p.Steps.Open))
 		for _, at := range p.Steps.Open {

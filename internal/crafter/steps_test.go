@@ -4,7 +4,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/rand/v2"
+	"os"
+	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -113,8 +116,13 @@ func typed(random *rand.Rand, s *Source, doc *soal.Document, item soal.PaperItem
 }
 
 func TestSteps(t *testing.T) {
-	scored, timeouts := 0, 0
-	for seed := range uint64(60) {
+	// Much more than the engine needs: what the server adds to it is played as well.
+	rounds := uint64(300)
+	if v, err := strconv.ParseUint(os.Getenv("AETHER_TEST_STEP_ROUNDS"), 10, 64); err == nil {
+		rounds = v
+	}
+	scored, timeouts, late, shifts := uint64(0), 0, 0, 0
+	for seed := range rounds {
 		random := rand.New(rand.NewPCG(seed, 11))
 		name := samples[seed%uint64(len(samples))]
 		reveal := []string{"outcome", "own", "full"}[random.IntN(3)]
@@ -139,6 +147,7 @@ func TestSteps(t *testing.T) {
 			raw  []byte
 			at   time.Time
 			save bool
+			back time.Duration // the server gave time back
 		}
 		log := []entry{}
 		// hidden checks that a reply only holds what the student has reached.
@@ -174,13 +183,39 @@ func TestSteps(t *testing.T) {
 			open := map[int]bool{}
 			for _, at := range marks.Open {
 				q := doc.Questions[paper.Items[at].Question]
-				for _, n := range append(slices.Concat(q.Files(), q.ScreenFiles, q.AfterFiles), doc.ScreenFiles...) {
+				for _, n := range append(slices.Concat(q.Files(), q.ScreenFiles), doc.ScreenFiles...) {
 					open[n] = true
 				}
 				if q.Passage != nil {
 					for _, m := range doc.Passages[*q.Passage].Media {
 						open[m.File] = true
 					}
+				}
+			}
+			for _, id := range over {
+				src, a := x.p.items[id], x.place.Answers[id]
+				own := func(part string) bool {
+					return a.Option == part || slices.Contains(a.IDs, part) || a.Rows[part] != ""
+				}
+				for part := range reply.(*StepReply).Whys[id] {
+					if reveal != "full" && !own(part) {
+						t.Fatalf("%s seed %d: an explanation of what the student did not answer", name, seed)
+					}
+				}
+				told := []*quiz.Content{}
+				if reveal == "full" && src.Solution != nil {
+					told = append(told, src.Solution)
+				}
+				for part, c := range src.Whys() {
+					if reveal == "full" || reveal == "own" && own(part) {
+						told = append(told, c)
+					}
+				}
+				for _, c := range told {
+					eachAsset(*c, func(asset string) {
+						f, _ := x.p.media(nil).find(asset)
+						open[f.File] = true
+					})
 				}
 			}
 			for n := range doc.Files {
@@ -192,6 +227,19 @@ func TestSteps(t *testing.T) {
 		}
 		for n := 0; n < 600 && !x.place.Done; n++ {
 			now = now.Add(time.Duration(random.IntN(8000)) * time.Millisecond)
+			if random.IntN(12) == 0 { // the student was locked out meanwhile
+				back := time.Duration(random.IntN(60_000)) * time.Millisecond
+				now = now.Add(back)
+				x.Shift(back)
+				log = append(log, entry{back: back})
+				shifts++
+			}
+			if end := x.last.Deadline; end > 0 && random.IntN(6) == 0 { // sent in time, slow on its way
+				if at := time.UnixMilli(end).Add(time.Duration(random.IntN(4000)) * time.Millisecond); at.After(now) {
+					now = at
+					late++
+				}
+			}
 			id := x.ids[min(x.place.Index, len(x.ids)-1)]
 			ev := map[string]any{"action": []string{"begin", "poll", "save", "next", "next", "continue", "stop", "skip", "open"}[random.IntN(9)], "id": id, "round": x.place.Round}
 			if ev["action"] == "save" || ev["action"] == "next" {
@@ -210,7 +258,14 @@ func TestSteps(t *testing.T) {
 				if n := len(log); kept == soal.KeptSave && n > 0 && log[n-1].save {
 					log = log[:n-1]
 				}
-				log = append(log, entry{raw, now, kept == soal.KeptSave})
+				log = append(log, entry{raw, now, kept == soal.KeptSave, 0})
+			} else if random.IntN(4) == 0 { // a server that still has the attempt in its memory
+				one, _ := x.Reply(now, true)
+				x.Again()
+				two, _ := x.Reply(now, true)
+				if a, b := one.(*StepReply), two.(*StepReply); a.Progress.Index != b.Progress.Index || a.Progress.AwaitContinue != b.Progress.AwaitContinue || !reflect.DeepEqual(a.Items, b.Items) {
+					t.Fatalf("%s seed %d: another place\n%+v\n%+v", name, seed, a.Progress, b.Progress)
+				}
 			}
 			if n%7 == 0 {
 				hidden(false)
@@ -219,6 +274,13 @@ func TestSteps(t *testing.T) {
 		}
 		again := begin()
 		for _, e := range log {
+			if e.back > 0 {
+				again.Shift(e.back)
+				continue
+			}
+			if e.raw == nil {
+				continue
+			}
 			if _, err := again.Do(e.raw, e.at); err != nil {
 				t.Fatal(err)
 			}
@@ -254,8 +316,8 @@ func TestSteps(t *testing.T) {
 		}
 		scored++
 	}
-	t.Log(scored, timeouts)
-	if scored < 30 || timeouts < 20 {
+	t.Logf("%d attempts, %d to the end, %d questions out of time, %d answers near the end of it, %d times given back", rounds, scored, timeouts, late, shifts)
+	if scored < rounds/2 || timeouts < 20 || late < 20 || shifts < 20 {
 		t.Fatal("too few attempts came to an end")
 	}
 }

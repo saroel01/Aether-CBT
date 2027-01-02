@@ -11,6 +11,8 @@ type Steps interface {
 	// Shift gives time back that the student could not use.
 	Shift(by time.Duration)
 	State() StepState
+	// Again goes back to the reply of the last event that was kept, after one that was not.
+	Again()
 	// Reply is what the page receives: what changed with the last event, or everything with all.
 	Reply(at time.Time, all bool) (any, error)
 }
@@ -38,6 +40,7 @@ type StepMarks struct {
 	Over   []int `json:"e,omitempty"` // of those, the ones whose explanation they may see
 	Exempt []int `json:"x,omitempty"` // passed over by a branch: they do not count
 	Done   bool  `json:"d,omitempty"`
+	Files  []int `json:"f,omitempty"` // pictures and sounds of the explanations they may see
 	// Tries counts the tries after the first, by position. They may cost points.
 	Tries map[int]int `json:"t,omitempty"`
 }

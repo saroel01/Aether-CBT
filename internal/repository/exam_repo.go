@@ -36,6 +36,9 @@ const SessionOpened = `(EXISTS(SELECT 1 FROM cek_login l WHERE l.session_id=s.id
  OR EXISTS(SELECT 1 FROM submission_intake l WHERE l.session_id=s.id)
  OR EXISTS(SELECT 1 FROM hasil_tes l WHERE l.exam_session_id=s.id))`
 
+// ErrPracticeTryout refuses practice as a tryout.
+var ErrPracticeTryout = errors.New("practice cannot be a tryout")
+
 // ErrScreenLocked refuses another screen for an exam that a student already opened.
 var ErrScreenLocked = errors.New("exam screen is fixed once a student opened the exam")
 
@@ -106,6 +109,13 @@ func (r *ExamRepository) validateReferences(tenantID int, in ExamInput) error {
 		}
 		if !ok {
 			return ErrInvalidReference
+		}
+		var practice bool
+		if err := r.db.QueryRow(`SELECT COALESCE(json_extract(NULLIF(grading_summary_json,''),'$.steps'),0) FROM soal_package WHERE id=?`, *in.SoalPackageID).Scan(&practice); err != nil {
+			return err
+		}
+		if practice && in.Jenis == models.ExamKindTryout {
+			return ErrPracticeTryout
 		}
 	}
 	return nil
@@ -184,6 +194,9 @@ func (r *ExamRepository) Update(tenantID, id int, in ExamInput) (*models.Exam, e
 	old, err := r.GetByID(tenantID, id)
 	if err != nil {
 		return nil, err
+	}
+	if in.Jenis == "" {
+		in.Jenis = old.Jenis
 	}
 	if err := r.validateReferences(tenantID, in); err != nil {
 		return nil, err

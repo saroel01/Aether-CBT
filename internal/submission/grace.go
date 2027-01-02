@@ -21,6 +21,15 @@ type rowQuerier interface {
 // 200), the collection of saved answers and the processor, so that all apply the same rule
 // (audit H1, D8). A missing cek_login row is returned as a wrapped sql.ErrNoRows.
 func CheckGrace(ctx context.Context, q rowQuerier, tenantID int, attemptToken string, at time.Time) error {
+	return checkEnd(ctx, q, tenantID, attemptToken, at, gracePeriod)
+}
+
+// CheckOver does the same without the grace: the student cannot go on any more.
+func CheckOver(ctx context.Context, q rowQuerier, tenantID int, attemptToken string, at time.Time) error {
+	return checkEnd(ctx, q, tenantID, attemptToken, at, 0)
+}
+
+func checkEnd(ctx context.Context, q rowQuerier, tenantID int, attemptToken string, at time.Time, grace time.Duration) error {
 	var loginTime time.Time
 	if err := q.QueryRowContext(ctx,
 		"SELECT login_time FROM cek_login WHERE tenant_id = ? AND attempt_token = ?",
@@ -46,8 +55,8 @@ func CheckGrace(ctx context.Context, q rowQuerier, tenantID int, attemptToken st
 	if closed := time.Unix(end.Int64, 0); end.Valid && closed.After(loginTime) && closed.Before(over) {
 		over = closed
 	}
-	maxAllowed := over.Sub(loginTime) + gracePeriod
-	if at.Sub(over) > gracePeriod {
+	maxAllowed := over.Sub(loginTime) + grace
+	if at.Sub(over) > grace {
 		return fmt.Errorf("%w (login %s, submitted %s, allowed %s)",
 			ErrGraceExceeded, loginTime.UTC().Format(time.RFC3339), at.UTC().Format(time.RFC3339), maxAllowed)
 	}

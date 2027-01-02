@@ -67,6 +67,32 @@ func TestPracticeStaysOutOfScores(t *testing.T) {
 	check("[ulangan]", "[ulangan]", "[]", "[ulangan]", true)
 	rename(map[string]any{"counted": false})
 	check("[]", "[]", "[latihan]", "[latihan]", false)
+	// What was answered decides, also when the exam has other questions by now.
+	s.exec(`INSERT INTO soal_package(id,tenant_id,package_uuid,nama,entry_path,checksum) VALUES(900,1,'lain','Lain','index.html','x')`)
+	s.exec(`UPDATE hasil_tes SET analysis_package_id=900`)
+	check("[ulangan]", "[ulangan]", "[]", "[ulangan]", true)
+}
+
+// Practice and other questions never take each other's place in an exam that was planned.
+func TestPracticeIsNotSwapped(t *testing.T) {
+	s, pkg, quiz := newPracticeSchool(t)
+	s.exec(`UPDATE exam_session SET waktu_mulai='2099-01-01 01:00:00',waktu_selesai='2099-01-01 02:00:00',status='terjadwal' WHERE id=?`, quiz)
+	replace := fmt.Sprintf("/teacher/teaching/packages/%d/replace", pkg)
+	status, raw := s.call(s.bu, "POST", replace, nil, crafterZIP(t, "ujian"), "Ujian.zip", nil)
+	if s.want(409)(status, raw); !strings.Contains(raw, "tidak bisa saling menggantikan") {
+		t.Fatal(raw)
+	}
+	var staged packageReplacement
+	s.want(200)(s.call(s.bu, "POST", replace, nil, crafterZIP(t, "latihan"), "Latihan.zip", &staged))
+	s.exec(`UPDATE exam SET deleted_at=CURRENT_TIMESTAMP WHERE id=(SELECT exam_id FROM exam_session WHERE id=?)`, quiz)
+	s.want(200)(s.call(s.bu, "POST", replace, nil, crafterZIP(t, "ujian"), "Ujian.zip", &staged))
+
+	var subject int
+	if err := s.d.QueryRow(`SELECT subject_id FROM teaching_package WHERE package_id=?`, pkg).Scan(&subject); err != nil {
+		t.Fatal(err)
+	}
+	body := map[string]any{"nama": "Latihan", "mapel_id": subject, "soal_package_id": pkg, "durasi_menit": 40, "jenis": "tryout"}
+	s.want(409)(s.call(s.admin, "POST", "/exams", body, nil, "", nil))
 }
 
 // Only the page of Quiz Crafter shows practice, and a tryout refuses it.

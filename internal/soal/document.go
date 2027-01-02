@@ -115,7 +115,6 @@ type Question struct {
 
 	Shuffle     bool  `json:"-"` // options may be shown in another order
 	ScreenFiles []int `json:"-"` // files only the page of Document.Screen shows
-	AfterFiles  []int `json:"-"` // files of the explanation, for who has answered it
 
 	// Foreign writes an answer, in positions of the document, the way the program that made the
 	// quiz judges it. Back reads it again. Both are nil for a question judged here.

@@ -30,6 +30,9 @@ const fromCopy = `(collected='` + collectedAuto + `' OR (quarantine_reason='` + 
 // ErrNoCopy means that the server holds no answers of an attempt.
 var ErrNoCopy = errors.New("submission: no answers saved for this attempt")
 
+// ErrCopyMoved means that the student changed an answer after the copy was read.
+var ErrCopyMoved = errors.New("submission: newer answers were saved meanwhile")
+
 // ErrReviewWaiting means that the device handed in after all and that a person has yet to
 // decide about it.
 var ErrReviewWaiting = errors.New("submission: a submission of this attempt awaits review")
@@ -187,6 +190,19 @@ type UnsentCopy struct {
 	Copy         *AnswerCopy
 }
 
+// CopyByToken returns the saved answers of an attempt that is open.
+func CopyByToken(ctx context.Context, database *sql.DB, attemptToken string) (*AnswerCopy, error) {
+	var key string
+	err := database.QueryRowContext(ctx, `SELECT `+copyKey+` FROM cek_login cl WHERE cl.attempt_token=?`, attemptToken).Scan(&key)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrAttemptNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return ReadCopy(ctx, database, key)
+}
+
 // OpenCopy returns the saved answers of a student's open attempt.
 func OpenCopy(ctx context.Context, database *sql.DB, tenantID, pesertaID, sessionID int) (*UnsentCopy, error) {
 	var out UnsentCopy
@@ -275,8 +291,8 @@ func ExpiredCopies(ctx context.Context, database *sql.DB, now time.Time) ([]Unse
 
 // FileCopy hands in the saved answers of an open attempt; detail is the answer record made
 // from them. With auto they count at once, otherwise they wait for a decision, and filing
-// again replaces the earlier copy.
-func (s *IntakeService) FileCopy(ctx context.Context, attemptToken, detail string, savedAt time.Time, auto bool) (*IntakeResult, error) {
+// again replaces the earlier copy. detail must be of the newest answers, or ErrCopyMoved is returned.
+func (s *IntakeService) FileCopy(ctx context.Context, attemptToken, detail string, c *AnswerCopy, auto bool) (*IntakeResult, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -285,7 +301,7 @@ func (s *IntakeService) FileCopy(ctx context.Context, attemptToken, detail strin
 	}
 	defer tx.Rollback()
 	req := IntakeRequest{AttemptToken: attemptToken, ScoreRaw: "0", MaxScoreRaw: "0", DetailXML: detail,
-		SubmittedAt: savedAt.UTC()}
+		SubmittedAt: c.SavedAt.UTC()}
 	if auto {
 		req.Collected = collectedAuto
 	} else {
@@ -299,6 +315,12 @@ func (s *IntakeService) FileCopy(ctx context.Context, attemptToken, detail strin
 	}
 	if err != nil {
 		return nil, fmt.Errorf("file saved answers: %w", err)
+	}
+	var rev int64
+	if err := tx.QueryRowContext(ctx, `SELECT rev FROM exam_answer_copy WHERE attempt_id=?`, req.AttemptID).Scan(&rev); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("file saved answers: %w", err)
+	} else if err == nil && rev != c.Rev {
+		return nil, ErrCopyMoved
 	}
 	req.Validasi = fmt.Sprintf("%d_%s_%d", req.TenantID, req.NoID, req.MapelID.Int64)
 	if req.SessionID.Valid {
@@ -419,6 +441,8 @@ func (s *IntakeService) reopen(ctx context.Context, intakeID, historyID int64) e
 		// Later answers that wait for a decision are in the copy as well.
 		`DELETE FROM submission_intake WHERE id<>?1 AND status='pending_review' AND quarantine_reason='` + LaterAnswersReason + `'
   AND (tenant_id,validasi,attempt_id) IN (SELECT tenant_id,validasi,attempt_id FROM submission_intake WHERE id=?1)`,
+		// An attempt that was locked when it was handed in is free again.
+		`UPDATE exam_step_pause SET to_ms=1000*unixepoch('now') WHERE to_ms IS NULL AND attempt_id=(SELECT attempt_id FROM submission_intake WHERE id=?1)`,
 		// The question that was open gets back the time between the collection and now.
 		`INSERT INTO exam_step_pause(attempt_id,peserta_id,from_ms,to_ms) SELECT i.attempt_id,i.peserta_id,1000*unixepoch(i.created_at),1000*unixepoch('now') FROM submission_intake i
   WHERE i.id=?1 AND EXISTS(SELECT 1 FROM exam_step s WHERE s.attempt_id=i.attempt_id)`,

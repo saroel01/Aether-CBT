@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"reflect"
 	"slices"
 	"time"
@@ -31,6 +30,10 @@ type steps struct {
 	last  preview.Progress
 	marks soal.StepMarks
 	fresh []string // questions that changed with the last event
+
+	// The same of the last event that was kept.
+	keptLast  preview.Progress
+	keptFresh []string
 }
 
 // StepReply is what the student page receives. Only what the student has reached is in it.
@@ -102,7 +105,14 @@ func (p *printer) steps(paper *soal.Paper) (soal.Steps, error) {
 
 var stepActions = []string{"begin", "poll", "open", "save", "next", "continue", "stop", "skip"}
 
-func (s *steps) Do(raw []byte, at time.Time) (soal.Kept, error) {
+func (s *steps) Again() { s.last, s.fresh = s.keptLast, s.keptFresh }
+
+func (s *steps) Do(raw []byte, at time.Time) (kept soal.Kept, err error) {
+	defer func() {
+		if kept != soal.KeptNot {
+			s.keptLast, s.keptFresh = s.last, s.fresh
+		}
+	}()
 	var ev preview.Event
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
@@ -193,6 +203,9 @@ func (s *steps) Shift(by time.Duration) { s.run.Shift(by) }
 func (s *steps) State() soal.StepState {
 	out := soal.StepState{Steps: s.marks, Answers: make([]soal.Answer, len(s.paper.Items))}
 	out.Steps.Tries = nil
+	told := s.p.media(map[string]screenFile{})
+	s.explain(s.over(), told)
+	out.Steps.Files = told.numbers()
 	for id, n := range s.place.Tries {
 		if out.Steps.Tries == nil {
 			out.Steps.Tries = map[int]int{}
@@ -335,13 +348,23 @@ func (s *steps) explain(ids []string, use media) (solutions map[string]*quiz.Con
 			use.content(*k.Solution)
 		}
 		if len(k.Whys) > 0 {
-			whys[id] = maps.Clone(k.Whys)
-			for _, c := range k.Whys {
-				use.content(*c)
+			whys[id] = map[string]*quiz.Content{}
+			for part, c := range k.Whys {
+				if s.toldWhy(id, part) {
+					whys[id][part] = c
+					use.content(*c)
+				}
 			}
 		}
 	}
 	return solutions, whys
+}
+
+// toldWhy tells whether the student may read the explanation of a part of an answer: all of
+// them, or those of their own answer, because the others can give the right one away.
+func (s *steps) toldWhy(id, part string) bool {
+	a := s.place.Answers[id]
+	return s.p.draft.Reveal() == "full" || a.Option == part || slices.Contains(a.IDs, part) || a.Rows[part] != ""
 }
 
 // explained lists the explanations students may see, for their files.

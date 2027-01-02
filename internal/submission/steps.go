@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"reflect"
 	"slices"
 	"time"
 
@@ -48,8 +49,9 @@ type shifted struct {
 }
 
 // Step lets a running attempt go on. Everything that changed is stored before the page learns
-// of it, and the attempt is played again from what is stored every time, so a server that stops
+// of it, and an attempt can always be played again from what is stored, so a server that stops
 // at any moment goes on from the same place. Without an event it only tells where the student is.
+// An event without a number comes after all others: the last answer, sent with the hand-in.
 func (s *IntakeService) Step(ctx context.Context, attemptToken string, doc *soal.Document, in *StepEvent, now time.Time) (*StepAnswer, error) {
 	if attemptToken == "" {
 		return nil, ErrAttemptNotFound
@@ -76,45 +78,31 @@ func (s *IntakeService) Step(ctx context.Context, attemptToken string, doc *soal
 	if held > 0 {
 		return nil, ErrAttemptHeld
 	}
-	var raw string
-	if err := tx.QueryRowContext(ctx, `SELECT paper FROM exam_paper WHERE attempt_id=?`, owner.key).Scan(&raw); errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrNoPaper
-	} else if err != nil {
-		return nil, fmt.Errorf("step: read paper: %w", err)
+	over := CheckOver(ctx, tx, owner.tenantID, attemptToken, now)
+	if over != nil && !errors.Is(over, ErrGraceExceeded) {
+		return nil, over
 	}
-	var paper soal.Paper
-	if err := json.Unmarshal([]byte(raw), &paper); err != nil {
-		return nil, fmt.Errorf("step: read paper: %w", err)
-	}
-	run, err := doc.Steps(&paper)
+	p, err := s.openPlay(ctx, tx, owner.key, doc)
 	if err != nil {
 		return nil, err
 	}
-	steps, err := readSteps(ctx, tx, owner.key)
-	if err != nil {
-		return nil, err
-	}
-	var last loggedStep
-	var newest loggedStep // of the page
-	for _, e := range steps {
-		if err := play(run, e); err != nil {
-			return nil, fmt.Errorf("step %d: %w", e.seq, err)
-		}
-		if last = e; e.n > 0 {
-			newest = e
-		}
-	}
-	at := max(now.UnixMilli(), last.at) // the clock of a server can be put back
+	delete(s.plays, owner.key)            // kept again only when it is the same as what is stored
+	at := max(now.UnixMilli(), p.last.at) // the clock of a server can be put back
 	answer := func(all bool) (*StepAnswer, error) {
-		reply, err := run.Reply(time.UnixMilli(at), all)
-		return &StepAnswer{Next: newest.n + 1, Reply: reply}, err
+		reply, err := p.run.Reply(time.UnixMilli(at), all)
+		return &StepAnswer{Next: p.newest.n + 1, Reply: reply}, err
 	}
-	if in != nil && in.N <= newest.n {
+	if in != nil && in.N == 0 {
+		in = &StepEvent{N: p.newest.n + 1, Event: in.Event}
+	}
+	if in != nil && in.N <= p.newest.n {
 		// Sent again because the reply was lost, or by a page that is behind.
-		again := in.N == newest.n && last.seq == newest.seq && bytes.Equal(in.Event, newest.event)
+		again := in.N == p.newest.n && p.last.seq == p.newest.seq && bytes.Equal(in.Event, p.newest.event)
+		p.run.Again()
 		out, err := answer(!again)
 		if err == nil {
 			out.Stale = !again
+			s.keepPlay(owner.key, p)
 		}
 		return out, err
 	}
@@ -126,19 +114,17 @@ func (s *IntakeService) Step(ctx context.Context, attemptToken string, doc *soal
 		if err != nil {
 			return fmt.Errorf("store step: %w", err)
 		}
-		if last = e; e.n > 0 {
-			newest = e
-		}
+		p.note(e)
 		return nil
 	}
-	lost, err := takePauses(ctx, tx, owner.key, last.at, at)
+	lost, err := takePauses(ctx, tx, owner.key, p.last.at, at)
 	if err != nil {
 		return nil, err
 	}
 	if lost > 0 {
 		event, _ := json.Marshal(shifted{lost})
-		e := loggedStep{seq: last.seq + 1, at: at, event: event}
-		if err := errors.Join(play(run, e), store(e)); err != nil {
+		e := loggedStep{seq: p.last.seq + 1, at: at, event: event}
+		if err := errors.Join(playStep(p.run, e), store(e)); err != nil {
 			return nil, err
 		}
 	}
@@ -146,21 +132,39 @@ func (s *IntakeService) Step(ctx context.Context, attemptToken string, doc *soal
 	if in != nil {
 		event = *in
 	}
-	kept, err := run.Do(event.Event, time.UnixMilli(at))
-	if err != nil {
-		return nil, errors.Join(ErrBadStep, err)
+	refused := false
+	if over != nil {
+		// What was written counts, but nothing new is opened any more.
+		event.Event, refused = lastWords(event.Event)
+		if event.Event == nil && in != nil {
+			return nil, over
+		}
+	}
+	kept, opened := soal.KeptNot, len(p.run.State().Steps.Open)
+	if event.Event != nil {
+		if kept, err = p.run.Do(event.Event, time.UnixMilli(at)); err != nil {
+			return nil, errors.Join(ErrBadStep, err)
+		}
+	} else {
+		p.run.Again()
+	}
+	if over != nil && len(p.run.State().Steps.Open) > opened {
+		return nil, over
 	}
 	if kept != soal.KeptNot {
-		e := loggedStep{seq: last.seq + 1, n: event.N, at: at, saved: kept == soal.KeptSave, event: event.Event}
-		if e.saved && last.saved {
-			e.seq = last.seq
+		e := loggedStep{seq: p.last.seq + 1, n: event.N, at: at, saved: kept == soal.KeptSave, event: event.Event}
+		if e.saved && p.last.saved {
+			e.seq = p.last.seq
+		}
+		if e.seq > maxSteps {
+			return nil, ErrBadStep
 		}
 		if err := store(e); err != nil {
 			return nil, err
 		}
 	}
 	if changed {
-		if err := keepState(ctx, tx, owner, &paper, run.State(), time.UnixMilli(at)); err != nil {
+		if err := keepState(ctx, tx, owner, p.paper, p.run.State(), time.UnixMilli(at)); err != nil {
 			return nil, err
 		}
 	}
@@ -176,10 +180,129 @@ func (s *IntakeService) Step(ctx context.Context, attemptToken string, doc *soal
 			return nil, fmt.Errorf("store step: %w", err)
 		}
 	}
+	s.keepPlay(owner.key, p)
+	if refused {
+		return nil, over
+	}
 	return out, nil
 }
 
-func play(run soal.Steps, e loggedStep) error {
+// maxSteps is far more than any attempt takes, also with tries without a limit.
+const maxSteps = 5000
+
+// lastWords is what still counts of an event after the end: the answer to the question that is
+// open. refused tells that the student did not go on with it.
+func lastWords(event json.RawMessage) (out json.RawMessage, refused bool) {
+	var in map[string]json.RawMessage
+	if json.Unmarshal(event, &in) != nil {
+		return nil, true
+	}
+	switch string(in["action"]) {
+	case `"save"`:
+		return event, false
+	case `"next"`:
+		if len(in["answers"]) > 0 {
+			in["action"] = json.RawMessage(`"save"`)
+			out, _ = json.Marshal(in)
+		}
+	}
+	return out, true
+}
+
+// play is an attempt as far as it is stored. It is kept between two steps, so that the events
+// are only played again after the server was off.
+type play struct {
+	doc          *soal.Document
+	paper        *soal.Paper
+	run          soal.Steps
+	last, newest loggedStep // newest is of the page, last can be of the server
+}
+
+func (p *play) note(e loggedStep) {
+	if p.last = e; e.n > 0 {
+		p.newest = e
+	}
+}
+
+func (s *IntakeService) keepPlay(key string, p *play) {
+	if s.plays == nil || len(s.plays) >= 2000 {
+		s.plays = map[string]*play{} // those who still work are played again once
+	}
+	s.plays[key] = p
+}
+
+func (s *IntakeService) openPlay(ctx context.Context, tx *sql.Tx, key string, doc *soal.Document) (*play, error) {
+	if p := s.plays[key]; p != nil && p.doc == doc {
+		// Others write here as well, for example when an exam is opened again.
+		last, err := readSteps(ctx, tx, `SELECT seq,n,saved,at_ms,event FROM exam_step WHERE attempt_id=? ORDER BY seq DESC LIMIT 1`, key)
+		if err != nil {
+			return nil, err
+		}
+		if len(last) == 0 {
+			last = []loggedStep{{}}
+		}
+		if reflect.DeepEqual(last[0], p.last) {
+			return p, nil
+		}
+	}
+	var raw string
+	if err := tx.QueryRowContext(ctx, `SELECT paper FROM exam_paper WHERE attempt_id=?`, key).Scan(&raw); errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNoPaper
+	} else if err != nil {
+		return nil, fmt.Errorf("step: read paper: %w", err)
+	}
+	p := &play{doc: doc, paper: &soal.Paper{}}
+	if err := json.Unmarshal([]byte(raw), p.paper); err != nil {
+		return nil, fmt.Errorf("step: read paper: %w", err)
+	}
+	var err error
+	if p.run, err = doc.Steps(p.paper); err != nil {
+		return nil, err
+	}
+	steps, err := readSteps(ctx, tx, `SELECT seq,n,saved,at_ms,event FROM exam_step WHERE attempt_id=? ORDER BY seq`, key)
+	if err != nil {
+		return nil, err
+	}
+	for _, e := range steps {
+		if err := playStep(p.run, e); err != nil {
+			return nil, fmt.Errorf("step %d: %w", e.seq, err)
+		}
+		p.note(e)
+	}
+	return p, nil
+}
+
+// LateAnswer returns what an attempt would hold with an answer that only the device has and
+// that came too late to be taken. Nothing is stored: a person decides about it. Without paper
+// the answer changes nothing.
+func LateAnswer(ctx context.Context, database *sql.DB, attemptID string, doc *soal.Document, event json.RawMessage) (*soal.Paper, []soal.Answer, error) {
+	event, _ = lastWords(event)
+	if event == nil {
+		return nil, nil, nil
+	}
+	tx, err := database.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, nil, err
+	}
+	defer tx.Rollback()
+	p, err := (&IntakeService{}).openPlay(ctx, tx, attemptID, doc)
+	if errors.Is(err, ErrNoPaper) || err == nil && p.last.seq == 0 {
+		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	// Nobody knows when it was written, so the time of the question is not held against it.
+	kept, err := p.run.Do(event, time.UnixMilli(p.last.at))
+	if err != nil || kept != soal.KeptSave {
+		return nil, nil, nil
+	}
+	state := p.run.State()
+	p.paper.Steps = &state.Steps
+	return p.paper, state.Answers, nil
+}
+
+func playStep(run soal.Steps, e loggedStep) error {
 	if e.n == 0 {
 		var s shifted
 		if json.Unmarshal(e.event, &s) == nil && s.Shift > 0 {
@@ -191,8 +314,8 @@ func play(run soal.Steps, e loggedStep) error {
 	return err
 }
 
-func readSteps(ctx context.Context, tx *sql.Tx, attemptID string) ([]loggedStep, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT seq,n,saved,at_ms,event FROM exam_step WHERE attempt_id=? ORDER BY seq`, attemptID)
+func readSteps(ctx context.Context, tx *sql.Tx, query, attemptID string) ([]loggedStep, error) {
+	rows, err := tx.QueryContext(ctx, query, attemptID)
 	if err != nil {
 		return nil, fmt.Errorf("read steps: %w", err)
 	}

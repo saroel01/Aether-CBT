@@ -60,6 +60,27 @@ func packageForReplacement(c *fiber.Ctx, tx *sql.Tx, id int) (int, error) {
 	return owner, nil
 }
 
+var errPracticeSwap = errors.New("practice and other questions cannot take each other's place")
+
+// checkPracticeSwap refuses practice in place of other questions, or the other way round, for
+// an exam that was planned: it runs in another way and counts differently.
+func checkPracticeSwap(ctx context.Context, tx *sql.Tx, id int, summaryJSON string) error {
+	var was, used bool
+	if err := tx.QueryRowContext(ctx, `SELECT `+practicePackage("p")+`,EXISTS(SELECT 1 FROM exam e WHERE e.soal_package_id=p.id AND e.deleted_at IS NULL) FROM soal_package p WHERE p.id=?`, id).Scan(&was, &used); err != nil {
+		return err
+	}
+	var is struct{ Steps bool }
+	if summaryJSON != "" {
+		if err := json.Unmarshal([]byte(summaryJSON), &is); err != nil {
+			return err
+		}
+	}
+	if used && was != is.Steps {
+		return errPracticeSwap
+	}
+	return nil
+}
+
 func packageChangeError(c *fiber.Ctx, err error) error {
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
@@ -68,6 +89,8 @@ func packageChangeError(c *fiber.Ctx, err error) error {
 		return utils.ErrorResponse(c, 403, "Hanya guru pembuat soal dan admin yang bisa mengubah soal ini.")
 	case errors.Is(err, errPackageStarted):
 		return utils.ErrorResponse(c, 409, "Ujian dengan soal ini sudah dimulai, jadi soalnya tidak bisa diganti lagi. Setelah ujian selesai, soal yang salah bisa dikoreksi nilainya di Analisis soal.")
+	case errors.Is(err, errPracticeSwap):
+		return utils.ErrorResponse(c, 409, "Soal ini sudah dijadwalkan. Kuis latihan dan soal biasa tidak bisa saling menggantikan. Unggah sebagai soal baru, lalu buat jadwal baru.")
 	case errors.Is(err, errPackageTransfer):
 		return utils.ErrorResponse(c, 409, "Soal ini sedang disiapkan untuk ujian tanpa internet. Batalkan dulu serah terimanya sebelum mengganti soal.")
 	case errors.Is(err, errTeachingLock):
@@ -169,6 +192,9 @@ func stagePackageReplacement(c *fiber.Ctx) error {
 	}
 	defer tx.Rollback()
 	if _, err := packageForReplacement(c, tx, id); err != nil {
+		return packageChangeError(c, err)
+	}
+	if err := checkPracticeSwap(ctx, tx, id, in.GradingSummaryJSON); err != nil {
 		return packageChangeError(c, err)
 	}
 	// Someone may close the page without deciding. Drop what they left behind.
@@ -325,6 +351,9 @@ func confirmPackageReplacement(c *fiber.Ctx) error {
 		return teachingError(c)
 	}
 	in.AnswerKeyJSON = in.AnswerKey
+	if err := checkPracticeSwap(ctx, tx, id, in.GradingSummaryJSON); err != nil {
+		return packageChangeError(c, err)
+	}
 	labels, suggestions, summary, err := carryBlueprint(ctx, tx, id, questions)
 	if err != nil {
 		return teachingError(c)

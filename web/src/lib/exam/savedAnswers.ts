@@ -96,6 +96,6 @@ export function dropOldAnswers(storage: Storage | null, now = Date.now()): void 
 	}
 }
 
-/** The body of a submission. */
-export const answersBody = (scope: AnswerScope, noId: string, answers: Answer[]): string =>
-	JSON.stringify({ attempt_token: scope.attemptToken, no_id: noId, answers });
+/** The body of a submission. held is the last answer of practice that the server does not have yet. */
+export const answersBody = (scope: AnswerScope, noId: string, answers: Answer[], held?: unknown): string =>
+	JSON.stringify({ attempt_token: scope.attemptToken, no_id: noId, answers, ...(held ? { held } : {}) });

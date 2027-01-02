@@ -44,7 +44,7 @@ func (w *writer) extras(d quiz.Draft) {
 			}
 			if d.Style() == quiz.Practice { // explanations come with every question
 				for _, c := range explained(d, src) {
-					eachAsset(*c, func(asset string) { q.AfterFiles = append(q.AfterFiles, w.file(asset)) })
+					eachAsset(*c, func(asset string) { w.file(asset) })
 				}
 			}
 		}
