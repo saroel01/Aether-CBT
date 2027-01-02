@@ -40,9 +40,9 @@
 <Modal open title={root.crafter ? 'Ubah ulangan' : 'Ubah nama dan KKM'} size="sm" {onclose} closeOnBackdrop={!busy}>
 	<form id="rename-quiz" class="grid gap-field" onsubmit={save}>
 		<Input label="Nama ulangan" hint="Nama ini terlihat oleh siswa." bind:value={name} maxlength={120} required disabled={busy} />
-		<Input label="KKM" type="text" inputmode="decimal" maxlength={5} bind:value={kkm} required disabled={busy || fixedKkm}
+		{#if !root.ability}<Input label="KKM" type="text" inputmode="decimal" maxlength={5} bind:value={kkm} required disabled={busy || fixedKkm}
 			hint={fixedKkm ? 'Remedialnya sudah dibuat, jadi KKM tidak bisa diubah lagi.' : 'Nilai siswa tetap. Yang berubah hanya siapa yang tuntas.'}
-			error={kkm && readKkm(kkm) === null ? 'Isi antara 0 dan 100.' : ''} />
+			error={kkm && readKkm(kkm) === null ? 'Isi antara 0 dan 100.' : ''} />{/if}
 		{#if root.crafter}<ScreenChoice bind:screen bind:animate bind:counted practice={root.practice} path={`/teacher/teaching/packages/${root.package_id}`} name={root.package_name} locked={root.screen_locked} disabled={busy} />{/if}
 		{#if issue}<p role="alert" class="t-sm text-[var(--status-danger)]">{issue}</p>{/if}
 	</form>

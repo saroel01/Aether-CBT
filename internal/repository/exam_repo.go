@@ -39,6 +39,9 @@ const SessionOpened = `(EXISTS(SELECT 1 FROM cek_login l WHERE l.session_id=s.id
 // ErrPracticeTryout refuses practice as a tryout.
 var ErrPracticeTryout = errors.New("practice cannot be a tryout")
 
+// ErrAbilityTryout refuses a test of ability as a tryout, which compares scores.
+var ErrAbilityTryout = errors.New("a test of ability cannot be a tryout")
+
 // ErrScreenLocked refuses another screen for an exam that a student already opened.
 var ErrScreenLocked = errors.New("exam screen is fixed once a student opened the exam")
 
@@ -94,7 +97,8 @@ func (r *ExamRepository) packageExists(tenantID, packageID int) (bool, error) {
 
 // validateReferences checks that the mapel (required) and the optional soal package both
 // belong to the tenant, returning ErrInvalidReference otherwise (Requirements 2.2, 2.3).
-func (r *ExamRepository) validateReferences(tenantID int, in ExamInput) error {
+// A test of ability has no score, so its passing grade is dropped.
+func (r *ExamRepository) validateReferences(tenantID int, in *ExamInput) error {
 	ok, err := r.mapelExists(tenantID, in.MapelID)
 	if err != nil {
 		return err
@@ -110,12 +114,18 @@ func (r *ExamRepository) validateReferences(tenantID int, in ExamInput) error {
 		if !ok {
 			return ErrInvalidReference
 		}
-		var practice bool
-		if err := r.db.QueryRow(`SELECT COALESCE(json_extract(NULLIF(grading_summary_json,''),'$.steps'),0) FROM soal_package WHERE id=?`, *in.SoalPackageID).Scan(&practice); err != nil {
+		var practice, ability bool
+		if err := r.db.QueryRow(`SELECT COALESCE(json_extract(NULLIF(grading_summary_json,''),'$.steps'),0),COALESCE(json_type(NULLIF(grading_summary_json,''),'$.ability') IS 'object',0) FROM soal_package WHERE id=?`, *in.SoalPackageID).Scan(&practice, &ability); err != nil {
 			return err
 		}
 		if practice && in.Jenis == models.ExamKindTryout {
 			return ErrPracticeTryout
+		}
+		if ability {
+			if in.Jenis == models.ExamKindTryout {
+				return ErrAbilityTryout
+			}
+			in.KKM = 0
 		}
 	}
 	return nil
@@ -123,7 +133,7 @@ func (r *ExamRepository) validateReferences(tenantID int, in ExamInput) error {
 
 // Create inserts a new exam definition after validating its references (Requirement 2.1).
 func (r *ExamRepository) Create(tenantID int, in ExamInput) (*models.Exam, error) {
-	if err := r.validateReferences(tenantID, in); err != nil {
+	if err := r.validateReferences(tenantID, &in); err != nil {
 		return nil, err
 	}
 	durasi := in.DurasiMenit
@@ -198,7 +208,7 @@ func (r *ExamRepository) Update(tenantID, id int, in ExamInput) (*models.Exam, e
 	if in.Jenis == "" {
 		in.Jenis = old.Jenis
 	}
-	if err := r.validateReferences(tenantID, in); err != nil {
+	if err := r.validateReferences(tenantID, &in); err != nil {
 		return nil, err
 	}
 	if in.SoalPackageID == nil {

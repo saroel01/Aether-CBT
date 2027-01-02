@@ -22,6 +22,7 @@
 	import Spinner from '#lib/components/ui/Spinner.svelte';
 	import StatusBadge from '#lib/components/ui/StatusBadge.svelte';
 	import FollowUp from './FollowUp.svelte';
+	import AbilityScores from './AbilityScores.svelte';
 	import QuizScores from './QuizScores.svelte';
 	import RenameQuiz from './RenameQuiz.svelte';
 
@@ -43,7 +44,7 @@
 	let removing = $state(false);
 	let renaming = $state(false);
 	let planning = $state<QuizKind>();
-	let downloading = $state(false);
+	let downloading = $state<'xlsx' | 'lembar'>();
 	let banner = $state<SubmissionFailuresBanner>();
 	let inFlight: Promise<void> | undefined;
 
@@ -116,11 +117,11 @@
 		} finally { busy = false; }
 	}
 
-	async function download(): Promise<void> {
-		downloading = true;
-		try { await apiDownloadBlob(`${base}/scores/xlsx`, 'nilai-ulangan.xlsx'); }
+	async function download(what: 'xlsx' | 'lembar'): Promise<void> {
+		downloading = what;
+		try { await apiDownloadBlob(`${base}/scores/${what}`, what === 'xlsx' ? 'nilai-ulangan.xlsx' : 'lembar-hasil.pdf'); }
 		catch (e) { toastState.error(getErrorMessage(e, 'Nilai belum dapat diunduh.')); }
-		finally { downloading = false; }
+		finally { downloading = undefined; }
 	}
 
 	onMount(() => {
@@ -155,6 +156,7 @@
 		<StatusBadge tone={QUIZ_STATE[quiz.state].tone}>{QUIZ_STATE[quiz.state].label}</StatusBadge>
 		<p class="t-body tabular flex min-w-0 flex-wrap gap-x-3">
 			{#if left}<strong class="font-semibold">{left}</strong>{/if}<span class="text-[var(--text-secondary)]">{formatDateTime(quiz.start_at, zone)} – {formatTime(quiz.end_at, zone).slice(0, 5)} {schoolZoneLabel(zone)}, {quiz.minutes} menit mengerjakan</span>
+			{#if quiz.ability}<span class="text-[var(--text-secondary)]">Tes kemampuan</span>{/if}
 			{#if quiz.practice}<span class="text-[var(--text-secondary)]">Latihan, {quiz.counted ? 'masuk nilai' : 'tidak masuk nilai'}</span>{/if}
 		</p>
 		<div class="acts">
@@ -184,16 +186,19 @@
 
 	<div class="views">
 		<SegmentedControl ariaLabel="Tampilan" value={shownView} onchange={(v) => (view = v)}
-			options={[{ value: 'live', label: quiz.state === 'over' ? 'Siswa' : 'Pantau siswa' }, { value: 'scores', label: 'Nilai' }]} />
+			options={[{ value: 'live', label: quiz.state === 'over' ? 'Siswa' : 'Pantau siswa' }, { value: 'scores', label: root.ability ? 'Hasil' : 'Nilai' }]} />
 		{#if shownView === 'scores'}
-			<Button size="sm" variant="secondary" loading={downloading} disabled={!detail.scores.length} onclick={() => void download()}><Icon name="download" size={16} />Unduh Excel</Button>
+			<div class="flex flex-wrap gap-2">
+				{#if root.ability}<Button size="sm" variant="secondary" loading={downloading === 'lembar'} disabled={!detail.scores.some((s) => s.ability)} onclick={() => void download('lembar')}><Icon name="download" size={16} />Lembar tiap siswa</Button>{/if}
+				<Button size="sm" variant="secondary" loading={downloading === 'xlsx'} disabled={!detail.scores.length} onclick={() => void download('xlsx')}><Icon name="download" size={16} />Unduh Excel</Button>
+			</div>
 		{/if}
 	</div>
 
 	<div class="mt-4 empty:hidden"><SubmissionFailuresBanner bind:this={banner} {zone} base={base + '/supervision'} ondecided={() => void load(true)} /></div>
 
 	{#if shownView === 'scores'}
-		<div class="mt-4"><QuizScores scores={detail.scores} kkm={root.kkm} /></div>
+		<div class="mt-4">{#if root.ability}<AbilityScores scores={detail.scores} {base} />{:else}<QuizScores scores={detail.scores} kkm={root.kkm} />{/if}</div>
 	{:else if quiz.state === 'over'}
 		<div class="mt-4 grid grid-cols-1 gap-4">
 			<StudentBoard {students} sessionId={id} base={base + '/supervision'} canAct={!error} {zone} emptyHint="Pastikan siswa sudah terdaftar di kelasnya." onchanged={() => load(true)} />

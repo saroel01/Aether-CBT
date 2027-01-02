@@ -126,6 +126,7 @@ func getPackageSample(c *fiber.Ctx) error {
 	if err != nil {
 		return utils.ErrorResponse(c, 422, "Isi soal ini tidak bisa ditampilkan.")
 	}
+	paper = paper.Whole() // a test in two parts is shown with the easiest way through
 	sheet, ok := paper.Sheet(doc)
 	if !ok || len(sheet.Questions) == 0 {
 		return utils.ErrorResponse(c, 422, "Isi soal ini tidak bisa ditampilkan.")

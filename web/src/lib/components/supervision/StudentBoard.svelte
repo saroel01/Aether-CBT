@@ -151,8 +151,10 @@
 
 	// Scores stay hidden until asked for, and hide again whenever the page is opened.
 	let showScores = $state(false);
+	const ability = $derived(students.some((s) => s.ability));
 	const hasScores = $derived(students.some((s) => scoreText(s)));
 	function scoreText(s: LiveStudentStatus): string {
+		if (s.ability) return s.ability.title;
 		if (!s.awaiting_correction) return formatScore(s.nilai);
 		return formatScore(s.nilai_sementara) || 'Menunggu koreksi';
 	}
@@ -362,7 +364,7 @@
 		</div>
 		{#if hasScores}
 			<Button variant="secondary" size="sm" class="show-scores" aria-pressed={showScores} onclick={() => (showScores = !showScores)}>
-				<Icon name={showScores ? 'eye-off' : 'eye'} size={16} /> {showScores ? 'Sembunyikan nilai' : 'Tampilkan nilai'}
+				<Icon name={showScores ? 'eye-off' : 'eye'} size={16} /> {showScores ? 'Sembunyikan' : 'Tampilkan'} {ability ? 'hasil' : 'nilai'}
 			</Button>
 		{/if}
 		</div>
@@ -381,7 +383,7 @@
 			<EmptyState icon="search" title="Tidak ada siswa yang cocok" description="Ubah kata pencarian atau pilih status lain." />
 		{:else}
 			<div class="row head t-sm font-medium text-[var(--text-muted)]" aria-hidden="true">
-				<span class="who">Siswa</span><span class="class">{makeup ? 'Mapel dan kelas' : showRoom ? 'Kelas dan ruang' : 'Kelas'}</span><span class="state">Status</span><span class="exits">Keluar layar</span>{#if showScores}<span class="score">Nilai</span>{/if}
+				<span class="who">Siswa</span><span class="class">{makeup ? 'Mapel dan kelas' : showRoom ? 'Kelas dan ruang' : 'Kelas'}</span><span class="state">Status</span><span class="exits">Keluar layar</span>{#if showScores}<span class="score">{ability ? 'Hasil' : 'Nilai'}</span>{/if}
 			</div>
 			<ul class="divide-y divide-[var(--border-default)] border-t border-[var(--border-default)]">
 				{#each filteredStudents as s (s.id)}
@@ -392,7 +394,7 @@
 						{#if s.tab_switches > 0}
 							<span class="exits t-sm tabular text-[var(--status-warning)]">{s.tab_switches} kali<span class="phone-only">&nbsp;keluar layar</span></span>
 						{/if}
-						{#if showScores && scoreText(s)}<span class="score t-sm tabular {s.awaiting_correction ? 'text-[var(--text-muted)]' : 'font-semibold'}">{#if !s.awaiting_correction || formatScore(s.nilai_sementara)}<span class="phone-only font-normal text-[var(--text-muted)]">Nilai&nbsp;</span>{/if}{scoreText(s)}{#if formatScore(s.nilai_sementara)}<span class="t-dense block">Sementara, {s.pending_essay_count} esai belum dinilai</span>{/if}</span>{/if}
+						{#if showScores && scoreText(s)}<span class="score t-sm tabular {s.awaiting_correction ? 'text-[var(--text-muted)]' : 'font-semibold'}">{#if !s.ability && (!s.awaiting_correction || formatScore(s.nilai_sementara))}<span class="phone-only font-normal text-[var(--text-muted)]">Nilai&nbsp;</span>{/if}{scoreText(s)}{#if formatScore(s.nilai_sementara)}<span class="t-dense block">Sementara, {s.pending_essay_count} esai belum dinilai</span>{/if}</span>{/if}
 					{/snippet}
 					<li>
 						{#if actionable(s)}

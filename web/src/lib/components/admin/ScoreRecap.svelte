@@ -1,4 +1,5 @@
 <script lang="ts">
+	import AbilityDialog from '#lib/components/results/AbilityDialog.svelte';
 	import LoadIssue from '#lib/components/admin/LoadIssue.svelte';
 	import PageWindow from '#lib/components/admin/PageWindow.svelte';
 	import { onMount } from 'svelte';
@@ -56,6 +57,9 @@
 	let scoreFormat = $state<ExportFormat>('xlsx');
 	let essayFormat = $state<ExportFormat>('xlsx');
 	let exportingScores = $state(false);
+	let exportingSheets = $state(false);
+	let opened = $state.raw<ExamResultRow>();
+	const levels = $derived(results.length > 0 && results.every((r) => r.ability));
 	let exportingEssays = $state(false);
 
 	const formatOptions: ReadonlyArray<SegmentOption<ExportFormat>> = [
@@ -74,8 +78,9 @@
 		...(Object.keys(RESULT_KIND_LABEL) as ResultKind[]).map((value) => ({ value, label: RESULT_KIND_LABEL[value] }))
 	];
 	// Schools that only hold semester exams need no such choice.
-	// Practice shows only when it is asked for, so then there is always a choice.
-	const showKinds = $derived(filterKind !== '' || sessionChoices.some((s) => s.kind === 'latihan') || new Set(sessionChoices.map((s) => s.kind)).size > 1);
+	// Practice and tests of ability show only when they are asked for, so then there is always a choice.
+	const apart = $derived(sessionChoices.some((s) => s.kind === 'latihan' || s.kind === 'kemampuan'));
+	const showKinds = $derived(filterKind !== '' || apart || new Set(sessionChoices.map((s) => s.kind)).size > 1);
 
 	const classOptions = $derived<ReadonlyArray<SelectOption<number>>>([
 		{ value: 0, label: 'Semua kelas' },
@@ -121,7 +126,7 @@
 			]);
 			sessionChoices = (Array.isArray(sessRes.data) ? sessRes.data : []).map((s) => ({
 				value: s.id,
-				kind: s.latihan ? 'latihan' : s.jenis,
+				kind: s.kemampuan ? 'kemampuan' : s.latihan ? 'latihan' : s.jenis,
 				label: s.exam_nama && s.nama && s.exam_nama !== s.nama ? `${s.exam_nama}, ${s.nama}` : s.exam_nama || s.nama
 			}));
 			classChoices = (Array.isArray(clsRes.data) ? clsRes.data : []).map((c) => ({ value: c.id, label: c.nama_kelas }));
@@ -198,6 +203,18 @@
 			toastState.error(getErrorMessage(err, 'Gagal mengunduh rekap nilai.'));
 		} finally {
 			exportingScores = false;
+		}
+	}
+
+	async function handleExportSheets(): Promise<void> {
+		exportingSheets = true;
+		try {
+			await apiDownloadBlob(`${base}/export/lembar${downloadQuery()}`, 'lembar-hasil.pdf');
+			toastState.success('Lembar hasil tiap siswa berhasil diunduh.');
+		} catch (err: unknown) {
+			toastState.error(getErrorMessage(err, 'Gagal mengunduh lembar hasil.'));
+		} finally {
+			exportingSheets = false;
 		}
 	}
 
@@ -298,7 +315,7 @@
 				<EmptyState
 					icon="bar-chart"
 					title="Belum ada hasil ujian"
-					description={teacher ? 'Nilai siswa muncul di sini begitu mereka mengumpulkan jawaban.' : ''}
+					description={apart ? 'Hasil latihan dan tes kemampuan tidak termasuk nilai. Pilih jenisnya di atas untuk melihatnya.' : teacher ? 'Nilai siswa muncul di sini begitu mereka mengumpulkan jawaban.' : ''}
 				/>
 			{/if}
 		{:else}
@@ -310,7 +327,7 @@
 							<th scope="col" class="py-2.5">Ujian</th>
 							<th scope="col" class="py-2.5">Dikumpulkan</th>
 							<th scope="col" class="py-2.5">Status</th>
-							<th scope="col" class="py-2.5 text-right">Nilai</th>
+							<th scope="col" class="py-2.5 text-right">{levels ? 'Hasil' : 'Nilai'}</th>
 						</tr></thead>
 						<tbody class="divide-y divide-[var(--border-default)]">
 							{#each visible as row (row.id)}
@@ -350,9 +367,11 @@
 											</p>
 										</div>
 									</td>
-									<td data-label="Nilai" class="py-2.5 lg:text-right">
+									<td data-label={row.ability ? 'Hasil' : 'Nilai'} class="py-2.5 lg:text-right">
 										<div>
-											{#if formatScore(row.nilai_sementara)}
+											{#if row.ability}
+												<button type="button" class="t-body font-semibold text-[var(--accent)] hover:underline lg:text-right" onclick={() => (opened = row)}>{row.ability.title}<span class="sr-only">, buka hasil {row.nama_peserta}</span></button>
+											{:else if formatScore(row.nilai_sementara)}
 												<span class="tabular text-[1.0625rem] text-[var(--text-secondary)]">{formatScore(row.nilai_sementara)}</span>
 												<span class="t-dense block text-[var(--text-muted)]">Nilai sementara, {row.pending_essay_count} esai belum dinilai</span>
 											{:else}
@@ -372,18 +391,33 @@
 
 </div>
 
-<Modal bind:open={downloadOpen} title="Unduh nilai" size="sm">
+{#if opened?.ability}
+	{@const row = opened}
+	<AbilityDialog name={row.nama_peserta} detail={[row.no_id, row.nama_kelas, row.exam_nama || row.nama_mapel].filter((part) => part && part !== '—').join(', ')} result={opened.ability}
+		sheet={`${base}/export/lembar?hasil_tes_id=${row.id}`} onclose={() => (opened = undefined)} />
+{/if}
+
+<Modal bind:open={downloadOpen} title={levels ? 'Unduh hasil' : 'Unduh nilai'} size="sm">
 	{#if !loading && appliedQuery !== buildQueryParams()}
 		<p class="t-sm mb-4 text-[var(--status-warning)]">Tekan tombol cari dulu agar pencarian ikut diterapkan.</p>
 	{/if}
 	<div class="grid gap-5">
 		<div>
-			<h3 class="card-title">Rekap nilai</h3>
+			<h3 class="card-title">{levels ? 'Daftar hasil' : 'Rekap nilai'}</h3>
 			<div class="mt-2 flex flex-wrap items-center justify-between gap-3">
 				<SegmentedControl options={formatOptions} bind:value={scoreFormat} ariaLabel="Bentuk berkas rekap nilai" compact />
 				<Button disabled={!canExport} loading={exportingScores} onclick={handleExportScores}><Icon name="download" size={16} /> Unduh</Button>
 			</div>
 		</div>
+		{#if levels}
+		<div class="border-t border-[var(--border-default)] pt-5">
+			<h3 class="card-title">Lembar tiap siswa</h3>
+			<div class="mt-2 flex flex-wrap items-center justify-between gap-3">
+				<p class="t-sm text-[var(--text-secondary)]">PDF, satu halaman per siswa untuk dibagikan.</p>
+				<Button variant="secondary" disabled={!canExport} loading={exportingSheets} onclick={handleExportSheets}><Icon name="download" size={16} /> Unduh</Button>
+			</div>
+		</div>
+		{/if}
 		{#if !teacher}
 		<div class="border-t border-[var(--border-default)] pt-5">
 			<h3 class="card-title">Jawaban esai</h3>

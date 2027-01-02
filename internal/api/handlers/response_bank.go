@@ -57,6 +57,7 @@ type responseItem struct {
 	tally     itemstats.Tally
 	taken     map[int]bool // students whose first time is in tally
 	choiceMap map[string]int
+	apart     bool   // of Part 2 of a test of ability: only students of one level got it
 	identity  string // equal for the same question with the same key in another edition
 }
 
@@ -126,6 +127,7 @@ type responseBank struct {
 	items    map[string]*responseItem
 	opinions []*opinionItem
 	expected []int
+	sets     []int // of Part 2 of a test of ability, by group; 0 for other groups
 	attempts int
 	complete bool
 }
@@ -145,9 +147,30 @@ type drawEvidence struct {
 }
 
 func (d drawEvidence) finish() {
-	if d.bank != nil && !slices.Equal(d.counts, d.bank.expected) {
+	if d.bank != nil && !d.fits() {
 		d.bank.complete = false
 	}
+}
+
+// fits tells whether the student got what the package gives: in a test of ability one set of
+// Part 2, or none when time ran out before it.
+func (d drawEvidence) fits() bool {
+	given := 0
+	for i, set := range d.bank.sets {
+		if set > 0 && d.counts[i] > 0 {
+			given = set
+		}
+	}
+	staged := slices.Max(append([]int{0}, d.bank.sets...)) > 0
+	for i, n := range d.counts {
+		switch set := d.bank.sets[i]; {
+		case n == d.bank.expected[i] && (set == 0 || set == given):
+		case n == 0 && staged && (set != given || given == 0):
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // The key expresses types in PascalCase; result XML uses lowerCamelCase+Question.
@@ -201,6 +224,7 @@ func newResponseBank(id int, name string, source ispring.AnswerKey) *responseBan
 			b.complete = false
 		}
 		b.expected = append(b.expected, n)
+		b.sets = append(b.sets, g.Set)
 		for _, qid := range g.QuestionIDs {
 			item := b.items[qid]
 			if item == nil || item.GroupIndex != 0 {
@@ -208,6 +232,9 @@ func newResponseBank(id int, name string, source ispring.AnswerKey) *responseBan
 			}
 			item.GroupIndex = i + 1
 			item.GroupName = g.Title
+			if g.Set > 0 {
+				item.NoClass, item.apart = "routed", true
+			}
 		}
 	}
 	for _, item := range b.items {

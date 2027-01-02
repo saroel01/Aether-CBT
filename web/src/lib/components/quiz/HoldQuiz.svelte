@@ -50,7 +50,10 @@
 		const own = held.filter((q) => q.subject_id === pkg.subject_id && !q.kind);
 		name = own.some((q) => q.name === pkg.name) ? `${pkg.name} (${own.filter((q) => q.package_id === pkg.id).length + 1})` : pkg.name;
 		const last = own[0] ?? held.find((q) => !q.kind);
-		if (last) { kkm = String(last.kkm).replace('.', ','); minutes = String(last.minutes); }
+		// A test of ability has no KKM to take over.
+		const graded = own.find((q) => !q.ability) ?? held.find((q) => !q.kind && !q.ability);
+		if (graded) kkm = String(graded.kkm).replace('.', ',');
+		if (last) { minutes = String(last.minutes); }
 		// As the teacher chose the last time.
 		const before = pkg.crafter ? held.find((q) => q.crafter && !q.kind && Boolean(q.practice) === Boolean(pkg.practice)) : undefined;
 		screen = before?.screen ?? 'cbt';
@@ -136,10 +139,10 @@
 			</fieldset>
 			<QuizTime {zone} bind:minutes bind:start disabled={busy} />
 			{#if pkg.crafter}<ScreenChoice bind:screen bind:animate bind:counted practice={pkg.practice} path={`/teacher/teaching/packages/${pkg.id}`} name={pkg.name} disabled={busy} />{/if}
-			<div class="kkm">
+			{#if !pkg.ability}<div class="kkm">
 				<Input label="KKM" type="text" inputmode="decimal" maxlength={5} bind:value={kkm} required disabled={busy}
 					error={kkm && readKkm(kkm) === null ? 'Isi antara 0 dan 100.' : ''} />
-			</div>
+			</div>{/if}
 			{#if clashes.length}
 				<div role="status" class="note">
 					<p class="font-semibold">Ada jadwal lain di jam yang sama</p>

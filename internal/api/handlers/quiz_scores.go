@@ -28,6 +28,9 @@ type quizScore struct {
 	RemedialState string   `json:"remedial_state,omitempty"`
 	Final         *float64 `json:"final,omitempty"`
 	Passed        *bool    `json:"passed,omitempty"`
+	// Ability is the result of a test of ability, in the place of every score.
+	Ability  *abilityView `json:"ability,omitempty"`
+	resultID int
 }
 
 type quizBook struct {
@@ -106,7 +109,7 @@ func compareLabels(a, b string) int {
 // attemptState is how far one student is in one exam that ends at end.
 func attemptState(over bool, end time.Time, s *LiveStudentStatus) string {
 	switch {
-	case s.Status == "submitted" && s.Nilai != nil:
+	case s.Status == "submitted" && (s.Nilai != nil || s.Ability != nil):
 		return "scored"
 	case s.Status == "submitted" && s.AwaitingCorrection:
 		return "essay"
@@ -137,6 +140,7 @@ func (q *quizScore) add(quiz quizItem, s *LiveStudentStatus) {
 		return // A makeup nobody came to never hides an earlier result.
 	}
 	q.State, q.Original, q.Provisional = state, s.Nilai, s.NilaiSementara
+	q.Ability, q.resultID = s.Ability, s.resultID
 	q.Makeup = quiz.Kind == quizMakeup && s.Status == "submitted"
 }
 
@@ -186,6 +190,12 @@ func (s *quizScore) note() string {
 	case "essay":
 		return "Esai belum dikoreksi"
 	}
+	if s.Ability != nil {
+		if s.Makeup {
+			return s.Ability.summary() + " Ikut susulan."
+		}
+		return s.Ability.summary()
+	}
 	if s.Remedial != nil {
 		return passedLabel(s.Passed) + ", sudah remedial"
 	}
@@ -200,6 +210,9 @@ func exportQuizScores(c *fiber.Ctx) error {
 	book, err := readQuizBook(c, quiz.RootID)
 	if err != nil {
 		return quizError(c, err)
+	}
+	if book.root.Ability {
+		return exportQuizAbilities(c, book)
 	}
 	f := excelize.NewFile()
 	defer f.Close()

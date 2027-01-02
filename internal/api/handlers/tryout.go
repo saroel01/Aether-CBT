@@ -248,6 +248,8 @@ type tryoutPackage struct {
 	Scored    bool   `json:"scored"`
 	// Practice cannot be part of a tryout.
 	Practice bool `json:"practice,omitempty"`
+	// Neither can a test of ability, which has no score.
+	Ability bool `json:"ability,omitempty"`
 	// Set for a copy that was made for one section of a tryout.
 	CopyOf int `json:"copy_of,omitempty"`
 	// What iSpring says about the questions. A student may get only some of them.
@@ -295,7 +297,7 @@ func tryoutOptions(c *fiber.Ctx) error {
  COALESCE((SELECT json_group_array(pc.class_id) FROM teaching_package_class pc WHERE pc.package_id=p.id),'[]'),
  p.answer_key_status NOT IN ('',?),`+packageQuestionCount+`,
  COALESCE(json_extract(p.grading_summary_json,'$.questions_per_student'),0),COALESCE(json_extract(p.grading_summary_json,'$.minutes'),0),
- CASE WHEN tp.package_id IS NULL THEN COALESCE(p.salinan_dari,0) ELSE 0 END,p.entry_path='quiz.json',`+practicePackage("p")+`
+ CASE WHEN tp.package_id IS NULL THEN COALESCE(p.salinan_dari,0) ELSE 0 END,p.entry_path='quiz.json',`+practicePackage("p")+`,`+abilityPackage("p")+`
  FROM soal_package p LEFT JOIN teaching_package tp ON tp.package_id=p.id LEFT JOIN teacher_account t ON t.id=tp.teacher_id
  WHERE p.tenant_id=? AND p.deleted_at IS NULL AND NOT `+packageReplaced+` AND NOT `+packageTransfer+` ORDER BY p.id DESC`, ispring.AnswerKeyNone, tenant)
 	if err != nil {
@@ -305,7 +307,7 @@ func tryoutOptions(c *fiber.Ctx) error {
 	for rows.Next() {
 		var p tryoutPackage
 		var classes string
-		if err := rows.Scan(&p.ID, &p.Name, &p.SubjectID, &p.Teacher, &classes, &p.Scored, &p.Questions, &p.PerStudent, &p.Minutes, &p.CopyOf, &p.Crafter, &p.Practice); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.SubjectID, &p.Teacher, &classes, &p.Scored, &p.Questions, &p.PerStudent, &p.Minutes, &p.CopyOf, &p.Crafter, &p.Practice, &p.Ability); err != nil {
 			return tryoutError(c, err)
 		}
 		if err := json.Unmarshal([]byte(classes), &p.ClassIDs); err != nil {
@@ -442,13 +444,13 @@ func (p *tryoutPartInput) packageFit(ctx context.Context, q queryer, tenant int,
 		return
 	}
 	var keyStatus string
-	var replaced, transferring, practice bool
-	err = q.QueryRowContext(ctx, `SELECT p.answer_key_status,`+practicePackage("p")+`,`+packageReplaced+`,`+packageTransfer+`,
+	var replaced, transferring, practice, ability bool
+	err = q.QueryRowContext(ctx, `SELECT p.answer_key_status,`+practicePackage("p")+`,`+abilityPackage("p")+`,`+packageReplaced+`,`+packageTransfer+`,
  EXISTS(SELECT 1 FROM teaching_package tp WHERE tp.package_id=p.id AND tp.subject_id<>?),
  EXISTS(SELECT 1 FROM teaching_package tp JOIN json_each(?) x WHERE tp.package_id=p.id
   AND NOT EXISTS(SELECT 1 FROM teaching_package_class pc WHERE pc.package_id=tp.package_id AND pc.class_id=x.value))
  FROM soal_package p WHERE p.id=? AND p.tenant_id=? AND p.deleted_at IS NULL`, p.SubjectID, string(ids), p.PackageID, tenant).
-		Scan(&keyStatus, &practice, &replaced, &transferring, &otherSubject, &otherClass)
+		Scan(&keyStatus, &practice, &ability, &replaced, &transferring, &otherSubject, &otherClass)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		err = quizRefuse("Pilih soal untuk " + p.subject + ".")
@@ -459,6 +461,8 @@ func (p *tryoutPartInput) packageFit(ctx context.Context, q queryer, tenant int,
 		err = quizRefuse("Soal " + p.subject + " sedang dipakai ujian di server lain.")
 	case practice:
 		err = quizRefuse("Soal " + p.subject + " adalah kuis latihan yang dikerjakan satu per satu, jadi tidak bisa dipakai untuk tryout.")
+	case ability:
+		err = quizRefuse("Soal " + p.subject + " adalah tes kemampuan yang tidak memakai nilai, jadi tidak bisa dipakai untuk tryout.")
 	case keyStatus == "" || keyStatus == ispring.AnswerKeyNone:
 		err = quizRefuse("Soal " + p.subject + " belum punya nilai. Isi nilai maksimal soal esainya lebih dulu.")
 	}

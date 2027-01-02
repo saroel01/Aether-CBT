@@ -117,12 +117,16 @@ func CreateExam(c *fiber.Ctx) error {
 		if errors.Is(err, repository.ErrPracticeTryout) {
 			return utils.ErrorResponse(c, fiber.StatusConflict, practiceTryout)
 		}
+		if errors.Is(err, repository.ErrAbilityTryout) {
+			return utils.ErrorResponse(c, fiber.StatusConflict, abilityTryout)
+		}
 		return utils.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to create exam")
 	}
 	return utils.SuccessResponse(c, exam, "Exam created")
 }
 
 const practiceTryout = "Kuis latihan dikerjakan satu per satu, jadi tidak bisa dipakai untuk tryout. Pilih jenis atau soal lain."
+const abilityTryout = "Tes kemampuan tidak memakai nilai, jadi tidak bisa dipakai untuk tryout. Pilih jenis atau soal lain."
 
 // UpdateExam updates an exam definition (Requirement 2.2, 2.3).
 func UpdateExam(c *fiber.Ctx) error {
@@ -147,6 +151,8 @@ func UpdateExam(c *fiber.Ctx) error {
 			return utils.ErrorResponse(c, fiber.StatusBadRequest, "Referenced mapel or soal package not found in tenant")
 		case errors.Is(err, repository.ErrPracticeTryout):
 			return utils.ErrorResponse(c, fiber.StatusConflict, practiceTryout)
+		case errors.Is(err, repository.ErrAbilityTryout):
+			return utils.ErrorResponse(c, fiber.StatusConflict, abilityTryout)
 		case errors.Is(err, repository.ErrScreenLocked):
 			return utils.ErrorResponse(c, fiber.StatusConflict, screenLocked)
 		case errors.Is(err, repository.ErrConflict):

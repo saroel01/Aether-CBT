@@ -52,7 +52,7 @@
 	.col{flex:1;display:flex;flex-direction:column}
 	main{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;position:relative;scrollbar-color:var(--border-strong) transparent;background:var(--bg-surface);scroll-padding-bottom:160px;outline:0}
 	.ft{grid-row:4;padding:8px var(--tepi) calc(8px + env(safe-area-inset-bottom,0px));background:var(--bg-surface);border-top:1px solid var(--border-default)}
-	.fi{display:grid;grid-template-columns:48px minmax(0,1fr) minmax(0,1fr);gap:8px}
+	.fi{display:grid;grid-template-columns:48px minmax(0,1fr) minmax(max-content,1fr);gap:8px}
 	.fi:not(:has(.flag)){grid-template-columns:48px minmax(0,1fr)}
 
 	/* tombol: satu keluarga */

@@ -48,6 +48,7 @@
 	let deleting = $state(false);
 
 	const mapelMap = $derived(new Map(subjects.map((m) => [m.id, m.nama_mapel])));
+	const ability = $derived(new Set(packages.filter((p) => p.grading_summary?.ability).map((p) => p.id)));
 	const practice = $derived(new Set(packages.filter((p) => p.grading_summary?.steps).map((p) => p.id)));
 	const pkgMap = $derived(new Map(packages.map((p) => [p.id, p.nama])));
 
@@ -256,7 +257,7 @@
 												<SubjectMark name={subject ?? ex.nama} />
 												<div class="min-w-0">
 													<p class="t-body font-medium">{ex.nama}</p>
-													<p class="t-sm font-normal text-[var(--text-muted)]">{ex.jenis && ex.jenis !== 'semester' ? `${EXAM_KIND_LABEL[ex.jenis]}, ` : ''}{subject ?? 'Mapel belum dipilih'}{ex.tingkat ? `, tingkat ${ex.tingkat}` : ''}{practice.has(ex.soal_package_id ?? 0) ? `, latihan ${ex.masuk_nilai ? 'masuk nilai' : 'tidak masuk nilai'}` : ''}</p>
+													<p class="t-sm font-normal text-[var(--text-muted)]">{ex.jenis && ex.jenis !== 'semester' ? `${EXAM_KIND_LABEL[ex.jenis]}, ` : ''}{subject ?? 'Mapel belum dipilih'}{ex.tingkat ? `, tingkat ${ex.tingkat}` : ''}{practice.has(ex.soal_package_id ?? 0) ? `, latihan ${ex.masuk_nilai ? 'masuk nilai' : 'tidak masuk nilai'}` : ''}{ability.has(ex.soal_package_id ?? 0) ? ', tes kemampuan' : ''}</p>
 												</div>
 											</div>
 										</td>
@@ -264,7 +265,7 @@
 											{ex.soal_package_id ? (pkgMap.get(ex.soal_package_id) ?? 'Soal tidak ditemukan') : 'Belum ada soal'}
 										</td>
 										<td data-label="Durasi" class="t-sm tabular py-3 text-[var(--text-secondary)]">{ex.durasi_menit} menit</td>
-										<td data-label="KKM" class="t-sm tabular py-3 text-[var(--text-secondary)]">{ex.kkm > 0 ? ex.kkm : 'Belum diisi'}</td>
+										<td data-label="KKM" class="t-sm tabular py-3 text-[var(--text-secondary)]">{ability.has(ex.soal_package_id ?? 0) ? 'Tanpa nilai' : ex.kkm > 0 ? ex.kkm : 'Belum diisi'}</td>
 										<td class="row-menu py-2 text-right">
 											<RowMenu label={ex.nama} actions={[
 												{ label: 'Ubah ujian', icon: 'edit', onselect: () => openEdit(ex) },
@@ -310,7 +311,7 @@
 
 		<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
 			<Input label="Lama ujian (menit)" type="number" min="1" max="1440" hint="Bisa diubah lagi di setiap jadwal." bind:value={formDurasi} required />
-			<Input label="Nilai ketuntasan / KKM (opsional)" type="number" min="0" max="100" placeholder="Kosongkan jika belum diatur" bind:value={formKkm} />
+			{#if !facts?.ability}<Input label="Nilai ketuntasan / KKM (opsional)" type="number" min="0" max="100" placeholder="Kosongkan jika belum diatur" bind:value={formKkm} />{/if}
 		</div>
 
 	</form>

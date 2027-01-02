@@ -94,12 +94,17 @@ func (e *crafterExam) sitCrafter(student int, pick func(q *soal.Question, k ispr
 	if err != nil || len(refused) > 0 {
 		e.Fatal(refused, err)
 	}
-	if _, err := e.intake.RecordFinalSubmission(ctx, submission.IntakeRequest{TenantID: 1, PesertaID: student, NoID: fmt.Sprintf("C-%d", student),
+	e.record(student, attempt, detail)
+	return paper
+}
+
+func (e *crafterExam) record(student int, attempt, detail string) {
+	e.Helper()
+	if _, err := e.intake.RecordFinalSubmission(e.Context(), submission.IntakeRequest{TenantID: 1, PesertaID: student, NoID: fmt.Sprintf("C-%d", student),
 		SessionID: sql.NullInt64{Int64: int64(e.session), Valid: true}, MapelID: sql.NullInt64{Int64: 2, Valid: true},
 		AttemptID: attempt, AttemptToken: attempt, Validasi: fmt.Sprintf("1_C-%d_%d", student, e.session), ScoreRaw: "0", MaxScoreRaw: "0", DetailXML: detail, SubmittedAt: time.Now().UTC()}); err != nil {
 		e.Fatal(err)
 	}
-	return paper
 }
 
 func solved(q *soal.Question, k ispring.KeyQuestion, item soal.PaperItem) soal.Answer {

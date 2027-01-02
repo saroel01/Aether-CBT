@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"strings"
@@ -52,6 +53,30 @@ type LiveStudentStatus struct {
 	// Status is the effective per-session state: not_logged_in | in_progress | locked |
 	// submitted | closed_no_submission. Computed from leases, receipts, results and history.
 	Status string `json:"status"`
+	// Ability is the result of a test of ability, which has no score.
+	Ability  *abilityView `json:"ability,omitempty"`
+	resultID int
+}
+
+// fillAbility puts the results of tests of ability in the place of scores.
+func fillAbility(list []LiveStudentStatus) error {
+	ids := []int{}
+	for i := range list {
+		if list[i].resultID > 0 {
+			ids = append(ids, list[i].resultID)
+		}
+	}
+	views, err := readAbilities(context.Background(), db.DB, ids)
+	if err != nil {
+		return err
+	}
+	for i := range list {
+		s := &list[i]
+		if s.Ability = views[s.resultID]; s.Ability != nil {
+			s.Skor, s.SkorMaks, s.Nilai, s.NilaiSementara = nil, nil, nil, nil
+		}
+	}
+	return nil
 }
 
 // fetchRoomStatus queries the per-student room overview, optionally scoped to a single
@@ -182,7 +207,7 @@ func queryRoomStatus(tenantID, ruangID, sessionID int, where string, whereArgs [
 	query := `
 		SELECT p.id, p.no_id, p.nama_peserta, COALESCE(p.kelas_id, 0), COALESCE(k.nama_kelas, '—'),
 		       cl.id IS NOT NULL, cl.login_time, cl.mapel_id, cl.session_id, COALESCE(cl.locked, 0), m.nama_mapel,
-		       ht.skor, ht.skor_maks, ht.status, ht.score_source, ht.waktu_selesai, ` + essayColumns + `,
+		       COALESCE(ht.id, 0), ht.skor, ht.skor_maks, ht.status, ht.score_source, ht.waktu_selesai, ` + essayColumns + `,
 		       -- A device transfer copies the running attempt to the history, so skip that copy.
 		       COALESCE(cl.exit_total, 0) + COALESCE((SELECT sum(h.exit_total) FROM cek_login_history h
 		           WHERE h.tenant_id = p.tenant_id AND h.peserta_id = p.id AND h.attempt_status <> 'transferred'` + historyScope + `), 0),
@@ -238,7 +263,7 @@ func queryRoomStatus(tenantID, ruangID, sessionID int, where string, whereArgs [
 		if err := rows.Scan(
 			&s.ID, &s.NoID, &s.NamaPeserta, &s.KelasID, &s.NamaKelas,
 			&s.IsLoggedIn, &loginTimeNull, &mapelIDNull, &sessionIDNull, &lockedInt, &namaMapelNull,
-			&skorNull, &skorMaksNull, &hasilStatusNull, &scoreSourceNull, &waktuSelesaiNull, &essays.pending, &essays.points, &essays.max,
+			&s.resultID, &skorNull, &skorMaksNull, &hasilStatusNull, &scoreSourceNull, &waktuSelesaiNull, &essays.pending, &essays.points, &essays.max,
 			&s.TabSwitches, &s.AnsweredCount, &s.TotalQuestions, &savedAtNull, &s.AutoCollected, &awaitingGrade, &archivedState,
 		); err != nil {
 			return nil, err
@@ -288,12 +313,17 @@ func queryRoomStatus(tenantID, ruangID, sessionID int, where string, whereArgs [
 			s.Status = "submitted"
 			s.Skor, s.SkorMaks, s.ScoreSource, s.HasilStatus, s.WaktuSelesai = nil, nil, nil, nil, nil
 			s.Nilai, s.NilaiSementara, s.PendingEssayCount, s.AwaitingCorrection = nil, nil, 0, false
+			s.resultID = 0
 		} else if s.Status == "not_logged_in" && archivedState == "closed_no_submission" {
 			s.Status = "closed_no_submission"
 		}
 		list = append(list, s)
 	}
-	return list, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	return list, fillAbility(list)
 }
 
 // computeStudentStatus derives the effective state: submitted beats locked beats in-progress;

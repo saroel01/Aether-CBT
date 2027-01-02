@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -51,6 +52,11 @@ func TestHandoffRoundTripOpinionsHTTP(t *testing.T) {
 // Practice that is a score here is one there, and every try counts the same.
 func TestHandoffRoundTripPracticeHTTP(t *testing.T) {
 	testHandoffRoundTrip(t, false, "", "latihan")
+}
+
+// The other server gives one of the sets, and the level comes back with the answers.
+func TestHandoffRoundTripAbilityHTTP(t *testing.T) {
+	testHandoffRoundTrip(t, false, "", "kemampuan")
 }
 
 func TestHandoffRoundTripVPSProxy(t *testing.T) {
@@ -312,6 +318,9 @@ func testHandoffRoundTrip(t *testing.T, withTransfer bool, nginx, crafterSample 
 		must(err)
 		paper, err := doc.Arrange(min(1, len(doc.Packs)), "0000002a")
 		must(err)
+		if crafterSample == "kemampuan" {
+			paper.Close(3, nil)
+		}
 		answers := make([]soal.Answer, len(paper.Items))
 		for i, item := range paper.Items {
 			q := &doc.Questions[item.Question]
@@ -329,6 +338,9 @@ func testHandoffRoundTrip(t *testing.T, withTransfer bool, nginx, crafterSample 
 			paper.Steps = &marks
 			answers[1] = soal.Answer{}
 		}
+		if paper.Stage != nil {
+			paper.Stage.Answers = answers[:paper.Stage.First]
+		}
 		composed, refused, err := soal.Compose(doc, paper, answers)
 		must(err)
 		if len(refused) > 0 {
@@ -342,6 +354,14 @@ func testHandoffRoundTrip(t *testing.T, withTransfer bool, nginx, crafterSample 
 		}
 		if crafterSample == "latihan" {
 			points -= 6 + 1
+		}
+		if crafterSample == "kemampuan" { // a student gets one set of three
+			points = 0
+			for _, item := range paper.Items {
+				if k, ok := key.Question(doc.Questions[item.Question].ID); ok {
+					points += k.Points
+				}
+			}
 		}
 	}
 	svc := submission.NewIntakeService(lan.db)
@@ -378,6 +398,18 @@ func testHandoffRoundTrip(t *testing.T, withTransfer bool, nginx, crafterSample 
 	  AND h.exam_session_id=10 AND h.skor=?1 AND d.answer_state='answered' AND ?2 IN ('',d.response_json) AND h.detail_xml=?3 AND i.status='graded'`, points, response, xml).Scan(&count))
 	if count != 1 && (crafterSample == "" || count == 0) {
 		t.Fatalf("expected one remapped, graded answer, got %d", count)
+	}
+	if crafterSample == "kemampuan" {
+		exec(src, "UPDATE soal_package SET grading_summary_json=?", pkg.GradingSummaryJSON)
+		for _, s := range []*site{src, lan} {
+			var id int
+			must(s.db.QueryRow("SELECT id FROM hasil_tes WHERE status='submitted'").Scan(&id))
+			views, err := readAbilities(ctx, s.db, []int{id})
+			must(err)
+			if v := views[id]; v == nil || !strings.HasPrefix(v.Title, "Mampu sampai tingkat") || v.Second == "" {
+				t.Fatalf("%+v", v)
+			}
+		}
 	}
 	if withTransfer {
 		must(src.db.QueryRow("SELECT count(*) FROM hasil_tes WHERE exam_session_id=10 AND skor=10").Scan(&count))

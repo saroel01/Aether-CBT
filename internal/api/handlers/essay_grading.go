@@ -263,16 +263,20 @@ func GradeEssayAnswer(c *fiber.Ctx) error {
 	var pending int
 	var max float64
 	var points, total sql.NullFloat64
-	var awaiting bool
-	err = tx.QueryRowContext(ctx, `SELECT ht.skor,ht.skor_maks,`+awaitingCorrection+`,d.max_points,(SELECT count(*) FROM essay_grade_current v WHERE v.result_id=d.hasil_tes_id AND v.grading_state='pending')
- FROM hasil_tes_detail d JOIN hasil_tes ht ON ht.id=d.hasil_tes_id WHERE d.id=?`, req.DetailID).Scan(&points, &total, &awaiting, &max, &pending)
+	var awaiting, ability bool
+	err = tx.QueryRowContext(ctx, `SELECT ht.skor,ht.skor_maks,`+awaitingCorrection+`,`+abilityResult+`,d.max_points,(SELECT count(*) FROM essay_grade_current v WHERE v.result_id=d.hasil_tes_id AND v.grading_state='pending')
+ FROM hasil_tes_detail d JOIN hasil_tes ht ON ht.id=d.hasil_tes_id WHERE d.id=?`, req.DetailID).Scan(&points, &total, &awaiting, &ability, &max, &pending)
 	if err != nil {
 		return essayUpdateError(c, err)
 	}
 	if err := tx.Commit(); err != nil {
 		return essayUpdateError(c, err)
 	}
-	return utils.SuccessResponse(c, fiber.Map{"hasil_tes_id": result, "new_total_skor": score, "nilai": finalScore(points, total, awaiting), "status": service.EssayGradeStatus(event.Points, max),
+	nilai := finalScore(points, total, awaiting)
+	if ability { // it has no score
+		nilai = nil
+	}
+	return utils.SuccessResponse(c, fiber.Map{"hasil_tes_id": result, "new_total_skor": score, "nilai": nilai, "status": service.EssayGradeStatus(event.Points, max),
 		"grading_state": "graded", "grade_version": event.Version, "pending_essay_count": pending, "last_grade": event}, "Koreksi esai disimpan.")
 }
 

@@ -143,6 +143,9 @@ type itemCorrectionEffect struct {
 	Students int `json:"students"`
 	Raised   int `json:"raised"`
 	Lowered  int `json:"lowered"`
+	// Ability marks a test of ability, where Changed counts the students whose level changes.
+	Ability bool `json:"ability,omitempty"`
+	Changed int  `json:"changed,omitempty"`
 }
 
 // previewItemCorrection works out the effect and keeps nothing.
@@ -240,6 +243,14 @@ func applyItemCorrection(c *fiber.Ctx, tx *sql.Tx, id int, question string, in i
 		return nil, err
 	}
 	effect := &itemCorrectionEffect{Version: version + 1, Students: len(results)}
+	ids := make([]int, len(results))
+	for i, result := range results {
+		ids[i] = int(result)
+	}
+	before, err := readAbilities(ctx, tx, ids)
+	if err != nil {
+		return nil, err
+	}
 	for _, result := range results {
 		change, err := submission.ApplyItemCorrections(ctx, tx, result)
 		switch {
@@ -249,6 +260,16 @@ func applyItemCorrection(c *fiber.Ctx, tx *sql.Tx, id int, question string, in i
 			effect.Raised++
 		case change < -1e-9:
 			effect.Lowered++
+		}
+	}
+	after, err := readAbilities(ctx, tx, ids)
+	if err != nil {
+		return nil, err
+	}
+	effect.Ability = len(after) > 0
+	for id, v := range after {
+		if before[id] == nil || before[id].Title != v.Title {
+			effect.Changed++
 		}
 	}
 	return effect, nil

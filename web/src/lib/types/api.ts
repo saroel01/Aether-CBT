@@ -1,3 +1,5 @@
+import type { AbilityResult } from '#lib/utils/ability.js';
+
 export interface ResultPagination {
 	page: number;
 	page_size: number;
@@ -114,6 +116,8 @@ export interface PackageGradingSummary {
 	minutes?: number;
 	/** Practice that is given question by question. */
 	steps?: boolean;
+	/** A test that tells how far a student can go instead of a score. */
+	ability?: { staged: boolean; levels: string[] };
 	/** Questions without points. */
 	opinions?: number;
 }
@@ -149,9 +153,10 @@ export const EXAM_KIND_LABEL: Readonly<Record<ExamKind, string>> = {
 	tryout: 'Tryout'
 };
 
-/** Results also come from practice, which is not among the scores unless someone chose so. */
-export type ResultKind = ExamKind | 'latihan';
-export const RESULT_KIND_LABEL: Readonly<Record<ResultKind, string>> = { ...EXAM_KIND_LABEL, latihan: 'Latihan' };
+/** Results also come from practice, which is not among the scores unless someone chose so, and
+ * from tests of ability, which never are. */
+export type ResultKind = ExamKind | 'latihan' | 'kemampuan';
+export const RESULT_KIND_LABEL: Readonly<Record<ResultKind, string>> = { ...EXAM_KIND_LABEL, latihan: 'Latihan', kemampuan: 'Tes kemampuan' };
 
 export interface Exam {
 	id: number;
@@ -209,6 +214,8 @@ export interface ExamSession {
 	jenis?: ExamKind;
 	/** Practice whose results are not scores. */
 	latihan?: boolean;
+	/** A test of ability, whose results are levels. */
+	kemampuan?: boolean;
 	mapel_nama?: string;
 	durasi_menit?: number;
 	has_package?: boolean;
@@ -276,7 +283,9 @@ export interface ExamResultRow {
 	exam_session_id?: number | null;
 	session_nama: string;
 	exam_nama: string;
-	jenis?: ExamKind | '';
+	jenis?: ResultKind | '';
+	/** In the place of every score. */
+	ability?: AbilityResult;
 	nama_mapel: string;
 	skor: number;
 	skor_maks: number;
@@ -312,6 +321,8 @@ export interface LiveStudentStatus {
 	session_id?: number | null;
 	mapel_id?: number | null;
 	nama_mapel?: string | null;
+	/** In the place of every score. */
+	ability?: AbilityResult;
 	skor?: number | null;
 	skor_maks?: number | null;
 	nilai?: number | null;

@@ -113,6 +113,12 @@ func readOverall(ctx context.Context, tx *sql.Tx, tenantID int, items []*respons
 		powers []*itemstats.Power
 		taken  map[int][]bool // by student and question: only the first time counts
 	}
+	power := func(r *quizResults, at int) *itemstats.Power {
+		if at >= len(r.powers) { // no question after it is compared
+			return nil
+		}
+		return r.powers[at]
+	}
 	quizOf := func(id int, b *responseBank) any {
 		if b.quiz != "" {
 			return b.quiz
@@ -187,6 +193,9 @@ func readOverall(ctx context.Context, tx *sql.Tx, tenantID int, items []*respons
 		taken[at] = true
 		cell.Question = at
 		results.tally[at].Add(cell.Share)
+		if item.apart {
+			continue // its mean is that of chosen students and would skew the others
+		}
 		cells = append(cells, cell)
 	}
 	if err := rows.Err(); err != nil {
@@ -218,7 +227,7 @@ func readOverall(ctx context.Context, tx *sql.Tx, tenantID int, items []*respons
 			}
 			item.Suggestion = tally.Suggest(item.Difficulty, decided)
 		}
-		if p := r.powers[at]; p != nil && item.NoClass != "routed" {
+		if p := power(r, at); p != nil && item.NoClass != "routed" {
 			item.Power = p
 			if p.Rival > 0 && p.Rival <= len(item.Choices) {
 				item.Rival = item.Choices[p.Rival-1].Text

@@ -74,6 +74,7 @@ func RegisterQuizRoutes(r fiber.Router) {
 	q.Post("/:id/end", quizOwner, endQuiz)
 	q.Post("/:id/follow-ups", quizOwner, createQuizFollowUp)
 	q.Get("/:id/scores/xlsx", quizOwner, exportQuizScores)
+	q.Get("/:id/scores/lembar", quizOwner, exportQuizSheets)
 
 	// The same help for students as a room supervisor gives.
 	q.Post("/:id/supervision/reset", quizOwner, ResetStudentSession)
@@ -129,6 +130,8 @@ type quizItem struct {
 	// Practice comes question by question; its results only are scores when Counted.
 	Practice bool `json:"practice,omitempty"`
 	Counted  bool `json:"counted,omitempty"`
+	// Ability tells how far a student can go: no score, no passing grade, no remedial.
+	Ability bool `json:"ability,omitempty"`
 
 	examID int
 }
@@ -158,6 +161,17 @@ func abilityPackage(p string) string {
 // kindPractice stands for practice whose results are not scores, next to the kinds of exam.
 const kindPractice = "latihan"
 
+// kindAbility stands for a test of ability, whose results are levels and never scores.
+const kindAbility = "kemampuan"
+
+// abilityOnly tells whether a result of exam e with the questions pkg is of a test of ability.
+func abilityOnly(e, pkg string) string {
+	return `EXISTS(SELECT 1 FROM soal_package jp WHERE jp.id=COALESCE(` + pkg + `,` + e + `.soal_package_id) AND ` + abilityPackage("jp") + `)`
+}
+
+// abilityResult tells the same of result ht, also without an exam.
+var abilityResult = `EXISTS(SELECT 1 FROM soal_package jp WHERE jp.id=COALESCE(ht.analysis_package_id,(SELECT je.soal_package_id FROM exam_session js JOIN exam je ON je.id=js.exam_id WHERE js.id=ht.exam_session_id)) AND ` + abilityPackage("jp") + `)`
+
 // practiceOnly tells whether a result of exam e with the questions pkg is practice that stays out
 // of the scores. The questions are those that were answered: an exam can get others later.
 func practiceOnly(e, pkg string) string {
@@ -169,7 +183,7 @@ var practiceResult = `EXISTS(SELECT 1 FROM exam_session js JOIN exam je ON je.id
 
 // examKind is the kind of exam e that result r belongs to.
 func examKind(r string) string {
-	return `CASE WHEN ` + practiceOnly("e", r+".analysis_package_id") + ` THEN '` + kindPractice + `' ELSE COALESCE(e.jenis,'') END`
+	return `CASE WHEN ` + abilityOnly("e", r+".analysis_package_id") + ` THEN '` + kindAbility + `' WHEN ` + practiceOnly("e", r+".analysis_package_id") + ` THEN '` + kindPractice + `' ELSE COALESCE(e.jenis,'') END`
 }
 
 // quizRoster is who may take the quiz s: its classes, or the students named for a follow-up.
@@ -177,7 +191,7 @@ const quizRoster = `(EXISTS(SELECT 1 FROM exam_session_kelas sk WHERE sk.session
  OR EXISTS(SELECT 1 FROM exam_session_peserta sp WHERE sp.session_id=s.id AND sp.peserta_id=p.id))`
 
 var quizQuery = `SELECT s.id,COALESCE(s.asal_id,s.id),COALESCE(s.tindak,''),COALESCE(NULLIF(trim(e.nama),''),m.nama_mapel),COALESCE(s.nama,''),
- m.nama_mapel,m.id,e.id,e.soal_package_id,p.nama,e.kkm,e.layar,e.layar_animasi,p.entry_path='quiz.json',` + practicePackage("p") + `,e.masuk_nilai,
+ m.nama_mapel,m.id,e.id,e.soal_package_id,p.nama,e.kkm,e.layar,e.layar_animasi,p.entry_path='quiz.json',` + practicePackage("p") + `,` + abilityPackage("p") + `,e.masuk_nilai,
  EXISTS(SELECT 1 FROM exam_session o WHERE o.exam_id=e.id AND ` + strings.ReplaceAll(sessionOpened, "=s.id", "=o.id") + `),
  COALESCE((SELECT json_group_array(x.n) FROM (SELECT DISTINCT k.nama_kelas n FROM kelas k WHERE k.id IN (
    SELECT sk.kelas_id FROM exam_session_kelas sk WHERE sk.session_id=s.id
@@ -201,7 +215,7 @@ func readQuizzes(ctx context.Context, where string, args ...any) ([]quizItem, er
 	for rows.Next() {
 		var q quizItem
 		var classes string
-		if err := rows.Scan(&q.ID, &q.RootID, &q.Kind, &q.Name, &q.Label, &q.Subject, &q.SubjectID, &q.examID, &q.PackageID, &q.PackageName, &q.KKM, &q.Screen, &q.Animate, &q.Crafter, &q.Practice, &q.Counted, &q.ScreenLocked,
+		if err := rows.Scan(&q.ID, &q.RootID, &q.Kind, &q.Name, &q.Label, &q.Subject, &q.SubjectID, &q.examID, &q.PackageID, &q.PackageName, &q.KKM, &q.Screen, &q.Animate, &q.Crafter, &q.Practice, &q.Ability, &q.Counted, &q.ScreenLocked,
 			&classes, &q.StartAt, &q.EndAt, &q.Minutes, &q.Token, &q.State, &q.Submitted, &q.Expected); err != nil {
 			return nil, err
 		}
@@ -262,6 +276,7 @@ func (t quizTime) window() (start, end time.Time, err error) {
 type quizPackage struct {
 	id, subject int
 	name        string
+	ability     bool         // a test of ability, without a passing grade
 	classes     map[int]bool // the classes this teacher teaches with it
 	covered     map[int]bool // every class the questions are meant for
 }
@@ -271,10 +286,10 @@ func readQuizPackage(ctx context.Context, tenant, teacher, id int) (quizPackage,
 	pkg := quizPackage{id: id, classes: map[int]bool{}, covered: map[int]bool{}}
 	var keyStatus string
 	var replaced, transferring bool
-	err := db.DB.QueryRowContext(ctx, `SELECT p.nama,tp.subject_id,p.answer_key_status,`+packageReplaced+`,`+packageTransfer+`
+	err := db.DB.QueryRowContext(ctx, `SELECT p.nama,tp.subject_id,p.answer_key_status,`+abilityPackage("p")+`,`+packageReplaced+`,`+packageTransfer+`
  FROM teaching_package tp JOIN soal_package p ON p.id=tp.package_id AND p.tenant_id=tp.tenant_id AND p.deleted_at IS NULL
  WHERE tp.tenant_id=? AND tp.package_id=? AND `+packageReadGrant, tenant, id, teacher, teacher).
-		Scan(&pkg.name, &pkg.subject, &keyStatus, &replaced, &transferring)
+		Scan(&pkg.name, &pkg.subject, &keyStatus, &pkg.ability, &replaced, &transferring)
 	if errors.Is(err, sql.ErrNoRows) {
 		return pkg, quizRefuse("Soal ini tidak tersedia untuk Anda.")
 	}
@@ -394,6 +409,9 @@ func renameQuiz(c *fiber.Ctx) error {
 	if err != nil {
 		return quizError(c, err)
 	}
+	if quiz.Ability {
+		*in.KKM = 0
+	}
 	screen := quiz.stored()
 	if in.Screen != "" {
 		screen = in.stored()
@@ -465,6 +483,9 @@ func saveQuiz(ctx context.Context, tenant int, save func(*sql.Tx, string) (int, 
 }
 
 func insertQuizExam(ctx context.Context, tx *sql.Tx, tenant int, pkg quizPackage, name string, minutes int, kkm float64, screen models.ExamScreen, counted bool) (int, error) {
+	if pkg.ability {
+		kkm = 0
+	}
 	var id int
 	err := tx.QueryRowContext(ctx, `INSERT INTO exam(tenant_id,mapel_id,soal_package_id,durasi_menit,kkm,nama,jenis,layar,layar_animasi,masuk_nilai)
  VALUES(?,?,?,?,?,?,?,?,?,?) RETURNING id`, tenant, pkg.subject, pkg.id, minutes, kkm, name, models.ExamKindQuiz, screen.Layar, screen.Animasi, counted).Scan(&id)
@@ -677,6 +698,9 @@ func createQuizFollowUp(c *fiber.Ctx) error {
 		}
 		if pkg.subject != book.root.SubjectID {
 			return quizError(c, quizRefuse("Pilih soal dari mata pelajaran yang sama."))
+		}
+		if pkg.ability != book.root.Ability {
+			return quizError(c, quizRefuse("Tes kemampuan hanya bisa disusul dengan tes kemampuan, dan ulangan bernilai dengan soal bernilai."))
 		}
 		for _, s := range due {
 			if !pkg.covered[s.ClassID] {
