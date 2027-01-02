@@ -44,6 +44,11 @@ func TestHandoffRoundTripCrafterHTTP(t *testing.T) {
 	testHandoffRoundTrip(t, false, "", "ujian-nilai")
 }
 
+// Practice that is a score here is one there, and every try counts the same.
+func TestHandoffRoundTripPracticeHTTP(t *testing.T) {
+	testHandoffRoundTrip(t, false, "", "latihan")
+}
+
 func TestHandoffRoundTripVPSProxy(t *testing.T) {
 	nginx := os.Getenv("AETHER_TEST_NGINX")
 	if nginx == "" {
@@ -170,7 +175,7 @@ func testHandoffRoundTrip(t *testing.T, withTransfer bool, nginx, crafterSample 
 	exec(src, "INSERT INTO soal_package(id,tenant_id,nama,package_uuid,entry_path,answer_key,answer_key_status,checksum) VALUES(10,1,'Test',?,?,?,?,?)", pkg.PackageUUID, pkg.EntryPath, pkg.AnswerKeyJSON, pkg.AnswerKeyStatus, pkg.Checksum)
 	exec(src, "INSERT INTO exam(id,tenant_id,mapel_id,soal_package_id) VALUES(10,1,10,10)")
 	if crafterSample != "" {
-		exec(src, "UPDATE exam SET layar='crafter',layar_animasi=1")
+		exec(src, "UPDATE exam SET layar='crafter',layar_animasi=1,masuk_nilai=1")
 	}
 	exec(src, `INSERT INTO exam_session(id,tenant_id,exam_id,nama,waktu_mulai,waktu_selesai,token,status) VALUES(10,1,10,'Pagi',datetime('now','+1 hour'),datetime('now','+3 hours'),'ABC123','terjadwal')`)
 	exec(src, "INSERT INTO exam_session_kelas(session_id,kelas_id) VALUES(10,10)")
@@ -238,6 +243,11 @@ func testHandoffRoundTrip(t *testing.T, withTransfer bool, nginx, crafterSample 
 		if screen != "crafter1" {
 			t.Fatalf("the other server shows %q", screen)
 		}
+		var counted, practice bool
+		must(lan.db.QueryRow("SELECT e.masuk_nilai,"+practicePackage("p")+" FROM exam e JOIN soal_package p ON p.id=e.soal_package_id").Scan(&counted, &practice))
+		if !counted || practice != (crafterSample == "latihan") {
+			t.Fatalf("on the other server: counted %v, practice %v", counted, practice)
+		}
 	}
 	receive(src, lan, "acknowledgement", send(lan, src, "receipt"))
 	receive(lan, src, "activation", send(src, lan, "activate"))
@@ -304,6 +314,17 @@ func testHandoffRoundTrip(t *testing.T, withTransfer bool, nginx, crafterSample 
 			k, _ := key.Question(q.ID)
 			answers[i] = solved(q, k, item)
 		}
+		if crafterSample == "latihan" {
+			// The second question was passed over, and the third took a second try.
+			marks := soal.StepMarks{Exempt: []int{1}, Done: true, Tries: map[int]int{2: 1}}
+			for i := range paper.Items {
+				if i != 1 {
+					marks.Open = append(marks.Open, i)
+				}
+			}
+			paper.Steps = &marks
+			answers[1] = soal.Answer{}
+		}
 		composed, refused, err := soal.Compose(doc, paper, answers)
 		must(err)
 		if len(refused) > 0 {
@@ -314,6 +335,9 @@ func testHandoffRoundTrip(t *testing.T, withTransfer bool, nginx, crafterSample 
 			if q.Type == ispring.KeyTypeEssay {
 				points -= q.Points
 			}
+		}
+		if crafterSample == "latihan" {
+			points -= 6 + 1
 		}
 	}
 	svc := submission.NewIntakeService(lan.db)
