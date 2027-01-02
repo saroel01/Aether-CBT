@@ -4,7 +4,7 @@ Kuis percobaan "Air dan Perubahan Wujud", 13 soal, diekspor dari iSpring QuizMak
 
 | Berkas | Isi | Hasil di aplikasi |
 | --- | --- | --- |
-| `soal-awal-ASLI.zip` | Ekspor pertama, tanpa diubah | Diterima. Ikut di paket rilis sebagai `contoh-paket-soal.zip` |
+| `soal-awal-ASLI.zip` | Ekspor pertama, tanpa diubah | Diterima |
 | `soal-diubah-ASLI.zip` | Ekspor kedua, kalimat soal 1, 3, dan 4 diubah | Diterima |
 | `soal-awal-siap-uji.zip` | Sama dengan yang asli, pengiriman nilai dinyalakan | Diterima |
 | `soal-diubah-siap-uji.zip` | Sama dengan yang asli, pengiriman nilai dinyalakan | Diterima |

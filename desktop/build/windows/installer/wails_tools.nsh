@@ -14,10 +14,10 @@
     !define INFO_PRODUCTNAME "Aether CBT Proctor"
 !endif
 !ifndef INFO_PRODUCTVERSION
-    !define INFO_PRODUCTVERSION "2.0.0"
+    !define INFO_PRODUCTVERSION "2.1.0"
 !endif
 !ifndef INFO_COPYRIGHT
-    !define INFO_COPYRIGHT "Copyright © 2026 Aether CBT"
+    !define INFO_COPYRIGHT "© 2026-2027 Syahrul Hamdi, AGPL-3.0"
 !endif
 !ifndef PRODUCT_EXECUTABLE
     !define PRODUCT_EXECUTABLE "${INFO_PROJECTNAME}.exe"

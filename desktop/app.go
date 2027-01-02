@@ -26,7 +26,7 @@ import (
 )
 
 // AppVersion can be overridden at link time with -ldflags="-X main.AppVersion=2.0.0".
-var AppVersion = "2.0.0"
+var AppVersion = "2.1.0-dev"
 
 // PortCheckResult describes TCP port availability before starting the server.
 type PortCheckResult struct {

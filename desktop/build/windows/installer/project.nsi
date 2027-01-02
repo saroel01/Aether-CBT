@@ -48,13 +48,19 @@ VIAddVersionKey "ProductName"     "${INFO_PRODUCTNAME}"
 # Enable HiDPI support. https://nsis.sourceforge.io/Reference/ManifestDPIAware
 ManifestDPIAware true
 
-!include "MUI.nsh"
+!include "MUI2.nsh"
+!include "LogicLib.nsh"
 
 !define MUI_ICON "..\icon.ico"
 !define MUI_UNICON "..\icon.ico"
 # !define MUI_WELCOMEFINISHPAGE_BITMAP "resources\leftimage.bmp" #Include this to add a bitmap on the left side of the Welcome Page. Must be a size of 164x314
 !define MUI_FINISHPAGE_NOAUTOCLOSE # Wait on the INSTFILES page so the user can take a look into the details of the installation steps
 !define MUI_ABORTWARNING # This will warn the user if they exit from the installer.
+!define MUI_WELCOMEPAGE_TITLE "Pasang ${INFO_PRODUCTNAME}"
+!define MUI_WELCOMEPAGE_TEXT "Server dan panel ujian untuk komputer sekolah.$\r$\n$\r$\nKalau sudah ada versi lama, buat backup lengkap dulu dari aplikasinya, hentikan server, lalu tutup aplikasinya. Data ujian tidak berubah.$\r$\n$\r$\nPemasang juga membuat izin Windows Firewall supaya HP siswa bisa membuka halaman ujian."
+!define MUI_FINISHPAGE_TITLE "${INFO_PRODUCTNAME} siap dipakai"
+!define MUI_FINISHPAGE_TEXT "Buka aplikasinya dari menu Start atau dari ikon di desktop."
+!define MUI_UNCONFIRMPAGE_TEXT_TOP "Aplikasi akan dicopot. Data ujian tidak dihapus."
 
 !insertmacro MUI_PAGE_WELCOME # Welcome to the installer page.
 # !insertmacro MUI_PAGE_LICENSE "resources\eula.txt" # Adds a EULA page to the installer
@@ -62,9 +68,10 @@ ManifestDPIAware true
 !insertmacro MUI_PAGE_INSTFILES # Installing page.
 !insertmacro MUI_PAGE_FINISH # Finished installation page.
 
+!insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES # Uinstalling page
 
-!insertmacro MUI_LANGUAGE "English" # Set the Language of the installer
+!insertmacro MUI_LANGUAGE "Indonesian" # Set the Language of the installer
 
 ## The following two statements can be used to sign the installer and the uninstaller. The path to the binaries are provided in %1
 #!uninstfinalize 'signtool --file "%1"'
@@ -91,18 +98,50 @@ ShowInstDetails show # This will always show the installation details.
     Pop $0
 !macroend
 
+## A running program cannot be replaced, and its server may be in the middle of an exam. So never
+## close it from here. Exit code 4 tells pasang.ps1 about it.
+!macro stopWhileRunning
+    ${Do}
+        ${IfNot} ${FileExists} "$INSTDIR\${PRODUCT_EXECUTABLE}"
+            ${ExitDo}
+        ${EndIf}
+        ClearErrors
+        FileOpen $0 "$INSTDIR\${PRODUCT_EXECUTABLE}" a
+        ${IfNot} ${Errors}
+            FileClose $0
+            ${ExitDo}
+        ${EndIf}
+        ${If} ${Silent}
+            SetErrorLevel 4
+            Quit
+        ${EndIf}
+        MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "${INFO_PRODUCTNAME} masih berjalan. Pastikan tidak ada ujian, hentikan server, tutup aplikasinya, lalu pilih Coba lagi." IDRETRY +3
+            SetErrorLevel 4
+            Quit
+    ${Loop}
+!macroend
+
 Function .onInit
    !insertmacro wails.checkArchitecture
+   # An update goes to the folder that was chosen the first time.
+   SetRegView 64
+   ReadRegStr $0 HKLM "${UNINST_KEY}" "InstallLocation"
+   ${If} $0 != ""
+       StrCpy $INSTDIR $0
+   ${EndIf}
 FunctionEnd
 
 Section
     !insertmacro wails.setShellContext
+    !insertmacro stopWhileRunning
 
     !insertmacro wails.webview2runtime
 
     SetOutPath $INSTDIR
 
     !insertmacro wails.files
+    File "/oname=LICENSE.txt" "..\..\..\..\LICENSE"
+    File "..\..\..\..\PIHAK_KETIGA.txt"
 
     CreateShortcut "$SMPROGRAMS\${INFO_PRODUCTNAME}.lnk" "$INSTDIR\${PRODUCT_EXECUTABLE}"
     CreateShortCut "$DESKTOP\${INFO_PRODUCTNAME}.lnk" "$INSTDIR\${PRODUCT_EXECUTABLE}"
@@ -115,16 +154,21 @@ Section
     !insertmacro wails.associateCustomProtocols
 
     !insertmacro wails.writeUninstaller
+    WriteRegStr HKLM "${UNINST_KEY}" "InstallLocation" "$INSTDIR"
 SectionEnd
 
 Section "uninstall"
     !insertmacro wails.setShellContext
+    !insertmacro stopWhileRunning
 
     RMDir /r "$AppData\${PRODUCT_EXECUTABLE}" # Remove the WebView2 DataPath
 
     !insertmacro removeFirewallRules
 
-    RMDir /r $INSTDIR
+    # Only our own files: the folder can hold data that the operator keeps there.
+    Delete "$INSTDIR\${PRODUCT_EXECUTABLE}"
+    Delete "$INSTDIR\LICENSE.txt"
+    Delete "$INSTDIR\PIHAK_KETIGA.txt"
 
     Delete "$SMPROGRAMS\${INFO_PRODUCTNAME}.lnk"
     Delete "$DESKTOP\${INFO_PRODUCTNAME}.lnk"
@@ -133,4 +177,5 @@ Section "uninstall"
     !insertmacro wails.unassociateCustomProtocols
 
     !insertmacro wails.deleteUninstaller
+    RMDir "$INSTDIR"
 SectionEnd
