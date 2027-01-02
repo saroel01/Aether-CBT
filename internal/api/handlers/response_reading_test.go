@@ -140,7 +140,7 @@ func TestReadingsOfOneClassAndOfAll(t *testing.T) {
 	if q := items["given"]; q.Reading != nil || q.Overall != nil || q.Suggestion != "" || q.NoClass != "given" {
 		t.Errorf("points for everybody: %+v", q)
 	}
-	if q := items["swapped"]; q.Power == nil || !q.Power.Check || q.Rival != "B" || q.Power.Students != 40 {
+	if q := items["swapped"]; q.Power == nil || !q.Power.Check || q.Rival != "B" || q.Suggestion != "" || q.Power.Students != 40 {
 		t.Errorf("swapped key: %+v rival %q", q.Power, q.Rival)
 	}
 	if q := items["q03"]; q.Power == nil || q.Power.Check || q.Power.Label != "good" {

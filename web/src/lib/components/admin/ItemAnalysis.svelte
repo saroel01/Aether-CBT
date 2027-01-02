@@ -73,6 +73,9 @@
 		return (teacher ? '/teacher' : '/admin') + '/teaching/packages/' + q.soal_package_id + '/corrections/' + encodeURIComponent(q.question_id);
 	}
 
+	/** A question without a label can take the one that its results point to. */
+	const offered = (q: ResponseItem) => !!q.can_label && !q.difficulty && !!q.suggestion;
+
 	/** Changes the label to what the results say, keeps it, or takes the last answer back. */
 	async function decide(q: ResponseItem, action: 'change' | 'keep' | 'undo') {
 		if (deciding) return;
@@ -359,20 +362,21 @@
 													{/if}
 												</p>
 											{/if}
-											{#if current === 'item' && (first.correction || first.can_correct)}
+											{#if current === 'item' && (first.correction || first.can_correct || offered(first))}
 												<div class="correct">
 													{#if first.correction}<StatusBadge tone="warning">{first.correction === 'key' ? 'Kunci dikoreksi' : 'Dianggap benar'}</StatusBadge>{/if}
 													{#if first.can_correct}<button type="button" class="drill" onclick={() => correcting = first}><Icon name="edit" size={15} />Koreksi nilai</button>{/if}
+													{#if offered(first)}<button type="button" class="drill" disabled={!!deciding} onclick={() => void decide(first, 'change')}>Beri label {bandLabel(first.suggestion)} (perkiraan)</button>{/if}
 												</div>
 											{/if}
 											{#if current === 'item'}
 												{#each warningsFor(first) as warning}<p class="advice"><Icon name="alert" size={15} /> {warning}</p>{/each}
-												{#if first.can_label && first.suggestion}
+												{#if first.can_label && first.suggestion && first.difficulty}
 													<div class="suggest">
-														<p>{#if first.difficulty}Labelnya {bandLabel(first.difficulty)}, tetapi hasil {number.format(first.overall?.students ?? 0)} siswa menunjukkan {bandLabel(first.suggestion)}.{:else}Perkiraan dari hasil {number.format(first.overall?.students ?? 0)} siswa: {bandLabel(first.suggestion)}.{/if}</p>
+														<p>Labelnya {bandLabel(first.difficulty)}, tetapi hasil {number.format(first.overall?.students ?? 0)} siswa menunjukkan {bandLabel(first.suggestion)}.</p>
 														<div>
-															<Button size="sm" variant="secondary" disabled={!!deciding} loading={deciding === first.question_id} onclick={() => void decide(first, 'change')}>{first.difficulty ? 'Ubah menjadi' : 'Beri label'} {bandLabel(first.suggestion)}</Button>
-															{#if first.difficulty}<Button size="sm" variant="ghost" disabled={!!deciding} onclick={() => void decide(first, 'keep')}>Biarkan {bandLabel(first.difficulty)}</Button>{/if}
+															<Button size="sm" variant="secondary" disabled={!!deciding} loading={deciding === first.question_id} onclick={() => void decide(first, 'change')}>Ubah menjadi {bandLabel(first.suggestion)}</Button>
+															<Button size="sm" variant="ghost" disabled={!!deciding} onclick={() => void decide(first, 'keep')}>Biarkan {bandLabel(first.difficulty)}</Button>
 														</div>
 													</div>
 												{:else if first.decision}
@@ -396,7 +400,7 @@
 												{#if reading}
 													<strong>{rate.format(reading.share)}%<span>{' '}rata-rata nilai</span></strong>
 													{#if reading.band}<p class="band">{bandLabel(reading.band)}{reading.rough ? ' (perkiraan)' : ''}</p>{/if}
-													<p class="meta">Benar penuh {rate.format(reading.full)}%</p>
+													{#if rate.format(reading.full) !== rate.format(reading.share)}<p class="meta">Benar penuh {rate.format(reading.full)}%</p>{/if}
 												{:else}
 													<span class="text-[var(--text-muted)]">{rateLabel(s)}</span>
 												{/if}
@@ -490,8 +494,8 @@
 	.analysis tbody td, .summary { overflow-wrap: anywhere; }
 	th, td { padding-block: var(--spacing-field); vertical-align: top; }
 	th { vertical-align: middle; padding-block: var(--spacing-compact); }
-	th:first-child, td:first-child { text-align: left; width: 40%; }
-	th:last-child, td:last-child { width: 14%; }
+	th:first-child, td:first-child { text-align: left; width: 38%; }
+	th:last-child, td:last-child { width: 20%; }
 	tr + tr, tbody { border-top: 1px solid var(--border-default); }
 	.meta { margin-top: var(--spacing-label); color: var(--text-muted); font-weight: 400; }
 	.rate strong { color: var(--accent); }

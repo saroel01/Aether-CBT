@@ -212,6 +212,9 @@ func readOverall(ctx context.Context, tx *sql.Tx, tenantID int, items []*respons
 			if p.Rival > 0 && p.Rival <= len(item.Choices) {
 				item.Rival = item.Choices[p.Rival-1].Text
 			}
+			if p.Check {
+				item.Suggestion = "" // with a wrong key, the figures say nothing about the question
+			}
 		}
 	}
 	return nil
