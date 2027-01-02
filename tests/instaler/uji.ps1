@@ -22,6 +22,10 @@ function Potret($berkas) {
     $i = New-Object Drawing.Bitmap $b.Width, $b.Height
     [Drawing.Graphics]::FromImage($i).CopyFromScreen(0, 0, 0, 0, $i.Size)
     $i.Save("$Tangkapan\$berkas.png")
+    # Salinan kecil di log, untuk pemeriksa yang tidak bisa mengunduh artefak.
+    $m = New-Object IO.MemoryStream
+    $i.Save($m, [Drawing.Imaging.ImageFormat]::Jpeg)
+    Write-Host "::group::gambar $berkas"; Write-Host ('JPEG:' + [Convert]::ToBase64String($m.ToArray())); Write-Host '::endgroup::'
 }
 function Pasang { $env:AETHER_SUMBER = $Sumber; (Get-Content -Raw "$akar\pasang.ps1" | Invoke-Expression) 6>&1 | Out-String | Tee-Object -Variable keluar | Write-Host; $keluar }
 function Buka {
@@ -51,3 +55,4 @@ Tunggu { -not (Test-Path $exe) -and -not (Test-Path $kunci) -and -not (Test-Path
 Pastikan (Test-Path "$folder\milik-operator.txt") 'berkas lain di folder itu tidak ikut terhapus'
 Pastikan (Test-Path $profil) 'data ujian tidak ikut terhapus'
 Pastikan ((netsh advfirewall firewall show rule name="Aether CBT Proctor" dir=in | Out-String) -notmatch 'Allow') 'izin firewall ikut dihapus'
+exit 0 # netsh memberi kode 1 saat izinnya memang sudah tidak ada
