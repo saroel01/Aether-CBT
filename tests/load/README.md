@@ -35,8 +35,6 @@ Admin mengunggah ZIP, lalu siswa menjawab dan menyimpan sedikit demi sedikit. Di
 
 Mode lama berbasis mata pelajaran, termasuk `all`, `full-cycle`, dan `-e2e`, telah dihentikan. Ujian saat ini memerlukan identitas gelombang (`session_id`), bukan sekadar `mapel_id`. CLI tidak menerima alamat server, basis data, ataupun identitas sekolah sebagai sasaran uji.
 
-[Hasil antrean lama](E2E_RESULTS.md) dan [pengukuran terdahulu](LAN_READINESS_RESULTS.md) hanya arsip, bukan jaminan untuk revisi saat ini.
-
 ## Pengujian antarmuka di Chrome
 
 CI Ubuntu menjalankan pemeriksaan terpisah pada hasil build web. Untuk mengulanginya, gunakan Python 3.12 dengan Playwright 1.62.0 dan Chrome atau Chromium setempat:

@@ -70,9 +70,6 @@ tmp/
 coverage.txt
 coverage.html
 
-# Spec baseline outputs
-.kiro/specs/*/baseline-test-output.txt
-
 # Machine-local configs & tooling
 opencode.json
 .opencode/

@@ -13,9 +13,8 @@ import (
 // filesystem queue loses none of them. Every enqueued job must be delivered to the worker
 // exactly once — the atomic rename + retry + recovery guarantees survive the burst.
 //
-// This complements the load-test profile in tests/load/E2E_RESULTS.md (which runs against
-// a live server): there, the bottleneck is SQLite write concurrency on hasil_tes; here we
-// isolate the queue layer itself, which is the component that enforces no-loss.
+// The load tests (tests/load) run against a live server, where the bottleneck is SQLite
+// write concurrency on hasil_tes; here we isolate the queue layer itself, which is the component that enforces no-loss.
 func TestProperty10NoLostResultsUnderConcurrentEnqueue(t *testing.T) {
 	const n = 500
 	ctx := context.Background()

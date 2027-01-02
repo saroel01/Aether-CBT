@@ -90,13 +90,13 @@ Buka `http://<IP-SERVER>:3000/admin` dan masuk menggunakan akun Admin. Dasbor ak
    - Ubah status gelombang menjadi **Aktif** (atau **Terjadwal**) setelah paket soal dan minimal satu kelas terpasang.
    - Kapan saja diperlukan, klik **Acak token ujian** untuk membuat token baru bagi gelombang tersebut.
 8. **Jadwal pengawas** (`/admin/staffing`)
-   - Buat akun pribadi melalui **Akun guru → Tambah guru**. Pada tab **Penugasan**, pilih dua guru per ruang untuk gelombang terkait lalu klik **Terbitkan jadwal**. Draf belum muncul di akun guru. [Panduan lengkap](docs/JADWAL_PENGAWAS.md).
+   - Buat akun pribadi melalui **Akun guru → Tambah guru**. Pada tab **Penugasan**, pilih dua guru per ruang untuk gelombang terkait lalu klik **Terbitkan jadwal**. Draf belum muncul di akun guru. [Panduan lengkap](JADWAL_PENGAWAS.md).
 
 ### Mencetak Dokumen Ujian
 Semua halaman cetak otomatis tampil hitam-putih kontras tinggi untuk kertas A4:
 - **Kartu Peserta**: Buka **Peserta ujian** → klik **Cetak kartu**. QR pada kartu mengisi nomor peserta otomatis saat dipindai, sementara kata sandi ditulis tangan dan **Token ujian** diambil peserta dari papan Pengawas Ruang.
 - **Daftar hadir dan berita acara per gelombang**: Buka **Dokumen ujian** dan pilih ruang serta gelombang yang sesuai. Gunakan **Cetak daftar hadir**, **Cetak dengan tanda tangan**, atau **Cetak tanpa tanda tangan**. Berita acara tersedia setelah setengah waktu ujian.
-- Untuk mencetak formulir per ruang, buka **Ruang ujian** dan pilih **Daftar hadir** atau **Berita acara**. Untuk menandatangani di layar, ikuti [panduan dokumen digital](docs/DOKUMEN_PENGAWAS.md).
+- Untuk mencetak formulir per ruang, buka **Ruang ujian** dan pilih **Daftar hadir** atau **Berita acara**. Untuk menandatangani di layar, ikuti [panduan dokumen digital](DOKUMEN_PENGAWAS.md).
 
 ### Pengaturan Umum & Keamanan Akun (`/admin/settings`)
 - **Konfigurasi umum ujian**: Atur *Judul ujian*, *Nama proktor utama*, dan *Teks catatan kaki dokumen* (tampil pada kartu dan berita acara), serta saklar **Izinkan login peserta baru**. Mematikan saklar ini menahan login peserta baru tanpa mengganggu peserta yang sudah sedang mengerjakan.
@@ -182,4 +182,4 @@ Setiap paket yang diunggah guru atau admin langsung diperiksa, lalu **Hasil peme
 
 Gunakan tombol **Periksa** atau **Periksa paket** untuk memeriksa ulang paket yang sudah tersimpan, termasuk paket lama berstatus **Belum diperiksa**. Pemeriksaan ulang tidak pernah menghapus paket. Sistem memastikan kunci sudah diisi, bukan bahwa kuncinya benar.
 
-Cara tiap jenis soal dinilai dijelaskan di [docs/penilaian-soal.md](docs/penilaian-soal.md).
+Cara tiap jenis soal dinilai dijelaskan di [penilaian-soal.md](penilaian-soal.md).

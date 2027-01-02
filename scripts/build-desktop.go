@@ -42,8 +42,8 @@ const (
 
 // guides are packed with the same folders as in the repository, so that they find each other.
 var guides = []string{
-	"USAGE_GUIDE.md",
-	"PANDUAN_SETUP_SERVER_DAN_JARINGAN.md",
+	"docs/USAGE_GUIDE.md",
+	"docs/PANDUAN_SETUP_SERVER_DAN_JARINGAN.md",
 	"docs/ULANGAN_GURU.md",
 	"docs/TRYOUT.md",
 	"docs/JADWAL_PENGAWAS.md",
