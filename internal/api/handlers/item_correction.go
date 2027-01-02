@@ -295,16 +295,16 @@ func itemCorrectionError(c *fiber.Ctx, err error) error {
 
 // markCorrectable tells the page which questions the caller may correct.
 func markCorrectable(c *fiber.Ctx, tx *sql.Tx, items []*responseItem, banks map[int]*responseBank) error {
-	allowed := map[int]bool{}
+	allowed, running := map[int]bool{}, map[int]bool{}
 	for id := range banks {
 		a, err := readPackageAccess(c, tx, id)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		allowed[id] = err == nil && !a.Viewer
+		allowed[id], running[id] = err == nil && !a.Viewer, err == nil && a.Locked
 	}
 	for _, item := range items {
-		item.CanLabel = allowed[item.PackageID] && item.BankPosition > 0
+		item.CanLabel = allowed[item.PackageID] && !running[item.PackageID] && item.BankPosition > 0
 		if !item.CanLabel {
 			item.Suggestion = ""
 		}

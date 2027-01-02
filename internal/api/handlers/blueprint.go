@@ -107,7 +107,7 @@ func readBlueprint(c *fiber.Ctx, tx *sql.Tx) (*blueprintDocument, error) {
 		item := bank.items[q.ID]
 		d.byID[q.ID] = i
 		d.Questions = append(d.Questions, blueprintQuestion{ID: q.ID, Position: i + 1, Text: item.Text, Type: item.QuestionType, Group: item.GroupName, blueprintLabels: labels[q.ID].Labels, Decision: labels[q.ID].Decision})
-		if old, ok := suggestions[q.ID]; ok && labels[q.ID].Labels == (blueprintLabels{}) {
+		if old, ok := suggestions[q.ID]; ok && fills(old, labels[q.ID].Labels) {
 			d.Questions[i].Suggestion = &old
 		}
 	}
@@ -199,8 +199,12 @@ func saveBlueprint(c *fiber.Ctx) error {
 	if d.Revision != edit.Revision || d.Version != *edit.Version {
 		return conflict()
 	}
+	suggestions, err := readSuggestions(ctx, tx, d.packageID)
+	if err != nil {
+		return blueprintFailure(c, err)
+	}
 	seen := map[string]bool{}
-	dirty := false
+	dirty, reviewed := false, false
 	for _, change := range edit.Changes {
 		i, ok := d.byID[change.ID]
 		if !ok || seen[change.ID] || change.Material == nil || change.TP == nil || change.Indicator == nil {
@@ -223,12 +227,26 @@ func saveBlueprint(c *fiber.Ctx) error {
 			}
 			d.Questions[i].blueprintLabels = labels
 			dirty = true
+			// Whoever edits one question has seen its old labels: what stays blank is blank on purpose.
+			if old, waiting := suggestions[change.ID]; waiting && (len(edit.Changes) == 1 || !fills(old, labels)) {
+				delete(suggestions, change.ID)
+				d.Questions[i].Suggestion, reviewed = nil, true
+			}
 		}
 	}
 	if dirty {
 		if err := d.store(c, tx, owner); errors.Is(err, errBlueprintChanged) {
 			return conflict()
 		} else if err != nil {
+			return blueprintFailure(c, err)
+		}
+	}
+	if reviewed {
+		raw, err := json.Marshal(suggestions)
+		if err == nil {
+			_, err = tx.ExecContext(ctx, `UPDATE teaching_replacement SET suggestions=? WHERE new_package_id=? AND status='done'`, string(raw), d.packageID)
+		}
+		if err != nil {
 			return blueprintFailure(c, err)
 		}
 	}

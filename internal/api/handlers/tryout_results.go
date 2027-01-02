@@ -60,7 +60,8 @@ const latestResult = `h.status='submitted' AND h.id=(SELECT max(x.id) FROM hasil
 
 // answersBasis changes whenever the calculation of a part could turn out differently.
 func answersBasis(ctx context.Context, q queryer, session int) (basis string, err error) {
-	err = q.QueryRowContext(ctx, `SELECT count(DISTINCT h.id)||':'||COALESCE(max(h.id),0)||':'||count(d.id)||':'||COALESCE(sum(d.status='correct'),0)
+	// The leading number changes with the way of calculating.
+	err = q.QueryRowContext(ctx, `SELECT '2:'||count(DISTINCT h.id)||':'||COALESCE(max(h.id),0)||':'||count(d.id)||':'||COALESCE(sum(d.status='correct'),0)
  ||':'||COALESCE((SELECT max(c.id) FROM item_correction c JOIN exam_session s ON s.id=?1 JOIN exam e ON e.id=s.exam_id WHERE c.package_id=e.soal_package_id),0)
  FROM hasil_tes h LEFT JOIN hasil_tes_detail d ON d.hasil_tes_id=h.id AND d.question_type<>'essayQuestion'
  WHERE h.exam_session_id=?1 AND `+latestResult, session).Scan(&basis)

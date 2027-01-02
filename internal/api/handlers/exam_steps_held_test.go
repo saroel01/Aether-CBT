@@ -278,6 +278,10 @@ func TestEssayOfPracticeKeepsTheCostOfTries(t *testing.T) {
 	}
 	s.grade()
 	before := s.score()
+	var first float64
+	if err := db.DB.QueryRow(`SELECT json_extract(response_json,'$.first') FROM hasil_tes_detail WHERE question_id=?`, s.draft.Items[2].ID).Scan(&first); err != nil || first <= 0 || first >= 1 {
+		t.Errorf("one right pick of two was worth %v on the first try: %v", first, err)
+	}
 	var id, most int
 	if err := db.DB.QueryRow(`SELECT id,max_points FROM hasil_tes_detail WHERE question_type='essayQuestion'`).Scan(&id, &most); err != nil {
 		t.Fatal(err)

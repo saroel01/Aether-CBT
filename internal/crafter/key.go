@@ -152,6 +152,7 @@ func keyQuestion(d quiz.Draft, src *quiz.Question, q *soal.Question) ispring.Key
 			kq.Pairs = append(kq.Pairs, [2]string{q.Targets[n].Label, name(slot.Key)})
 		}
 	case soal.TypePlace:
+		kq.Short = i.Partial && len(q.Targets) <= 3
 		for n, slot := range i.Slots {
 			if at := optionIndex(src, slot.Key); at >= 0 {
 				kq.Pairs = append(kq.Pairs, [2]string{q.Options[n].Label, q.Targets[at].Label})
@@ -180,6 +181,7 @@ func keyQuestion(d quiz.Draft, src *quiz.Question, q *soal.Question) ispring.Key
 			kq.Blanks = append(kq.Blanks, []string{word})
 		}
 	case soal.TypeWords:
+		kq.Short = i.Partial && len(q.Options) <= 3
 		for _, slot := range i.Slots {
 			kq.Blanks = append(kq.Blanks, []string{name(slot.Key)})
 		}

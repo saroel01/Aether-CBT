@@ -27,6 +27,8 @@ type responseAnalysis struct {
 	Sessions   []analysisOption `json:"sessions"`
 	Classes    []analysisOption `json:"classes"`
 	Items      []*responseItem  `json:"items"`
+	// NoOverall: all classes together are too much to read at once.
+	NoOverall bool `json:"no_overall,omitempty"`
 }
 
 var errAnalysisLimit = errors.New("response analysis limit")
@@ -101,7 +103,9 @@ func getResponseAnalysis(c *fiber.Ctx, tenantID int) error {
 	if err != nil {
 		return failure(err)
 	}
-	if err := readOverall(ctx, tx, tenantID, report.Items, banks); err != nil && !errors.Is(err, errAnalysisLimit) {
+	if err := readOverall(ctx, tx, tenantID, report.Items, banks); errors.Is(err, errAnalysisLimit) {
+		report.NoOverall = true
+	} else if err != nil {
 		return failure(err)
 	}
 	if role == "teacher" || includeUnseen {
@@ -223,6 +227,9 @@ func readBanks(ctx context.Context, tx *sql.Tx, tenantID int, scope string, args
 			for question, c := range corrections {
 				if item := bank.items[question]; item != nil {
 					item.Correction = c.Mode
+					if c.Mode == submission.CorrectionKey {
+						item.identity += fmt.Sprintf(":%q", c.Correct) // judged by another key now
+					}
 					if c.Mode == submission.CorrectionAll {
 						item.NoClass = "given"
 					}
@@ -234,7 +241,7 @@ func readBanks(ctx context.Context, tx *sql.Tx, tenantID int, scope string, args
 }
 
 func aggregateResponses(ctx context.Context, tx *sql.Tx, scope string, args []any, banks map[int]*responseBank, includeUnseen bool) ([]*responseItem, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT h.id,COALESCE(sp.id,0),COALESCE(sp.nama,''),COALESCE(m.id,0),COALESCE(m.nama_mapel,''),COALESCE(es.id,0),
+	rows, err := tx.QueryContext(ctx, `SELECT h.id,h.peserta_id,COALESCE(sp.id,0),COALESCE(sp.nama,''),COALESCE(m.id,0),COALESCE(m.nama_mapel,''),COALESCE(es.id,0),
  hd.id,COALESCE(hd.question_id,''),COALESCE(hd.question_type,''),COALESCE(hd.question_text,''),COALESCE(hd.answer_state,'unknown'),
  COALESCE(hd.status,''),COALESCE(hd.response_json,''),COALESCE(hd.awarded_points,0),COALESCE(hd.max_points,0)
  `+analysisJoins+` LEFT JOIN hasil_tes_detail hd ON hd.hasil_tes_id=h.id`+scope+` ORDER BY h.id,hd.id LIMIT ?`, append(args, maxAnalysisRows+1)...)
@@ -259,7 +266,7 @@ func aggregateResponses(ctx context.Context, tx *sql.Tx, scope string, args []an
 		var detailID sql.NullInt64
 		var r responseItem
 		var a answerRow
-		if err := rows.Scan(&resultID, &r.PackageID, &r.PackageName, &r.SubjectID, &r.SubjectName, &r.SessionID,
+		if err := rows.Scan(&resultID, &a.person, &r.PackageID, &r.PackageName, &r.SubjectID, &r.SubjectName, &r.SessionID,
 			&detailID, &r.QuestionID, &r.QuestionType, &r.Text, &a.state, &a.status, &a.payload, &a.awarded, &a.max); err != nil {
 			return nil, err
 		}

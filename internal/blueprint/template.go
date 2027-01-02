@@ -512,7 +512,7 @@ func (b *book) guide(sub string, last int) {
 		height float64
 	}{
 		{"Buka lembar Daftar. Tulis semua materi dan tujuan pembelajaran yang diujikan, masing-masing satu kali.", 34},
-		{"Buka lembar Kisi-kisi. Untuk setiap soal, pilih materi, tujuan pembelajaran, dan level kognitif, lalu tulis indikatornya. Kesulitan adalah perkiraan Anda. Semua kolom boleh dikosongkan. Kolom biru muda adalah yang masih kosong.", 48},
+		{"Buka lembar Kisi-kisi. Untuk setiap soal, pilih materi, tujuan pembelajaran, dan level kognitif, lalu tulis indikatornya. Kesulitan adalah perkiraan Anda dan boleh dikosongkan. Kolom biru muda adalah yang masih kosong.", 48},
 		{"Simpan berkas ini, lalu unggah di aplikasi pada soal yang sama. Kisi-kisi untuk dibagikan atau dicetak diunduh dari aplikasi, bukan dari berkas ini.", 34},
 	} {
 		b.set(ws, at("A"), i+1, cellStyle{size: 12, bold: true, color: colorAccent, align: "center", vertical: "top"})

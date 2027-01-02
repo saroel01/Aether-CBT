@@ -113,6 +113,7 @@ func printable(text string) string {
 func renderBlueprint(name string, h blueprintHeading, rows []blueprintRowPrint) ([]byte, error) {
 	const (
 		left, right = 11.0, 286.0
+		pageTop     = 19.0 // below the heading of a later page
 		bottom      = 193.0
 		line        = 4.0
 		pad         = 1.8
@@ -186,6 +187,21 @@ func renderBlueprint(name string, h blueprintHeading, rows []blueprintRowPrint) 
 	header()
 	pdf.SetDrawColor(168, 178, 189)
 	pdf.SetLineWidth(0.18)
+	draw := func(texts [][]string, height float64) {
+		x, y := left, pdf.GetY()
+		for i, lines := range texts {
+			pdf.Rect(x, y, columns[i].width, height, "D")
+			for j, text := range lines {
+				at := x + pad
+				if i == 0 {
+					at = x + (columns[i].width-pdf.GetStringWidth(text))/2
+				}
+				pdf.Text(at, y+pad+3.1+float64(j)*line, text)
+			}
+			x += columns[i].width
+		}
+		pdf.SetXY(left, y+height)
+	}
 	for _, row := range rows {
 		cells := []string{fmt.Sprint(row.number), row.material, row.tp, row.indicator, row.level, row.kind}
 		if rated {
@@ -200,25 +216,33 @@ func renderBlueprint(name string, h blueprintHeading, rows []blueprintRowPrint) 
 			texts[i] = pdf.SplitText(text, columns[i].width-2*pad)
 			height = math.Max(height, float64(len(texts[i]))*line+2*pad)
 		}
-		if pdf.GetY()+height > bottom {
+		next := func() {
 			pdf.AddPage()
 			header()
 			pdf.SetDrawColor(168, 178, 189)
 			pdf.SetLineWidth(0.18)
 		}
-		x, y := left, pdf.GetY()
-		for i, lines := range texts {
-			pdf.Rect(x, y, columns[i].width, height, "D")
-			for j, text := range lines {
-				at := x + pad
-				if i == 0 {
-					at = x + (columns[i].width-pdf.GetStringWidth(text))/2
-				}
-				pdf.Text(at, y+pad+3.1+float64(j)*line, text)
+		// Only a row that is taller than a whole page goes on over the next one.
+		for height > bottom-pageTop {
+			fit := int((bottom - pdf.GetY() - 2*pad) / line)
+			if fit < 4 {
+				next()
+				continue
 			}
-			x += columns[i].width
+			part := make([][]string, len(texts))
+			rest := 0
+			for i, lines := range texts {
+				n := min(fit, len(lines))
+				part[i], texts[i] = lines[:n], lines[n:]
+				rest = max(rest, len(texts[i]))
+			}
+			draw(part, float64(fit)*line+2*pad)
+			height = math.Max(8, float64(rest)*line+2*pad)
 		}
-		pdf.SetXY(left, y+height)
+		if pdf.GetY()+height > bottom {
+			next()
+		}
+		draw(texts, height)
 	}
 	var out bytes.Buffer
 	err := pdf.Output(&out)

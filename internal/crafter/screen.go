@@ -68,23 +68,29 @@ func (w *writer) explanations(d quiz.Draft) {
 		if src.Solution != nil {
 			p.HTML, p.Media = w.text(src.Solution.Blocks)
 		}
-		add := func(label string, c *quiz.Content) {
+		add := func(label string, about quiz.Content, c *quiz.Content) {
 			if c == nil || !c.Visible() {
 				return
 			}
+			head := "<p><b>" + html.EscapeString(label) + "</b></p>"
+			// A picture has no name that holds for everybody: each student has an order of their own.
+			if text, media := w.text(about.Blocks); len(media) > 0 {
+				head = text
+				p.Media = append(p.Media, media...)
+			}
 			text, media := w.text(c.Blocks)
-			p.HTML += "<p><b>" + html.EscapeString(label) + "</b></p>" + text
+			p.HTML += head + text
 			p.Media = append(p.Media, media...)
 		}
 		for i, o := range src.Options {
 			if i < len(q.Options) {
-				add(q.Options[i].Label, o.Why)
+				add(q.Options[i].Label, o.Body, o.Why)
 			}
 		}
 		if src.Statements != nil {
 			for i, r := range src.Statements.Rows {
 				if i < len(q.Targets) {
-					add(q.Targets[i].Label, r.Why)
+					add(q.Targets[i].Label, r.Body, r.Why)
 				}
 			}
 		}

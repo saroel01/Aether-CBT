@@ -55,6 +55,7 @@ type responseItem struct {
 	// NoClass tells why a question only has numbers: guess, routed or given.
 	NoClass   string `json:"no_class,omitempty"`
 	tally     itemstats.Tally
+	taken     map[int]bool // students whose first time is in tally
 	choiceMap map[string]int
 	identity  string // equal for the same question with the same key in another edition
 }
@@ -62,7 +63,11 @@ type responseItem struct {
 func (r *responseItem) add(a answerRow) {
 	state, status, payload := a.state, a.status, a.payload
 	r.Total++
-	if cell, ok := r.firstTry(a); ok {
+	if cell, ok := r.firstTry(a); ok && !r.taken[a.person] {
+		if r.taken == nil {
+			r.taken = map[int]bool{}
+		}
+		r.taken[a.person] = true
 		r.tally.Add(cell.Share)
 	}
 	switch state {

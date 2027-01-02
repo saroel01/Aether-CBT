@@ -79,6 +79,8 @@ export interface TPCoverage {
 }
 
 export interface Analysis {
+	/** All classes together are too much to read at once. */
+	no_overall?: boolean;
 	tp_coverage?: TPCoverage[];
 	packages: FilterOption[];
 	sessions: FilterOption[];

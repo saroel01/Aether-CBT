@@ -138,7 +138,7 @@
 			const report = res.data;
 			data = {
 				packages: report?.packages ?? [], sessions: report?.sessions ?? [],
-				classes: report?.classes ?? [], items: report?.items ?? [], tp_coverage: report?.tp_coverage
+				classes: report?.classes ?? [], items: report?.items ?? [], tp_coverage: report?.tp_coverage, no_overall: report?.no_overall
 			};
 			if ((view === 'material' || view === 'tp') && !coverageFor(data.items, view).linked) view = 'item';
 		} catch (err: unknown) {
@@ -422,6 +422,7 @@
 					{/snippet}
 				</PageWindow>
 			{/key}
+			{#if data.no_overall}<p class="legend t-sm">Jawaban semua kelas terlalu banyak untuk dihitung sekaligus. Karena itu daya beda, saran label, dan angka semua kelas tidak ditampilkan.</p>{/if}
 			{#if current === 'item'}
 				<p class="legend t-sm">Mudah: rata-rata nilai di atas 70%. Sedang: di atas 30% sampai 70%. Sukar: sampai 30%. Yang dihitung adalah percobaan pertama siswa. Daya beda menunjukkan apakah siswa yang nilainya tinggi juga lebih sering benar di soal itu.</p>
 			{/if}

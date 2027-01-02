@@ -146,6 +146,26 @@ func TestReadingsOfOneClassAndOfAll(t *testing.T) {
 	if q := items["q03"]; q.Power == nil || q.Power.Check || q.Power.Label != "good" {
 		t.Errorf("good question: %+v", q.Power)
 	}
+	// A package without any summary, a student who takes the quiz again, and a key that was
+	// corrected in one of the editions.
+	exec(`INSERT INTO soal_package(id,tenant_id,package_uuid,nama,grading_summary_json) VALUES(90,1,'u90','Lama','')`)
+	exec(`INSERT INTO hasil_tes(id,tenant_id,peserta_id,mapel_id,exam_session_id,skor,skor_maks,status,validasi,analysis_package_id,analysis_class_id,analysis_key_hash)
+ SELECT h.id+4000,1,h.peserta_id,1,2,0,30,'submitted','again'||h.id,20,1,(SELECT analysis_key_hash FROM hasil_tes WHERE id=2000) FROM hasil_tes h WHERE h.id<2000`)
+	exec(`INSERT INTO hasil_tes_detail(hasil_tes_id,question_id,question_text,question_type,status,awarded_points,max_points,answer_state,response_json)
+ SELECT hasil_tes_id+4000,question_id,question_text,question_type,'correct',2,2,'answered','{"choices":["A"]}' FROM hasil_tes_detail WHERE hasil_tes_id<2000`)
+	exec(`INSERT INTO item_correction(tenant_id,package_id,question_id,version,mode,correct,reason,actor_role,actor_id,actor_name) VALUES(1,10,'swapped',1,'key','["B"]','salah','admin',99,'Panitia')`)
+	items = read(1)
+	if q := items["q01"]; q.Overall.Students != 40 || q.Overall.Share != 30 {
+		t.Errorf("a second time counts: %+v", q.Overall)
+	}
+	if q := items["unreached"]; q.Overall.Students != 40 {
+		t.Errorf("reached the second time: %+v", q.Overall)
+	}
+	if q := items["swapped"]; q.Overall.Students != 20 {
+		t.Errorf("answers judged by two keys are mixed: %+v", q.Overall)
+	}
+	exec(`DELETE FROM hasil_tes_detail WHERE hasil_tes_id>4999`)
+	exec(`DELETE FROM hasil_tes WHERE id>4999`)
 	// What a running exam says stays out until it is over.
 	exec(`UPDATE exam_session SET status='aktif',waktu_selesai=datetime('now','+1 hour') WHERE id=2`)
 	if q := read(1)["q01"]; q.Overall == nil || q.Overall.Students != 20 {

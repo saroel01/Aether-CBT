@@ -131,13 +131,18 @@ func TestLabelsFromCrafter(t *testing.T) {
 	}{
 		{blueprintLabels{Material: "Fotosintesis", TP: "Tujuan baris", Level: "C4", Difficulty: "hard", Solo: "R"}, nil},
 		{blueprintLabels{Material: "Struktur sel", TP: "Tujuan baru", Difficulty: "easy"}, nil},
-		{blueprintLabels{Indicator: "Indikator baru"}, nil},
+		{blueprintLabels{Indicator: "Indikator baru"}, &blueprintLabels{Indicator: "Menyebutkan bagian sel", Level: "L1"}},
 		{blueprintLabels{}, &blueprintLabels{Material: "Jaringan", Difficulty: "medium"}},
 	} {
 		q := plan.Questions[i]
 		if q.blueprintLabels != want.labels || (q.Suggestion == nil) != (want.suggested == nil) || q.Suggestion != nil && *q.Suggestion != *want.suggested {
 			t.Errorf("question %d after the replacement: %+v, suggested %+v", i+1, q.blueprintLabels, q.Suggestion)
 		}
+	}
+	// Once the teacher has edited the question, what is still blank is blank on purpose.
+	save(plan, map[string]any{"question_id": plan.Questions[2].ID, "material": "Organel", "tp": "", "indicator": "Indikator baru"})
+	if plan = read(); plan.Questions[2].Suggestion != nil || plan.Questions[3].Suggestion == nil {
+		t.Errorf("suggestions after an edit: %+v, %+v", plan.Questions[2].Suggestion, plan.Questions[3].Suggestion)
 	}
 }
 

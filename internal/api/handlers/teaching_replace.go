@@ -299,12 +299,12 @@ func carryBlueprint(ctx context.Context, tx *sql.Tx, oldID int, questions []soal
 				labels[q.ID] = label
 				sum.Carried++
 				own = blueprintLabels{}
-			} else if filled && own == (blueprintLabels{}) {
+			} else if fills(label.Labels, own) {
 				suggestions[q.ID] = label.Labels
 			}
 		case soalpkg.QuestionChanged:
 			sum.Changed++
-			if filled && own == (blueprintLabels{}) {
+			if fills(label.Labels, own) {
 				suggestions[q.ID] = label.Labels
 			}
 		case soalpkg.QuestionNew:
@@ -318,6 +318,13 @@ func carryBlueprint(ctx context.Context, tx *sql.Tx, oldID int, questions []soal
 	}
 	sum.Suggested = len(suggestions)
 	return
+}
+
+// fills tells whether old labels say something where the current ones are blank.
+func fills(old, current blueprintLabels) bool {
+	more := current
+	more.Fill(old)
+	return more != current
 }
 
 func readSuggestions(ctx context.Context, tx *sql.Tx, packageID int) (map[string]blueprintLabels, error) {

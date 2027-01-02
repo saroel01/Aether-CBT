@@ -23,6 +23,7 @@ import (
 
 // answerRow is one stored answer.
 type answerRow struct {
+	person                 int // the student
 	state, status, payload string
 	awarded, max           float64
 }
@@ -98,7 +99,7 @@ func readOverall(ctx context.Context, tx *sql.Tx, tenantID int, items []*respons
 		return err
 	}
 	const scope = ` WHERE h.status='submitted' AND h.tenant_id=? AND (es.id IS NULL OR ` + sessionOver + `) AND sp.id IN (
- SELECT value FROM json_each(?) UNION SELECT p.id FROM soal_package p JOIN json_each(?) q ON q.value=json_extract(p.grading_summary_json,'$.quiz') WHERE p.tenant_id=?)`
+ SELECT value FROM json_each(?) UNION SELECT p.id FROM soal_package p JOIN json_each(?) q ON q.value=json_extract(NULLIF(p.grading_summary_json,''),'$.quiz') WHERE p.tenant_id=?)`
 	args := []any{tenantID, string(rawIDs), string(rawNames), tenantID}
 	banks, err := readBanks(ctx, tx, tenantID, scope, args)
 	if err != nil {
@@ -110,6 +111,7 @@ func readOverall(ctx context.Context, tx *sql.Tx, tenantID int, items []*respons
 		at     map[string]int
 		tally  []itemstats.Tally
 		powers []*itemstats.Power
+		taken  map[int][]bool // by student and question: only the first time counts
 	}
 	quizOf := func(id int, b *responseBank) any {
 		if b.quiz != "" {
@@ -118,7 +120,7 @@ func readOverall(ctx context.Context, tx *sql.Tx, tenantID int, items []*respons
 		return id
 	}
 	all := map[any]*quizResults{}
-	rows, err := tx.QueryContext(ctx, `SELECT h.id,sp.id,COALESCE(k.id,0)||':'||COALESCE(es.id,0),COALESCE(hd.question_id,''),COALESCE(hd.question_type,''),
+	rows, err := tx.QueryContext(ctx, `SELECT h.id,h.peserta_id,sp.id,COALESCE(k.id,0)||':'||COALESCE(es.id,0),COALESCE(hd.question_id,''),COALESCE(hd.question_type,''),
  COALESCE(hd.answer_state,''),COALESCE(hd.status,''),COALESCE(hd.response_json,''),COALESCE(hd.awarded_points,0),COALESCE(hd.max_points,0)`+
 		analysisJoins+` JOIN hasil_tes_detail hd ON hd.hasil_tes_id=h.id`+scope+` ORDER BY h.id LIMIT ?`, append(args, maxAnalysisRows+1)...)
 	if err != nil {
@@ -139,10 +141,10 @@ func readOverall(ctx context.Context, tx *sql.Tx, tenantID int, items []*respons
 		if count > maxAnalysisRows {
 			return errAnalysisLimit
 		}
-		var id, pkg int
+		var id, person, pkg int
 		var part, question, kind string
 		var a answerRow
-		if err := rows.Scan(&id, &pkg, &part, &question, &kind, &a.state, &a.status, &a.payload, &a.awarded, &a.max); err != nil {
+		if err := rows.Scan(&id, &person, &pkg, &part, &question, &kind, &a.state, &a.status, &a.payload, &a.awarded, &a.max); err != nil {
 			return err
 		}
 		if id != student {
@@ -160,7 +162,7 @@ func readOverall(ctx context.Context, tx *sql.Tx, tenantID int, items []*respons
 		if results == nil {
 			key := quizOf(pkg, b)
 			if results = all[key]; results == nil {
-				results = &quizResults{at: map[string]int{}}
+				results = &quizResults{at: map[string]int{}, taken: map[int][]bool{}}
 				all[key] = results
 			}
 		}
@@ -174,6 +176,15 @@ func readOverall(ctx context.Context, tx *sql.Tx, tenantID int, items []*respons
 			results.at[item.identity] = at
 			results.tally = append(results.tally, itemstats.Tally{})
 		}
+		taken := results.taken[person]
+		if at < len(taken) && taken[at] {
+			continue
+		}
+		if at >= len(taken) {
+			taken = append(taken, make([]bool, max(at+1, len(b.items))-len(taken))...)
+			results.taken[person] = taken
+		}
+		taken[at] = true
 		cell.Question = at
 		results.tally[at].Add(cell.Share)
 		cells = append(cells, cell)
