@@ -46,7 +46,9 @@ jobs:
       - name: Isolated exam readiness (4 synthetic participants)
         if: matrix.os == 'ubuntu-latest'
         timeout-minutes: 3
-        run: go run ./tests/load -scenario=lan-readiness -concurrency=4
+        run: |
+          go run ./tests/load -scenario=lan-readiness -concurrency=4
+          go run ./tests/load -crafter=kemampuan -concurrency=4
 
       - uses: actions/setup-python@v5
         if: matrix.os == 'ubuntu-latest'

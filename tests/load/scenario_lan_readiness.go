@@ -453,6 +453,19 @@ func runLanReadinessScenario(cfg readinessOptions) error {
 		return fmt.Errorf("admin login: %w", err)
 	}
 
+	if cfg.crafter != "" {
+		return runCrafterExam(&loadSchool{dbPath: dbPath, soalDir: soalDir, baseURL: baseURL, adminToken: adminToken, client: httpClient, metrics: metrics, students: students,
+			crash: func() error {
+				if err := srvCmd.Process.Kill(); err != nil {
+					return err
+				}
+				_ = srvCmd.Wait()
+				srvCmd = nil
+				srvCmd, err = startServer()
+				return err
+			}}, cfg.crafter)
+	}
+
 	// Supervisor logins.
 	supTokens := make([]string, numRooms)
 	for r := 0; r < numRooms; r++ {
